@@ -134,7 +134,9 @@ Card criado por produto e ainda não puxado por nenhum `nobred` fica em Backlog 
 
 - Hoje `nobre ask` cria a pergunta e quem responde é o usuário local. Com o card no time, a pergunta sobe, e **qualquer membro** responde pela web ou pelo MCP. A resposta desce e aparece para o agente em `nobre status` e no pacote de retomada.
 - Produto também pode **perguntar ao dev**. A pergunta desce e aparece no início da sessão e na página do card local. O agente ou o dev responde com `nobre answer`.
-- `questions` ganha `author` (membro), `origin` (`web`, `mcp`, `agent`, `cli`) e `asked_by_side` (`product`, `dev`).
+- `questions` ganha `author` (membro), `origin` (`web`, `mcp`, `agent`, `cli`), `asked_by_side` (`product`, `dev`) e `addressed_to` (`product`, `dev`).
+- **Para quem é a pergunta (escolha do Claude):** `nobre ask` continua perguntando ao próprio dev, como hoje. `nobre ask --produto` pergunta a produto. A skill ensina a usar `--produto` quando a dúvida for de regra de negócio ou de escopo. Todas as perguntas aparecem na página do card no servidor, mas só as `addressed_to=product` contam como "esperando produto" no board e em `list_open_questions`.
+- **Uma resposta por pergunta (escolha do Claude):** a primeira resposta fecha a pergunta, como hoje em `questions.answer`. Para continuar a conversa, abre-se outra pergunta. `nobre answer` aceita o id local ou o id do time.
 
 ### O que sai da máquina do dev
 
@@ -165,6 +167,14 @@ Não sobe:
 - **Última notícia:** o servidor guarda, por dispositivo, o último contato. O board do time mostra no card a coluna e a hora da última notícia do `nobred` do responsável.
   - **Escolha do Claude:** card em "Em andamento" sem notícia há mais de 10 min (configurável) aparece como "Em andamento · sem notícia há 40 min", com ícone e texto, não só cor.
 - **Card atribuído a outra pessoa:** se o dev A tem o card `PRD-14` localmente e produto o reatribui a B, o card de A fica marcado como "reatribuído a B" e sai da lista "atribuídos a você". O histórico local continua.
+- **Um dispositivo dono por card (escolha do Claude).** Um membro pode ter mais de um `nobred`. O dono de um card é o dispositivo que teve a primeira sessão nele, e só ele manda na coluna e nos campos do dev. Outro dispositivo do mesmo membro pode tomar o card com `nobre team take <KEY>`, e a fila antiga do dono anterior passa a ser recusada para aquele card.
+- **Um servidor do time por `nobred` (escolha do Claude).** Quem trabalha para dois times usa um deles por vez. A configuração guarda uma URL e um token só.
+- **Ao ligar um projeto (escolha do Claude):** `nobre team link` mostra quantos cards abertos (fora de Concluído) existem e pergunta se sobem. Os concluídos ficam só no local.
+- **Ao desligar, remover membro ou revogar dispositivo (escolha do Claude):**
+  - **`unlink`:** para a sincronização, e os cards daquele dispositivo ficam no servidor marcados "sem sincronização" e somente leitura para os campos do dev.
+  - **Membro removido:** seus cards ficam sem responsável e seus dispositivos são revogados.
+  - **Dispositivo revogado:** recebe recusa, mostra o aviso em `nobre team status` e na Configuração › Time e mantém tudo local.
+- **Cancelar (escolha do Claude):** um membro pode cancelar um card pela web ou pelo MCP (`update_card`). O card sai do board padrão (fica no filtro "Cancelados"), desce como cancelado, sai de "atribuídos a você" e do bloco de início de sessão. Com sessão viva, o agente vê o aviso em `nobre status`.
 
 ### O dev fica sabendo
 
