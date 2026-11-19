@@ -118,7 +118,7 @@ Não há resolução genérica de conflito: cada campo tem um dono.
 | título, objetivo, critério de pronto | os dois lados | o último a escrever vence, com data por campo; a página do card mostra quem mudou e quando |
 | responsável, projeto, ordem no backlog | produto (servidor) | o dev vê, e pode devolver ("não é comigo") pela interface local |
 | coluna | `nobred` do responsável | só ele vê os PIDs vivos; o servidor não move coluna, com duas exceções abaixo |
-| onde parei, decisões, arquivos essenciais, pendências, como testar, branch, marcas (pausa, handoff incompleto, bloqueado por) | `nobred` | o servidor só lê |
+| onde parei, decisões, arquivos essenciais, pendências, como testar, branch, marcas (pausa, handoff incompleto, bloqueado por) | `nobred` do dispositivo dono | o servidor só lê; na reatribuição esses campos descem para o novo responsável (ver Sincronização) |
 | perguntas e respostas | os dois lados | só se acrescenta; cada pergunta e resposta guarda autor e origem (web, MCP, agente dev) |
 
 As exceções de coluna no servidor, ambas feitas por um membro na web ou via MCP:
@@ -166,7 +166,14 @@ Não sobe:
 - **O hook só lê o banco local.** O início de sessão nunca espera o servidor.
 - **Última notícia:** o servidor guarda, por dispositivo, o último contato. O board do time mostra no card a coluna e a hora da última notícia do `nobred` do responsável.
   - **Escolha do Claude:** card em "Em andamento" sem notícia há mais de 10 min (configurável) aparece como "Em andamento · sem notícia há 40 min", com ícone e texto, não só cor.
-- **Card atribuído a outra pessoa:** se o dev A tem o card `PRD-14` localmente e produto o reatribui a B, o card de A fica marcado como "reatribuído a B" e sai da lista "atribuídos a você". O histórico local continua.
+- **Reatribuição é um handoff entre devs (decidido pelo usuário em 2026-11-19).** Quando produto passa o card `PRD-14` de A para B, B recebe o que A registrou, para o agente de B começar de onde o de A parou:
+  - **Desce para B:** onde parei, decisões (com o porquê), arquivos essenciais (caminho, motivo, linhas), pendências, como testar, branch, marcas (bloqueado por, handoff incompleto), perguntas e respostas, e o resumo das sessões de A (agente, modelo, início, duração, tokens, custo). O pacote de retomada de B mostra esse histórico com o autor ("registrado por A").
+  - **Não desce:** nada que hoje já não sobe (prompts, transcripts, comandos, lista automática de arquivos tocados). B não recebe nada da máquina de A além do que está no card do servidor.
+  - **Troca de dono:** no momento da reatribuição o servidor passa o card para o primeiro dispositivo de B que o puxar, e a fila de A para aquele card passa a ser recusada, como no `nobre team take`. Mudanças de A que chegaram ao servidor antes da reatribuição fazem parte do que desce; as que ainda estavam na fila de A são recusadas, e o `nobred` de A avisa em `nobre team status` ("PRD-14 foi reatribuído a B; 2 mudanças não enviadas ficaram só aqui").
+  - **Coluna:** o card chega a B como Pausado se A já tinha trabalhado nele (com o "onde parei" de A), ou Backlog se não. A partir daí a coluna é do `nobred` de B.
+  - **No lado de A:** o card local fica marcado como "reatribuído a B", somente leitura para os campos do dev, e sai de "atribuídos a você". O histórico local de A continua.
+  - **Branch:** B recebe o nome do branch; se o branch não existir na máquina de B, o pacote de retomada diz isso ("branch feat/x de A: rode git fetch"). O Cockpit não faz fetch nem checkout sozinho.
+  - **Banco local de B:** decisões, arquivos, pendências e sessões de outro membro ficam no SQLite de B com `author`/`device` de origem, e o board local de B mostra o autor nesses itens.
 - **Um dispositivo dono por card (escolha do Claude).** Um membro pode ter mais de um `nobred`. O dono de um card é o dispositivo que teve a primeira sessão nele, e só ele manda na coluna e nos campos do dev. Outro dispositivo do mesmo membro pode tomar o card com `nobre team take <KEY>`, e a fila antiga do dono anterior passa a ser recusada para aquele card.
 - **Um servidor do time por `nobred` (escolha do Claude).** Quem trabalha para dois times usa um deles por vez. A configuração guarda uma URL e um token só.
 - **Ao ligar um projeto (escolha do Claude):** `nobre team link` mostra quantos cards abertos (fora de Concluído) existem e pergunta se sobem. Os concluídos ficam só no local.
