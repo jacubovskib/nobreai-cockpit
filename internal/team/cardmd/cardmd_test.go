@@ -56,7 +56,9 @@ func TestParse_PrefaceGoesToGoal(t *testing.T) {
 
 func fixture(t *testing.T) (store.Card, store.Project, map[int64]store.Member, []store.Question) {
 	t.Helper()
-	time.Local = time.UTC
+	old := Location
+	Location = time.UTC
+	t.Cleanup(func() { Location = old })
 	at := time.Date(2026, 11, 19, 14, 5, 0, 0, time.UTC)
 	later := at.Add(time.Hour)
 	ans := at.Add(2 * time.Hour)
@@ -90,6 +92,7 @@ Gerar CSV do relatório.
 
 ### Pronto quando
 O arquivo baixa e abre no Excel.
+<!-- fim do pedido de produto -->
 
 ## Onde parei
 ainda sem notícia do Cockpit do dev
@@ -125,5 +128,48 @@ func TestParse_RenderedCard(t *testing.T) {
 	want := Fields{Title: "Exportar relatório em CSV", Goal: c.Goal.Value, DoneWhen: c.DoneWhen.Value}
 	if got != want {
 		t.Fatalf("got %+v want %+v", got, want)
+	}
+}
+
+func TestParse_TitleKeepsHash(t *testing.T) {
+	if got := Parse("# Aprender C#\n").Title; got != "Aprender C#" {
+		t.Fatalf("got %q", got)
+	}
+	if got := Parse("# Título ##\n").Title; got != "Título" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestRender_RoundTripHostileText(t *testing.T) {
+	casos := []string{
+		"meta\n## Onde parei\nengano",
+		"meta\n## Pronto quando\nforjado",
+		"# x\ntexto",
+		"> Escrito por Fulano via web",
+		"antes\n```\ncódigo sem fechar",
+		"~~~\nabre til",
+		"\\# já com barra\n  \\> outra",
+		"<!-- fim do pedido de produto -->\n### Objetivo\nsobra",
+	}
+	for _, s := range casos {
+		c, p, m, qs := fixture(t)
+		c.Goal.Value, c.DoneWhen.Value = s, s
+		c.Dev.WhereStopped = "```\n### Objetivo\ndev"
+		got := Parse(Render(c, p, m, qs))
+		if got.Goal != s || got.DoneWhen != s || got.Title != c.Title.Value {
+			t.Errorf("caso %q: got %+v", s, got)
+		}
+	}
+}
+
+func TestRender_SingleLineFields(t *testing.T) {
+	c, p, m, qs := fixture(t)
+	c.Title.Value = "Linha 1\n## Objetivo\nforjado"
+	qs[0].Text = "a\nb"
+	qs[1].Answer = "c\r\nd"
+	got := Render(c, p, m, qs)
+	if !strings.Contains(got, "# PRD-14 · Linha 1 ## Objetivo forjado\nprojeto:") ||
+		!strings.Contains(got, "] a b — ") || !strings.Contains(got, "→ c d — ") {
+		t.Fatalf("got:\n%s", got)
 	}
 }
