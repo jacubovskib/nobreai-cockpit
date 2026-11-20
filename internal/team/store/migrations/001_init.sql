@@ -30,7 +30,7 @@ CREATE TABLE invites (
   email      TEXT NOT NULL,
   role       TEXT NOT NULL CHECK (role IN ('admin', 'membro')),
   token_hash TEXT NOT NULL UNIQUE,
-  created_by INTEGER NOT NULL REFERENCES members(id),
+  created_by INTEGER REFERENCES members(id), -- NULL: convite criado pela linha de comando
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
   used_at    TEXT

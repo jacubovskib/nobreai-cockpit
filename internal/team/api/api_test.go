@@ -374,6 +374,10 @@ func TestInviteFlow(t *testing.T) {
 		t.Fatalf("link = %q", link)
 	}
 	tok := strings.TrimPrefix(link, pre)
+	var autor int64
+	if err := e.st.DB.QueryRow(`SELECT created_by FROM invites WHERE email = 'novo@x.com'`).Scan(&autor); err != nil || autor != e.admin.ID {
+		t.Fatalf("created_by = %d (%v), quero o admin %d", autor, err, e.admin.ID)
+	}
 	info := jsonOf[map[string]string](t, e.do("GET", "/api/invites/"+tok, nil, nil, false))
 	if info["email"] != "novo@x.com" || info["role"] != "membro" {
 		t.Fatalf("info = %v", info)

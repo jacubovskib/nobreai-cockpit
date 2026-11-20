@@ -28,10 +28,6 @@ const (
 	defaultAddr = "127.0.0.1:7430"
 	usage       = "uso: nobre-team serve --public-url URL [--addr host:porta] [--db caminho]\n" +
 		"     nobre-team invite --public-url URL --email x@y [--role admin|membro] [--db caminho]"
-	// E-mail do membro interno que consta como autor dos convites criados pela
-	// linha de comando quando o time ainda não tem ninguém. Ele nasce removido:
-	// não entra na lista, não loga e não aparece na web.
-	sistemaEmail = "sistema@nobre-team.invalid"
 )
 
 func main() {
@@ -147,11 +143,7 @@ func invite(args []string, stdout io.Writer) error {
 		return err
 	}
 	defer st.Close()
-	by, err := inviterID(st)
-	if err != nil {
-		return err
-	}
-	tok, err := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://")).Invite(*email, *role, by)
+	tok, err := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://")).Invite(*email, *role, 0) // sem autor: created_by NULL
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalid) {
 			return errors.New("convite inválido: confira o e-mail e o papel (admin ou membro); e-mail de quem já é membro não pode ser convidado")
@@ -160,32 +152,6 @@ func invite(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "%s/convite/%s\n", pub, tok)
 	return nil
-}
-
-// inviterID escolhe quem consta como autor do convite: o primeiro admin ativo
-// ou, num banco sem membros, o membro interno de sistema (já removido).
-func inviterID(st *store.Store) (int64, error) {
-	ms, err := st.ListMembers()
-	if err != nil {
-		return 0, err
-	}
-	for _, m := range ms {
-		if m.Role == "admin" {
-			return m.ID, nil
-		}
-	}
-	if m, err := st.MemberByEmail(sistemaEmail); err == nil {
-		return m.ID, nil
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return 0, err
-	}
-	now := time.Now()
-	// Hash que nunca confere com senha alguma.
-	m, err := st.CreateMember(sistemaEmail, "Sistema", "membro", "!", now)
-	if err != nil {
-		return 0, err
-	}
-	return m.ID, st.RemoveMember(m.ID, now)
 }
 
 func cleanPublicURL(u string) (string, error) {

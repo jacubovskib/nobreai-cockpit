@@ -11,15 +11,20 @@ type Invite struct {
 	ID        int64
 	Email     string
 	Role      string
-	CreatedBy int64
+	CreatedBy int64 // 0 quando o convite veio da linha de comando (NULL no banco)
 	ExpiresAt time.Time
 	UsedAt    *time.Time
 }
 
-// CreateInvite grava um convite; o e-mail é guardado em minúsculas.
+// CreateInvite grava um convite; o e-mail é guardado em minúsculas. by = 0
+// grava created_by NULL (convite criado pela linha de comando).
 func (s *Store) CreateInvite(email, role, tokenHash string, by int64, at, expires time.Time) error {
+	var creator any
+	if by != 0 {
+		creator = by
+	}
 	_, err := s.DB.Exec(`INSERT INTO invites(email, role, token_hash, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?)`,
-		strings.ToLower(strings.TrimSpace(email)), role, tokenHash, by, fmtTime(at), fmtTime(expires))
+		strings.ToLower(strings.TrimSpace(email)), role, tokenHash, creator, fmtTime(at), fmtTime(expires))
 	return mapErr(err)
 }
 
@@ -28,11 +33,13 @@ func (s *Store) InviteByHash(tokenHash string) (Invite, error) {
 	var i Invite
 	var exp string
 	var used sql.NullString
+	var by sql.NullInt64
 	err := s.DB.QueryRow(`SELECT id, email, role, created_by, expires_at, used_at FROM invites WHERE token_hash = ?`, tokenHash).
-		Scan(&i.ID, &i.Email, &i.Role, &i.CreatedBy, &exp, &used)
+		Scan(&i.ID, &i.Email, &i.Role, &by, &exp, &used)
 	if err != nil {
 		return Invite{}, mapErr(err)
 	}
+	i.CreatedBy = by.Int64
 	i.ExpiresAt = parseTime(exp)
 	i.UsedAt = parseTimePtr(used)
 	return i, nil

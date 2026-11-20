@@ -82,10 +82,12 @@ func TestInviteCommand(t *testing.T) {
 	if err != nil || email != "ana@x.com" || role != "admin" {
 		t.Fatalf("convite: %q %q %v", email, role, err)
 	}
-	// O sistema não vira membro visível, e um segundo convite também funciona.
-	ms, _ := st.ListMembers()
-	if len(ms) != 0 {
-		t.Fatalf("membros = %v", ms)
+	// Sem autor: created_by NULL e nenhum membro criado.
+	var nulos, membros int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM invites WHERE created_by IS NULL`).Scan(&nulos)
+	st.DB.QueryRow(`SELECT COUNT(*) FROM members`).Scan(&membros)
+	if nulos != 1 || membros != 0 {
+		t.Fatalf("created_by NULL = %d, membros = %d", nulos, membros)
 	}
 	out.Reset()
 	if err := run(context.Background(), []string{"invite", "--db", db, "--public-url", "https://t.x", "--email", "b@x.com"}, &out); err != nil {
