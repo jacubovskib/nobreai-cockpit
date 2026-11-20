@@ -77,6 +77,9 @@ type Session struct {
 	// SeenConfig é a configuração que o agente principal da sessão já viu;
 	// nil = ainda não gravada.
 	SeenConfig *SeenConfig `json:"seen_config"`
+	// ParentSessionID é o id da sessão principal quando esta é a sessão filha
+	// de outro processo vivo na mesma conversa ("" na principal).
+	ParentSessionID string `json:"parent_session_id"`
 }
 
 // SeenConfig é o retrato da configuração visto por uma sessão.
@@ -195,4 +198,20 @@ type Prompt struct {
 	IsDefaultHandoff bool       `json:"is_default_handoff"`
 	Uses             int        `json:"uses"`
 	LastUsedAt       *time.Time `json:"last_used_at"`
+}
+
+// Memory é uma regra curta do agente com escopo: ProjectID nil = global.
+type Memory struct {
+	ID          int64     `json:"id"`
+	ProjectID   *int64    `json:"project_id"` // nil = global
+	Category    string    `json:"category"`
+	Rule        string    `json:"rule"`
+	Do          string    `json:"do"`
+	Status      string    `json:"status"`
+	Source      string    `json:"source"`
+	SourceRef   string    `json:"source_ref"` // chave do card ou caminhos do napkin
+	Position    int       `json:"position"`
+	NeedsReview bool      `json:"needs_review"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
