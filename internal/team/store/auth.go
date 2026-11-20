@@ -107,20 +107,28 @@ func (s *Store) DeleteSession(tokenHash string) error {
 	return err
 }
 
-// RegisterLoginAttempt registra uma tentativa de login para o e-mail e devolve
-// quantas tentativas (contando esta) existem depois de `since`. Insere e conta
-// numa só transação imediata, então requisições concorrentes não furam o limite.
-func (s *Store) RegisterLoginAttempt(email string, at, since time.Time) (int, error) {
+// RegisterLoginAttempt conta as tentativas do e-mail depois de `since`; se já
+// houver o máximo (`limite`), recusa (false) sem gravar nada, para que tentativas
+// bloqueadas não prolonguem o bloqueio. Caso contrário grava esta tentativa
+// (true). Contar e inserir ocorrem numa só transação imediata, então
+// requisições concorrentes não furam o limite.
+func (s *Store) RegisterLoginAttempt(email string, at, since time.Time, limite int) (bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	var n int
+	permitido := false
 	err := s.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO login_failures(email, at) VALUES (?,?)`, email, fmtTime(at)); err != nil {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND at > ?`,
+			email, fmtTime(since)).Scan(&n); err != nil {
 			return err
 		}
-		return tx.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND at > ?`,
-			email, fmtTime(since)).Scan(&n)
+		if n >= limite {
+			return nil
+		}
+		permitido = true
+		_, err := tx.Exec(`INSERT INTO login_failures(email, at) VALUES (?,?)`, email, fmtTime(at))
+		return err
 	})
-	return n, err
+	return permitido, err
 }
 
 // CompleteLogin apaga as tentativas do e-mail e cria a sessão, atomicamente.

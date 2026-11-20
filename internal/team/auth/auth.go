@@ -187,16 +187,17 @@ func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) 
 }
 
 // Login confere e-mail e senha e abre uma sessão de 30 dias. A tentativa é
-// registrada ANTES do bcrypt, numa transação; a partir da 6ª tentativa em 15
-// minutos recusa com ErrTooMany sem rodar bcrypt. O sucesso apaga as tentativas.
+// registrada ANTES do bcrypt, numa transação; com 5 tentativas na janela de 15
+// minutos recusa com ErrTooMany sem rodar bcrypt e sem gravar (o bloqueio não se
+// prolonga; termina 15 min depois da tentativa mais antiga contada). O sucesso apaga as tentativas.
 func (a *Auth) Login(email, password string) (string, store.Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	now := a.now()
-	n, err := a.St.RegisterLoginAttempt(email, now, now.Add(-failWindow))
+	ok, err := a.St.RegisterLoginAttempt(email, now, now.Add(-failWindow), maxFailures)
 	if err != nil {
 		return "", store.Member{}, err
 	}
-	if n > maxFailures {
+	if !ok {
 		return "", store.Member{}, ErrTooMany
 	}
 	m, err := a.St.MemberByEmail(email)

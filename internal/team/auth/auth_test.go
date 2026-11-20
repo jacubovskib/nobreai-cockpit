@@ -463,3 +463,22 @@ func TestNewAuth(t *testing.T) {
 		t.Fatal("NewAuth mal montado")
 	}
 }
+
+func TestLogin_BloqueioNaoSeEstende(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < 5; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "errada"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	for _, min := range []int{1, 5, 10, 14} {
+		e.now = t0.Add(time.Duration(min) * time.Minute)
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin"); !errors.Is(err, ErrTooMany) {
+			t.Fatalf("aos %d min: %v", min, err)
+		}
+	}
+	e.now = t0.Add(15 * time.Minute)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin"); err != nil {
+		t.Fatalf("aos 15 min deveria liberar: %v", err)
+	}
+}
