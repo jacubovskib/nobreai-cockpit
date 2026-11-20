@@ -417,6 +417,9 @@ make build-team
 ```
 
 O banco fica em `$XDG_DATA_HOME/nobre-team/team.db` (`--db` muda; `--addr` muda a porta).
+Com `--public-url` sem `https://` o cookie de sessão não leva `Secure` (o servidor avisa no log se
+escutar fora do loopback). O `invite` precisa usar o mesmo `--db` do `serve`.
+
 O primeiro admin nasce de um convite criado na linha de comando:
 
 ```bash

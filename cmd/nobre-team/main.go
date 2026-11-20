@@ -85,13 +85,15 @@ func serve(ctx context.Context, args []string) error {
 	}
 	defer st.Close()
 
-	var static fs.FS
-	if sub, err := fs.Sub(web.Dist, "dist"); err == nil {
-		static = sub
+	if !strings.HasPrefix(pub, "https://") && !isLoopbackAddr(*addr) {
+		log.Print("aviso: --public-url sem https; o cookie de sessão não terá Secure")
 	}
-	a := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://"))
-	handler := api.New(st, a, api.Deps{Now: time.Now, PublicURL: pub, Static: static})
-	srv := &http.Server{Addr: *addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	// A API não tem stream (SSE/WebSocket), então todos os timeouts valem.
+	srv := &http.Server{
+		Addr: *addr, Handler: buildHandler(st, pub),
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
+		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
+	}
 
 	// A porta é ocupada antes de anunciar qualquer coisa.
 	ln, err := net.Listen("tcp", *addr)
@@ -118,6 +120,29 @@ func serve(ctx context.Context, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// buildHandler monta a API e a web embutida; o cookie é Secure com URL https.
+func buildHandler(st *store.Store, pub string) http.Handler {
+	var static fs.FS
+	if sub, err := fs.Sub(web.Dist, "dist"); err == nil {
+		static = sub
+	}
+	a := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://"))
+	return api.New(st, a, api.Deps{Now: time.Now, PublicURL: pub, Static: static})
+}
+
+// isLoopbackAddr diz se o host de escuta é local (localhost ou 127.0.0.0/8, ::1).
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // invite cria um convite direto no banco e imprime o link. É assim que nasce
@@ -165,10 +190,27 @@ func cleanPublicURL(u string) (string, error) {
 	return u, nil
 }
 
-// openDB abre o banco, criando o diretório se preciso.
+// openDB abre o banco. O diretório fica 0700 (também quando já existia e é
+// do processo) e o arquivo 0600, criado antes do Open para nascer fechado.
 func openDB(path string) (*store.Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
+	if fi, err := os.Stat(dir); err == nil && fi.Mode().Perm() != 0o700 && ownedByMe(fi) {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return nil, err
+		}
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
 	return store.Open(path)
+}
+
+func ownedByMe(fi os.FileInfo) bool {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == os.Getuid()
 }

@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,5 +113,60 @@ func TestUsage(t *testing.T) {
 		if err := run(context.Background(), args, &bytes.Buffer{}); err == nil {
 			t.Fatalf("%v: esperava erro", args)
 		}
+	}
+}
+
+func TestOpenDBPermissions(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "dados")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	st, err := openDB(filepath.Join(dir, "team.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for p, want := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, "team.db"): 0o600} {
+		fi, err := os.Stat(p)
+		if err != nil || fi.Mode().Perm() != want {
+			t.Fatalf("%s: %v %v, quero %o", p, fi, err, want)
+		}
+	}
+	// Diretório novo também nasce 0700.
+	novo := filepath.Join(t.TempDir(), "a", "b")
+	st, err = openDB(filepath.Join(novo, "team.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	if fi, _ := os.Stat(novo); fi.Mode().Perm() != 0o700 {
+		t.Fatalf("dir novo = %v", fi.Mode())
+	}
+}
+
+func TestSecureCookieComHTTPS(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "team.db")
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"invite", "--db", db, "--public-url", "https://time.exemplo.com", "--email", "a@x.com", "--role", "admin"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.TrimPrefix(strings.TrimSpace(out.String()), "https://time.exemplo.com/convite/")
+	st, err := openDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := buildHandler(st, "https://time.exemplo.com")
+	body, _ := json.Marshal(map[string]string{"name": "Ana", "password": "senha-bem-longa-1"})
+	req := httptest.NewRequest("POST", "/api/invites/"+tok+"/accept", bytes.NewReader(body))
+	req.Header.Set("X-Nobre-Team", "1")
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != 200 {
+		t.Fatalf("accept: %d %s", rr.Code, rr.Body)
+	}
+	if c := rr.Header().Get("Set-Cookie"); !strings.Contains(c, "Secure") {
+		t.Fatalf("Set-Cookie = %q, esperava Secure", c)
 	}
 }

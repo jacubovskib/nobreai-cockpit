@@ -46,7 +46,7 @@ build: web build-team ## compila ./nobre, ./nobred e ./nobre-team (com a interfa
 	go build -o nobre ./cmd/nobre
 	go build -o nobred ./cmd/nobred
 
-build-team: ## compila só o servidor do time (./nobre-team)
+build-team: web ## compila só o servidor do time (./nobre-team)
 	go build -o nobre-team ./cmd/nobre-team
 
 install: build ## instala nobre e nobred em BINDIR (não reinicia o daemon)
