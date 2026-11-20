@@ -74,9 +74,22 @@ func (s *Store) ListMembers() ([]Member, error) {
 }
 
 // RemoveMember marca removed_at, tira o membro de responsável dos cards e
-// apaga as sessões de login dele.
+// apaga as sessões de login dele. Remover o único admin ativo → ErrConflict.
 func (s *Store) RemoveMember(id int64, at time.Time) error {
 	return s.tx(func(tx *sql.Tx) error {
+		var role string
+		if err := tx.QueryRow(`SELECT role FROM members WHERE id = ? AND removed_at IS NULL`, id).Scan(&role); err != nil {
+			return mapErr(err)
+		}
+		if role == "admin" {
+			var outros int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM members WHERE role = 'admin' AND removed_at IS NULL AND id <> ?`, id).Scan(&outros); err != nil {
+				return err
+			}
+			if outros == 0 {
+				return ErrConflict
+			}
+		}
 		res, err := tx.Exec(`UPDATE members SET removed_at = ? WHERE id = ? AND removed_at IS NULL`, fmtTime(at), id)
 		if err != nil {
 			return err

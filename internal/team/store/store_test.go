@@ -443,3 +443,22 @@ func TestFixes_ChangesTimesValidation(t *testing.T) {
 		t.Fatalf("resposta vazia: %v", err)
 	}
 }
+
+func TestRemoveMember_UltimoAdmin(t *testing.T) {
+	s := novo(t)
+	a, _ := s.CreateMember("a@x.com", "A", "admin", "h", t0)
+	m, _ := s.CreateMember("m@x.com", "M", "membro", "h", t0)
+	if err := s.RemoveMember(a.ID, t0); !errors.Is(err, ErrConflict) {
+		t.Fatalf("único admin: %v", err)
+	}
+	if err := s.RemoveMember(m.ID, t0); err != nil {
+		t.Fatalf("membro comum: %v", err)
+	}
+	b, _ := s.CreateMember("b@x.com", "B", "admin", "h", t0)
+	if err := s.RemoveMember(a.ID, t0); err != nil {
+		t.Fatalf("há outro admin: %v", err)
+	}
+	if err := s.RemoveMember(b.ID, t0); !errors.Is(err, ErrConflict) {
+		t.Fatalf("agora b é o último: %v", err)
+	}
+}

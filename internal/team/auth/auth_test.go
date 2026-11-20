@@ -1,0 +1,345 @@
+package auth
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/nobretech/nobreai-cockpit/internal/team/store"
+)
+
+var custoPadrao = bcryptCost
+
+// TestMain baixa o custo do bcrypt para os testes não levarem minutos com -race.
+func TestMain(m *testing.M) {
+	bcryptCost = bcrypt.MinCost
+	os.Exit(m.Run())
+}
+
+func TestCustoPadrao(t *testing.T) {
+	if custoPadrao != 12 {
+		t.Fatalf("custo padrão = %d, quer 12", custoPadrao)
+	}
+}
+
+var t0 = time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
+
+type env struct {
+	a     *Auth
+	now   time.Time
+	admin store.Member
+}
+
+func novo(t *testing.T) *env {
+	t.Helper()
+	s, err := store.Open(filepath.Join(t.TempDir(), "team.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	e := &env{now: t0}
+	e.a = &Auth{St: s, Now: func() time.Time { return e.now }}
+	h, err := HashPassword("senha-do-admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.admin, err = s.CreateMember("Ana@X.com", "Ana", "admin", h, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *env) convida(t *testing.T, email, role string) string {
+	t.Helper()
+	tok, err := e.a.Invite(email, role, e.admin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func reqCom(tok string) *http.Request {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: CookieName, Value: tok})
+	return r
+}
+
+func TestHashPassword_Curta(t *testing.T) {
+	_, err := HashPassword("123456789")
+	if err == nil || err.Error() != "a senha precisa de ao menos 10 caracteres" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLogin(t *testing.T) {
+	e := novo(t)
+	tok, m, err := e.a.Login("ana@x.com", "senha-do-admin")
+	if err != nil || tok == "" || m.ID != e.admin.ID {
+		t.Fatalf("login: %v %v", tok, err)
+	}
+	if got, ok := e.a.Member(reqCom(tok)); !ok || got.ID != m.ID {
+		t.Fatal("sessão não reconhecida")
+	}
+	// e-mail comparado sem diferenciar maiúsculas
+	if _, _, err := e.a.Login("  ANA@x.com ", "senha-do-admin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "errada"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("errada: %v", err)
+	}
+	// sucesso zera as falhas: mais 4 erradas ainda não bloqueiam
+	for i := 0; i < 3; i++ {
+		e.a.Login("ana@x.com", "errada")
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin"); err != nil {
+		t.Fatalf("4 falhas não bloqueiam: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "errada"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("6ª: %v", err)
+	}
+	e.now = e.now.Add(16 * time.Minute)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin"); err != nil {
+		t.Fatalf("depois de 15 min: %v", err)
+	}
+}
+
+func TestLogin_EmailDesconhecido(t *testing.T) {
+	e := novo(t)
+	_, _, err := e.a.Login("ninguem@x.com", "qualquer-coisa-longa")
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+	for i := 0; i < 4; i++ {
+		e.a.Login("ninguem@x.com", "x")
+	}
+	if _, _, err := e.a.Login("ninguem@x.com", "x"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("falhas de e-mail desconhecido também contam: %v", err)
+	}
+}
+
+func TestLogin_Removido(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "bia@x.com", "membro")
+	m, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.St.RemoveMember(m.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.Login("bia@x.com", "senha-da-bia-123"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("removido: %v", err)
+	}
+}
+
+func TestInvite_Aceitar(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "Bia@X.com", "membro")
+	email, role, err := e.a.InviteInfo(tok)
+	if err != nil || email != "bia@x.com" || role != "membro" {
+		t.Fatalf("info: %q %q %v", email, role, err)
+	}
+	m, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	if err != nil || m.Email != "bia@x.com" || m.Role != "membro" || m.Name != "Bia" {
+		t.Fatalf("aceitar: %+v %v", m, err)
+	}
+	if _, _, err := e.a.Login("bia@x.com", "senha-da-bia-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.InviteInfo(tok); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("info de convite usado: %v", err)
+	}
+}
+
+func TestInvite_Rejections(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "bia@x.com", "membro")
+	if _, err := e.a.AcceptInvite(tok, "Bia", "curta"); err == nil {
+		t.Fatal("senha curta aceita")
+	}
+	if _, err := e.a.AcceptInvite(tok, "", "senha-da-bia-123"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("nome vazio: %v", err)
+	}
+	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("segunda vez: %v", err)
+	}
+	if _, err := e.a.AcceptInvite("token-que-nao-existe", "X", "senha-longa-123"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("token desconhecido: %v", err)
+	}
+	// expirado depois de 7 dias
+	tok2 := e.convida(t, "caio@x.com", "membro")
+	e.now = e.now.Add(7*24*time.Hour + time.Second)
+	if _, err := e.a.AcceptInvite(tok2, "Caio", "senha-do-caio-1"); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expirado: %v", err)
+	}
+	if _, _, err := e.a.InviteInfo(tok2); !errors.Is(err, ErrExpired) {
+		t.Fatalf("info expirado: %v", err)
+	}
+	// e-mail já membro
+	if _, err := e.a.Invite("ANA@x.com", "membro", e.admin.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("e-mail já membro: %v", err)
+	}
+	if _, err := e.a.Invite("novo@x.com", "chefe", e.admin.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("papel inválido: %v", err)
+	}
+	if _, err := e.a.Invite("sem-arroba", "membro", e.admin.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("e-mail inválido: %v", err)
+	}
+}
+
+func TestInvite_EmailDeRemovidoContinuaOcupado(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "bia@x.com", "membro")
+	m, _ := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	// novo convite emitido antes da remoção, aceito depois
+	tok2 := e.convida(t, "dud@x.com", "membro")
+	d, err := e.a.AcceptInvite(tok2, "Dud", "senha-do-dud-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.St.RemoveMember(m.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.Invite("bia@x.com", "membro", e.admin.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("convite p/ removido: %v", err)
+	}
+	// convite pendente para e-mail que virou removido: criado direto no store
+	hash := hashToken("tok-pendente")
+	if err := e.a.St.CreateInvite("dud@x.com", "membro", hash, e.admin.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	e.a.St.RemoveMember(d.ID, t0)
+	if _, err := e.a.AcceptInvite("tok-pendente", "Dud", "senha-do-dud-123"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("aceitar para removido: %v", err)
+	}
+}
+
+func TestRemoveMember_KillsSessions(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "bia@x.com", "membro")
+	m, _ := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	st, _, err := e.a.Login("bia@x.com", "senha-da-bia-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.a.Member(reqCom(st)); !ok {
+		t.Fatal("deveria estar logada")
+	}
+	if err := e.a.St.RemoveMember(m.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.a.Member(reqCom(st)); ok {
+		t.Fatal("membro removido ainda autenticado")
+	}
+}
+
+func TestMember_RemovidoMesmoComLinhaDeSessao(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "bia@x.com", "membro")
+	m, _ := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	st, _, _ := e.a.Login("bia@x.com", "senha-da-bia-123")
+	// remove direto no banco, sem apagar a sessão
+	if _, err := e.a.St.DB.Exec(`UPDATE members SET removed_at = ? WHERE id = ?`, "2026-11-19T10:00:00.000000000Z", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.a.Member(reqCom(st)); ok {
+		t.Fatal("sessão de removido aceita")
+	}
+}
+
+func TestSessao_Expira(t *testing.T) {
+	e := novo(t)
+	st, _, _ := e.a.Login("ana@x.com", "senha-do-admin")
+	e.now = e.now.Add(29 * 24 * time.Hour)
+	if _, ok := e.a.Member(reqCom(st)); !ok {
+		t.Fatal("aos 29 dias ainda vale")
+	}
+	e.now = e.now.Add(2 * 24 * time.Hour)
+	if _, ok := e.a.Member(reqCom(st)); ok {
+		t.Fatal("aos 31 dias deveria ter expirado")
+	}
+	var n int
+	e.a.St.DB.QueryRow(`SELECT COUNT(*) FROM login_sessions`).Scan(&n)
+	if n != 0 {
+		t.Fatalf("sessão expirada não foi apagada: %d", n)
+	}
+}
+
+func TestLogout(t *testing.T) {
+	e := novo(t)
+	st, _, _ := e.a.Login("ana@x.com", "senha-do-admin")
+	if err := e.a.Logout(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.a.Member(reqCom(st)); ok {
+		t.Fatal("logout não encerrou a sessão")
+	}
+	if _, ok := e.a.Member(httptest.NewRequest("GET", "/", nil)); ok {
+		t.Fatal("sem cookie deveria ser false")
+	}
+}
+
+func TestCookie(t *testing.T) {
+	e := novo(t)
+	e.a.Secure = true
+	w := httptest.NewRecorder()
+	e.a.SetCookie(w, "abc")
+	c := w.Result().Cookies()[0]
+	if c.Name != CookieName || c.Value != "abc" || !c.HttpOnly || !c.Secure ||
+		c.SameSite != http.SameSiteLaxMode || c.MaxAge != 30*24*3600 || c.Path != "/" {
+		t.Fatalf("cookie: %+v", c)
+	}
+	w = httptest.NewRecorder()
+	e.a.ClearCookie(w)
+	c = w.Result().Cookies()[0]
+	if c.MaxAge >= 0 || c.Value != "" {
+		t.Fatalf("limpar: %+v", c)
+	}
+}
+
+func TestTokensHashed(t *testing.T) {
+	e := novo(t)
+	inv := e.convida(t, "bia@x.com", "membro")
+	sess, _, _ := e.a.Login("ana@x.com", "senha-do-admin")
+	for _, tok := range []string{inv, sess} {
+		for _, q := range []string{
+			`SELECT token_hash FROM invites`,
+			`SELECT token_hash FROM login_sessions`,
+		} {
+			rows, err := e.a.St.DB.Query(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var v string
+				rows.Scan(&v)
+				if strings.Contains(v, tok) || v == tok {
+					t.Fatalf("token em claro: %s", q)
+				}
+				if len(v) != 64 {
+					t.Fatalf("esperava sha256 hex: %q", v)
+				}
+			}
+			rows.Close()
+		}
+	}
+	if len(inv) < 43 {
+		t.Fatalf("token curto: %d", len(inv))
+	}
+}
