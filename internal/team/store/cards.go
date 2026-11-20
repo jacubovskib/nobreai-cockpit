@@ -1,0 +1,402 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+)
+
+// Field é um campo de produto: o último a escrever vence.
+type Field struct {
+	Value     string    `json:"value"`
+	UpdatedAt time.Time `json:"updated_at"`
+	UpdatedBy int64     `json:"updated_by"`
+	Origin    string    `json:"origin"`
+}
+
+// DevFields são os campos do dev; ficam vazios até o plano de sincronização.
+type DevFields struct {
+	WhereStopped string            `json:"where_stopped"`
+	HowToTest    string            `json:"how_to_test"`
+	Branch       string            `json:"branch"`
+	Decisions    []json.RawMessage `json:"decisions"`
+	Files        []json.RawMessage `json:"files"`
+	Todos        []json.RawMessage `json:"todos"`
+	Sessions     []json.RawMessage `json:"sessions"`
+	CostUSD      *float64          `json:"cost_usd"`
+	LastSeen     *time.Time        `json:"last_seen"`
+}
+
+// Card é um card do time.
+type Card struct {
+	ID            int64         `json:"id"`
+	Key           string        `json:"key"`
+	ProjectID     int64         `json:"project_id"`
+	Title         Field         `json:"title"`
+	Goal          Field         `json:"goal"`
+	DoneWhen      Field         `json:"done_when"`
+	AssigneeID    *int64        `json:"assignee_id"`
+	AssignedBy    *int64        `json:"assigned_by"`
+	AssignedAt    *time.Time    `json:"assigned_at"`
+	Column        domain.Column `json:"column"`
+	CreatedBy     int64         `json:"created_by"`
+	CreatedOrigin string        `json:"created_origin"`
+	CreatedAt     time.Time     `json:"created_at"`
+	CanceledAt    *time.Time    `json:"canceled_at"`
+	Dev           DevFields     `json:"dev"`
+}
+
+// Change é uma mudança de campo de produto ou de responsável.
+type Change struct {
+	ID       int64     `json:"id"`
+	CardID   int64     `json:"card_id"`
+	MemberID int64     `json:"member_id"`
+	Field    string    `json:"field"`
+	Old      string    `json:"old"`
+	New      string    `json:"new"`
+	Origin   string    `json:"origin"`
+	At       time.Time `json:"at"`
+}
+
+// CardFilter filtra ListCards. Canceled=false esconde cancelados; true mostra só eles.
+type CardFilter struct {
+	ProjectID, AssigneeID *int64
+	Column                *domain.Column
+	Canceled              bool
+}
+
+// NewCard são os dados de um card novo.
+type NewCard struct {
+	ProjectID             int64
+	Title, Goal, DoneWhen string
+	AssigneeID            *int64
+}
+
+// CardPatch altera campos de produto. AssigneeID: nil = não muda; &nil = sem responsável.
+type CardPatch struct {
+	Title, Goal, DoneWhen *string
+	AssigneeID            **int64
+}
+
+const cardCols = `id, key, project_id,
+ title, title_at, title_by, title_origin,
+ goal, goal_at, goal_by, goal_origin,
+ done_when, done_when_at, done_when_by, done_when_origin,
+ assignee_id, assigned_by, assigned_at, col, created_by, created_origin, created_at, canceled_at, dev_json`
+
+func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
+	var c Card
+	var titleAt, goalAt, doneAt, createdAt, devJSON, col string
+	var assignee, assignedBy sql.NullInt64
+	var assignedAt, canceledAt sql.NullString
+	if err := sc.Scan(&c.ID, &c.Key, &c.ProjectID,
+		&c.Title.Value, &titleAt, &c.Title.UpdatedBy, &c.Title.Origin,
+		&c.Goal.Value, &goalAt, &c.Goal.UpdatedBy, &c.Goal.Origin,
+		&c.DoneWhen.Value, &doneAt, &c.DoneWhen.UpdatedBy, &c.DoneWhen.Origin,
+		&assignee, &assignedBy, &assignedAt, &col, &c.CreatedBy, &c.CreatedOrigin, &createdAt, &canceledAt, &devJSON); err != nil {
+		return Card{}, mapErr(err)
+	}
+	c.Title.UpdatedAt, c.Goal.UpdatedAt, c.DoneWhen.UpdatedAt = parseTime(titleAt), parseTime(goalAt), parseTime(doneAt)
+	c.AssigneeID, c.AssignedBy = ptrInt(assignee), ptrInt(assignedBy)
+	c.AssignedAt, c.CanceledAt = parseTimePtr(assignedAt), parseTimePtr(canceledAt)
+	c.Column = domain.Column(col)
+	c.CreatedAt = parseTime(createdAt)
+	if err := json.Unmarshal([]byte(devJSON), &c.Dev); err != nil {
+		return Card{}, fmt.Errorf("dev_json do card %s: %w", c.Key, err)
+	}
+	c.Dev.fill()
+	return c, nil
+}
+
+// fill troca slices nulas por vazias, para serializar como [].
+func (d *DevFields) fill() {
+	if d.Decisions == nil {
+		d.Decisions = []json.RawMessage{}
+	}
+	if d.Files == nil {
+		d.Files = []json.RawMessage{}
+	}
+	if d.Todos == nil {
+		d.Todos = []json.RawMessage{}
+	}
+	if d.Sessions == nil {
+		d.Sessions = []json.RawMessage{}
+	}
+}
+
+func cardByKey(q querier, key string) (Card, error) {
+	return scanCard(q.QueryRow(`SELECT `+cardCols+` FROM cards WHERE key = ?`, key))
+}
+
+// CreateCard cria o card em backlog e aloca a chave na mesma transação.
+func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (Card, error) {
+	var c Card
+	err := s.tx(func(tx *sql.Tx) error {
+		var n int64
+		if err := tx.QueryRow(`UPDATE key_counter SET n = n + 1 WHERE id = 1 RETURNING n`).Scan(&n); err != nil {
+			return err
+		}
+		var prefix string
+		if err := tx.QueryRow(`SELECT key_prefix FROM settings WHERE id = 1`).Scan(&prefix); err != nil {
+			return err
+		}
+		key := fmt.Sprintf("%s-%d", prefix, n)
+		ts := fmtTime(at)
+		var assignedBy any
+		var assignedAt any
+		if in.AssigneeID != nil {
+			assignedBy, assignedAt = by, ts
+		}
+		_, err := tx.Exec(`INSERT INTO cards(key, project_id,
+ title, title_at, title_by, title_origin, goal, goal_at, goal_by, goal_origin,
+ done_when, done_when_at, done_when_by, done_when_origin,
+ assignee_id, assigned_by, assigned_at, created_by, created_origin, created_at)
+ VALUES (?,?, ?,?,?,?, ?,?,?,?, ?,?,?,?, ?,?,?, ?,?,?)`,
+			key, in.ProjectID,
+			in.Title, ts, by, origin, in.Goal, ts, by, origin, in.DoneWhen, ts, by, origin,
+			in.AssigneeID, assignedBy, assignedAt, by, origin, ts)
+		if err != nil {
+			return mapErr(err)
+		}
+		c, err = cardByKey(tx, key)
+		return err
+	})
+	return c, err
+}
+
+// Card busca um card pela chave.
+func (s *Store) Card(key string) (Card, error) { return cardByKey(s.DB, key) }
+
+// ListCards lista por coluna (ordem do board) e created_at decrescente.
+func (s *Store) ListCards(f CardFilter) ([]Card, error) {
+	var where []string
+	var args []any
+	if f.Canceled {
+		where = append(where, "canceled_at IS NOT NULL")
+	} else {
+		where = append(where, "canceled_at IS NULL")
+	}
+	if f.ProjectID != nil {
+		where = append(where, "project_id = ?")
+		args = append(args, *f.ProjectID)
+	}
+	if f.AssigneeID != nil {
+		where = append(where, "assignee_id = ?")
+		args = append(args, *f.AssigneeID)
+	}
+	if f.Column != nil {
+		where = append(where, "col = ?")
+		args = append(args, string(*f.Column))
+	}
+	var order strings.Builder
+	order.WriteString("CASE col")
+	for i, col := range domain.Columns {
+		fmt.Fprintf(&order, " WHEN '%s' THEN %d", col, i)
+	}
+	order.WriteString(" END")
+	rows, err := s.DB.Query(`SELECT `+cardCols+` FROM cards WHERE `+strings.Join(where, " AND ")+
+		` ORDER BY `+order.String()+`, created_at DESC, id DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Card{}
+	for rows.Next() {
+		c, err := scanCard(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func addChange(tx querier, cardID, member int64, field, old, new, origin string, at time.Time) (Change, error) {
+	res, err := tx.Exec(`INSERT INTO card_changes(card_id, member_id, field, old, new, origin, at) VALUES (?,?,?,?,?,?,?)`,
+		cardID, member, field, old, new, origin, fmtTime(at))
+	if err != nil {
+		return Change{}, err
+	}
+	id, _ := res.LastInsertId()
+	return Change{ID: id, CardID: cardID, MemberID: member, Field: field, Old: old, New: new, Origin: origin, At: at.UTC()}, nil
+}
+
+func idStr(p *int64) string {
+	if p == nil {
+		return ""
+	}
+	return fmt.Sprint(*p)
+}
+
+// PatchCard altera só os campos passados e que de fato mudam; cada mudança
+// vira um Change. Patch sem mudança real não grava nada.
+func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at time.Time) (Card, []Change, error) {
+	changes := []Change{}
+	var out Card
+	err := s.tx(func(tx *sql.Tx) error {
+		c, err := cardByKey(tx, key)
+		if err != nil {
+			return err
+		}
+		ts := fmtTime(at)
+		for _, f := range []struct {
+			name, col string
+			cur       Field
+			val       *string
+		}{
+			{"title", "title", c.Title, p.Title},
+			{"goal", "goal", c.Goal, p.Goal},
+			{"done_when", "done_when", c.DoneWhen, p.DoneWhen},
+		} {
+			if f.val == nil || *f.val == f.cur.Value {
+				continue
+			}
+			// f.col vem da lista fixa acima, nunca de entrada externa.
+			if _, err := tx.Exec(fmt.Sprintf(`UPDATE cards SET %[1]s = ?, %[1]s_at = ?, %[1]s_by = ?, %[1]s_origin = ? WHERE id = ?`, f.col),
+				*f.val, ts, by, origin, c.ID); err != nil {
+				return err
+			}
+			ch, err := addChange(tx, c.ID, by, f.name, f.cur.Value, *f.val, origin, at)
+			if err != nil {
+				return err
+			}
+			changes = append(changes, ch)
+		}
+		if p.AssigneeID != nil {
+			novo := *p.AssigneeID
+			if idStr(novo) != idStr(c.AssigneeID) {
+				if novo == nil {
+					_, err = tx.Exec(`UPDATE cards SET assignee_id = NULL, assigned_by = NULL, assigned_at = NULL WHERE id = ?`, c.ID)
+				} else {
+					_, err = tx.Exec(`UPDATE cards SET assignee_id = ?, assigned_by = ?, assigned_at = ? WHERE id = ?`, *novo, by, ts, c.ID)
+				}
+				if err != nil {
+					return mapErr(err)
+				}
+				ch, err := addChange(tx, c.ID, by, "assignee_id", idStr(c.AssigneeID), idStr(novo), origin, at)
+				if err != nil {
+					return err
+				}
+				changes = append(changes, ch)
+			}
+		}
+		out, err = cardByKey(tx, key)
+		return err
+	})
+	if err != nil {
+		return Card{}, nil, err
+	}
+	return out, changes, nil
+}
+
+// Approve move de revisao para concluido; fora de revisao → ErrConflict.
+func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card, error) {
+	var out Card
+	err := s.tx(func(tx *sql.Tx) error {
+		c, err := cardByKey(tx, key)
+		if err != nil {
+			return err
+		}
+		if c.Column != domain.Revisao || c.CanceledAt != nil {
+			return ErrConflict
+		}
+		if _, err := tx.Exec(`UPDATE cards SET col = ? WHERE id = ?`, string(domain.Concluido), c.ID); err != nil {
+			return err
+		}
+		out, err = cardByKey(tx, key)
+		return err
+	})
+	return out, err
+}
+
+// Return devolve de revisao para pausado com uma pergunta ao dev (obrigatória).
+func (s *Store) Return(key, question string, by int64, origin string, at time.Time) (Card, Question, error) {
+	var out Card
+	var q Question
+	err := s.tx(func(tx *sql.Tx) error {
+		c, err := cardByKey(tx, key)
+		if err != nil {
+			return err
+		}
+		if c.Column != domain.Revisao || c.CanceledAt != nil {
+			return ErrConflict
+		}
+		q, err = addQuestion(tx, c.ID, by, question, origin, "product", "dev", at)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE cards SET col = ? WHERE id = ?`, string(domain.Pausado), c.ID); err != nil {
+			return err
+		}
+		out, err = cardByKey(tx, key)
+		return err
+	})
+	if err != nil {
+		return Card{}, Question{}, err
+	}
+	return out, q, nil
+}
+
+// Cancel marca canceled_at sem mudar a coluna; já cancelado → ErrConflict.
+func (s *Store) Cancel(key string, by int64, origin string, at time.Time) (Card, error) {
+	var out Card
+	err := s.tx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE cards SET canceled_at = ? WHERE key = ? AND canceled_at IS NULL`, fmtTime(at), key)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			if _, err := cardByKey(tx, key); err != nil {
+				return err
+			}
+			return ErrConflict
+		}
+		out, err = cardByKey(tx, key)
+		return err
+	})
+	return out, err
+}
+
+// SetColumn muda a coluna direto (sincronização e testes).
+func (s *Store) SetColumn(key string, col domain.Column) error {
+	valid := false
+	for _, c := range domain.Columns {
+		valid = valid || c == col
+	}
+	if !valid {
+		return errors.New("coluna inválida")
+	}
+	res, err := s.DB.Exec(`UPDATE cards SET col = ? WHERE key = ?`, string(col), key)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// Changes lista o histórico de mudanças do card em ordem de criação.
+func (s *Store) Changes(cardID int64) ([]Change, error) {
+	rows, err := s.DB.Query(`SELECT id, card_id, member_id, field, old, new, origin, at FROM card_changes WHERE card_id = ? ORDER BY id`, cardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Change{}
+	for rows.Next() {
+		var c Change
+		var at string
+		if err := rows.Scan(&c.ID, &c.CardID, &c.MemberID, &c.Field, &c.Old, &c.New, &c.Origin, &at); err != nil {
+			return nil, err
+		}
+		c.At = parseTime(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
