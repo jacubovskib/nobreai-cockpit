@@ -1,0 +1,317 @@
+import { useState } from 'react'
+import { Link, useParams } from 'react-router-dom'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { errText, teamApi, teamFetch } from '../api'
+import { cardDetailQuery, useMembers } from '../queries'
+import { COLUMNS, LIMITS, type Card, type CardDetail, type Member, type Question } from '../types'
+import { ErrorLine, btn, btnPrimary, input, label, panel, when } from '../ui'
+
+type Names = Record<string, Member>
+const nameOf = (names: Names, id: number | null | undefined) => (id == null ? 'alguém' : names[String(id)]?.name ?? `membro ${id}`)
+
+// Campo de produto editável: o PATCH leva só o campo que mudou.
+function ProductField({ id, text, field, limit, multiline, cardKey, names }: {
+  id: 'title' | 'goal' | 'done_when'; text: string; field: Card['title']; limit: number; multiline: boolean
+  cardKey: string; names: Names
+}) {
+  const qc = useQueryClient()
+  const [draft, setDraft] = useState(field.value)
+  const [error, setError] = useState('')
+  const save = useMutation({
+    mutationFn: () => teamApi(`/api/cards/${cardKey}`, { method: 'PATCH', body: { [id]: draft } }),
+    onSuccess: () => { setError(''); qc.invalidateQueries({ queryKey: ['card', cardKey] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
+    onError: (e) => setError(errText(e)),
+  })
+  const Tag = multiline ? 'textarea' : 'input'
+  const dirty = draft !== field.value
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <label style={label} htmlFor={`f-${id}`}>{text}</label>
+      <Tag id={`f-${id}`} style={{ ...input, minHeight: multiline ? 90 : undefined }} value={draft} maxLength={limit}
+        onChange={(e) => setDraft(e.target.value)} />
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" style={btn} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
+          Salvar {text.toLowerCase()}
+        </button>
+        <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
+          editado por {nameOf(names, field.updated_by)} ({field.origin}) em {when(field.updated_at)}
+        </span>
+      </div>
+      <ErrorLine text={error} />
+    </div>
+  )
+}
+
+function Assignee({ card, names }: { card: Card; names: Names }) {
+  const qc = useQueryClient()
+  const members = useMembers()
+  const [error, setError] = useState('')
+  const change = useMutation({
+    mutationFn: (id: number | null) => teamApi(`/api/cards/${card.key}`, { method: 'PATCH', body: { assignee_id: id } }),
+    onSuccess: () => { setError(''); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
+    onError: (e) => setError(errText(e)),
+  })
+  const list = [...(members.data ?? [])]
+  // Responsável removido continua aparecendo.
+  if (card.assignee_id != null && !list.some((m) => m.id === card.assignee_id)) {
+    list.push({ id: card.assignee_id, name: nameOf(names, card.assignee_id) } as Member)
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <label style={label} htmlFor="f-resp">Responsável</label>
+      <select id="f-resp" style={input} value={card.assignee_id ?? ''}
+        onChange={(e) => change.mutate(e.target.value === '' ? null : Number(e.target.value))}>
+        <option value="">sem responsável</option>
+        {list.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+      </select>
+      <ErrorLine text={error} />
+    </div>
+  )
+}
+
+function DevSection({ card }: { card: Card }) {
+  const d = card.dev
+  const has = d.last_seen || d.where_stopped || d.how_to_test || d.branch || d.decisions.length || d.files.length || d.todos.length || d.sessions.length
+  return (
+    <section style={panel} aria-label="Do dev">
+      <h2 style={{ fontSize: 15 }}>Do dev</h2>
+      {!has && <p style={{ margin: 0, color: 'var(--text-2)' }}>ainda sem notícia do Cockpit do dev</p>}
+      {d.last_seen && <p style={{ margin: 0 }}>Última notícia: {when(d.last_seen)}</p>}
+      {d.where_stopped && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Onde parei: {d.where_stopped}</p>}
+      {d.how_to_test && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Como testar: {d.how_to_test}</p>}
+      {d.branch && <p style={{ margin: 0 }}>Branch: <span className="mono">{d.branch}</span></p>}
+    </section>
+  )
+}
+
+function QuestionItem({ q, cardKey, names }: { q: Question; cardKey: string; names: Names }) {
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [answer, setAnswer] = useState('')
+  const [error, setError] = useState('')
+  const send = useMutation({
+    mutationFn: () => teamApi(`/api/questions/${q.id}/answer`, { method: 'POST', body: { answer } }),
+    onSuccess: () => { setOpen(false); setAnswer(''); qc.invalidateQueries({ queryKey: ['card', cardKey] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
+    onError: (e) => setError(errText(e)),
+  })
+  const closed = q.answer !== ''
+  return (
+    <li style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, border: '1px solid var(--border)', borderRadius: 8, listStyle: 'none' }}>
+      <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
+        {nameOf(names, q.author_id)} ({q.asked_by_side === 'dev' ? 'dev' : 'produto'}) para {q.addressed_to === 'dev' ? 'o dev' : 'produto'} em {when(q.created_at)}
+      </span>
+      <span style={{ whiteSpace: 'pre-wrap' }}>{q.text}</span>
+      {closed ? (
+        <span style={{ whiteSpace: 'pre-wrap', borderLeft: '3px solid var(--ok)', paddingLeft: 10 }}>
+          {q.answer}
+          <span style={{ display: 'block', fontSize: 12, color: 'var(--text-2)' }}>
+            {nameOf(names, q.answered_by)} em {q.answered_at ? when(q.answered_at) : ''}
+          </span>
+        </span>
+      ) : open ? (
+        <>
+          <label style={label} htmlFor={`a-${q.id}`}>Resposta</label>
+          <textarea id={`a-${q.id}`} style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" style={btnPrimary} disabled={send.isPending || answer.trim() === ''} onClick={() => send.mutate()}>Enviar resposta</button>
+            <button type="button" style={btn} onClick={() => setOpen(false)}>Cancelar</button>
+          </div>
+          <ErrorLine text={error} />
+        </>
+      ) : (
+        <button type="button" style={{ ...btn, alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Responder</button>
+      )}
+    </li>
+  )
+}
+
+function Questions({ detail }: { detail: CardDetail }) {
+  const qc = useQueryClient()
+  const key = detail.card.key
+  const names = detail.members_by_id
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const ask = useMutation({
+    mutationFn: () => teamApi(`/api/cards/${key}/questions`, { method: 'POST', body: { text, addressed_to: 'dev' } }),
+    onSuccess: () => { setText(''); setError(''); qc.invalidateQueries({ queryKey: ['card', key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
+    onError: (e) => setError(errText(e)),
+  })
+  return (
+    <section style={panel} aria-label="Perguntas">
+      <h2 style={{ fontSize: 15 }}>Perguntas</h2>
+      {detail.questions.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhuma pergunta ainda.</p>}
+      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {detail.questions.map((q) => <QuestionItem key={q.id} q={q} cardKey={key} names={names} />)}
+      </ul>
+      <label style={label} htmlFor="nova-pergunta">Nova pergunta</label>
+      <textarea id="nova-pergunta" style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={text} onChange={(e) => setText(e.target.value)} />
+      <ErrorLine text={error} />
+      <button type="button" style={{ ...btn, alignSelf: 'flex-start' }} disabled={ask.isPending || text.trim() === ''} onClick={() => ask.mutate()}>
+        Perguntar ao dev
+      </button>
+    </section>
+  )
+}
+
+function ReviewActions({ card }: { card: Card }) {
+  const qc = useQueryClient()
+  const [returning, setReturning] = useState(false)
+  const [reason, setReason] = useState('')
+  const [error, setError] = useState('')
+  const done = () => { setError(''); setReturning(false); setReason(''); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) }
+  const approve = useMutation({ mutationFn: () => teamApi(`/api/cards/${card.key}/approve`, { method: 'POST' }), onSuccess: done, onError: (e) => setError(errText(e)) })
+  const giveBack = useMutation({
+    mutationFn: () => teamApi(`/api/cards/${card.key}/return`, { method: 'POST', body: { question: reason } }),
+    onSuccess: done, onError: (e) => setError(errText(e)),
+  })
+  function submitReturn() {
+    if (reason.trim() === '') { setError('explique por que está devolvendo'); return }
+    giveBack.mutate()
+  }
+  return (
+    <section style={panel} aria-label="Revisão">
+      <h2 style={{ fontSize: 15 }}>Revisão</h2>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button type="button" style={btnPrimary} disabled={approve.isPending} onClick={() => approve.mutate()}>Aprovar</button>
+        {!returning && <button type="button" style={btn} onClick={() => setReturning(true)}>Devolver</button>}
+      </div>
+      {returning && (
+        <>
+          <label style={label} htmlFor="motivo">Motivo</label>
+          <textarea id="motivo" style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" style={btnPrimary} disabled={giveBack.isPending} onClick={submitReturn}>Enviar devolução</button>
+            <button type="button" style={btn} onClick={() => { setReturning(false); setError('') }}>Cancelar</button>
+          </div>
+        </>
+      )}
+      <ErrorLine text={error} />
+    </section>
+  )
+}
+
+function CopyMarkdown({ cardKey }: { cardKey: string }) {
+  const [state, setState] = useState<'' | 'ok' | 'fail'>('')
+  const [md, setMd] = useState('')
+  const [error, setError] = useState('')
+  async function copy() {
+    setError('')
+    setState('')
+    let text: string
+    try {
+      const res = await teamFetch(`/api/cards/${encodeURIComponent(cardKey)}/markdown`)
+      if (!res.ok) throw new Error('não foi possível carregar o markdown')
+      text = await res.text()
+    } catch (e) {
+      setError(errText(e))
+      return
+    }
+    setMd(text)
+    try {
+      await navigator.clipboard.writeText(text)
+      setState('ok')
+    } catch {
+      // Sem clipboard (ou recusado): mostra o texto para copiar à mão.
+      setState('fail')
+    }
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <button type="button" style={btn} onClick={copy}>Copiar como markdown</button>
+        {state === 'ok' && <span role="status" style={{ color: 'var(--ok)' }}>Copiado</span>}
+      </div>
+      {state === 'fail' && (
+        <>
+          <p role="status" style={{ margin: 0, color: 'var(--warn)' }}>Não foi possível copiar. Selecione o texto abaixo e copie.</p>
+          <textarea aria-label="Markdown do card" readOnly style={{ ...input, minHeight: 160, fontFamily: 'var(--mono)' }} value={md} />
+        </>
+      )}
+      <ErrorLine text={error} />
+    </div>
+  )
+}
+
+const FIELD_LABEL: Record<string, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando', assignee_id: 'Responsável' }
+const clip = (s: string) => (s.length > 80 ? `${s.slice(0, 80)}…` : s)
+
+function History({ detail }: { detail: CardDetail }) {
+  const names = detail.members_by_id
+  const val = (field: string, v: string) => {
+    if (field !== 'assignee_id') return clip(v)
+    return v === '' ? 'sem responsável' : nameOf(names, Number(v))
+  }
+  return (
+    <section style={panel} aria-label="Histórico">
+      <h2 style={{ fontSize: 15 }}>Histórico</h2>
+      {detail.changes.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Sem mudanças ainda.</p>}
+      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {[...detail.changes].reverse().map((c) => (
+          <li key={c.id} style={{ listStyle: 'none', fontSize: 13 }}>
+            <strong>{nameOf(names, c.member_id)}</strong> mudou {FIELD_LABEL[c.field] ?? c.field} em {when(c.at)} ({c.origin}):
+            {' '}<span style={{ color: 'var(--text-2)' }}>{val(c.field, c.old)} → {val(c.field, c.new)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Cancel({ card }: { card: Card }) {
+  const qc = useQueryClient()
+  const [ask, setAsk] = useState(false)
+  const [error, setError] = useState('')
+  const cancel = useMutation({
+    mutationFn: () => teamApi(`/api/cards/${card.key}/cancel`, { method: 'POST' }),
+    onSuccess: () => { setAsk(false); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
+    onError: (e) => setError(errText(e)),
+  })
+  if (card.canceled_at) return null
+  return (
+    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+      {!ask ? <button type="button" style={btn} onClick={() => setAsk(true)}>Cancelar card</button> : (
+        <>
+          <span>Cancelar este card?</span>
+          <button type="button" style={btnPrimary} disabled={cancel.isPending} onClick={() => cancel.mutate()}>Confirmar cancelamento</button>
+          <button type="button" style={btn} onClick={() => setAsk(false)}>Voltar</button>
+        </>
+      )}
+      <ErrorLine text={error} />
+    </div>
+  )
+}
+
+export function CardPage() {
+  const { key = '' } = useParams()
+  const q = useQuery(cardDetailQuery(key))
+  if (q.isPending) return <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
+  if (q.isError) return <ErrorLine text={errText(q.error)} />
+  const detail = q.data
+  const card = detail.card
+  const col = COLUMNS.find((c) => c.id === card.column)?.label ?? card.column
+  // key remonta o campo quando outra pessoa grava um valor novo.
+  const fk = (f: Card['title']) => `${f.updated_at}|${f.value}`
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
+      <Link to="/" style={{ fontSize: 13 }}>← Board</Link>
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span className="mono" style={{ color: 'var(--text-2)' }}>{card.key}</span>
+        <span className="badge">{col}</span>
+        {card.canceled_at && <span className="badge">cancelado</span>}
+      </div>
+      <section style={panel} aria-label="Do produto">
+        <h2 style={{ fontSize: 15 }}>Do produto</h2>
+        <ProductField key={'t' + fk(card.title)} id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} />
+        <ProductField key={'g' + fk(card.goal)} id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
+        <ProductField key={'d' + fk(card.done_when)} id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
+        <Assignee card={card} names={detail.members_by_id} />
+        <CopyMarkdown cardKey={card.key} />
+        <Cancel card={card} />
+      </section>
+      {card.column === 'revisao' && !card.canceled_at && <ReviewActions card={card} />}
+      <DevSection card={card} />
+      <Questions detail={detail} />
+      <History detail={detail} />
+    </div>
+  )
+}
