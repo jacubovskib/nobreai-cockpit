@@ -43,6 +43,7 @@ por ele mesmo.</sub>
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
 - [Atualizar](#atualizar)
 - [Onde ficam os arquivos](#onde-ficam-os-arquivos)
+- [Servidor do time](#servidor-do-time)
 - [Desinstalar](#desinstalar)
 - [Desenvolvimento](#desenvolvimento)
 - [Problemas comuns](#problemas-comuns)
@@ -404,6 +405,25 @@ Só é preciso rodar `make setup` de novo se a skill ou os hooks mudarem (o
 
 Para fazer backup dos seus dados, copie o `cockpit.db` com o daemon parado.
 
+## Servidor do time
+
+O `nobre-team` é um servidor separado do `nobred`, para o time compartilhar
+cards (login por e-mail e senha, convites por link). Ele escuta em HTTP; rode-o
+atrás de um proxy reverso com HTTPS (Caddy, nginx) e informe a URL pública:
+
+```bash
+make build-team
+./nobre-team serve --public-url https://time.exemplo.com   # escuta em 127.0.0.1:7430
+```
+
+O banco fica em `$XDG_DATA_HOME/nobre-team/team.db` (`--db` muda; `--addr` muda a porta).
+O primeiro admin nasce de um convite criado na linha de comando:
+
+```bash
+./nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
+# imprime https://time.exemplo.com/convite/<token> (vale 7 dias, uso único)
+```
+
 ## Desinstalar
 
 ```bash
@@ -438,6 +458,8 @@ Estrutura:
 |---|---|
 | `cmd/nobre` | CLI, hooks, setup, `nobre run` e status line |
 | `cmd/nobred` | Daemon |
+| `cmd/nobre-team` | Servidor do time |
+| `internal/team` | Banco, login, API e markdown do servidor do time |
 | `internal/adapter/claude` | Adaptador do Claude Code: hooks, skill, ingestão dos transcripts |
 | `internal/api` | API HTTP, stream SSE e WebSocket dos terminais |
 | `internal/board` | Regras do kanban e reconciliação |

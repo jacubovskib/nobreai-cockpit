@@ -7,7 +7,7 @@ NOBRE_ADDR ?= 127.0.0.1:7420
 DEMO_ADDR  ?= 127.0.0.1:7421
 
 .DEFAULT_GOAL := help
-.PHONY: help check web build install setup setup-dry-run update restart status logs demo dev test clean uninstall uninstall-dry-run
+.PHONY: help check web build build-team install setup setup-dry-run update restart status logs demo dev test clean uninstall uninstall-dry-run
 
 help: ## mostra esta ajuda
 	@echo "NobreAI Cockpit"
@@ -42,9 +42,12 @@ check: ## confere as dependências (go, node, pnpm, systemd, claude, PATH)
 web: ## compila a interface web (web/dist, embutida no nobred)
 	pnpm -C web install && pnpm -C web build
 
-build: web ## compila ./nobre e ./nobred (com a interface embutida)
+build: web build-team ## compila ./nobre, ./nobred e ./nobre-team (com a interface embutida)
 	go build -o nobre ./cmd/nobre
 	go build -o nobred ./cmd/nobred
+
+build-team: ## compila só o servidor do time (./nobre-team)
+	go build -o nobre-team ./cmd/nobre-team
 
 install: build ## instala nobre e nobred em BINDIR (não reinicia o daemon)
 	install -d "$(BINDIR)"
@@ -100,5 +103,5 @@ test: ## roda go vet, testes Go e testes da interface
 	go vet ./... && go test ./... && pnpm -C web test --run
 
 clean: ## apaga os binários e o build da interface
-	rm -f nobre nobred
+	rm -f nobre nobred nobre-team
 	find web/dist -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
