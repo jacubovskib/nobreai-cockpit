@@ -11,6 +11,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -26,8 +28,9 @@ import (
 
 const (
 	defaultAddr = "127.0.0.1:7430"
-	usage       = "uso: nobre-team serve --public-url URL [--addr host:porta] [--db caminho]\n" +
-		"     nobre-team invite --public-url URL --email x@y [--role admin|membro] [--db caminho]"
+	usage       = "uso: nobre-team serve --public-url URL [--addr host:porta] [--db caminho] [--trusted-proxy IP,CIDR]\n" +
+		"     nobre-team invite --public-url URL --email x@y [--role admin|membro] [--db caminho]\n" +
+		"     nobre-team reset-password --public-url URL --email x@y [--db caminho]"
 )
 
 func main() {
@@ -62,6 +65,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return serve(ctx, args[1:])
 	case "invite":
 		return invite(args[1:], stdout)
+	case "reset-password":
+		return resetPassword(args[1:], stdout)
 	default:
 		return fmt.Errorf("subcomando desconhecido: %q\n%s", args[0], usage)
 	}
@@ -72,10 +77,18 @@ func serve(ctx context.Context, args []string) error {
 	addr := fl.String("addr", defaultAddr, "endereço de escuta (o HTTPS fica no proxy reverso)")
 	dbPath := fl.String("db", defaultDBPath(), "caminho do banco SQLite")
 	publicURL := fl.String("public-url", "", "URL pública do servidor, ex.: https://time.exemplo.com")
+	trustedProxy := fl.String("trusted-proxy", "", "IPs ou CIDRs (separados por vírgula) dos proxies reversos cujo X-Forwarded-For vale como IP do cliente")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
 	pub, err := cleanPublicURL(*publicURL)
+	if err != nil {
+		return err
+	}
+	if err := checkServePublicURL(pub); err != nil {
+		return err
+	}
+	trusted, err := api.ParseTrustedProxies(*trustedProxy)
 	if err != nil {
 		return err
 	}
@@ -85,12 +98,9 @@ func serve(ctx context.Context, args []string) error {
 	}
 	defer st.Close()
 
-	if !strings.HasPrefix(pub, "https://") && !isLoopbackAddr(*addr) {
-		log.Print("aviso: --public-url sem https; o cookie de sessão não terá Secure")
-	}
 	// A API não tem stream (SSE/WebSocket), então todos os timeouts valem.
 	srv := &http.Server{
-		Addr: *addr, Handler: buildHandler(st, pub),
+		Addr: *addr, Handler: buildHandler(st, pub, trusted...),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
 	}
@@ -123,22 +133,32 @@ func serve(ctx context.Context, args []string) error {
 }
 
 // buildHandler monta a API e a web embutida; o cookie é Secure com URL https.
-func buildHandler(st *store.Store, pub string) http.Handler {
+func buildHandler(st *store.Store, pub string, trusted ...netip.Prefix) http.Handler {
 	var static fs.FS
 	if sub, err := fs.Sub(web.Dist, "dist"); err == nil {
 		static = sub
 	}
 	a := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://"))
-	return api.New(st, a, api.Deps{Now: time.Now, PublicURL: pub, Static: static})
+	return api.New(st, a, api.Deps{Now: time.Now, PublicURL: pub, Static: static, TrustedProxies: trusted})
 }
 
-// isLoopbackAddr diz se o host de escuta é local (localhost ou 127.0.0.0/8, ::1).
-func isLoopbackAddr(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return false
+// checkServePublicURL recusa --public-url sem https fora do loopback: o cookie
+// de sessão sairia sem Secure pela internet. http://localhost (ou 127.0.0.1,
+// [::1]) continua valendo para testes locais.
+func checkServePublicURL(pub string) error {
+	if strings.HasPrefix(pub, "https://") {
+		return nil
 	}
-	if host == "localhost" {
+	u, err := url.Parse(pub)
+	if err != nil || !isLoopbackHost(u.Hostname()) {
+		return errors.New("--public-url precisa ser https (ou localhost para testes)")
+	}
+	return nil
+}
+
+// isLoopbackHost diz se o host é local (localhost, 127.0.0.0/8 ou ::1).
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
 		return true
 	}
 	ip := net.ParseIP(host)
@@ -171,11 +191,45 @@ func invite(args []string, stdout io.Writer) error {
 	tok, err := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://")).Invite(*email, *role, 0) // sem autor: created_by NULL
 	if err != nil {
 		if errors.Is(err, auth.ErrInvalid) {
-			return errors.New("convite inválido: confira o e-mail e o papel (admin ou membro); e-mail de quem já é membro não pode ser convidado")
+			return errors.New("convite inválido: confira o e-mail e o papel (admin ou membro); e-mail de membro ativo não pode ser convidado")
 		}
 		return err
 	}
 	fmt.Fprintf(stdout, "%s/convite/%s\n", pub, tok)
+	return nil
+}
+
+// resetPassword cria um link de redefinição de senha (24 h, uso único) para um
+// membro ativo e imprime o link. É a recuperação de conta: o admin roda no
+// servidor e manda o link para a pessoa.
+func resetPassword(args []string, stdout io.Writer) error {
+	fl := flag.NewFlagSet("reset-password", flag.ContinueOnError)
+	dbPath := fl.String("db", defaultDBPath(), "caminho do banco SQLite")
+	publicURL := fl.String("public-url", "", "URL pública do servidor, ex.: https://time.exemplo.com")
+	email := fl.String("email", "", "e-mail do membro")
+	if err := fl.Parse(args); err != nil {
+		return err
+	}
+	pub, err := cleanPublicURL(*publicURL)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(*email) == "" {
+		return errors.New("informe --email")
+	}
+	st, err := openDB(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	tok, err := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://")).CreatePasswordReset(*email)
+	if err != nil {
+		if errors.Is(err, auth.ErrInvalid) {
+			return errors.New("não há membro ativo com esse e-mail")
+		}
+		return err
+	}
+	fmt.Fprintf(stdout, "%s/redefinir/%s\n", pub, tok)
 	return nil
 }
 
@@ -190,24 +244,43 @@ func cleanPublicURL(u string) (string, error) {
 	return u, nil
 }
 
-// openDB abre o banco. O diretório fica 0700 (também quando já existia e é
-// do processo) e o arquivo 0600, criado antes do Open para nascer fechado.
+// openDB abre o banco. O diretório fica 0700 e o arquivo 0600, criado antes do
+// Open para nascer fechado. Diretório, banco e os -wal/-shm que já existiam
+// são apertados para esses modos quando são do processo.
 func openDB(path string) (*store.Store, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if fi, err := os.Stat(dir); err == nil && fi.Mode().Perm() != 0o700 && ownedByMe(fi) {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			return nil, err
-		}
+	if err := tighten(dir, 0o700); err != nil {
+		return nil, err
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	f.Close()
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if err := tighten(p, 0o600); err != nil {
+			return nil, err
+		}
+	}
 	return store.Open(path)
+}
+
+// tighten aplica mode ao arquivo se ele existe, é do processo e está diferente.
+func tighten(p string, mode os.FileMode) error {
+	fi, err := os.Stat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if fi.Mode().Perm() == mode || !ownedByMe(fi) {
+		return nil
+	}
+	return os.Chmod(p, mode)
 }
 
 func ownedByMe(fi os.FileInfo) bool {

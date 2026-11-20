@@ -37,7 +37,7 @@ func TestRun_ServesAndShutsDown(t *testing.T) {
 	}()
 	var resp *http.Response
 	var err error
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 300; i++ { // até 15 s: com -race o bcrypt custo 12 do início demora
 		resp, err = http.Get("http://" + addr + "/api/settings")
 		if err == nil {
 			break
@@ -168,5 +168,152 @@ func TestSecureCookieComHTTPS(t *testing.T) {
 	}
 	if c := rr.Header().Get("Set-Cookie"); !strings.Contains(c, "Secure") {
 		t.Fatalf("Set-Cookie = %q, esperava Secure", c)
+	}
+}
+
+func TestServePublicURLHTTPS(t *testing.T) {
+	for u, ok := range map[string]bool{
+		"https://time.exemplo.com": true,
+		"http://localhost:7430":    true,
+		"http://LOCALHOST":         true,
+		"http://127.0.0.1:7430":    true,
+		"http://[::1]:7430":        true,
+		"http://time.exemplo.com":  false,
+		"http://10.0.0.5:7430":     false,
+		"http://0.0.0.0:7430":      false,
+	} {
+		err := checkServePublicURL(u)
+		if (err == nil) != ok {
+			t.Errorf("%s: err = %v", u, err)
+		}
+		if err != nil && err.Error() != "--public-url precisa ser https (ou localhost para testes)" {
+			t.Errorf("%s: mensagem = %q", u, err)
+		}
+	}
+	// serve recusa antes de abrir (e criar) o banco
+	db := filepath.Join(t.TempDir(), "team.db")
+	err := run(context.Background(), []string{"serve", "--addr", portaLivre(t), "--db", db, "--public-url", "http://time.exemplo.com"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "precisa ser https") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Fatalf("banco criado mesmo recusando: %v", err)
+	}
+	err = run(context.Background(), []string{"serve", "--db", db, "--public-url", "https://t.x", "--trusted-proxy", "nada"}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "--trusted-proxy inválido") {
+		t.Fatalf("trusted-proxy inválido: %v", err)
+	}
+}
+
+func TestServeLoopbackHTTP(t *testing.T) {
+	addr := portaLivre(t)
+	db := filepath.Join(t.TempDir(), "team.db")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"serve", "--addr", addr, "--db", db, "--public-url", "http://" + addr, "--trusted-proxy", "127.0.0.1"}, &bytes.Buffer{})
+	}()
+	var err error
+	for i := 0; i < 300; i++ { // até 15 s: com -race o bcrypt custo 12 do início demora
+		var resp *http.Response
+		resp, err = http.Get("http://" + addr + "/api/me")
+		if err == nil {
+			resp.Body.Close()
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+}
+
+func TestResetPasswordCommand(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "team.db")
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"invite", "--db", db, "--public-url", "https://t.x", "--email", "ana@x.com", "--role", "admin"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	st, err := openDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := auth.NewAuth(st, nil, true)
+	if _, err := a.AcceptInvite(strings.TrimPrefix(strings.TrimSpace(out.String()), "https://t.x/convite/"), "Ana", "senha-da-ana-1"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	err = run(context.Background(), []string{"reset-password", "--db", db, "--public-url", "https://t.x", "--email", "ninguem@x.com"}, &bytes.Buffer{})
+	if err == nil || err.Error() != "não há membro ativo com esse e-mail" {
+		t.Fatalf("e-mail desconhecido: %v", err)
+	}
+	if err := run(context.Background(), []string{"reset-password", "--db", db, "--public-url", "https://t.x"}, &bytes.Buffer{}); err == nil {
+		t.Fatal("sem --email deveria falhar")
+	}
+	out.Reset()
+	if err := run(context.Background(), []string{"reset-password", "--db", db, "--public-url", "https://t.x/", "--email", "ANA@x.com"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	link := strings.TrimSpace(out.String())
+	const pref = "https://t.x/redefinir/"
+	if !strings.HasPrefix(link, pref) {
+		t.Fatalf("link = %q", link)
+	}
+	tok := strings.TrimPrefix(link, pref)
+	st, err = store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	var claro int
+	st.DB.QueryRow(`SELECT COUNT(*) FROM password_resets WHERE token_hash = ?`, tok).Scan(&claro)
+	if claro != 0 {
+		t.Fatal("token guardado em claro")
+	}
+	a = auth.NewAuth(st, nil, true)
+	m, err := a.ResetInfo(tok)
+	if err != nil || m.Email != "ana@x.com" {
+		t.Fatalf("info: %+v %v", m, err)
+	}
+	if _, _, err := a.ResetPassword(tok, "senha-nova-da-ana"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOpenDBApertaArquivosExistentes(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "team.db")
+	st, err := openDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	for _, p := range []string{db, db + "-wal", db + "-shm"} {
+		// -wal/-shm com conteúdo: o SQLite só corrige sozinho o modo de arquivo vazio
+		if p != db {
+			if err := os.WriteFile(p, make([]byte, 64), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err = openDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// confere com o banco aberto: ao fechar o SQLite pode apagar -wal/-shm
+	for _, p := range []string{db, db + "-wal", db + "-shm"} {
+		fi, err := os.Stat(p)
+		if err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s: %v %v, quero 0600", p, fi, err)
+		}
 	}
 }

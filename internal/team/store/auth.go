@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"strings"
 	"time"
 )
@@ -45,10 +46,15 @@ func (s *Store) InviteByHash(tokenHash string) (Invite, error) {
 	return i, nil
 }
 
-// AcceptInvite consome o convite e cria o membro numa só transação. Erros:
-// ErrNotFound (convite inexistente), ErrConflict (já usado, expirado em `at`
-// ou e-mail já ocupado).
+// AcceptInvite consome o convite e cria o membro numa só transação. Se o
+// e-mail é de um membro removido, ele é reativado: removed_at volta a NULL e
+// nome, senha e papel são os novos; id e histórico ficam. Erros: ErrNotFound
+// (convite inexistente), ErrConflict (já usado, expirado em `at` ou e-mail de
+// membro ativo), ErrInvalid (nome).
 func (s *Store) AcceptInvite(tokenHash, name, passwordHash string, at time.Time) (Member, error) {
+	if err := checkMemberName(name); err != nil {
+		return Member{}, err
+	}
 	var id int64
 	err := s.tx(func(tx *sql.Tx) error {
 		var email, role string
@@ -64,13 +70,25 @@ func (s *Store) AcceptInvite(tokenHash, name, passwordHash string, at time.Time)
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrConflict
 		}
-		res, err = tx.Exec(`INSERT INTO members(email, name, role, password_hash, created_at) VALUES (?,?,?,?,?)`,
-			email, name, role, passwordHash, fmtTime(at))
-		if err != nil {
-			return mapErr(err)
+		var removed sql.NullString
+		err = tx.QueryRow(`SELECT id, removed_at FROM members WHERE email = ?`, email).Scan(&id, &removed)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			res, err = tx.Exec(`INSERT INTO members(email, name, role, password_hash, created_at) VALUES (?,?,?,?,?)`,
+				email, name, role, passwordHash, fmtTime(at))
+			if err != nil {
+				return mapErr(err)
+			}
+			id, _ = res.LastInsertId()
+			return nil
+		case err != nil:
+			return err
+		case !removed.Valid:
+			return ErrConflict // e-mail de membro ativo
 		}
-		id, _ = res.LastInsertId()
-		return nil
+		_, err = tx.Exec(`UPDATE members SET removed_at = NULL, name = ?, role = ?, password_hash = ? WHERE id = ?`,
+			name, role, passwordHash, id)
+		return err
 	})
 	if err != nil {
 		return Member{}, err
@@ -114,39 +132,144 @@ func (s *Store) DeleteSession(tokenHash string) error {
 	return err
 }
 
-// RegisterLoginAttempt conta as tentativas do e-mail depois de `since`; se já
-// houver o máximo (`limite`), recusa (false) sem gravar nada, para que tentativas
-// bloqueadas não prolonguem o bloqueio. Caso contrário grava esta tentativa
-// (true). Contar e inserir ocorrem numa só transação imediata, então
-// requisições concorrentes não furam o limite.
-func (s *Store) RegisterLoginAttempt(email string, at, since time.Time, limite int) (bool, error) {
+// RegisterLoginAttempt conta as tentativas depois de `since`: as do par
+// (e-mail, ip) e as do e-mail vindas de qualquer IP. Se o par já tem `porIP`
+// ou o e-mail já tem `porEmail`, recusa (false) sem gravar nada, para que
+// tentativas bloqueadas não prolonguem o bloqueio. Caso contrário apaga as
+// linhas fora da janela (at <= since) e grava esta tentativa (true). Tudo numa
+// só transação imediata: requisições concorrentes não furam o limite.
+func (s *Store) RegisterLoginAttempt(email, ip string, at, since time.Time, porIP, porEmail int) (bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	permitido := false
 	err := s.tx(func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND at > ?`,
-			email, fmtTime(since)).Scan(&n); err != nil {
+		desde := fmtTime(since)
+		var nIP, nEmail int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND ip = ? AND at > ?`,
+			email, ip, desde).Scan(&nIP); err != nil {
 			return err
 		}
-		if n >= limite {
+		if nIP >= porIP {
+			return nil
+		}
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND at > ?`,
+			email, desde).Scan(&nEmail); err != nil {
+			return err
+		}
+		if nEmail >= porEmail {
 			return nil
 		}
 		permitido = true
-		_, err := tx.Exec(`INSERT INTO login_failures(email, at) VALUES (?,?)`, email, fmtTime(at))
+		if _, err := tx.Exec(`DELETE FROM login_failures WHERE at <= ?`, desde); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO login_failures(email, ip, at) VALUES (?,?,?)`, email, ip, fmtTime(at))
 		return err
 	})
 	return permitido, err
 }
 
-// CompleteLogin apaga as tentativas do e-mail e cria a sessão, atomicamente.
-func (s *Store) CompleteLogin(email, tokenHash string, memberID int64, at, expires time.Time) error {
+// CompleteLogin apaga as tentativas do par (e-mail, ip) e cria a sessão,
+// atomicamente. As falhas de outros IPs ficam: o login do dono não zera o
+// contador de quem tenta adivinhar a senha de outro lugar.
+func (s *Store) CompleteLogin(email, ip, tokenHash string, memberID int64, at, expires time.Time) error {
 	email = strings.ToLower(strings.TrimSpace(email))
 	return s.tx(func(tx *sql.Tx) error {
-		if _, err := tx.Exec(`DELETE FROM login_failures WHERE email = ?`, email); err != nil {
+		if _, err := tx.Exec(`DELETE FROM login_failures WHERE email = ? AND ip = ?`, email, ip); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO login_sessions(token_hash, member_id, created_at, expires_at) VALUES (?,?,?,?)`,
 			tokenHash, memberID, fmtTime(at), fmtTime(expires))
 		return mapErr(err)
 	})
+}
+
+// PasswordReset é um link de redefinição de senha. Guarda só o hash do token.
+type PasswordReset struct {
+	MemberID  int64
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+}
+
+// CreatePasswordReset grava um link de redefinição para um membro ativo
+// (removido ou inexistente → ErrNotFound) e anula os links anteriores dele
+// ainda não usados: só o mais novo vale.
+func (s *Store) CreatePasswordReset(tokenHash string, memberID int64, at, expires time.Time) error {
+	return s.tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM members WHERE id = ? AND removed_at IS NULL`, memberID).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		ts := fmtTime(at)
+		if _, err := tx.Exec(`UPDATE password_resets SET expires_at = ? WHERE member_id = ? AND used_at IS NULL AND expires_at > ?`,
+			ts, memberID, ts); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO password_resets(token_hash, member_id, created_at, expires_at) VALUES (?,?,?,?)`,
+			tokenHash, memberID, ts, fmtTime(expires))
+		return mapErr(err)
+	})
+}
+
+// PasswordResetByHash busca um link de redefinição (ErrNotFound se não houver).
+func (s *Store) PasswordResetByHash(tokenHash string) (PasswordReset, error) {
+	var r PasswordReset
+	var exp string
+	var used sql.NullString
+	err := s.DB.QueryRow(`SELECT member_id, expires_at, used_at FROM password_resets WHERE token_hash = ?`, tokenHash).
+		Scan(&r.MemberID, &exp, &used)
+	if err != nil {
+		return PasswordReset{}, mapErr(err)
+	}
+	r.ExpiresAt = parseTime(exp)
+	r.UsedAt = parseTimePtr(used)
+	return r, nil
+}
+
+// ResetPassword consome o link, troca a senha, apaga todas as sessões do
+// membro e as tentativas de login do e-mail dele e abre a sessão nova, numa só
+// transação. Link inexistente → ErrNotFound; já usado, vencido em `at` ou de
+// membro removido → ErrConflict.
+func (s *Store) ResetPassword(tokenHash, passwordHash, sessionHash string, at, sessionExpires time.Time) (Member, error) {
+	var id int64
+	err := s.tx(func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`SELECT member_id FROM password_resets WHERE token_hash = ?`, tokenHash).Scan(&id); err != nil {
+			return mapErr(err)
+		}
+		ts := fmtTime(at)
+		res, err := tx.Exec(`UPDATE password_resets SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`,
+			ts, tokenHash, ts)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrConflict
+		}
+		var email string
+		var removed sql.NullString
+		if err := tx.QueryRow(`SELECT email, removed_at FROM members WHERE id = ?`, id).Scan(&email, &removed); err != nil {
+			return mapErr(err)
+		}
+		if removed.Valid {
+			return ErrConflict
+		}
+		if _, err := tx.Exec(`UPDATE members SET password_hash = ? WHERE id = ?`, passwordHash, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM login_sessions WHERE member_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM login_failures WHERE email = ?`, email); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO login_sessions(token_hash, member_id, created_at, expires_at) VALUES (?,?,?,?)`,
+			sessionHash, id, ts, fmtTime(sessionExpires))
+		return mapErr(err)
+	})
+	if err != nil {
+		return Member{}, err
+	}
+	return s.MemberByID(id)
 }

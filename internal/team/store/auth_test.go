@@ -1,0 +1,254 @@
+package store
+
+import (
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func contaLinhas(t *testing.T, s *Store, q string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := s.DB.QueryRow(q, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestRemoveMember_GravaMudancaEAnulaConvites(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	b, _ := s.CreateMember("bia@x.com", "Bia", "admin", "h", t0)
+	c1, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", AssigneeID: &b.ID}, m.ID, "web", t0)
+	c2, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "B", AssigneeID: &b.ID}, m.ID, "web", t0)
+	livre, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "C"}, m.ID, "web", t0)
+	exp := t0.Add(7 * 24 * time.Hour)
+	// convite criado por Bia, convite para o e-mail dela, convite de outro admin
+	for _, inv := range []struct {
+		email, hash string
+		by          int64
+	}{{"novo@x.com", "h-bia", b.ID}, {"bia@x.com", "h-para-bia", m.ID}, {"outro@x.com", "h-ana", m.ID}} {
+		if err := s.CreateInvite(inv.email, "admin", inv.hash, inv.by, t0, exp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.CreatePasswordReset("r-bia", b.ID, t0, t0.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(time.Hour)
+	if err := s.RemoveMember(b.ID, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []Card{c1, c2} {
+		ch, _ := s.Changes(c.ID)
+		if len(ch) != 1 || ch[0].Field != "assignee_id" || ch[0].Old != itoa(b.ID) || ch[0].New != "" ||
+			ch[0].MemberID != m.ID || ch[0].Origin != "web" || !ch[0].At.Equal(at) {
+			t.Fatalf("mudanças de %s = %+v", c.Key, ch)
+		}
+	}
+	if ch, _ := s.Changes(livre.ID); len(ch) != 0 {
+		t.Fatalf("card sem responsável ganhou mudança: %+v", ch)
+	}
+	for hash, vencido := range map[string]bool{"h-bia": true, "h-para-bia": true, "h-ana": false} {
+		inv, err := s.InviteByHash(hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := !inv.ExpiresAt.After(at); got != vencido {
+			t.Fatalf("convite %s vencido = %v, quero %v", hash, got, vencido)
+		}
+	}
+	if r, _ := s.PasswordResetByHash("r-bia"); r.ExpiresAt.After(at) {
+		t.Fatalf("link de redefinição continua valendo: %+v", r)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestRegisterLoginAttempt_PorIPETeto(t *testing.T) {
+	s := novo(t)
+	since := t0.Add(-15 * time.Minute)
+	for i := 0; i < 5; i++ {
+		if ok, err := s.RegisterLoginAttempt("ana@x.com", "1.1.1.1", t0, since, 5, 30); !ok || err != nil {
+			t.Fatalf("tentativa %d: %v %v", i, ok, err)
+		}
+	}
+	if ok, _ := s.RegisterLoginAttempt("ana@x.com", "1.1.1.1", t0, since, 5, 30); ok {
+		t.Fatal("6ª tentativa do mesmo IP deveria ser recusada")
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures`); n != 5 {
+		t.Fatalf("tentativa recusada gravou: %d linhas", n)
+	}
+	if ok, _ := s.RegisterLoginAttempt("ana@x.com", "2.2.2.2", t0, since, 5, 30); !ok {
+		t.Fatal("outro IP deveria poder tentar")
+	}
+	// teto por e-mail: 30 de IPs variados
+	for i := 0; i < 24; i++ {
+		ip := "10.0.0." + itoa(int64(i+1))
+		if ok, _ := s.RegisterLoginAttempt("ana@x.com", ip, t0, since, 5, 30); !ok {
+			t.Fatalf("IP %s recusado antes do teto", ip)
+		}
+	}
+	if ok, _ := s.RegisterLoginAttempt("ana@x.com", "9.9.9.9", t0, since, 5, 30); ok {
+		t.Fatal("31ª tentativa do e-mail deveria bater no teto")
+	}
+	if ok, _ := s.RegisterLoginAttempt("beto@x.com", "1.1.1.1", t0, since, 5, 30); !ok {
+		t.Fatal("outro e-mail não é afetado")
+	}
+}
+
+func TestRegisterLoginAttempt_LimpaAntigas(t *testing.T) {
+	s := novo(t)
+	velho := fmtTime(t0.Add(-time.Hour))
+	borda := fmtTime(t0.Add(-15 * time.Minute))
+	recente := fmtTime(t0.Add(-time.Minute))
+	for _, at := range []string{velho, velho, borda, recente} {
+		if _, err := s.DB.Exec(`INSERT INTO login_failures(email, ip, at) VALUES ('x@x.com', '1.1.1.1', ?)`, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ok, err := s.RegisterLoginAttempt("y@x.com", "2.2.2.2", t0, t0.Add(-15*time.Minute), 5, 30); !ok || err != nil {
+		t.Fatalf("%v %v", ok, err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures WHERE at <= ?`, borda); n != 0 {
+		t.Fatalf("linhas antigas ficaram: %d", n)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures`); n != 2 {
+		t.Fatalf("linhas = %d, quero a recente e a nova", n)
+	}
+}
+
+func TestCompleteLogin_SoApagaOParDoLogin(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	since := t0.Add(-15 * time.Minute)
+	s.RegisterLoginAttempt("ana@x.com", "1.1.1.1", t0, since, 5, 30)
+	s.RegisterLoginAttempt("ana@x.com", "2.2.2.2", t0, since, 5, 30)
+	if err := s.CompleteLogin("ana@x.com", "2.2.2.2", "sess", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures WHERE ip = '1.1.1.1'`); n != 1 {
+		t.Fatalf("falha de outro IP apagada: %d", n)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures WHERE ip = '2.2.2.2'`); n != 0 {
+		t.Fatalf("falha do IP do login ficou: %d", n)
+	}
+}
+
+func TestAcceptInvite_ReativaRemovido(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h-velho", t0)
+	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", AssigneeID: &b.ID}, b.ID, "web", t0)
+	if err := s.RemoveMember(b.ID, m.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(time.Hour)
+	if err := s.CreateInvite("BIA@x.com", "admin", "inv", m.ID, at, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.AcceptInvite("inv", "Bia Nova", "h-novo", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != b.ID || got.RemovedAt != nil || got.Name != "Bia Nova" || got.Role != "admin" || got.PasswordHash != "h-novo" {
+		t.Fatalf("reativado = %+v", got)
+	}
+	if ch, _ := s.Changes(c.ID); len(ch) != 1 {
+		t.Fatalf("histórico perdido: %+v", ch)
+	}
+	if card, _ := s.Card(c.Key); card.CreatedBy != b.ID {
+		t.Fatalf("autoria do card mudou: %+v", card)
+	}
+	// e-mail de membro ativo continua recusado
+	if err := s.CreateInvite("bia@x.com", "membro", "inv2", m.ID, at, at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptInvite("inv2", "Bia", "h", at); !errors.Is(err, ErrConflict) {
+		t.Fatalf("e-mail ativo: %v", err)
+	}
+	if inv, _ := s.InviteByHash("inv2"); inv.UsedAt != nil {
+		t.Fatal("aceite recusado consumiu o convite")
+	}
+}
+
+func TestPasswordReset(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	exp := t0.Add(24 * time.Hour)
+	if err := s.CreatePasswordReset("r1", m.ID, t0, exp); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreatePasswordReset("r2", m.ID, t0, exp); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := s.PasswordResetByHash("r1"); r.ExpiresAt.After(t0) {
+		t.Fatal("link anterior deveria ter sido anulado")
+	}
+	if _, err := s.ResetPassword("r1", "h", "s0", t0, exp); !errors.Is(err, ErrConflict) {
+		t.Fatalf("link anulado: %v", err)
+	}
+	s.CreateSession("velha-1", m.ID, t0, exp)
+	s.CreateSession("velha-2", m.ID, t0, exp)
+	s.RegisterLoginAttempt("ana@x.com", "1.1.1.1", t0, t0.Add(-time.Minute), 5, 30)
+	got, err := s.ResetPassword("r2", "h-novo", "s-nova", t0, exp)
+	if err != nil || got.ID != m.ID || got.PasswordHash != "h-novo" {
+		t.Fatalf("reset: %+v %v", got, err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_sessions WHERE member_id = ?`, m.ID); n != 1 {
+		t.Fatalf("sessões = %d, quero só a nova", n)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_sessions WHERE token_hash = 's-nova'`); n != 1 {
+		t.Fatal("sessão nova não criada")
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures`); n != 0 {
+		t.Fatalf("tentativas ficaram: %d", n)
+	}
+	if _, err := s.ResetPassword("r2", "h", "s3", t0, exp); !errors.Is(err, ErrConflict) {
+		t.Fatalf("segundo uso: %v", err)
+	}
+	if _, err := s.ResetPassword("nao-existe", "h", "s4", t0, exp); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("inexistente: %v", err)
+	}
+	// vencido
+	s.CreatePasswordReset("r3", m.ID, t0, t0.Add(time.Hour))
+	if _, err := s.ResetPassword("r3", "h", "s5", t0.Add(time.Hour), exp); !errors.Is(err, ErrConflict) {
+		t.Fatalf("vencido: %v", err)
+	}
+	// membro removido (direto no banco, sem passar pelo RemoveMember)
+	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
+	s.CreatePasswordReset("r4", b.ID, t0, exp)
+	s.DB.Exec(`UPDATE members SET removed_at = ? WHERE id = ?`, fmtTime(t0), b.ID)
+	if _, err := s.ResetPassword("r4", "h", "s6", t0, exp); !errors.Is(err, ErrConflict) {
+		t.Fatalf("removido: %v", err)
+	}
+	if err := s.CreatePasswordReset("r5", b.ID, t0, exp); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("criar para removido: %v", err)
+	}
+}
+
+func TestLimitesDeNome(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	longo := strings.Repeat("é", MaxName+1)
+	for _, n := range []string{longo, "Ana\nForjada", "  "} {
+		if _, err := s.CreateMember("n@x.com", n, "membro", "h", t0); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("nome %q: %v", n, err)
+		}
+	}
+	if _, err := s.CreateMember("n@x.com", strings.Repeat("é", MaxName), "membro", "h", t0); err != nil {
+		t.Fatalf("120 caracteres: %v", err)
+	}
+	s.CreateInvite("c@x.com", "membro", "inv", m.ID, t0, t0.Add(time.Hour))
+	if _, err := s.AcceptInvite("inv", longo, "h", t0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("aceite com nome longo: %v", err)
+	}
+	if err := s.SetSettings(longo, "PRD"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("nome do time longo: %v", err)
+	}
+	if err := s.SetSettings(strings.Repeat("x", MaxName), "PRD"); err != nil {
+		t.Fatal(err)
+	}
+}

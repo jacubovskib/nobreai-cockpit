@@ -72,7 +72,7 @@ func (s *server) invite(w http.ResponseWriter, r *http.Request, me store.Member)
 	}
 	tok, err := s.auth.Invite(in.Email, in.Role, me.ID)
 	if errors.Is(err, auth.ErrInvalid) {
-		writeError(w, http.StatusBadRequest, "e-mail ou papel inválido, ou e-mail já cadastrado")
+		writeError(w, http.StatusBadRequest, "e-mail ou papel inválido, ou e-mail de um membro ativo")
 		return
 	}
 	if err != nil {
@@ -88,7 +88,7 @@ func (s *server) removeMember(w http.ResponseWriter, r *http.Request, me store.M
 		writeError(w, http.StatusNotFound, "não encontrado")
 		return
 	}
-	if err := s.st.RemoveMember(id, s.deps.Now()); err != nil {
+	if err := s.st.RemoveMember(id, me.ID, origem, s.deps.Now()); err != nil {
 		fail(w, err, "não dá para remover o último administrador")
 		return
 	}

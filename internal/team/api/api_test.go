@@ -22,6 +22,7 @@ import (
 type env struct {
 	t       *testing.T
 	st      *store.Store
+	a       *auth.Auth
 	h       http.Handler
 	admin   store.Member
 	membro  store.Member
@@ -49,7 +50,7 @@ func novoEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{t: t, st: st}
+	e := &env{t: t, st: st, a: a}
 	if e.admin, err = st.CreateMember("admin@x.com", "Ana", "admin", hash, now()); err != nil {
 		t.Fatal(err)
 	}
@@ -611,4 +612,293 @@ func TestTextLimits(t *testing.T) {
 	wantErr(t, e.mem("POST", "/api/questions/1/answer", map[string]any{"answer": longo(2001)}), 400, "resposta: no máximo 2000 caracteres")
 	wantErr(t, e.adm("POST", "/api/projects", map[string]string{"name": longo(121), "repo_url": "github.com/a/b"}), 400, "nome do projeto: no máximo 120 caracteres")
 	wantErr(t, e.adm("POST", "/api/projects", map[string]string{"name": "n", "repo_url": "github.com/a/" + longo(501)}), 400, "URL do repositório: no máximo 500 caracteres")
+}
+
+// loginDe faz POST /api/login com RemoteAddr e X-Forwarded-For escolhidos.
+func loginDe(h http.Handler, remote, xff, email, pw string) *httptest.ResponseRecorder {
+	raw, _ := json.Marshal(map[string]string{"email": email, "password": pw})
+	r := httptest.NewRequest("POST", "/api/login", bytes.NewReader(raw))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-Nobre-Team", "1")
+	r.RemoteAddr = remote
+	if xff != "" {
+		r.Header.Set("X-Forwarded-For", xff)
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, r)
+	return rr
+}
+
+func (e *env) falhas() int {
+	var n int
+	if err := e.st.DB.QueryRow(`SELECT COUNT(*) FROM login_failures`).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
+}
+
+func TestLogin_EmailGiganteNaoGrava(t *testing.T) {
+	e := novoEnv(t)
+	email := strings.Repeat("a", 1000000) + "@x.com"
+	wantErr(t, e.do("POST", "/api/login", map[string]string{"email": email, "password": "x"}, nil, true), 401, "e-mail ou senha incorretos")
+	wantErr(t, e.do("POST", "/api/login", map[string]string{"email": "sem arroba", "password": "x"}, nil, true), 401, "e-mail ou senha incorretos")
+	if n := e.falhas(); n != 0 {
+		t.Fatalf("e-mail implausível gravou %d linhas", n)
+	}
+}
+
+func TestLogin_Ocupado503(t *testing.T) {
+	e := novoEnv(t)
+	now := func() time.Time { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC) }
+	a := auth.NewAuth(e.st, now, false)
+	a.MaxConcurrent, a.BusyTimeout = 1, 20*time.Millisecond
+	entrou, solta := make(chan struct{}), make(chan struct{})
+	a.SetCompareForTest(func(hash, pw []byte) error { close(entrou); <-solta; return bcrypt.ErrMismatchedHashAndPassword })
+	h := New(e.st, a, Deps{Now: now, PublicURL: "https://time.example.com"})
+	done := make(chan int, 1)
+	go func() { done <- loginDe(h, "192.0.2.1:1", "", "m@x.com", "errada").Code }()
+	<-entrou
+	wantErr(t, loginDe(h, "192.0.2.2:1", "", "m@x.com", "senha-segura-1"), 503, "servidor ocupado, tente de novo")
+	close(solta)
+	if code := <-done; code != 401 {
+		t.Fatalf("primeiro login: %d", code)
+	}
+}
+
+func TestLogin_BloqueioPorIPEProxy(t *testing.T) {
+	e := novoEnv(t)
+	for i := 0; i < 5; i++ {
+		wantErr(t, loginDe(e.h, "203.0.113.1:1000", "", "m@x.com", "errada"), 401, "")
+	}
+	wantErr(t, loginDe(e.h, "203.0.113.1:1000", "", "m@x.com", "senha-segura-1"), 429, "")
+	if rr := loginDe(e.h, "203.0.113.2:1000", "", "m@x.com", "senha-segura-1"); rr.Code != 200 {
+		t.Fatalf("senha certa de outro IP: %d %s", rr.Code, rr.Body)
+	}
+	// sem proxy confiável o X-Forwarded-For é ignorado: trocar o cabeçalho não fura o limite
+	wantErr(t, loginDe(e.h, "203.0.113.1:1000", "198.51.100.9", "m@x.com", "senha-segura-1"), 429, "")
+
+	// atrás de proxy confiável, o IP é o do X-Forwarded-For
+	trusted, err := ParseTrustedProxies("10.0.0.1, 10.1.0.0/16")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(e.st, e.a, Deps{Now: func() time.Time { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC) },
+		PublicURL: "https://time.example.com", TrustedProxies: trusted})
+	for i := 0; i < 5; i++ {
+		wantErr(t, loginDe(h, "10.0.0.1:5000", "198.51.100.7", "admin@x.com", "errada"), 401, "")
+	}
+	wantErr(t, loginDe(h, "10.0.0.1:5000", "198.51.100.7", "admin@x.com", "senha-segura-1"), 429, "")
+	// entrada da esquerda forjada pelo cliente não muda o IP contado
+	wantErr(t, loginDe(h, "10.0.0.1:5000", "1.2.3.4, 198.51.100.7, 10.1.2.3", "admin@x.com", "senha-segura-1"), 429, "")
+	if rr := loginDe(h, "10.0.0.1:5000", "198.51.100.8", "admin@x.com", "senha-segura-1"); rr.Code != 200 {
+		t.Fatalf("outro cliente atrás do proxy: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestLogin_TetoPorEmailAPI(t *testing.T) {
+	e := novoEnv(t)
+	for i := 0; i < 30; i++ {
+		wantErr(t, loginDe(e.h, "203.0.113."+strconv.Itoa(i/5)+":1", "", "m@x.com", "errada"), 401, "")
+	}
+	wantErr(t, loginDe(e.h, "192.0.2.200:1", "", "m@x.com", "senha-segura-1"), 429, "muitas tentativas; tente de novo em alguns minutos")
+}
+
+func TestClientIP(t *testing.T) {
+	trusted, err := ParseTrustedProxies("127.0.0.1,10.0.0.0/8,::1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	casos := []struct{ remote, xff, quer string }{
+		{"203.0.113.5:80", "", "203.0.113.5"},
+		{"203.0.113.5:80", "1.1.1.1", "203.0.113.5"},               // não confiável: ignora o cabeçalho
+		{"127.0.0.1:80", "198.51.100.1", "198.51.100.1"},           // proxy local
+		{"127.0.0.1:80", "6.6.6.6, 198.51.100.1", "198.51.100.1"},  // esquerda forjada
+		{"127.0.0.1:80", "198.51.100.1, 10.2.3.4", "198.51.100.1"}, // pula proxies confiáveis
+		{"127.0.0.1:80", "10.2.3.4", "127.0.0.1"},                  // só proxies: fica o RemoteAddr
+		{"127.0.0.1:80", "", "127.0.0.1"},
+		{"127.0.0.1:80", "lixo, 198.51.100.1", "198.51.100.1"},
+		{"127.0.0.1:80", "198.51.100.1, lixo", "127.0.0.1"},
+		{"[::1]:80", "::ffff:198.51.100.3", "198.51.100.3"},
+		{"[::ffff:203.0.113.9]:80", "", "203.0.113.9"},
+	}
+	for _, c := range casos {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = c.remote
+		if c.xff != "" {
+			r.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if got := ClientIP(r, trusted); got != c.quer {
+			t.Errorf("%s / %q: %q, quero %q", c.remote, c.xff, got, c.quer)
+		}
+	}
+	// dois cabeçalhos X-Forwarded-For contam como uma lista só
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "127.0.0.1:1"
+	r.Header.Add("X-Forwarded-For", "6.6.6.6")
+	r.Header.Add("X-Forwarded-For", "198.51.100.4")
+	if got := ClientIP(r, trusted); got != "198.51.100.4" {
+		t.Fatalf("dois cabeçalhos: %q", got)
+	}
+	if _, err := ParseTrustedProxies("10.0.0.1, nada"); err == nil {
+		t.Fatal("lista inválida aceita")
+	}
+	if p, err := ParseTrustedProxies(" "); err != nil || len(p) != 0 {
+		t.Fatalf("vazio: %v %v", p, err)
+	}
+}
+
+type detalhe struct {
+	Card    store.Card     `json:"card"`
+	Changes []store.Change `json:"changes"`
+}
+
+func TestRemoveMember_HistoricoDoResponsavel(t *testing.T) {
+	e := novoEnv(t)
+	c := e.novoCard("a")
+	e.mem("PATCH", "/api/cards/"+c.Key, map[string]any{"assignee_id": e.membro.ID})
+	if rr := e.adm("DELETE", "/api/members/"+itoa(e.membro.ID), nil); rr.Code != 204 {
+		t.Fatalf("remover: %d %s", rr.Code, rr.Body)
+	}
+	d := jsonOf[detalhe](t, e.adm("GET", "/api/cards/"+c.Key, nil))
+	last := d.Changes[len(d.Changes)-1]
+	if d.Card.AssigneeID != nil || last.Field != "assignee_id" || last.Old != itoa(e.membro.ID) || last.New != "" ||
+		last.MemberID != e.admin.ID || last.Origin != "web" {
+		t.Fatalf("detalhe = %+v", d)
+	}
+}
+
+func TestRemoveMember_AnulaConvitesDele(t *testing.T) {
+	e := novoEnv(t)
+	hash, _ := auth.HashPassword("senha-segura-1")
+	if _, err := e.st.CreateMember("adm2@x.com", "Caio", "admin", hash, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	c2 := e.login("adm2@x.com")
+	rr := e.do("POST", "/api/invites", map[string]string{"email": "novo@x.com", "role": "admin"}, c2, true)
+	if rr.Code != 200 {
+		t.Fatalf("convite: %d %s", rr.Code, rr.Body)
+	}
+	link := jsonOf[map[string]string](t, rr)["link"]
+	tok := link[strings.LastIndex(link, "/")+1:]
+	caio, _ := e.st.MemberByEmail("adm2@x.com")
+	if rr := e.adm("DELETE", "/api/members/"+itoa(caio.ID), nil); rr.Code != 204 {
+		t.Fatalf("remover: %d %s", rr.Code, rr.Body)
+	}
+	wantErr(t, e.do("GET", "/api/invites/"+tok, nil, nil, false), 410, "convite expirado")
+	wantErr(t, e.do("POST", "/api/invites/"+tok+"/accept", map[string]string{"name": "Novo", "password": "senha-do-novo-1"}, nil, true),
+		410, "convite expirado")
+}
+
+func TestConviteReativaRemovido(t *testing.T) {
+	e := novoEnv(t)
+	c := e.novoCard("a") // criado por Beto
+	e.adm("DELETE", "/api/members/"+itoa(e.membro.ID), nil)
+	rr := e.adm("POST", "/api/invites", map[string]string{"email": "m@x.com", "role": "membro"})
+	if rr.Code != 200 {
+		t.Fatalf("convite p/ removido: %d %s", rr.Code, rr.Body)
+	}
+	link := jsonOf[map[string]string](t, rr)["link"]
+	tok := link[strings.LastIndex(link, "/")+1:]
+	rr = e.do("POST", "/api/invites/"+tok+"/accept", map[string]string{"name": "Beto Silva", "password": "senha-nova-beto"}, nil, true)
+	if rr.Code != 200 {
+		t.Fatalf("accept: %d %s", rr.Code, rr.Body)
+	}
+	m := jsonOf[store.Member](t, rr)
+	if m.ID != e.membro.ID || m.Name != "Beto Silva" || m.RemovedAt != nil {
+		t.Fatalf("reativado = %+v", m)
+	}
+	if got := jsonOf[detalhe](t, e.adm("GET", "/api/cards/"+c.Key, nil)); got.Card.CreatedBy != e.membro.ID {
+		t.Fatalf("card = %+v", got.Card)
+	}
+	wantErr(t, e.adm("POST", "/api/invites", map[string]string{"email": "m@x.com", "role": "membro"}), 400,
+		"e-mail ou papel inválido, ou e-mail de um membro ativo")
+}
+
+func TestResetPasswordFlow(t *testing.T) {
+	e := novoEnv(t)
+	tok, err := e.a.CreatePasswordReset("m@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := jsonOf[map[string]string](t, e.do("GET", "/api/resets/"+tok, nil, nil, false))
+	if info["email"] != "m@x.com" || info["name"] != "Beto" {
+		t.Fatalf("info = %v", info)
+	}
+	wantErr(t, e.do("POST", "/api/resets/"+tok, map[string]string{"password": "curta"}, nil, false), 403, "")
+	wantErr(t, e.do("POST", "/api/resets/"+tok, map[string]string{"password": "curta"}, nil, true), 400, "a senha precisa de ao menos 10 caracteres")
+	rr := e.do("POST", "/api/resets/"+tok, map[string]string{"password": "senha-nova-beto"}, nil, true)
+	if rr.Code != 200 {
+		t.Fatalf("reset: %d %s", rr.Code, rr.Body)
+	}
+	var ck *http.Cookie
+	for _, c := range rr.Result().Cookies() {
+		if c.Name == auth.CookieName {
+			ck = c
+		}
+	}
+	if ck == nil || jsonOf[store.Member](t, e.do("GET", "/api/me", nil, ck, false)).ID != e.membro.ID {
+		t.Fatal("reset deve logar")
+	}
+	wantErr(t, e.mem("GET", "/api/me", nil), 401, "") // sessão antiga caiu
+	wantErr(t, e.do("GET", "/api/resets/"+tok, nil, nil, false), 404, "link inválido ou já usado")
+	wantErr(t, e.do("POST", "/api/resets/"+tok, map[string]string{"password": "outra-senha-123"}, nil, true), 404, "link inválido ou já usado")
+	wantErr(t, e.do("GET", "/api/resets/nada", nil, nil, false), 404, "link inválido ou já usado")
+	if rr := loginDe(e.h, "192.0.2.1:1", "", "m@x.com", "senha-nova-beto"); rr.Code != 200 {
+		t.Fatalf("login com a senha nova: %d", rr.Code)
+	}
+}
+
+func TestResetPassword_Vencido(t *testing.T) {
+	e := novoEnv(t)
+	agora := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
+	a := auth.NewAuth(e.st, func() time.Time { return agora }, false)
+	h := New(e.st, a, Deps{Now: func() time.Time { return agora }, PublicURL: "https://time.example.com"})
+	tok, err := a.CreatePasswordReset("m@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agora = agora.Add(24 * time.Hour)
+	r := httptest.NewRequest("GET", "/api/resets/"+tok, nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, r)
+	wantErr(t, rr, 410, "link expirado")
+}
+
+func TestGetCard_ContaPerguntas(t *testing.T) {
+	e := novoEnv(t)
+	c := e.novoCard("a")
+	e.mem("POST", "/api/cards/"+c.Key+"/questions", map[string]any{"text": "p1", "addressed_to": "dev"})
+	e.st.AddQuestion(c.ID, e.membro.ID, "p2", "sync", "dev", "product", time.Now())
+	q3, _ := e.st.AddQuestion(c.ID, e.membro.ID, "p3", "sync", "dev", "product", time.Now())
+	e.mem("POST", "/api/questions/"+itoa(q3.ID)+"/answer", map[string]any{"answer": "ok"})
+	d := jsonOf[detalhe](t, e.mem("GET", "/api/cards/"+c.Key, nil))
+	if d.Card.OpenQuestions != 2 || d.Card.OpenQuestionsForProduct != 1 {
+		t.Fatalf("contagens = %d/%d", d.Card.OpenQuestions, d.Card.OpenQuestionsForProduct)
+	}
+	l := jsonOf[[]store.Card](t, e.mem("GET", "/api/cards", nil))
+	if l[0].OpenQuestions != d.Card.OpenQuestions || l[0].OpenQuestionsForProduct != d.Card.OpenQuestionsForProduct {
+		t.Fatalf("listagem difere: %+v", l[0])
+	}
+}
+
+func TestReferrerPolicy(t *testing.T) {
+	e := novoEnv(t)
+	for _, p := range []string{"/redefinir/abc", "/convite/abc", "/api/me"} {
+		if got := e.do("GET", p, nil, nil, false).Header().Get("Referrer-Policy"); got != "no-referrer" {
+			t.Fatalf("%s: Referrer-Policy = %q", p, got)
+		}
+	}
+}
+
+func TestNameLimitsAPI(t *testing.T) {
+	e := novoEnv(t)
+	longo := strings.Repeat("é", 121)
+	wantErr(t, e.adm("PUT", "/api/settings", map[string]string{"name": longo, "key_prefix": "ABC"}), 400, "nome do time: no máximo 120 caracteres")
+	rr := e.adm("POST", "/api/invites", map[string]string{"email": "n@x.com", "role": "membro"})
+	link := jsonOf[map[string]string](t, rr)["link"]
+	tok := link[strings.LastIndex(link, "/")+1:]
+	wantErr(t, e.do("POST", "/api/invites/"+tok+"/accept", map[string]string{"name": longo, "password": "senha-boa-123"}, nil, true),
+		400, "nome: no máximo 120 caracteres")
+	wantErr(t, e.do("POST", "/api/invites/"+tok+"/accept", map[string]string{"name": "a\nb", "password": "senha-boa-123"}, nil, true),
+		400, "o nome deve ter uma linha só")
 }

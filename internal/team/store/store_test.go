@@ -325,7 +325,7 @@ func TestMembers(t *testing.T) {
 		t.Fatalf("responsável na criação: %+v", c)
 	}
 	s.DB.Exec(`INSERT INTO login_sessions(token_hash, member_id, created_at, expires_at) VALUES ('x', ?, 'a', 'b')`, b.ID)
-	if err := s.RemoveMember(b.ID, t0); err != nil {
+	if err := s.RemoveMember(b.ID, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
 	c, _ = s.Card(c.Key)
@@ -341,7 +341,7 @@ func TestMembers(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("sessões = %d", n)
 	}
-	if err := s.RemoveMember(999, t0); !errors.Is(err, ErrNotFound) {
+	if err := s.RemoveMember(999, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -414,7 +414,7 @@ func TestFixes_ChangesTimesValidation(t *testing.T) {
 
 	// responsável removido
 	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
-	s.RemoveMember(b.ID, t0)
+	s.RemoveMember(b.ID, m.ID, "web", t0)
 	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", AssigneeID: &b.ID}, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("create removido: %v", err)
 	}
@@ -448,17 +448,17 @@ func TestRemoveMember_UltimoAdmin(t *testing.T) {
 	s := novo(t)
 	a, _ := s.CreateMember("a@x.com", "A", "admin", "h", t0)
 	m, _ := s.CreateMember("m@x.com", "M", "membro", "h", t0)
-	if err := s.RemoveMember(a.ID, t0); !errors.Is(err, ErrConflict) {
+	if err := s.RemoveMember(a.ID, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("único admin: %v", err)
 	}
-	if err := s.RemoveMember(m.ID, t0); err != nil {
+	if err := s.RemoveMember(m.ID, m.ID, "web", t0); err != nil {
 		t.Fatalf("membro comum: %v", err)
 	}
 	b, _ := s.CreateMember("b@x.com", "B", "admin", "h", t0)
-	if err := s.RemoveMember(a.ID, t0); err != nil {
+	if err := s.RemoveMember(a.ID, m.ID, "web", t0); err != nil {
 		t.Fatalf("há outro admin: %v", err)
 	}
-	if err := s.RemoveMember(b.ID, t0); !errors.Is(err, ErrConflict) {
+	if err := s.RemoveMember(b.ID, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("agora b é o último: %v", err)
 	}
 }

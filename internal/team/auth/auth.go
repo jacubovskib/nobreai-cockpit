@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/bcrypt"
@@ -30,8 +31,15 @@ const (
 	minPasswordLen = 10
 	inviteTTL      = 7 * 24 * time.Hour
 	sessionTTL     = 30 * 24 * time.Hour
+	resetTTL       = 24 * time.Hour
 	failWindow     = 15 * time.Minute
-	maxFailures    = 5
+	maxFailuresIP  = 5  // por (e-mail, IP do cliente) na janela
+	maxFailuresAll = 30 // por e-mail, somando todos os IPs, na janela
+	maxEmailLen    = 254
+
+	// Padrões do semáforo de bcrypt do login.
+	defaultMaxConcurrent = 4
+	defaultBusyTimeout   = 3 * time.Second
 )
 
 var (
@@ -40,8 +48,10 @@ var (
 	ErrInvalid = errors.New("credenciais ou convite inválidos")
 	// ErrTooMany: tentativas de login demais.
 	ErrTooMany = errors.New("muitas tentativas; tente de novo em alguns minutos")
-	// ErrExpired: convite vencido.
+	// ErrExpired: convite ou link de redefinição vencido.
 	ErrExpired = errors.New("convite expirado")
+	// ErrBusy: bcrypts simultâneos demais; o login esperou e desistiu.
+	ErrBusy = errors.New("servidor ocupado, tente de novo")
 )
 
 // Auth reúne login, convites e sessões.
@@ -49,6 +59,49 @@ type Auth struct {
 	St     *store.Store
 	Now    func() time.Time // relógio injetável; nil usa time.Now
 	Secure bool             // cookie Secure (--public-url https)
+
+	// MaxConcurrent limita os logins que rodam bcrypt ao mesmo tempo (0 = 4);
+	// BusyTimeout é quanto um login espera por uma vaga antes de ErrBusy (0 = 3 s).
+	MaxConcurrent int
+	BusyTimeout   time.Duration
+
+	compare func(hash, pw []byte) error // nil usa bcrypt; os testes trocam
+	semOnce sync.Once
+	sem     chan struct{}
+}
+
+// vaga ocupa uma vaga do semáforo de bcrypt; devolve a função que a libera.
+func (a *Auth) vaga() (func(), error) {
+	a.semOnce.Do(func() {
+		n := a.MaxConcurrent
+		if n <= 0 {
+			n = defaultMaxConcurrent
+		}
+		a.sem = make(chan struct{}, n)
+	})
+	espera := a.BusyTimeout
+	if espera <= 0 {
+		espera = defaultBusyTimeout
+	}
+	t := time.NewTimer(espera)
+	defer t.Stop()
+	select {
+	case a.sem <- struct{}{}:
+		return func() { <-a.sem }, nil
+	case <-t.C:
+		return nil, ErrBusy
+	}
+}
+
+// SetCompareForTest troca a conferência de senha (bcrypt); só para testes de
+// outros pacotes.
+func (a *Auth) SetCompareForTest(f func(hash, pw []byte) error) { a.compare = f }
+
+func (a *Auth) confere(hash []byte, pw string) error {
+	if a.compare != nil {
+		return a.compare(hash, []byte(pw))
+	}
+	return bcrypt.CompareHashAndPassword(hash, []byte(pw))
 }
 
 func (a *Auth) now() time.Time {
@@ -107,9 +160,15 @@ func iniciaDummy() {
 	dummyOnce.Do(func() { dummyHash, _ = bcrypt.GenerateFromPassword([]byte("senha-fantasma"), bcryptCost) })
 }
 
-func gastaTempo(pw string) {
+func (a *Auth) gastaTempo(pw string) {
 	iniciaDummy()
-	_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(pw))
+	_ = a.confere(dummyHash, pw)
+}
+
+// emailPlausivel barra, antes de gravar qualquer coisa, o que não pode ser
+// e-mail de membro: longo demais, sem "@" ou com espaço.
+func emailPlausivel(email string) bool {
+	return len(email) <= maxEmailLen && strings.Contains(email, "@") && strings.IndexFunc(email, unicode.IsSpace) < 0
 }
 
 // NewAuth monta o Auth e já calcula o hash fantasma, para que o primeiro
@@ -134,7 +193,8 @@ func hashToken(tok string) string {
 }
 
 // Invite cria um convite (7 dias, uso único) e devolve o token em claro; só o
-// hash vai para o banco. Recusa e-mail que já é de um membro, mesmo removido.
+// hash vai para o banco. Recusa e-mail de membro ativo; o de membro removido
+// pode ser convidado de novo, e o aceite o reativa.
 func (a *Auth) Invite(email, role string, by int64) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if _, err := mail.ParseAddress(email); err != nil || strings.ContainsAny(email, " <>") {
@@ -143,9 +203,9 @@ func (a *Auth) Invite(email, role string, by int64) (string, error) {
 	if role != "admin" && role != "membro" {
 		return "", ErrInvalid
 	}
-	if _, err := a.St.MemberByEmail(email); err == nil {
+	if m, err := a.St.MemberByEmail(email); err == nil && m.RemovedAt == nil {
 		return "", ErrInvalid
-	} else if !errors.Is(err, store.ErrNotFound) {
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
 	tok, err := newToken()
@@ -186,7 +246,8 @@ func (a *Auth) InviteInfo(token string) (email, role string, err error) {
 	return inv.Email, inv.Role, nil
 }
 
-// AcceptInvite consome o convite e cria o membro.
+// AcceptInvite consome o convite e cria o membro; se o e-mail é de um membro
+// removido, reativa esse membro (mesmo id e histórico).
 func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) {
 	inv, err := a.pendente(token)
 	if err != nil {
@@ -196,10 +257,10 @@ func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) 
 	if name == "" {
 		return store.Member{}, ErrInvalid
 	}
-	// e-mail de membro (removido ou não) continua ocupado
-	if _, err := a.St.MemberByEmail(inv.Email); err == nil {
+	// e-mail de membro ativo continua ocupado
+	if m, err := a.St.MemberByEmail(inv.Email); err == nil && m.RemovedAt == nil {
 		return store.Member{}, ErrInvalid
-	} else if !errors.Is(err, store.ErrNotFound) {
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return store.Member{}, err
 	}
 	hash, err := HashPassword(password)
@@ -213,14 +274,28 @@ func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) 
 	return m, err
 }
 
-// Login confere e-mail e senha e abre uma sessão de 30 dias. A tentativa é
-// registrada ANTES do bcrypt, numa transação; com 5 tentativas na janela de 15
-// minutos recusa com ErrTooMany sem rodar bcrypt e sem gravar (o bloqueio não se
-// prolonga; termina 15 min depois da tentativa mais antiga contada). O sucesso apaga as tentativas.
-func (a *Auth) Login(email, password string) (string, store.Member, error) {
+// Login confere e-mail e senha e abre uma sessão de 30 dias. ip é o IP do
+// cliente (veja api.ClientIP).
+//
+// Ordem: e-mail implausível → ErrInvalid sem gravar nada; depois o login ocupa
+// uma vaga do semáforo de bcrypt (sem vaga a tempo → ErrBusy, também sem
+// gravar), registra a tentativa e só então roda bcrypt. Assim as linhas de
+// login_failures crescem no máximo no ritmo do bcrypt. Com 5 tentativas do par
+// (e-mail, ip) ou 30 do e-mail na janela de 15 minutos recusa com ErrTooMany
+// sem rodar bcrypt e sem gravar (o bloqueio não se prolonga). O sucesso apaga as
+// tentativas do par.
+func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
+	if !emailPlausivel(email) {
+		return "", store.Member{}, ErrInvalid
+	}
+	libera, err := a.vaga()
+	if err != nil {
+		return "", store.Member{}, err
+	}
+	defer libera()
 	now := a.now()
-	ok, err := a.St.RegisterLoginAttempt(email, now, now.Add(-failWindow), maxFailures)
+	ok, err := a.St.RegisterLoginAttempt(email, ip, now, now.Add(-failWindow), maxFailuresIP, maxFailuresAll)
 	if err != nil {
 		return "", store.Member{}, err
 	}
@@ -230,22 +305,102 @@ func (a *Auth) Login(email, password string) (string, store.Member, error) {
 	m, err := a.St.MemberByEmail(email)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		gastaTempo(password)
+		a.gastaTempo(password)
 		return "", store.Member{}, ErrInvalid
 	case err != nil:
 		return "", store.Member{}, err
 	}
-	if bcrypt.CompareHashAndPassword([]byte(m.PasswordHash), []byte(password)) != nil || m.RemovedAt != nil {
+	if a.confere([]byte(m.PasswordHash), password) != nil || m.RemovedAt != nil {
 		return "", store.Member{}, ErrInvalid
 	}
 	tok, err := newToken()
 	if err != nil {
 		return "", store.Member{}, err
 	}
-	if err := a.St.CompleteLogin(email, hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
+	if err := a.St.CompleteLogin(email, ip, hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
 		return "", store.Member{}, err
 	}
 	return tok, m, nil
+}
+
+// CreatePasswordReset cria um link de redefinição de senha (24 h, uso único)
+// para um membro ativo e devolve o token em claro; só o hash vai para o banco.
+// E-mail inexistente ou de membro removido → ErrInvalid.
+func (a *Auth) CreatePasswordReset(email string) (string, error) {
+	m, err := a.St.MemberByEmail(email)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", ErrInvalid
+	}
+	if err != nil {
+		return "", err
+	}
+	if m.RemovedAt != nil {
+		return "", ErrInvalid
+	}
+	tok, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	now := a.now()
+	err = a.St.CreatePasswordReset(hashToken(tok), m.ID, now, now.Add(resetTTL))
+	if errors.Is(err, store.ErrNotFound) {
+		return "", ErrInvalid
+	}
+	if err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
+// ResetInfo devolve o membro de um link de redefinição válido: existe, não foi
+// usado, não venceu (senão ErrExpired) e o membro não foi removido.
+func (a *Auth) ResetInfo(token string) (store.Member, error) {
+	r, err := a.St.PasswordResetByHash(hashToken(token))
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Member{}, ErrInvalid
+	}
+	if err != nil {
+		return store.Member{}, err
+	}
+	if r.UsedAt != nil {
+		return store.Member{}, ErrInvalid
+	}
+	if !r.ExpiresAt.After(a.now()) {
+		return store.Member{}, ErrExpired
+	}
+	m, err := a.St.MemberByID(r.MemberID)
+	if err != nil {
+		return store.Member{}, err
+	}
+	if m.RemovedAt != nil {
+		return store.Member{}, ErrInvalid
+	}
+	return m, nil
+}
+
+// ResetPassword troca a senha pelo link de redefinição (mesmas regras de senha
+// do convite), derruba todas as sessões do membro e abre uma nova, que devolve.
+func (a *Auth) ResetPassword(token, password string) (string, store.Member, error) {
+	if _, err := a.ResetInfo(token); err != nil {
+		return "", store.Member{}, err
+	}
+	hash, err := HashPassword(password)
+	if err != nil {
+		return "", store.Member{}, err
+	}
+	sess, err := newToken()
+	if err != nil {
+		return "", store.Member{}, err
+	}
+	now := a.now()
+	m, err := a.St.ResetPassword(hashToken(token), hash, hashToken(sess), now, now.Add(sessionTTL))
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
+		return "", store.Member{}, ErrInvalid
+	}
+	if err != nil {
+		return "", store.Member{}, err
+	}
+	return sess, m, nil
 }
 
 // Logout encerra a sessão.

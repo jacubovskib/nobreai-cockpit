@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -34,6 +35,9 @@ func scanMember(sc interface{ Scan(...any) error }) (Member, error) {
 // CreateMember cria um membro; o e-mail é guardado em minúsculas e é único.
 func (s *Store) CreateMember(email, name, role, passwordHash string, at time.Time) (Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
+	if err := checkMemberName(name); err != nil {
+		return Member{}, err
+	}
 	res, err := s.DB.Exec(`INSERT INTO members(email, name, role, password_hash, created_at) VALUES (?,?,?,?,?)`,
 		email, name, role, passwordHash, fmtTime(at))
 	if err != nil {
@@ -73,12 +77,15 @@ func (s *Store) ListMembers() ([]Member, error) {
 	return out, rows.Err()
 }
 
-// RemoveMember marca removed_at, tira o membro de responsável dos cards e
-// apaga as sessões de login dele. Remover o único admin ativo → ErrConflict.
-func (s *Store) RemoveMember(id int64, at time.Time) error {
+// RemoveMember marca removed_at, tira o membro de responsável dos cards (cada
+// card ganha uma mudança de responsável em card_changes, feita por `by` com a
+// origem dada), apaga as sessões de login dele e anula os convites pendentes
+// criados por ele ou endereçados ao e-mail dele (vencem em `at`) e os links de
+// redefinição de senha. Remover o único admin ativo → ErrConflict.
+func (s *Store) RemoveMember(id, by int64, origin string, at time.Time) error {
 	return s.tx(func(tx *sql.Tx) error {
-		var role string
-		if err := tx.QueryRow(`SELECT role FROM members WHERE id = ? AND removed_at IS NULL`, id).Scan(&role); err != nil {
+		var role, email string
+		if err := tx.QueryRow(`SELECT role, email FROM members WHERE id = ? AND removed_at IS NULL`, id).Scan(&role, &email); err != nil {
 			return mapErr(err)
 		}
 		if role == "admin" {
@@ -90,17 +97,51 @@ func (s *Store) RemoveMember(id int64, at time.Time) error {
 				return ErrConflict
 			}
 		}
-		res, err := tx.Exec(`UPDATE members SET removed_at = ? WHERE id = ? AND removed_at IS NULL`, fmtTime(at), id)
+		ts := fmtTime(at)
+		res, err := tx.Exec(`UPDATE members SET removed_at = ? WHERE id = ? AND removed_at IS NULL`, ts, id)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		if _, err := tx.Exec(`UPDATE cards SET assignee_id = NULL, assigned_by = NULL, assigned_at = NULL WHERE assignee_id = ?`, id); err != nil {
+		// Primeiro coleta os cards (e fecha o cursor), depois grava.
+		rows, err := tx.Query(`SELECT id FROM cards WHERE assignee_id = ? ORDER BY id`, id)
+		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(`DELETE FROM login_sessions WHERE member_id = ?`, id)
+		var cards []int64
+		for rows.Next() {
+			var c int64
+			if err := rows.Scan(&c); err != nil {
+				rows.Close()
+				return err
+			}
+			cards = append(cards, c)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		old := fmt.Sprint(id)
+		for _, c := range cards {
+			if _, err := tx.Exec(`UPDATE cards SET assignee_id = NULL, assigned_by = NULL, assigned_at = NULL WHERE id = ?`, c); err != nil {
+				return err
+			}
+			if _, err := addChange(tx, c, by, "assignee_id", old, "", origin, at); err != nil {
+				return mapErr(err)
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM login_sessions WHERE member_id = ?`, id); err != nil {
+			return err
+		}
+		// Convite anulado vence agora: o aceite responde como convite expirado.
+		if _, err := tx.Exec(`UPDATE invites SET expires_at = ? WHERE used_at IS NULL AND expires_at > ? AND (created_by = ? OR email = ?)`,
+			ts, ts, id, email); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE password_resets SET expires_at = ? WHERE member_id = ? AND used_at IS NULL AND expires_at > ?`, ts, id, ts)
 		return err
 	})
 }

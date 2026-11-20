@@ -9,6 +9,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/netip"
 	"path"
 	"strings"
 	"time"
@@ -22,6 +23,9 @@ type Deps struct {
 	Now       func() time.Time
 	PublicURL string // base dos links de convite, sem barra final
 	Static    fs.FS  // raiz da web compilada; pode ser nil
+	// TrustedProxies: proxies reversos cujo X-Forwarded-For vale para achar o
+	// IP do cliente (--trusted-proxy). Vazio: só o RemoteAddr.
+	TrustedProxies []netip.Prefix
 }
 
 const (
@@ -51,6 +55,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("GET /api/invites/{token}", s.inviteInfo)
 	mux.HandleFunc("POST /api/invites/{token}/accept", s.inviteAccept)
+	mux.HandleFunc("GET /api/resets/{token}", s.resetInfo)
+	mux.HandleFunc("POST /api/resets/{token}", s.resetPassword)
 
 	// Membro.
 	mux.HandleFunc("GET /api/me", s.member(s.me))
@@ -93,6 +99,9 @@ func (s *server) csrf(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+		// /convite/<token> e /redefinir/<token> não podem vazar no Referer
+		// (a página carrega fontes de outro domínio).
+		h.Set("Referrer-Policy", "no-referrer")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 			switch r.Method {

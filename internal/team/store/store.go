@@ -193,6 +193,9 @@ func (s *Store) Settings() (name, keyPrefix string, err error) {
 
 // SetSettings grava o nome do time e o prefixo das chaves. O contador não volta.
 func (s *Store) SetSettings(name, keyPrefix string) error {
+	if err := checkTeamName(name); err != nil {
+		return err
+	}
 	_, err := s.DB.Exec(`UPDATE settings SET name = ?, key_prefix = ? WHERE id = 1`, name, keyPrefix)
 	return err
 }

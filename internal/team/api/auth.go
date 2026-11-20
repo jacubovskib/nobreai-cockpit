@@ -14,12 +14,14 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	tok, m, err := s.auth.Login(in.Email, in.Password)
+	tok, m, err := s.auth.Login(in.Email, in.Password, ClientIP(r, s.deps.TrustedProxies))
 	switch {
 	case errors.Is(err, auth.ErrInvalid):
 		writeError(w, http.StatusUnauthorized, "e-mail ou senha incorretos")
 	case errors.Is(err, auth.ErrTooMany):
 		writeError(w, http.StatusTooManyRequests, "muitas tentativas; tente de novo em alguns minutos")
+	case errors.Is(err, auth.ErrBusy):
+		writeError(w, http.StatusServiceUnavailable, "servidor ocupado, tente de novo")
 	case err != nil:
 		fail(w, err, "")
 	default:
@@ -80,6 +82,47 @@ func (s *server) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auth.SetCookie(w, sess)
 	writeJSON(w, http.StatusOK, m)
+}
+
+const (
+	msgResetInvalido = "link inválido ou já usado"
+	msgResetVencido  = "link expirado"
+)
+
+func (s *server) resetInfo(w http.ResponseWriter, r *http.Request) {
+	m, err := s.auth.ResetInfo(r.PathValue("token"))
+	switch {
+	case errors.Is(err, auth.ErrInvalid):
+		writeError(w, http.StatusNotFound, msgResetInvalido)
+	case errors.Is(err, auth.ErrExpired):
+		writeError(w, http.StatusGone, msgResetVencido)
+	case err != nil:
+		fail(w, err, "")
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"email": m.Email, "name": m.Name})
+	}
+}
+
+// resetPassword troca a senha pelo link, derruba as outras sessões e loga.
+func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Password string }
+	if !decode(w, r, &in) {
+		return
+	}
+	sess, m, err := s.auth.ResetPassword(r.PathValue("token"), in.Password)
+	switch {
+	case errors.Is(err, auth.ErrInvalid):
+		writeError(w, http.StatusNotFound, msgResetInvalido)
+	case errors.Is(err, auth.ErrExpired):
+		writeError(w, http.StatusGone, msgResetVencido)
+	case errors.Is(err, auth.ErrWeakPassword):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case err != nil:
+		fail(w, err, "")
+	default:
+		s.auth.SetCookie(w, sess)
+		writeJSON(w, http.StatusOK, m)
+	}
 }
 
 func (s *server) me(w http.ResponseWriter, r *http.Request, me store.Member) {

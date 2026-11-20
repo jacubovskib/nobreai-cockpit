@@ -50,7 +50,7 @@ type Card struct {
 	CanceledAt    *time.Time    `json:"canceled_at"`
 	Dev           DevFields     `json:"dev"`
 
-	// Preenchidos só por ListCards (contagem de perguntas sem resposta).
+	// Perguntas sem resposta; preenchidos por ListCards e por GET /api/cards/{key}.
 	OpenQuestions           int `json:"open_questions"`
 	OpenQuestionsForProduct int `json:"open_questions_for_product"`
 }

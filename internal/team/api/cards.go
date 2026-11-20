@@ -150,6 +150,15 @@ func (s *server) getCard(w http.ResponseWriter, r *http.Request, me store.Member
 		fail(w, err, "")
 		return
 	}
+	// Mesmas contagens da listagem.
+	for _, q := range qs {
+		if q.AnsweredAt == nil {
+			c.OpenQuestions++
+			if q.AddressedTo == "product" {
+				c.OpenQuestionsForProduct++
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"card": c, "questions": qs, "changes": chs, "members_by_id": ms})
 }
 

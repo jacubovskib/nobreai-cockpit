@@ -13,6 +13,7 @@ const (
 	MaxQuestion = 2000 // pergunta e resposta
 	MaxProjName = 120
 	MaxRepoURL  = 500
+	MaxName     = 120 // nome de membro e nome do time
 )
 
 func checkMax(campo, v string, max int) error {
@@ -52,4 +53,22 @@ func checkProject(name, repoURL string) error {
 		return err
 	}
 	return checkMax("URL do repositório", repoURL, MaxRepoURL)
+}
+
+// checkMemberName exige nome não vazio, de uma linha e até MaxName caracteres.
+func checkMemberName(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return fmt.Errorf("%w: o nome não pode ser vazio", ErrInvalid)
+	}
+	if strings.ContainsAny(v, "\r\n") {
+		return fmt.Errorf("%w: o nome deve ter uma linha só", ErrInvalid)
+	}
+	return checkMax("nome", v, MaxName)
+}
+
+func checkTeamName(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return fmt.Errorf("%w: o nome do time não pode ser vazio", ErrInvalid)
+	}
+	return checkMax("nome do time", v, MaxName)
 }

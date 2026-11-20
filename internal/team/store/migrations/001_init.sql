@@ -1,4 +1,5 @@
--- Servidor do time: esquema inicial. Horários em TEXT RFC3339Nano UTC.
+-- Servidor do time: esquema inicial. Horários em TEXT UTC de largura fixa
+-- (2006-01-02T15:04:05.000000000Z): a ordem do texto é a ordem cronológica.
 
 CREATE TABLE settings (
   id         INTEGER PRIMARY KEY CHECK (id = 1),
@@ -24,7 +25,6 @@ CREATE TABLE members (
   removed_at    TEXT
 );
 
--- Usadas pela Task 2.
 CREATE TABLE invites (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   email      TEXT NOT NULL,
@@ -43,11 +43,25 @@ CREATE TABLE login_sessions (
   expires_at TEXT NOT NULL
 );
 
+-- Tentativas de login por (e-mail, IP do cliente); linhas fora da janela são
+-- apagadas a cada falha registrada.
 CREATE TABLE login_failures (
   email TEXT NOT NULL,
+  ip    TEXT NOT NULL,
   at    TEXT NOT NULL
 );
-CREATE INDEX idx_login_failures_email ON login_failures(email, at);
+CREATE INDEX idx_login_failures_email ON login_failures(email, ip, at);
+CREATE INDEX idx_login_failures_at ON login_failures(at);
+
+-- Links de redefinição de senha (nobre-team reset-password): só o hash do
+-- token, uso único.
+CREATE TABLE password_resets (
+  token_hash TEXT PRIMARY KEY,
+  member_id  INTEGER NOT NULL REFERENCES members(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used_at    TEXT
+);
 
 CREATE TABLE projects (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
