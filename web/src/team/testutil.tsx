@@ -25,11 +25,12 @@ export function Probe() {
 
 export function wrap(ui: React.ReactNode, at = '/') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const out = render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[at]}>{ui}<Probe /></MemoryRouter>
     </QueryClientProvider>,
   )
+  return { ...out, qc }
 }
 
 export const field = (value: string) => ({ value, updated_at: '2026-11-18T10:00:00Z', updated_by: 1, origin: 'web' })

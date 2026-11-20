@@ -16,7 +16,14 @@ function ProductField({ id, text, field, limit, multiline, cardKey, names }: {
 }) {
   const qc = useQueryClient()
   const [draft, setDraft] = useState(field.value)
+  const [base, setBase] = useState(field.value) // último valor do servidor que o rascunho conhece
   const [error, setError] = useState('')
+  // Valor novo do servidor: sem edição local (ou igual ao rascunho) acompanha; com edição, mantém o rascunho.
+  if (field.value !== base && (draft === base || draft === field.value)) {
+    setDraft(field.value)
+    setBase(field.value)
+  }
+  const stale = field.value !== base
   const save = useMutation({
     mutationFn: () => teamApi(`/api/cards/${cardKey}`, { method: 'PATCH', body: { [id]: draft } }),
     onSuccess: () => { setError(''); qc.invalidateQueries({ queryKey: ['card', cardKey] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
@@ -37,6 +44,7 @@ function ProductField({ id, text, field, limit, multiline, cardKey, names }: {
           editado por {nameOf(names, field.updated_by)} ({field.origin}) em {when(field.updated_at)}
         </span>
       </div>
+      {stale && <p role="status" style={{ margin: 0, color: 'var(--warn)', fontSize: 13 }}>Este campo mudou no servidor; salve para sobrescrever ou recarregue.</p>}
       <ErrorLine text={error} />
     </div>
   )
@@ -69,9 +77,24 @@ function Assignee({ card, names }: { card: Card; names: Names }) {
   )
 }
 
+const asText = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+
+function DevList({ title, items }: { title: string; items: unknown[] }) {
+  if (items.length === 0) return null
+  return (
+    <div>
+      <strong style={{ fontSize: 13 }}>{title}</strong>
+      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+        {items.map((it, i) => <li key={i} style={{ whiteSpace: 'pre-wrap' }}>{asText(it)}</li>)}
+      </ul>
+    </div>
+  )
+}
+
 function DevSection({ card }: { card: Card }) {
   const d = card.dev
-  const has = d.last_seen || d.where_stopped || d.how_to_test || d.branch || d.decisions.length || d.files.length || d.todos.length || d.sessions.length
+  const has = d.last_seen || d.where_stopped || d.how_to_test || d.branch || d.cost_usd != null
+    || d.decisions.length || d.files.length || d.todos.length || d.sessions.length
   return (
     <section style={panel} aria-label="Do dev">
       <h2 style={{ fontSize: 15 }}>Do dev</h2>
@@ -80,6 +103,11 @@ function DevSection({ card }: { card: Card }) {
       {d.where_stopped && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Onde parei: {d.where_stopped}</p>}
       {d.how_to_test && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Como testar: {d.how_to_test}</p>}
       {d.branch && <p style={{ margin: 0 }}>Branch: <span className="mono">{d.branch}</span></p>}
+      {d.cost_usd != null && <p style={{ margin: 0 }}>Custo: US$ {d.cost_usd.toFixed(2)}</p>}
+      <DevList title="Decisões" items={d.decisions} />
+      <DevList title="Arquivos essenciais" items={d.files} />
+      <DevList title="Pendências" items={d.todos} />
+      <DevList title="Sessões" items={d.sessions} />
     </section>
   )
 }
@@ -156,9 +184,10 @@ function Questions({ detail }: { detail: CardDetail }) {
 function ReviewActions({ card }: { card: Card }) {
   const qc = useQueryClient()
   const [returning, setReturning] = useState(false)
+  const [approving, setApproving] = useState(false)
   const [reason, setReason] = useState('')
   const [error, setError] = useState('')
-  const done = () => { setError(''); setReturning(false); setReason(''); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) }
+  const done = () => { setError(''); setReturning(false); setApproving(false); setReason(''); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) }
   const approve = useMutation({ mutationFn: () => teamApi(`/api/cards/${card.key}/approve`, { method: 'POST' }), onSuccess: done, onError: (e) => setError(errText(e)) })
   const giveBack = useMutation({
     mutationFn: () => teamApi(`/api/cards/${card.key}/return`, { method: 'POST', body: { question: reason } }),
@@ -172,9 +201,16 @@ function ReviewActions({ card }: { card: Card }) {
     <section style={panel} aria-label="Revisão">
       <h2 style={{ fontSize: 15 }}>Revisão</h2>
       <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" style={btnPrimary} disabled={approve.isPending} onClick={() => approve.mutate()}>Aprovar</button>
-        {!returning && <button type="button" style={btn} onClick={() => setReturning(true)}>Devolver</button>}
+        {!approving && <button type="button" style={btnPrimary} onClick={() => { setApproving(true); setReturning(false) }}>Aprovar</button>}
+        {!returning && !approving && <button type="button" style={btn} onClick={() => setReturning(true)}>Devolver</button>}
       </div>
+      {approving && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span>Aprovar e mover para Concluído?</span>
+          <button type="button" style={btnPrimary} disabled={approve.isPending} onClick={() => approve.mutate()}>Confirmar</button>
+          <button type="button" style={btn} onClick={() => { setApproving(false); setError('') }}>Cancelar</button>
+        </div>
+      )}
       {returning && (
         <>
           <label style={label} htmlFor="motivo">Motivo</label>
@@ -289,8 +325,6 @@ export function CardPage() {
   const detail = q.data
   const card = detail.card
   const col = COLUMNS.find((c) => c.id === card.column)?.label ?? card.column
-  // key remonta o campo quando outra pessoa grava um valor novo.
-  const fk = (f: Card['title']) => `${f.updated_at}|${f.value}`
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
       <Link to="/" style={{ fontSize: 13 }}>← Board</Link>
@@ -301,9 +335,9 @@ export function CardPage() {
       </div>
       <section style={panel} aria-label="Do produto">
         <h2 style={{ fontSize: 15 }}>Do produto</h2>
-        <ProductField key={'t' + fk(card.title)} id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} />
-        <ProductField key={'g' + fk(card.goal)} id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
-        <ProductField key={'d' + fk(card.done_when)} id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
+        <ProductField id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} />
+        <ProductField id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
+        <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
         <Assignee card={card} names={detail.members_by_id} />
         <CopyMarkdown cardKey={card.key} />
         <Cancel card={card} />

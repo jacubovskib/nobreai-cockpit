@@ -1,4 +1,5 @@
-import { Link, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { teamFetch } from './api'
 import { useMe } from './queries'
@@ -12,8 +13,16 @@ function Shell() {
   const me = useMe()
   const nav = useNavigate()
   const qc = useQueryClient()
+  const [logoutError, setLogoutError] = useState('')
   async function logout() {
-    await teamFetch('/api/logout', { method: 'POST', noRedirect: true }).catch(() => undefined)
+    setLogoutError('')
+    try {
+      const res = await teamFetch('/api/logout', { method: 'POST', noRedirect: true })
+      if (!res.ok) throw new Error('logout')
+    } catch {
+      setLogoutError('Não foi possível sair; tente de novo.')
+      return
+    }
     qc.clear()
     nav('/login')
   }
@@ -29,10 +38,18 @@ function Shell() {
         {me.data.role === 'admin' && <NavLink to="/time" style={link}>Time</NavLink>}
         <span style={{ marginLeft: 'auto', color: 'var(--text-2)' }}>{me.data.name}</span>
         <button type="button" style={btn} onClick={logout}>Sair</button>
+        {logoutError && <span role="alert" style={{ color: 'var(--err)', fontSize: 13 }}>{logoutError}</span>}
       </header>
       <main className="main"><Outlet /></main>
     </>
   )
+}
+
+// Quem já está logado e abre /login vai para o board.
+function LoginRoute() {
+  const me = useMe(true)
+  if (me.data) return <Navigate to="/" replace />
+  return <Login />
 }
 
 const Soon = ({ text }: { text: string }) => <p className="placeholder">{text}</p>
@@ -40,7 +57,7 @@ const Soon = ({ text }: { text: string }) => <p className="placeholder">{text}</
 export function App() {
   return (
     <Routes>
-      <Route path="/login" element={<Login />} />
+      <Route path="/login" element={<LoginRoute />} />
       <Route path="/convite/:token" element={<AcceptInvite />} />
       <Route element={<Shell />}>
         <Route path="/" element={<Board />} />

@@ -79,7 +79,10 @@ describe('CardPage', () => {
       'POST /api/cards/PRD-1/approve': rev,
     }))
     wrap(ui, '/card/PRD-1')
-    expect(await screen.findByRole('button', { name: 'Aprovar' })).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprovar' }))
+    expect(screen.getByText('Aprovar e mover para Concluído?')).toBeInTheDocument()
+    expect(bodies(f, 'POST')).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     await userEvent.click(screen.getByRole('button', { name: 'Devolver' }))
     await userEvent.click(screen.getByRole('button', { name: 'Enviar devolução' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('explique por que está devolvendo')
@@ -87,6 +90,76 @@ describe('CardPage', () => {
     await userEvent.type(screen.getByLabelText('Motivo'), 'falta teste')
     await userEvent.click(screen.getByRole('button', { name: 'Enviar devolução' }))
     await waitFor(() => expect(bodies(f, 'POST')).toEqual([{ question: 'falta teste' }]))
+  })
+  it('aprovar só envia depois de Confirmar', async () => {
+    const rev = card({ column: 'revisao' })
+    const f = mockFetch(base({ 'GET /api/cards/PRD-1': detail(rev), 'POST /api/cards/PRD-1/approve': rev }))
+    wrap(ui, '/card/PRD-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Aprovar' }))
+    expect(f.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'POST')).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    await waitFor(() => expect(f.mock.calls.some((c) => c[0] === '/api/cards/PRD-1/approve')).toBe(true))
+  })
+  it('limpar o responsável envia assignee_id null', async () => {
+    const f = mockFetch(base({
+      'GET /api/cards/PRD-1': detail(card({ assignee_id: 2 })),
+      'PATCH /api/cards/PRD-1': { card: card(), changes: [] },
+    }))
+    wrap(ui, '/card/PRD-1')
+    const sel = await screen.findByLabelText('Responsável')
+    await waitFor(() => expect(sel).toHaveValue('2'))
+    await userEvent.selectOptions(sel, '')
+    await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ assignee_id: null }]))
+  })
+  it('mostra decisões, arquivos, pendências e sessões do dev como texto', async () => {
+    const d = { ...card().dev, decisions: ['Usar OAuth'], files: ['<b>a.go</b>'], todos: ['Testar'], sessions: [{ id: 's1' }] }
+    mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ dev: d })) }))
+    const { container } = wrap(ui, '/card/PRD-1')
+    expect(await screen.findByText('Usar OAuth')).toBeInTheDocument()
+    expect(screen.getByText('<b>a.go</b>')).toBeInTheDocument()
+    expect(screen.getByText('Testar')).toBeInTheDocument()
+    expect(screen.getByText('{"id":"s1"}')).toBeInTheDocument()
+    expect(screen.queryByText('ainda sem notícia do Cockpit do dev')).toBeNull()
+    expect(container.querySelector('b')).toBeNull()
+  })
+  it('mantém o rascunho quando o servidor muda e avisa', async () => {
+    let n = 0
+    mockFetch(base({
+      'GET /api/cards/PRD-1': () => ({ body: detail(card({ goal: field(n++ === 0 ? 'Entrar com Google' : 'Mudou por outro') })) }),
+    }))
+    const { qc } = wrap(ui, '/card/PRD-1')
+    const goal = await screen.findByLabelText('Objetivo')
+    await userEvent.type(goal, ' mais')
+    await qc.invalidateQueries({ queryKey: ['card', 'PRD-1'] })
+    expect(await screen.findByText(/Este campo mudou no servidor; salve para sobrescrever ou recarregue\./)).toBeInTheDocument()
+    expect(screen.getByLabelText('Objetivo')).toHaveValue('Entrar com Google mais')
+  })
+  it('sem edição local o campo acompanha o servidor', async () => {
+    let n = 0
+    mockFetch(base({
+      'GET /api/cards/PRD-1': () => ({ body: detail(card({ goal: field(n++ === 0 ? 'A' : 'B') })) }),
+    }))
+    const { qc } = wrap(ui, '/card/PRD-1')
+    await waitFor(async () => expect(await screen.findByLabelText('Objetivo')).toHaveValue('A'))
+    await qc.invalidateQueries({ queryKey: ['card', 'PRD-1'] })
+    await waitFor(() => expect(screen.getByLabelText('Objetivo')).toHaveValue('B'))
+    expect(screen.queryByText(/mudou no servidor/)).toBeNull()
+  })
+  it('pergunta, resposta e nome de membro com HTML aparecem como texto', async () => {
+    const evil = { ...beto, name: '<i>Beto</i>' }
+    const payload = '<img src=x onerror=alert(1)>'
+    mockFetch(base({
+      'GET /api/cards/PRD-1': {
+        card: card(), changes: [],
+        questions: [q({ text: payload, answer: '<script>alert(2)</script>', answered_by: 2, answered_at: '2026-11-18T11:00:00Z' })],
+        members_by_id: { '1': ana, '2': evil },
+      },
+    }))
+    const { container } = wrap(ui, '/card/PRD-1')
+    expect(await screen.findByText(payload)).toBeInTheDocument()
+    expect(screen.getByText(/<script>alert\(2\)<\/script>/)).toBeInTheDocument()
+    expect(container.querySelector('img, script, i')).toBeNull()
+    expect(container.textContent).toContain('<i>Beto</i>')
   })
   it('fora de Revisão não mostra Aprovar nem Devolver', async () => {
     mockFetch(base())

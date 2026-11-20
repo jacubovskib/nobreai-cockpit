@@ -49,6 +49,10 @@ type Card struct {
 	CreatedAt     time.Time     `json:"created_at"`
 	CanceledAt    *time.Time    `json:"canceled_at"`
 	Dev           DevFields     `json:"dev"`
+
+	// Preenchidos só por ListCards (contagem de perguntas sem resposta).
+	OpenQuestions           int `json:"open_questions"`
+	OpenQuestionsForProduct int `json:"open_questions_for_product"`
 }
 
 // Change é uma mudança de campo de produto ou de responsável.
@@ -222,7 +226,35 @@ func (s *Store) ListCards(f CardFilter) ([]Card, error) {
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// Uma consulta agrupada para as perguntas abertas de todos os cards.
+	qrows, err := s.DB.Query(`SELECT card_id, COUNT(*), COALESCE(SUM(addressed_to = 'product'), 0)
+ FROM questions WHERE answered_at IS NULL GROUP BY card_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer qrows.Close()
+	type cnt struct{ open, product int }
+	counts := map[int64]cnt{}
+	for qrows.Next() {
+		var id int64
+		var c cnt
+		if err := qrows.Scan(&id, &c.open, &c.product); err != nil {
+			return nil, err
+		}
+		counts[id] = c
+	}
+	if err := qrows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range out {
+		c := counts[out[i].ID]
+		out[i].OpenQuestions, out[i].OpenQuestionsForProduct = c.open, c.product
+	}
+	return out, nil
 }
 
 func addChange(tx querier, cardID, member int64, field, old, new, origin string, at time.Time) (Change, error) {

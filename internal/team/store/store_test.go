@@ -462,3 +462,32 @@ func TestRemoveMember_UltimoAdmin(t *testing.T) {
 		t.Fatalf("agora b é o último: %v", err)
 	}
 }
+
+func TestListCards_OpenQuestionCounts(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	a, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "a"}, m.ID, "web", t0)
+	b, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "b"}, m.ID, "web", t0)
+	q1, _ := s.AddQuestion(a.ID, m.ID, "1", "web", "dev", "product", t0)
+	s.AddQuestion(a.ID, m.ID, "2", "web", "dev", "product", t0)
+	s.AddQuestion(a.ID, m.ID, "3", "web", "product", "dev", t0)
+	q4, _ := s.AddQuestion(a.ID, m.ID, "4", "web", "product", "dev", t0)
+	s.AnswerQuestion(q1.ID, m.ID, "ok", "web", t0)
+	s.AnswerQuestion(q4.ID, m.ID, "ok", "web", t0)
+	got, err := s.ListCards(CardFilter{})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("list = %v %v", got, err)
+	}
+	for _, c := range got {
+		switch c.Key {
+		case a.Key:
+			if c.OpenQuestions != 2 || c.OpenQuestionsForProduct != 1 {
+				t.Fatalf("a: %d/%d", c.OpenQuestions, c.OpenQuestionsForProduct)
+			}
+		case b.Key:
+			if c.OpenQuestions != 0 || c.OpenQuestionsForProduct != 0 {
+				t.Fatalf("b: %d/%d", c.OpenQuestions, c.OpenQuestionsForProduct)
+			}
+		}
+	}
+}

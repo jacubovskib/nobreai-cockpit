@@ -1,21 +1,19 @@
 import { Link, useSearchParams } from 'react-router-dom'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
-import { cardDetailQuery, useMembers, useProjects } from '../queries'
-import { COLUMNS, type Card, type Column, type Question } from '../types'
+import { useMembers, useProjects } from '../queries'
+import { COLUMNS, type Card, type Column } from '../types'
 import { input, label } from '../ui'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-function BoardCard({ card, memberName, questions, project }: {
-  card: Card; memberName: string | null; questions: Question[] | undefined; project: string
-}) {
-  const open = (questions ?? []).filter((q) => q.answer === '')
-  const forProduct = open.filter((q) => q.addressed_to === 'product').length
+function BoardCard({ card, memberName, project }: { card: Card; memberName: string | null; project: string }) {
+  const open = card.open_questions ?? 0
+  const forProduct = card.open_questions_for_product ?? 0
   return (
     <article aria-label={`${card.key} ${card.title.value}`} style={{
-      display: 'flex', flexDirection: 'column', gap: 8, padding: 14, borderRadius: 10, background: '#181B22',
-      border: `1px solid ${forProduct > 0 ? '#5a4510' : '#262A33'}`, opacity: card.canceled_at ? 0.6 : 1,
+      display: 'flex', flexDirection: 'column', gap: 8, padding: 14, borderRadius: 10, background: 'var(--surface)',
+      border: `1px solid ${forProduct > 0 ? 'var(--warn)' : 'var(--border)'}`, opacity: card.canceled_at ? 0.6 : 1,
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
         <span className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>{card.key}</span>
@@ -28,9 +26,9 @@ function BoardCard({ card, memberName, questions, project }: {
         <span>{memberName ?? 'sem responsável'}</span>
         <span>{card.dev.last_seen ? `notícia do dev em ${new Date(card.dev.last_seen).toLocaleDateString('pt-BR')}` : 'sem notícia do dev'}</span>
       </div>
-      {open.length > 0 && (
+      {open > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>
-          <span>{plural(open.length, 'pergunta aberta', 'perguntas abertas')}</span>
+          <span>{plural(open, 'pergunta aberta', 'perguntas abertas')}</span>
           {forProduct > 0 && (
             <span style={{ color: 'var(--warn)', fontWeight: 600 }}>
               {forProduct === 1 ? '1 espera produto' : `${forProduct} esperam produto`}
@@ -60,8 +58,6 @@ export function Board() {
     queryKey: ['cards', query],
     queryFn: () => teamApi<Card[]>(`/api/cards${query ? `?${query}` : ''}`),
   })
-  // A lista não traz as perguntas; busca o detalhe de cada card (time pequeno).
-  const details = useQueries({ queries: (cards.data ?? []).map((c) => cardDetailQuery(c.key)) })
 
   function setParam(k: string, v: string) {
     const next = new URLSearchParams(params)
@@ -100,16 +96,16 @@ export function Board() {
       {cards.isError && <p role="alert" style={{ color: 'var(--err)', margin: 0 }}>{errText(cards.error)}</p>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, alignItems: 'start' }}>
         {COLUMNS.map((col) => {
-          const inCol = list.map((c, i) => ({ c, i })).filter(({ c }) => c.column === (col.id as Column))
+          const inCol = list.filter((c) => c.column === (col.id as Column))
           return (
             <section key={col.id} aria-label={col.label} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <h2 style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
                 <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3.5" fill={col.dot} /></svg>
                 {col.label}
               </h2>
-              {inCol.map(({ c, i }) => (
+              {inCol.map((c) => (
                 <BoardCard key={c.key} card={c} memberName={memberName(c.assignee_id)}
-                  questions={details[i]?.data?.questions} project={projeto ? '' : projectName(c.project_id)} />
+                  project={projeto ? '' : projectName(c.project_id)} />
               ))}
               {inCol.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)', fontSize: 12.5 }}>Nenhum card.</p>}
             </section>

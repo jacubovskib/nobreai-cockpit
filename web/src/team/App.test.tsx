@@ -1,0 +1,25 @@
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { App } from './App'
+import { ana, mockFetch, wrap } from './testutil'
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('App', () => {
+  it('logado em /login vai para o board', async () => {
+    mockFetch({ 'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [] })
+    wrap(<App />, '/login')
+    expect(await screen.findByRole('heading', { name: 'Board' })).toBeInTheDocument()
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/)
+  })
+  it('falha no logout mostra erro e não navega', async () => {
+    mockFetch({
+      'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [],
+      'POST /api/logout': () => ({ status: 500, body: { error: 'erro interno' } }),
+    })
+    wrap(<App />, '/')
+    await userEvent.click(await screen.findByRole('button', { name: 'Sair' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível sair')
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/)
+  })
+})

@@ -2,11 +2,11 @@
 export type Column = 'backlog' | 'em_andamento' | 'pausado' | 'revisao' | 'concluido'
 
 export const COLUMNS: { id: Column; label: string; dot: string }[] = [
-  { id: 'backlog', label: 'Backlog', dot: '#6B7280' },
-  { id: 'em_andamento', label: 'Em andamento', dot: '#3987E5' },
-  { id: 'pausado', label: 'Pausado / Handoff', dot: '#FAB219' },
-  { id: 'revisao', label: 'Revisão', dot: '#9085E9' },
-  { id: 'concluido', label: 'Concluído', dot: '#0CA30C' },
+  { id: 'backlog', label: 'Backlog', dot: 'var(--text-2)' },
+  { id: 'em_andamento', label: 'Em andamento', dot: 'var(--claude)' },
+  { id: 'pausado', label: 'Pausado / Handoff', dot: 'var(--warn)' },
+  { id: 'revisao', label: 'Revisão', dot: 'var(--review)' },
+  { id: 'concluido', label: 'Concluído', dot: 'var(--ok)' },
 ]
 
 export interface Member {
@@ -59,6 +59,9 @@ export interface Card {
   created_at: string
   canceled_at: string | null
   dev: DevFields
+  // Só vêm na listagem (GET /api/cards).
+  open_questions?: number
+  open_questions_for_product?: number
 }
 
 export interface Question {
