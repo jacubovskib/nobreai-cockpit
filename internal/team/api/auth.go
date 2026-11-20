@@ -1,0 +1,84 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
+	"github.com/nobretech/nobreai-cockpit/internal/team/store"
+)
+
+func (s *server) login(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Email, Password string }
+	if !decode(w, r, &in) {
+		return
+	}
+	tok, m, err := s.auth.Login(in.Email, in.Password)
+	switch {
+	case errors.Is(err, auth.ErrInvalid):
+		writeError(w, http.StatusUnauthorized, "e-mail ou senha incorretos")
+	case errors.Is(err, auth.ErrTooMany):
+		writeError(w, http.StatusTooManyRequests, "muitas tentativas; tente de novo em alguns minutos")
+	case err != nil:
+		fail(w, err, "")
+	default:
+		s.auth.SetCookie(w, tok)
+		writeJSON(w, http.StatusOK, m)
+	}
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
+		if err := s.auth.Logout(c.Value); err != nil {
+			fail(w, err, "")
+			return
+		}
+	}
+	s.auth.ClearCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) inviteInfo(w http.ResponseWriter, r *http.Request) {
+	email, role, err := s.auth.InviteInfo(r.PathValue("token"))
+	switch {
+	case errors.Is(err, auth.ErrInvalid):
+		writeError(w, http.StatusNotFound, "convite inválido ou já usado")
+	case errors.Is(err, auth.ErrExpired):
+		writeError(w, http.StatusGone, "convite expirado")
+	case err != nil:
+		fail(w, err, "")
+	default:
+		writeJSON(w, http.StatusOK, map[string]string{"email": email, "role": role})
+	}
+}
+
+func (s *server) inviteAccept(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Name, Password string }
+	if !decode(w, r, &in) {
+		return
+	}
+	token := r.PathValue("token")
+	m, err := s.auth.AcceptInvite(token, in.Name, in.Password)
+	switch {
+	case errors.Is(err, auth.ErrInvalid):
+		writeError(w, http.StatusBadRequest, "convite inválido ou dados incorretos")
+		return
+	case errors.Is(err, auth.ErrExpired):
+		writeError(w, http.StatusGone, "convite expirado")
+		return
+	case err != nil:
+		fail(w, err, "")
+		return
+	}
+	sess, _, err := s.auth.Login(m.Email, in.Password)
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	s.auth.SetCookie(w, sess)
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *server) me(w http.ResponseWriter, r *http.Request, me store.Member) {
+	writeJSON(w, http.StatusOK, me)
+}
