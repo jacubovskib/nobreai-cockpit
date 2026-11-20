@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
@@ -30,8 +31,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(auth.CookieName); err == nil && c.Value != "" {
 		if err := s.auth.Logout(c.Value); err != nil {
-			fail(w, err, "")
-			return
+			log.Printf("api: encerrar sessão: %v", err) // o cookie sai mesmo assim
 		}
 	}
 	s.auth.ClearCookie(w)
@@ -66,11 +66,14 @@ func (s *server) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, auth.ErrExpired):
 		writeError(w, http.StatusGone, "convite expirado")
 		return
+	case errors.Is(err, auth.ErrWeakPassword):
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	case err != nil:
 		fail(w, err, "")
 		return
 	}
-	sess, _, err := s.auth.Login(m.Email, in.Password)
+	sess, err := s.auth.OpenSession(m)
 	if err != nil {
 		fail(w, err, "")
 		return

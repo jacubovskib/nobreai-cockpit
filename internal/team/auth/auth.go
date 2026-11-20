@@ -58,13 +58,40 @@ func (a *Auth) now() time.Time {
 	return time.Now()
 }
 
+// ErrWeakPassword: senha curta demais ou longa demais; o texto do erro é a
+// mensagem em português para mostrar ao usuário (errors.Is(err, ErrWeakPassword)).
+var ErrWeakPassword = errors.New("senha inválida")
+
+type weakPassword string
+
+func (w weakPassword) Error() string        { return string(w) }
+func (w weakPassword) Is(target error) bool { return target == ErrWeakPassword }
+
+// SetCostForTest baixa o custo do bcrypt; só para testes de outros pacotes.
+// Chame antes de criar o Auth (o hash fantasma usa o custo vigente).
+func SetCostForTest(cost int) { bcryptCost = cost }
+
+// OpenSession abre uma sessão de 30 dias para um membro já autenticado
+// (por exemplo, recém-criado por convite), sem passar por senha nem limite de login.
+func (a *Auth) OpenSession(m store.Member) (string, error) {
+	tok, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	now := a.now()
+	if err := a.St.CreateSession(hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
+		return "", err
+	}
+	return tok, nil
+}
+
 // HashPassword gera o hash bcrypt (custo 12); exige ao menos 10 caracteres.
 func HashPassword(pw string) (string, error) {
 	if utf8.RuneCountInString(pw) < minPasswordLen {
-		return "", errors.New("a senha precisa de ao menos 10 caracteres")
+		return "", weakPassword("a senha precisa de ao menos 10 caracteres")
 	}
 	if len(pw) > 72 { // limite do bcrypt
-		return "", errors.New("a senha pode ter no máximo 72 bytes")
+		return "", weakPassword("a senha pode ter no máximo 72 bytes")
 	}
 	b, err := bcrypt.GenerateFromPassword([]byte(pw), bcryptCost)
 	return string(b), err

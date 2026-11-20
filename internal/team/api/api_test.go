@@ -3,8 +3,10 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"golang.org/x/crypto/bcrypt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,6 +30,12 @@ type env struct {
 	proj    store.Project
 }
 
+// TestMain baixa o custo do bcrypt para a suíte rodar em segundos.
+func TestMain(m *testing.M) {
+	auth.SetCostForTest(bcrypt.MinCost)
+	os.Exit(m.Run())
+}
+
 func novoEnv(t *testing.T) *env {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "team.db"))
@@ -42,9 +50,15 @@ func novoEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := &env{t: t, st: st}
-	e.admin, _ = st.CreateMember("admin@x.com", "Ana", "admin", hash, now())
-	e.membro, _ = st.CreateMember("m@x.com", "Beto", "membro", hash, now())
-	e.proj, _ = st.CreateProject("Loja", "github.com/org/loja", now())
+	if e.admin, err = st.CreateMember("admin@x.com", "Ana", "admin", hash, now()); err != nil {
+		t.Fatal(err)
+	}
+	if e.membro, err = st.CreateMember("m@x.com", "Beto", "membro", hash, now()); err != nil {
+		t.Fatal(err)
+	}
+	if e.proj, err = st.CreateProject("Loja", "github.com/org/loja", now()); err != nil {
+		t.Fatal(err)
+	}
 	static := fstest.MapFS{
 		"team.html":     {Data: []byte("<html>time-spa</html>")},
 		"assets/app.js": {Data: []byte("console.log(1)")},
@@ -77,7 +91,10 @@ func (e *env) do(method, path string, body any, c *http.Cookie, csrf bool) *http
 	case string:
 		rd = bytes.NewReader([]byte(b))
 	default:
-		raw, _ := json.Marshal(b)
+		raw, err := json.Marshal(b)
+		if err != nil {
+			panic(err)
+		}
 		rd = bytes.NewReader(raw)
 	}
 	r := httptest.NewRequest(method, path, rd)
@@ -324,8 +341,14 @@ func TestQuestionsFlow(t *testing.T) {
 
 func TestCardDetail_RemovedMemberName(t *testing.T) {
 	e := novoEnv(t)
-	hash, _ := auth.HashPassword("senha-segura-1")
-	g, _ := e.st.CreateMember("g@x.com", "Gil", "membro", hash, time.Now())
+	hash, err := auth.HashPassword("senha-segura-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := e.st.CreateMember("g@x.com", "Gil", "membro", hash, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	e.novoCard("a")
 	e.mem("PATCH", "/api/cards/PRD-1", map[string]any{"assignee_id": g.ID})
 	e.adm("DELETE", "/api/members/"+itoa(g.ID), nil)
@@ -442,7 +465,10 @@ func TestSPAFallback(t *testing.T) {
 }
 
 func TestSPANoBuild(t *testing.T) {
-	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer st.Close()
 	for _, fsys := range []fstest.MapFS{nil, {"outro.txt": {Data: []byte("x")}}} {
 		h := New(st, auth.NewAuth(st, nil, false), Deps{Static: fsys})
@@ -471,19 +497,118 @@ func TestSessionCookieFlags(t *testing.T) {
 	r.Header.Set("X-Nobre-Team", "1")
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, r)
+	if rr.Code != 200 {
+		t.Fatalf("login: %d %s", rr.Code, rr.Body)
+	}
 	var c *http.Cookie
 	for _, x := range rr.Result().Cookies() {
 		if x.Name == "nobre_team_session" {
 			c = x
 		}
 	}
-	if c == nil || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.MaxAge != 30*24*3600 {
+	if c == nil {
+		t.Fatal("login não devolveu cookie de sessão")
+	}
+	if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.MaxAge != 30*24*3600 {
 		t.Fatalf("cookie fora do combinado: %+v", c)
 	}
 	// Sem https o cookie não é Secure.
-	for _, x := range e.do("POST", "/api/login", map[string]string{"email": "m@x.com", "password": "senha-segura-1"}, nil, true).Result().Cookies() {
-		if x.Secure || !x.HttpOnly {
-			t.Fatalf("cookie http: %+v", x)
+	ck := e.login("m@x.com")
+	if ck.Secure || !ck.HttpOnly {
+		t.Fatalf("cookie http: %+v", ck)
+	}
+}
+
+func TestMutatingRoutesNeedCSRFHeader(t *testing.T) {
+	e := novoEnv(t)
+	rotas := []struct{ m, p string }{
+		{"POST", "/api/login"}, {"POST", "/api/logout"}, {"POST", "/api/invites/abc/accept"},
+		{"POST", "/api/cards"}, {"PATCH", "/api/cards/PRD-1"}, {"POST", "/api/cards/PRD-1/approve"},
+		{"POST", "/api/cards/PRD-1/return"}, {"POST", "/api/cards/PRD-1/cancel"},
+		{"POST", "/api/cards/PRD-1/questions"}, {"POST", "/api/questions/1/answer"},
+		{"POST", "/api/markdown/parse"}, {"POST", "/api/invites"}, {"DELETE", "/api/members/1"},
+		{"POST", "/api/projects"}, {"PATCH", "/api/projects/1"}, {"PUT", "/api/settings"},
+	}
+	for _, r := range rotas {
+		wantErr(t, e.do(r.m, r.p, map[string]string{}, e.adminC, false), 403, "")
+	}
+}
+
+func TestInviteAccept_WeakPassword(t *testing.T) {
+	e := novoEnv(t)
+	link := jsonOf[map[string]string](t, e.adm("POST", "/api/invites", map[string]string{"email": "n@x.com", "role": "membro"}))["link"]
+	tok := link[strings.LastIndex(link, "/")+1:]
+	wantErr(t, e.do("POST", "/api/invites/"+tok+"/accept", map[string]string{"name": "N", "password": "curta"}, nil, true),
+		400, "a senha precisa de ao menos 10 caracteres")
+	wantErr(t, e.do("POST", "/api/invites/"+tok+"/accept", map[string]string{"name": "N", "password": strings.Repeat("a", 73)}, nil, true),
+		400, "a senha pode ter no máximo 72 bytes")
+	if rr := e.do("POST", "/api/invites/"+tok+"/accept", map[string]string{"name": "N", "password": "senha-boa-123"}, nil, true); rr.Code != 200 {
+		t.Fatalf("convite não deveria ter sido consumido: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestSecurityHeadersAndMisc(t *testing.T) {
+	e := novoEnv(t)
+	for _, p := range []string{"/api/me", "/board/x", "/api"} {
+		h := e.do("GET", p, nil, nil, false).Header()
+		if h.Get("X-Content-Type-Options") != "nosniff" || h.Get("X-Frame-Options") != "DENY" ||
+			h.Get("Content-Security-Policy") != "frame-ancestors 'none'" {
+			t.Fatalf("%s: cabeçalhos de segurança ausentes: %v", p, h)
 		}
 	}
+	wantErr(t, e.do("GET", "/api", nil, nil, false), 404, "rota não encontrada")
+	wantErr(t, e.mem("GET", "/api/cards?project=abc%3Cb%3E", nil), 400, "filtro inválido")
+	// logout limpa o cookie mesmo com sessão desconhecida
+	rr := e.do("POST", "/api/logout", nil, &http.Cookie{Name: auth.CookieName, Value: "xyz"}, true)
+	if rr.Code != 204 {
+		t.Fatalf("logout: %d", rr.Code)
+	}
+}
+
+func TestCanceledCardApproveReturn(t *testing.T) {
+	e := novoEnv(t)
+	c := e.novoCard("a")
+	if err := e.st.SetColumn(c.Key, domain.Revisao); err != nil {
+		t.Fatal(err)
+	}
+	if rr := e.mem("POST", "/api/cards/"+c.Key+"/cancel", nil); rr.Code != 200 {
+		t.Fatalf("cancel: %d %s", rr.Code, rr.Body)
+	}
+	wantErr(t, e.mem("POST", "/api/cards/"+c.Key+"/approve", nil), 409, "o card foi cancelado")
+	wantErr(t, e.mem("POST", "/api/cards/"+c.Key+"/return", map[string]string{"question": "por quê?"}), 409, "o card foi cancelado")
+}
+
+func TestPatchProjectPartial(t *testing.T) {
+	e := novoEnv(t)
+	rr := e.adm("PATCH", "/api/projects/"+itoa(e.proj.ID), map[string]string{"name": "Só nome"})
+	p := jsonOf[store.Project](t, rr)
+	if rr.Code != 200 || p.Name != "Só nome" || p.RepoURL != "github.com/org/loja" {
+		t.Fatalf("patch parcial: %d %s", rr.Code, rr.Body)
+	}
+	rr = e.adm("PATCH", "/api/projects/"+itoa(e.proj.ID), map[string]string{"repo_url": "https://github.com/org/nova.git"})
+	p = jsonOf[store.Project](t, rr)
+	if p.Name != "Só nome" || p.RepoURL != "github.com/org/nova" {
+		t.Fatalf("patch repo: %s", rr.Body)
+	}
+}
+
+func TestTextLimits(t *testing.T) {
+	e := novoEnv(t)
+	longo := func(n int) string { return strings.Repeat("é", n) }
+	card := func(title, goal string) map[string]any {
+		return map[string]any{"project_id": e.proj.ID, "title": title, "goal": goal, "done_when": "d"}
+	}
+	wantErr(t, e.mem("POST", "/api/cards", card(longo(201), "g")), 400, "título: no máximo 200 caracteres")
+	wantErr(t, e.mem("POST", "/api/cards", card("a\nb", "g")), 400, "o título deve ter uma linha só")
+	wantErr(t, e.mem("POST", "/api/cards", card("t", longo(4001))), 400, "objetivo: no máximo 4000 caracteres")
+	if rr := e.mem("POST", "/api/cards", card(longo(200), longo(4000))); rr.Code != 201 {
+		t.Fatalf("no limite: %d %s", rr.Code, rr.Body)
+	}
+	e.novoCard("x")
+	wantErr(t, e.mem("PATCH", "/api/cards/PRD-2", map[string]any{"done_when": longo(4001)}), 400, "critério de pronto: no máximo 4000 caracteres")
+	wantErr(t, e.mem("POST", "/api/cards/PRD-2/questions", map[string]any{"text": longo(2001), "addressed_to": "dev"}), 400, "pergunta: no máximo 2000 caracteres")
+	wantErr(t, e.mem("POST", "/api/cards/PRD-2/return", map[string]any{"question": longo(2001)}), 400, "pergunta: no máximo 2000 caracteres")
+	wantErr(t, e.mem("POST", "/api/questions/1/answer", map[string]any{"answer": longo(2001)}), 400, "resposta: no máximo 2000 caracteres")
+	wantErr(t, e.adm("POST", "/api/projects", map[string]string{"name": longo(121), "repo_url": "github.com/a/b"}), 400, "nome do projeto: no máximo 120 caracteres")
+	wantErr(t, e.adm("POST", "/api/projects", map[string]string{"name": "n", "repo_url": "github.com/a/" + longo(501)}), 400, "URL do repositório: no máximo 500 caracteres")
 }

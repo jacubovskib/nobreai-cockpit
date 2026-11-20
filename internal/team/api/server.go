@@ -79,6 +79,9 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "rota não encontrada")
 	})
+	mux.HandleFunc("/api", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "rota não encontrada")
+	})
 	mux.Handle("/", spa(deps.Static))
 	return s.csrf(mux)
 }
@@ -86,6 +89,10 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 // csrf exige o cabeçalho X-Nobre-Team em toda requisição /api/ que muda estado.
 func (s *server) csrf(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 			switch r.Method {

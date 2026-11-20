@@ -96,38 +96,54 @@ func (s *server) removeMember(w http.ResponseWriter, r *http.Request, me store.M
 }
 
 type projectIn struct {
-	Name    string `json:"name"`
-	RepoURL string `json:"repo_url"`
+	Name    *string `json:"name"`
+	RepoURL *string `json:"repo_url"`
 }
 
-// lerProjeto decodifica e valida o corpo de projeto (nome + URL normalizada).
-func lerProjeto(w http.ResponseWriter, r *http.Request) (projectIn, bool) {
-	var in projectIn
-	if !decode(w, r, &in) {
-		return in, false
+// validaProjeto confere limites e normaliza a URL dos campos presentes.
+func validaProjeto(w http.ResponseWriter, in *projectIn) bool {
+	if in.Name != nil {
+		n := strings.TrimSpace(*in.Name)
+		in.Name = &n
+		if n == "" {
+			writeError(w, http.StatusBadRequest, "o nome do projeto não pode ser vazio")
+			return false
+		}
+		if m := limite("nome do projeto", n, maxProjNome); m != "" {
+			writeError(w, http.StatusBadRequest, m)
+			return false
+		}
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" {
-		writeError(w, http.StatusBadRequest, "o nome do projeto não pode ser vazio")
-		return in, false
+	if in.RepoURL != nil {
+		if m := limite("URL do repositório", *in.RepoURL, maxRepoURL); m != "" {
+			writeError(w, http.StatusBadRequest, m)
+			return false
+		}
+		norm, err := repourl.Normalize(*in.RepoURL)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "URL de repositório inválida")
+			return false
+		}
+		in.RepoURL = &norm
 	}
-	norm, err := repourl.Normalize(in.RepoURL)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "URL de repositório inválida")
-		return in, false
-	}
-	in.RepoURL = norm
-	return in, true
+	return true
 }
 
 const msgRepoDuplicado = "esse repositório já é um projeto do time"
 
 func (s *server) createProject(w http.ResponseWriter, r *http.Request, me store.Member) {
-	in, ok := lerProjeto(w, r)
-	if !ok {
+	var in projectIn
+	if !decode(w, r, &in) {
 		return
 	}
-	p, err := s.st.CreateProject(in.Name, in.RepoURL, s.deps.Now())
+	if in.Name == nil || in.RepoURL == nil {
+		writeError(w, http.StatusBadRequest, "informe nome e repositório")
+		return
+	}
+	if !validaProjeto(w, &in) {
+		return
+	}
+	p, err := s.st.CreateProject(*in.Name, *in.RepoURL, s.deps.Now())
 	if err != nil {
 		fail(w, err, msgRepoDuplicado)
 		return
@@ -141,11 +157,36 @@ func (s *server) patchProject(w http.ResponseWriter, r *http.Request, me store.M
 		writeError(w, http.StatusNotFound, "não encontrado")
 		return
 	}
-	in, ok := lerProjeto(w, r)
-	if !ok {
+	var in projectIn
+	if !decode(w, r, &in) {
 		return
 	}
-	p, err := s.st.UpdateProject(id, in.Name, in.RepoURL)
+	if !validaProjeto(w, &in) {
+		return
+	}
+	projs, err := s.st.ListProjects()
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	var cur *store.Project
+	for i := range projs {
+		if projs[i].ID == id {
+			cur = &projs[i]
+		}
+	}
+	if cur == nil {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	name, repo := cur.Name, cur.RepoURL
+	if in.Name != nil {
+		name = *in.Name
+	}
+	if in.RepoURL != nil {
+		repo = *in.RepoURL
+	}
+	p, err := s.st.UpdateProject(id, name, repo)
 	if err != nil {
 		fail(w, err, msgRepoDuplicado)
 		return
