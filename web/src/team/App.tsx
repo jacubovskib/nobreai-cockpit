@@ -3,10 +3,12 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'rea
 import { useQueryClient } from '@tanstack/react-query'
 import { teamFetch } from './api'
 import { useMe } from './queries'
+import { Admin } from './pages/Admin'
 import { AcceptInvite } from './pages/AcceptInvite'
 import { Board } from './pages/Board'
 import { CardPage } from './pages/CardPage'
 import { Login } from './pages/Login'
+import { NewCard } from './pages/NewCard'
 import { btn } from './ui'
 
 function Shell() {
@@ -62,8 +64,8 @@ export function App() {
       <Route element={<Shell />}>
         <Route path="/" element={<Board />} />
         <Route path="/card/:key" element={<CardPage />} />
-        <Route path="/novo" element={<Soon text="Novo card em breve." />} />
-        <Route path="/time" element={<Soon text="Gestão do time em breve." />} />
+        <Route path="/novo" element={<NewCard />} />
+        <Route path="/time" element={<Admin />} />
         <Route path="*" element={<Soon text="Página não encontrada." />} />
       </Route>
     </Routes>

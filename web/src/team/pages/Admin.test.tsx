@@ -1,0 +1,112 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { App } from '../App'
+import { Admin } from './Admin'
+import { ana, beto, mockFetch, wrap } from '../testutil'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const proj = { id: 1, name: 'api', repo_url: 'github.com/o/api', created_at: '' }
+const base = (extra: Record<string, unknown> = {}) => ({
+  'GET /api/me': ana, 'GET /api/members': [ana, beto], 'GET /api/projects': [proj],
+  'GET /api/settings': { name: 'Time X', key_prefix: 'PRD' }, ...extra,
+})
+const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
+  f.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method).map((c) => JSON.parse((c[1] as RequestInit).body as string))
+
+describe('Admin', () => {
+  it('lista membros com papel e projetos', async () => {
+    mockFetch(base())
+    wrap(<Admin />)
+    const m = await screen.findByRole('region', { name: 'Membros' })
+    expect(await within(m).findByText('Ana')).toBeInTheDocument()
+    expect(within(m).getAllByText('admin', { selector: '.badge' })).toHaveLength(1)
+    expect(within(m).getAllByText('membro', { selector: '.badge' })).toHaveLength(1)
+    const p = screen.getByRole('region', { name: 'Projetos' })
+    expect(await within(p).findByText('api')).toBeInTheDocument()
+    expect(within(p).getByText('github.com/o/api')).toBeInTheDocument()
+    expect(within(p).queryByRole('link')).toBeNull()
+  })
+  it('convidar mostra o link e copia', async () => {
+    const f = mockFetch(base({ 'POST /api/invites': { link: 'https://t/convite/abc' } }))
+    wrap(<Admin />)
+    const write = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true })
+    await userEvent.type(await screen.findByLabelText('E-mail do convidado'), 'c@x.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Convidar' }))
+    expect(await screen.findByLabelText(/Link do convite/)).toHaveValue('https://t/convite/abc')
+    expect(bodies(f, 'POST')).toEqual([{ email: 'c@x.com', role: 'membro' }])
+    await userEvent.click(screen.getByRole('button', { name: 'Copiar link' }))
+    await waitFor(() => expect(write).toHaveBeenCalledWith('https://t/convite/abc'))
+  })
+  it('remover membro pede confirmação na página', async () => {
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirm)
+    const f = mockFetch(base({ 'DELETE /api/members/2': () => ({ status: 204, text: '' }) }))
+    wrap(<Admin />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Remover Beto' }))
+    expect(f.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toBe(false)
+    expect(screen.getByText('Remover Beto?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar remoção' }))
+    await waitFor(() => expect(f.mock.calls.some((c) => c[0] === '/api/members/2' && (c[1] as RequestInit).method === 'DELETE')).toBe(true))
+    expect(confirm).not.toHaveBeenCalled()
+  })
+  it('remover o último admin mostra o erro', async () => {
+    mockFetch(base({ 'DELETE /api/members/1': () => ({ status: 409, body: { error: 'não dá para remover o último administrador' } }) }))
+    wrap(<Admin />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Remover Ana' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar remoção' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('último administrador')
+  })
+  it('cadastrar projeto mostra o erro de repositório duplicado', async () => {
+    mockFetch(base({ 'POST /api/projects': () => ({ status: 409, body: { error: 'esse repositório já é um projeto do time' } }) }))
+    wrap(<Admin />)
+    await userEvent.type(await screen.findByLabelText('Nome do novo projeto'), 'outro')
+    await userEvent.type(screen.getByLabelText('URL do repositório'), 'github.com/o/api')
+    await userEvent.click(screen.getByRole('button', { name: 'Cadastrar projeto' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('esse repositório já é um projeto do time')
+  })
+  it('editar projeto envia só o campo alterado', async () => {
+    const f = mockFetch(base({ 'PATCH /api/projects/1': proj }))
+    wrap(<Admin />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar api' }))
+    const n = screen.getByLabelText('Nome do projeto')
+    await userEvent.clear(n)
+    await userEvent.type(n, 'api2')
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar projeto' }))
+    await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ name: 'api2' }]))
+  })
+  it('edita nome e prefixo do time; prefixo inválido mostra o erro', async () => {
+    const f = mockFetch(base({
+      'PUT /api/settings': (init: RequestInit | undefined) => {
+        const b = JSON.parse(init!.body as string)
+        return b.key_prefix === 'x' ? { status: 400, body: { error: 'o prefixo deve ter de 2 a 6 letras maiúsculas' } } : { body: b }
+      },
+    }))
+    wrap(<Admin />)
+    const pre = await screen.findByLabelText('Prefixo das chaves')
+    await waitFor(() => expect(pre).toHaveValue('PRD'))
+    await userEvent.clear(pre)
+    await userEvent.type(pre, 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar configurações' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('letras maiúsculas')
+    await userEvent.clear(pre)
+    await userEvent.type(pre, 'ABC')
+    const nome = screen.getByLabelText('Nome do time')
+    await userEvent.clear(nome)
+    await userEvent.type(nome, 'Novo')
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar configurações' }))
+    await waitFor(() => expect(bodies(f, 'PUT')[1]).toEqual({ name: 'Novo', key_prefix: 'ABC' }))
+  })
+  it('membro comum não vê a aba Time', async () => {
+    mockFetch({ 'GET /api/me': beto, 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] })
+    wrap(<App />, '/')
+    await screen.findByRole('heading', { name: 'Board' })
+    expect(screen.queryByRole('link', { name: 'Time' })).toBeNull()
+  })
+  it('membro comum em /time vê aviso', async () => {
+    mockFetch({ 'GET /api/me': beto })
+    wrap(<App />, '/time')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Só administradores')
+  })
+})

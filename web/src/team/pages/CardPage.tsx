@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi, teamFetch } from '../api'
+import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
 import { cardDetailQuery, useMembers } from '../queries'
 import { COLUMNS, LIMITS, type Card, type CardDetail, type Member, type Question } from '../types'
 import { ErrorLine, btn, btnPrimary, input, label, panel, when } from '../ui'
@@ -268,6 +269,49 @@ function CopyMarkdown({ cardKey }: { cardKey: string }) {
   )
 }
 
+// Colar markdown no card: mostra uma prévia só com o que mudou; o PATCH leva só esses campos e só depois de confirmar.
+function PasteOnCard({ card }: { card: Card }) {
+  const qc = useQueryClient()
+  const [preview, setPreview] = useState<Partial<Parsed> | null>(null)
+  const [error, setError] = useState('')
+  const cur = { title: card.title.value, goal: card.goal.value, done_when: card.done_when.value }
+  const save = useMutation({
+    mutationFn: (body: Partial<Parsed>) => teamApi(`/api/cards/${card.key}`, { method: 'PATCH', body }),
+    onSuccess: () => { setPreview(null); setError(''); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
+    onError: (e) => setError(errText(e)),
+  })
+  function onParsed(p: Parsed) {
+    // Campo vazio no markdown colado não apaga o do card.
+    const diff: Partial<Parsed> = {}
+    for (const k of ['title', 'goal', 'done_when'] as const) if (p[k] !== '' && p[k] !== cur[k]) diff[k] = p[k]
+    setError('')
+    setPreview(diff)
+  }
+  const names: Record<keyof Parsed, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando' }
+  const keys = preview ? (Object.keys(preview) as (keyof Parsed)[]) : []
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <PasteMarkdown onParsed={onParsed} />
+      {preview && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
+          {keys.length === 0 && <span style={{ color: 'var(--text-2)' }}>Nada mudou em relação ao card.</span>}
+          {keys.map((k) => (
+            <div key={k}>
+              <strong style={{ fontSize: 13 }}>{names[k]}</strong>
+              <div style={{ whiteSpace: 'pre-wrap' }}>{preview[k]}</div>
+            </div>
+          ))}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" style={btnPrimary} disabled={keys.length === 0 || save.isPending} onClick={() => save.mutate(preview)}>Salvar campos colados</button>
+            <button type="button" style={btn} onClick={() => { setPreview(null); setError('') }}>Descartar</button>
+          </div>
+          <ErrorLine text={error} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 const FIELD_LABEL: Record<string, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando', assignee_id: 'Responsável' }
 const clip = (s: string) => (s.length > 80 ? `${s.slice(0, 80)}…` : s)
 
@@ -339,6 +383,7 @@ export function CardPage() {
         <ProductField id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
         <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
         <Assignee card={card} names={detail.members_by_id} />
+        <PasteOnCard card={card} />
         <CopyMarkdown cardKey={card.key} />
         <Cancel card={card} />
       </section>

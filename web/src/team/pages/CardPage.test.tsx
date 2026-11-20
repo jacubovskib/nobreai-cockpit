@@ -50,6 +50,20 @@ describe('CardPage', () => {
     await userEvent.selectOptions(sel, '2')
     await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ assignee_id: 2 }]))
   })
+  it('colar markdown mostra a prévia e só salva ao confirmar, com os campos alterados', async () => {
+    const f = mockFetch(base({
+      'POST /api/markdown/parse': { title: 'Login social', goal: 'Novo objetivo', done_when: '' },
+      'PATCH /api/cards/PRD-1': { card: card(), changes: [] },
+    }))
+    wrap(ui, '/card/PRD-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Colar markdown' }))
+    await userEvent.type(screen.getByLabelText('Markdown colado'), '# x')
+    await userEvent.click(screen.getByRole('button', { name: 'Preencher' }))
+    expect(await screen.findByText('Novo objetivo')).toBeInTheDocument()
+    expect(bodies(f, 'PATCH')).toEqual([])
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar campos colados' }))
+    await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ goal: 'Novo objetivo' }]))
+  })
   it('seção do dev é somente leitura e vazia', async () => {
     mockFetch(base())
     wrap(ui, '/card/PRD-1')
