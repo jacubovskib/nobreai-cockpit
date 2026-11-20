@@ -45,6 +45,9 @@ func addQuestion(tx querier, cardID, author int64, text, origin, askedBySide, ad
 	if text == "" {
 		return Question{}, fmt.Errorf("%w: a pergunta não pode ser vazia", ErrInvalid)
 	}
+	if err := checkMax("pergunta", text, MaxQuestion); err != nil {
+		return Question{}, err
+	}
 	if (askedBySide != "product" && askedBySide != "dev") || (addressedTo != "product" && addressedTo != "dev") {
 		return Question{}, fmt.Errorf("%w: lado deve ser product ou dev", ErrInvalid)
 	}
@@ -67,6 +70,9 @@ func (s *Store) AnswerQuestion(id, by int64, answer, origin string, at time.Time
 	answer = strings.TrimSpace(answer)
 	if answer == "" {
 		return Question{}, fmt.Errorf("%w: a resposta não pode ser vazia", ErrInvalid)
+	}
+	if err := checkMax("resposta", answer, MaxQuestion); err != nil {
+		return Question{}, err
 	}
 	var q Question
 	err := s.tx(func(tx *sql.Tx) error {

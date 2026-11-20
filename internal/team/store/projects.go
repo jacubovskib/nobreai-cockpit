@@ -22,6 +22,9 @@ func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 
 // CreateProject cria um projeto; repoURL já vem normalizada. Duplicada → ErrConflict.
 func (s *Store) CreateProject(name, repoURL string, at time.Time) (Project, error) {
+	if err := checkProject(name, repoURL); err != nil {
+		return Project{}, err
+	}
 	res, err := s.DB.Exec(`INSERT INTO projects(name, repo_url, created_at) VALUES (?,?,?)`,
 		name, repoURL, fmtTime(at))
 	if err != nil {
@@ -33,6 +36,9 @@ func (s *Store) CreateProject(name, repoURL string, at time.Time) (Project, erro
 
 // UpdateProject troca nome e repositório.
 func (s *Store) UpdateProject(id int64, name, repoURL string) (Project, error) {
+	if err := checkProject(name, repoURL); err != nil {
+		return Project{}, err
+	}
 	res, err := s.DB.Exec(`UPDATE projects SET name = ?, repo_url = ? WHERE id = ?`, name, repoURL, id)
 	if err != nil {
 		return Project{}, mapErr(err)

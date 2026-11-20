@@ -100,7 +100,7 @@ type projectIn struct {
 	RepoURL *string `json:"repo_url"`
 }
 
-// validaProjeto confere limites e normaliza a URL dos campos presentes.
+// validaProjeto confere o nome e normaliza a URL dos campos presentes.
 func validaProjeto(w http.ResponseWriter, in *projectIn) bool {
 	if in.Name != nil {
 		n := strings.TrimSpace(*in.Name)
@@ -109,16 +109,8 @@ func validaProjeto(w http.ResponseWriter, in *projectIn) bool {
 			writeError(w, http.StatusBadRequest, "o nome do projeto não pode ser vazio")
 			return false
 		}
-		if m := limite("nome do projeto", n, maxProjNome); m != "" {
-			writeError(w, http.StatusBadRequest, m)
-			return false
-		}
 	}
 	if in.RepoURL != nil {
-		if m := limite("URL do repositório", *in.RepoURL, maxRepoURL); m != "" {
-			writeError(w, http.StatusBadRequest, m)
-			return false
-		}
 		norm, err := repourl.Normalize(*in.RepoURL)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "URL de repositório inválida")

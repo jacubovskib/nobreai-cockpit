@@ -138,6 +138,9 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 	if strings.TrimSpace(in.Title) == "" {
 		return Card{}, fmt.Errorf("%w: o título não pode ser vazio", ErrInvalid)
 	}
+	if err := checkCardText(&in.Title, &in.Goal, &in.DoneWhen); err != nil {
+		return Card{}, err
+	}
 	var c Card
 	err := s.tx(func(tx *sql.Tx) error {
 		if err := checkAssignee(tx, in.AssigneeID); err != nil {
@@ -257,6 +260,9 @@ func idStr(p *int64) string {
 // PatchCard altera só os campos passados e que de fato mudam; cada mudança
 // vira um Change. Patch sem mudança real não grava nada.
 func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at time.Time) (Card, []Change, error) {
+	if err := checkCardText(p.Title, p.Goal, p.DoneWhen); err != nil {
+		return Card{}, nil, err
+	}
 	changes := []Change{}
 	var out Card
 	err := s.tx(func(tx *sql.Tx) error {
@@ -346,6 +352,9 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return Card{}, Question{}, fmt.Errorf("%w: a pergunta não pode ser vazia", ErrInvalid)
+	}
+	if err := checkMax("pergunta", question, MaxQuestion); err != nil {
+		return Card{}, Question{}, err
 	}
 	var out Card
 	var q Question

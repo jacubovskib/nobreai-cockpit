@@ -3,11 +3,9 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/team/cardmd"
@@ -81,10 +79,6 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request, me store.Mem
 	}
 	if strings.TrimSpace(in.Title) == "" {
 		writeError(w, http.StatusBadRequest, "o título não pode ser vazio")
-		return
-	}
-	if m := validaTexto(&in.Title, &in.Goal, &in.DoneWhen); m != "" {
-		writeError(w, http.StatusBadRequest, m)
 		return
 	}
 	c, err := s.st.CreateCard(store.NewCard{ProjectID: in.ProjectID, Title: in.Title, Goal: in.Goal,
@@ -173,10 +167,6 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		writeError(w, http.StatusBadRequest, "o título não pode ser vazio")
 		return
 	}
-	if m := validaTexto(in.Title, in.Goal, in.DoneWhen); m != "" {
-		writeError(w, http.StatusBadRequest, m)
-		return
-	}
 	p := store.CardPatch{Title: in.Title, Goal: in.Goal, DoneWhen: in.DoneWhen}
 	if in.AssigneeID != nil {
 		var id *int64
@@ -205,46 +195,6 @@ func (s *server) msgTransicao(key string, err error) string {
 	return msgNaoRevisao
 }
 
-// Limites de texto (em caracteres).
-const (
-	maxTitulo   = 200
-	maxTexto    = 4000
-	maxPergunta = 2000
-	maxProjNome = 120
-	maxRepoURL  = 500
-)
-
-// limite devolve a mensagem de erro (ou "") se v passa de max caracteres.
-func limite(campo, v string, max int) string {
-	if utf8.RuneCountInString(v) > max {
-		return fmt.Sprintf("%s: no máximo %d caracteres", campo, max)
-	}
-	return ""
-}
-
-// validaTexto confere os limites de título/objetivo/critério; nil = ausente.
-func validaTexto(title, goal, done *string) string {
-	if title != nil {
-		if strings.ContainsAny(*title, "\r\n") {
-			return "o título deve ter uma linha só"
-		}
-		if m := limite("título", *title, maxTitulo); m != "" {
-			return m
-		}
-	}
-	if goal != nil {
-		if m := limite("objetivo", *goal, maxTexto); m != "" {
-			return m
-		}
-	}
-	if done != nil {
-		if m := limite("critério de pronto", *done, maxTexto); m != "" {
-			return m
-		}
-	}
-	return ""
-}
-
 func (s *server) approve(w http.ResponseWriter, r *http.Request, me store.Member) {
 	c, err := s.st.Approve(r.PathValue("key"), me.ID, origem, s.deps.Now())
 	if err != nil {
@@ -263,10 +213,6 @@ func (s *server) returnCard(w http.ResponseWriter, r *http.Request, me store.Mem
 	}
 	if strings.TrimSpace(in.Question) == "" {
 		writeError(w, http.StatusBadRequest, "explique por que está devolvendo")
-		return
-	}
-	if m := limite("pergunta", in.Question, maxPergunta); m != "" {
-		writeError(w, http.StatusBadRequest, m)
 		return
 	}
 	c, q, err := s.st.Return(r.PathValue("key"), in.Question, me.ID, origem, s.deps.Now())
@@ -302,10 +248,6 @@ func (s *server) ask(w http.ResponseWriter, r *http.Request, me store.Member) {
 		writeError(w, http.StatusBadRequest, "a pergunta não pode ser vazia")
 		return
 	}
-	if m := limite("pergunta", in.Text, maxPergunta); m != "" {
-		writeError(w, http.StatusBadRequest, m)
-		return
-	}
 	c, err := s.st.Card(r.PathValue("key"))
 	if err != nil {
 		fail(w, err, "")
@@ -329,10 +271,6 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, me store.Member)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "não encontrado")
-		return
-	}
-	if m := limite("resposta", in.Answer, maxPergunta); m != "" {
-		writeError(w, http.StatusBadRequest, m)
 		return
 	}
 	q, err := s.st.AnswerQuestion(id, me.ID, in.Answer, origem, s.deps.Now())
