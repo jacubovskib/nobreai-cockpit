@@ -2,7 +2,8 @@ package store
 
 import (
 	"database/sql"
-	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -40,11 +41,12 @@ func scanQuestion(sc interface{ Scan(...any) error }) (Question, error) {
 }
 
 func addQuestion(tx querier, cardID, author int64, text, origin, askedBySide, addressedTo string, at time.Time) (Question, error) {
+	text = strings.TrimSpace(text)
 	if text == "" {
-		return Question{}, errors.New("a pergunta não pode ser vazia")
+		return Question{}, fmt.Errorf("%w: a pergunta não pode ser vazia", ErrInvalid)
 	}
 	if (askedBySide != "product" && askedBySide != "dev") || (addressedTo != "product" && addressedTo != "dev") {
-		return Question{}, errors.New("lado inválido: use product ou dev")
+		return Question{}, fmt.Errorf("%w: lado deve ser product ou dev", ErrInvalid)
 	}
 	res, err := tx.Exec(`INSERT INTO questions(card_id, author_id, text, origin, asked_by_side, addressed_to, created_at) VALUES (?,?,?,?,?,?,?)`,
 		cardID, author, text, origin, askedBySide, addressedTo, fmtTime(at))
@@ -62,6 +64,10 @@ func (s *Store) AddQuestion(cardID, author int64, text, origin, askedBySide, add
 
 // AnswerQuestion registra a primeira resposta; já respondida → ErrConflict.
 func (s *Store) AnswerQuestion(id, by int64, answer, origin string, at time.Time) (Question, error) {
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		return Question{}, fmt.Errorf("%w: a resposta não pode ser vazia", ErrInvalid)
+	}
 	var q Question
 	err := s.tx(func(tx *sql.Tx) error {
 		cur, err := scanQuestion(tx.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, id))

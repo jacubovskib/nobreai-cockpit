@@ -25,6 +25,8 @@ var (
 	ErrNotFound = errors.New("não encontrado")
 	// ErrConflict: unicidade violada ou transição inválida.
 	ErrConflict = errors.New("conflito")
+	// ErrInvalid: entrada vazia ou malformada.
+	ErrInvalid = errors.New("entrada inválida")
 )
 
 // Store encapsula a conexão com o banco.
@@ -130,10 +132,15 @@ type querier interface {
 	Exec(query string, args ...any) (sql.Result, error)
 }
 
-// fmtTime grava um horário como RFC3339Nano UTC.
-func fmtTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+// timeLayout tem largura fixa (9 casas): a ordem lexical do texto é a ordem
+// cronológica, então comparações em SQL funcionam.
+const timeLayout = "2006-01-02T15:04:05.000000000Z"
+
+// fmtTime grava um horário em UTC com largura fixa.
+func fmtTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 func parseTime(s string) time.Time {
+	// RFC3339Nano também aceita o layout de largura fixa.
 	t, _ := time.Parse(time.RFC3339Nano, s)
 	return t
 }
@@ -171,6 +178,9 @@ func mapErr(err error) error {
 		return ErrNotFound
 	case strings.Contains(err.Error(), "UNIQUE constraint failed"):
 		return ErrConflict
+	case strings.Contains(err.Error(), "FOREIGN KEY constraint failed"):
+		// projeto, responsável, card ou membro inexistente
+		return ErrNotFound
 	}
 	return err
 }

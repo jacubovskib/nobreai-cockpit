@@ -21,9 +21,9 @@ func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 }
 
 // CreateProject cria um projeto; repoURL já vem normalizada. Duplicada → ErrConflict.
-func (s *Store) CreateProject(name, repoURL string) (Project, error) {
+func (s *Store) CreateProject(name, repoURL string, at time.Time) (Project, error) {
 	res, err := s.DB.Exec(`INSERT INTO projects(name, repo_url, created_at) VALUES (?,?,?)`,
-		name, repoURL, fmtTime(time.Now()))
+		name, repoURL, fmtTime(at))
 	if err != nil {
 		return Project{}, mapErr(err)
 	}

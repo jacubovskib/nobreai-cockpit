@@ -27,11 +27,11 @@ func novo(t *testing.T) *Store {
 // base cria um membro e um projeto.
 func base(t *testing.T, s *Store) (Member, Project) {
 	t.Helper()
-	m, err := s.CreateMember("ana@x.com", "Ana", "admin", "hash")
+	m, err := s.CreateMember("ana@x.com", "Ana", "admin", "hash", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.CreateProject("App", "github.com/org/app")
+	p, err := s.CreateProject("App", "github.com/org/app", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestCreateCard_ConcurrentKeys(t *testing.T) {
 func TestPatchCard(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h")
+	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
 	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", Goal: "g", DoneWhen: "d"}, m.ID, "web", t0)
 
 	t1 := t0.Add(time.Hour)
@@ -216,7 +216,7 @@ func TestApproveReturnCancel(t *testing.T) {
 func TestListCards_OrderAndFilter(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	p2, _ := s.CreateProject("Outro", "github.com/org/outro")
+	p2, _ := s.CreateProject("Outro", "github.com/org/outro", t0)
 	a, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "a"}, m.ID, "web", t0)
 	b, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "b", AssigneeID: &m.ID}, m.ID, "web", t0.Add(time.Minute))
 	c, _ := s.CreateCard(NewCard{ProjectID: p2.ID, Title: "c"}, m.ID, "web", t0.Add(2*time.Minute))
@@ -309,7 +309,7 @@ func TestQuestions(t *testing.T) {
 func TestMembers(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	if _, err := s.CreateMember("ANA@x.com", "Outra", "membro", "h"); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateMember("ANA@x.com", "Outra", "membro", "h", t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicado: %v", err)
 	}
 	got, err := s.MemberByEmail("ANA@X.COM")
@@ -319,7 +319,7 @@ func TestMembers(t *testing.T) {
 	if _, err := s.MemberByEmail("zz@x.com"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
-	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h")
+	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
 	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", AssigneeID: &b.ID}, m.ID, "web", t0)
 	if c.AssigneeID == nil || c.AssignedBy == nil || *c.AssignedBy != m.ID {
 		t.Fatalf("responsável na criação: %+v", c)
@@ -349,10 +349,10 @@ func TestMembers(t *testing.T) {
 func TestProjects(t *testing.T) {
 	s := novo(t)
 	_, p := base(t, s)
-	if _, err := s.CreateProject("Dup", "github.com/org/app"); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateProject("Dup", "github.com/org/app", t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("duplicado: %v", err)
 	}
-	p2, _ := s.CreateProject("B", "github.com/org/b")
+	p2, _ := s.CreateProject("B", "github.com/org/b", t0)
 	if _, err := s.UpdateProject(p2.ID, "B", "github.com/org/app"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("update duplicado: %v", err)
 	}
@@ -366,5 +366,80 @@ func TestProjects(t *testing.T) {
 	l, _ := s.ListProjects()
 	if len(l) != 2 {
 		t.Fatalf("lista = %d", len(l))
+	}
+}
+
+func TestFixes_ChangesTimesValidation(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A"}, m.ID, "web", t0)
+
+	// transições gravam Change
+	s.SetColumn(c.Key, domain.Revisao)
+	s.Approve(c.Key, m.ID, "web", t0)
+	s.SetColumn(c.Key, domain.Revisao)
+	s.Return(c.Key, " ajustar ", m.ID, "mcp", t0)
+	s.Cancel(c.Key, m.ID, "web", t0)
+	ch, _ := s.Changes(c.ID)
+	if len(ch) != 3 || ch[0].Field != "column" || ch[0].Old != "revisao" || ch[0].New != "concluido" ||
+		ch[1].New != "pausado" || ch[1].Origin != "mcp" || ch[2].Field != "canceled" || ch[2].New != "true" {
+		t.Fatalf("changes = %+v", ch)
+	}
+	qs, _ := s.Questions(c.ID)
+	if qs[0].Text != "ajustar" {
+		t.Fatalf("texto = %q", qs[0].Text)
+	}
+
+	// horário de largura fixa
+	var raw string
+	s.DB.QueryRow(`SELECT created_at FROM cards WHERE id = ?`, c.ID).Scan(&raw)
+	if raw != "2026-11-19T10:00:00.000000000Z" {
+		t.Fatalf("created_at = %q", raw)
+	}
+	if got := parseTime("2026-11-19T10:00:00.5Z"); got.Nanosecond() != 500000000 {
+		t.Fatalf("parse RFC3339Nano: %v", got)
+	}
+
+	// FK -> ErrNotFound
+	if _, err := s.CreateCard(NewCard{ProjectID: 999, Title: "x"}, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("projeto inexistente: %v", err)
+	}
+	bad := int64(999)
+	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", AssigneeID: &bad}, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("responsável inexistente: %v", err)
+	}
+	if _, err := s.AddQuestion(999, m.ID, "x", "web", "dev", "product", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("card inexistente: %v", err)
+	}
+
+	// responsável removido
+	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
+	s.RemoveMember(b.ID, t0)
+	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", AssigneeID: &b.ID}, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
+		t.Fatalf("create removido: %v", err)
+	}
+	c2, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "y"}, m.ID, "web", t0)
+	as := &b.ID
+	if _, _, err := s.PatchCard(c2.Key, CardPatch{AssigneeID: &as}, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
+		t.Fatalf("patch removido: %v", err)
+	}
+
+	// ErrInvalid
+	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "  "}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("título vazio: %v", err)
+	}
+	s.SetColumn(c2.Key, domain.Revisao)
+	if _, _, err := s.Return(c2.Key, "  ", m.ID, "web", t0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("return vazio: %v", err)
+	}
+	if got, _ := s.Card(c2.Key); got.Column != domain.Revisao {
+		t.Fatalf("coluna mudou: %s", got.Column)
+	}
+	if _, err := s.AddQuestion(c2.ID, m.ID, " ", "web", "dev", "product", t0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("pergunta vazia: %v", err)
+	}
+	q, _ := s.AddQuestion(c2.ID, m.ID, "x", "web", "dev", "product", t0)
+	if _, err := s.AnswerQuestion(q.ID, m.ID, " \n", "web", t0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("resposta vazia: %v", err)
 	}
 }

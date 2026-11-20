@@ -135,8 +135,14 @@ func cardByKey(q querier, key string) (Card, error) {
 
 // CreateCard cria o card em backlog e aloca a chave na mesma transação.
 func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (Card, error) {
+	if strings.TrimSpace(in.Title) == "" {
+		return Card{}, fmt.Errorf("%w: o título não pode ser vazio", ErrInvalid)
+	}
 	var c Card
 	err := s.tx(func(tx *sql.Tx) error {
+		if err := checkAssignee(tx, in.AssigneeID); err != nil {
+			return err
+		}
 		var n int64
 		if err := tx.QueryRow(`UPDATE key_counter SET n = n + 1 WHERE id = 1 RETURNING n`).Scan(&n); err != nil {
 			return err
@@ -226,6 +232,21 @@ func addChange(tx querier, cardID, member int64, field, old, new, origin string,
 	return Change{ID: id, CardID: cardID, MemberID: member, Field: field, Old: old, New: new, Origin: origin, At: at.UTC()}, nil
 }
 
+// checkAssignee recusa responsável inexistente (ErrNotFound) ou removido (ErrConflict).
+func checkAssignee(q querier, id *int64) error {
+	if id == nil {
+		return nil
+	}
+	var removed sql.NullString
+	if err := q.QueryRow(`SELECT removed_at FROM members WHERE id = ?`, *id).Scan(&removed); err != nil {
+		return mapErr(err)
+	}
+	if removed.Valid {
+		return ErrConflict
+	}
+	return nil
+}
+
 func idStr(p *int64) string {
 	if p == nil {
 		return ""
@@ -270,6 +291,9 @@ func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at t
 		if p.AssigneeID != nil {
 			novo := *p.AssigneeID
 			if idStr(novo) != idStr(c.AssigneeID) {
+				if err := checkAssignee(tx, novo); err != nil {
+					return err
+				}
 				if novo == nil {
 					_, err = tx.Exec(`UPDATE cards SET assignee_id = NULL, assigned_by = NULL, assigned_at = NULL WHERE id = ?`, c.ID)
 				} else {
@@ -308,6 +332,9 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 		if _, err := tx.Exec(`UPDATE cards SET col = ? WHERE id = ?`, string(domain.Concluido), c.ID); err != nil {
 			return err
 		}
+		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Concluido), origin, at); err != nil {
+			return err
+		}
 		out, err = cardByKey(tx, key)
 		return err
 	})
@@ -316,6 +343,10 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 
 // Return devolve de revisao para pausado com uma pergunta ao dev (obrigatória).
 func (s *Store) Return(key, question string, by int64, origin string, at time.Time) (Card, Question, error) {
+	question = strings.TrimSpace(question)
+	if question == "" {
+		return Card{}, Question{}, fmt.Errorf("%w: a pergunta não pode ser vazia", ErrInvalid)
+	}
 	var out Card
 	var q Question
 	err := s.tx(func(tx *sql.Tx) error {
@@ -331,6 +362,9 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE cards SET col = ? WHERE id = ?`, string(domain.Pausado), c.ID); err != nil {
+			return err
+		}
+		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Pausado), origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)
@@ -356,8 +390,15 @@ func (s *Store) Cancel(key string, by int64, origin string, at time.Time) (Card,
 			}
 			return ErrConflict
 		}
-		out, err = cardByKey(tx, key)
-		return err
+		c, err := cardByKey(tx, key)
+		if err != nil {
+			return err
+		}
+		if _, err := addChange(tx, c.ID, by, "canceled", "", "true", origin, at); err != nil {
+			return err
+		}
+		out = c
+		return nil
 	})
 	return out, err
 }

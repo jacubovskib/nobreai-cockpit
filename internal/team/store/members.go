@@ -32,10 +32,10 @@ func scanMember(sc interface{ Scan(...any) error }) (Member, error) {
 }
 
 // CreateMember cria um membro; o e-mail é guardado em minúsculas e é único.
-func (s *Store) CreateMember(email, name, role, passwordHash string) (Member, error) {
+func (s *Store) CreateMember(email, name, role, passwordHash string, at time.Time) (Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	res, err := s.DB.Exec(`INSERT INTO members(email, name, role, password_hash, created_at) VALUES (?,?,?,?,?)`,
-		email, name, role, passwordHash, fmtTime(time.Now()))
+		email, name, role, passwordHash, fmtTime(at))
 	if err != nil {
 		return Member{}, mapErr(err)
 	}
