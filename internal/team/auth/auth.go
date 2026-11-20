@@ -63,6 +63,9 @@ func HashPassword(pw string) (string, error) {
 	if utf8.RuneCountInString(pw) < minPasswordLen {
 		return "", errors.New("a senha precisa de ao menos 10 caracteres")
 	}
+	if len(pw) > 72 { // limite do bcrypt
+		return "", errors.New("a senha pode ter no máximo 72 bytes")
+	}
 	b, err := bcrypt.GenerateFromPassword([]byte(pw), bcryptCost)
 	return string(b), err
 }
@@ -73,9 +76,21 @@ var (
 	dummyHash []byte
 )
 
-func gastaTempo(pw string) {
+func iniciaDummy() {
 	dummyOnce.Do(func() { dummyHash, _ = bcrypt.GenerateFromPassword([]byte("senha-fantasma"), bcryptCost) })
-	bcrypt.CompareHashAndPassword(dummyHash, []byte(pw))
+}
+
+func gastaTempo(pw string) {
+	iniciaDummy()
+	_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(pw))
+}
+
+// NewAuth monta o Auth e já calcula o hash fantasma, para que o primeiro
+// e-mail desconhecido não demore mais que os outros. A struct literal
+// continua utilizável (o hash é calculado sob demanda nesse caso).
+func NewAuth(st *store.Store, now func() time.Time, secure bool) *Auth {
+	iniciaDummy()
+	return &Auth{St: st, Now: now, Secure: secure}
 }
 
 func newToken() (string, error) {
@@ -171,47 +186,38 @@ func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) 
 	return m, err
 }
 
-// Login confere e-mail e senha e abre uma sessão de 30 dias. Depois de 5
-// falhas em 15 minutos, recusa com ErrTooMany até a janela passar.
+// Login confere e-mail e senha e abre uma sessão de 30 dias. A tentativa é
+// registrada ANTES do bcrypt, numa transação; a partir da 6ª tentativa em 15
+// minutos recusa com ErrTooMany sem rodar bcrypt. O sucesso apaga as tentativas.
 func (a *Auth) Login(email, password string) (string, store.Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	now := a.now()
-	n, err := a.St.CountLoginFailures(email, now.Add(-failWindow))
+	n, err := a.St.RegisterLoginAttempt(email, now, now.Add(-failWindow))
 	if err != nil {
 		return "", store.Member{}, err
 	}
-	if n >= maxFailures {
+	if n > maxFailures {
 		return "", store.Member{}, ErrTooMany
 	}
 	m, err := a.St.MemberByEmail(email)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		gastaTempo(password)
-		return a.falha(email, now)
+		return "", store.Member{}, ErrInvalid
 	case err != nil:
 		return "", store.Member{}, err
 	}
 	if bcrypt.CompareHashAndPassword([]byte(m.PasswordHash), []byte(password)) != nil || m.RemovedAt != nil {
-		return a.falha(email, now)
+		return "", store.Member{}, ErrInvalid
 	}
 	tok, err := newToken()
 	if err != nil {
 		return "", store.Member{}, err
 	}
-	if err := a.St.CreateSession(hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
-		return "", store.Member{}, err
-	}
-	if err := a.St.ClearLoginFailures(email); err != nil {
+	if err := a.St.CompleteLogin(email, hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
 		return "", store.Member{}, err
 	}
 	return tok, m, nil
-}
-
-func (a *Auth) falha(email string, now time.Time) (string, store.Member, error) {
-	if err := a.St.AddLoginFailure(email, now); err != nil {
-		return "", store.Member{}, err
-	}
-	return "", store.Member{}, ErrInvalid
 }
 
 // Logout encerra a sessão.

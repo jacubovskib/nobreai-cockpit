@@ -88,7 +88,7 @@ func (s *Store) SessionMember(tokenHash string, now time.Time) (Member, error) {
 		return Member{}, mapErr(err)
 	}
 	if !parseTime(exp).After(now) {
-		s.DeleteSession(tokenHash)
+		_ = s.DeleteSession(tokenHash) // limpeza oportunista; falhar aqui não muda a resposta
 		return Member{}, ErrNotFound
 	}
 	m, err := s.MemberByID(memberID)
@@ -107,23 +107,31 @@ func (s *Store) DeleteSession(tokenHash string) error {
 	return err
 }
 
-// AddLoginFailure registra uma falha de login para o e-mail (em minúsculas).
-func (s *Store) AddLoginFailure(email string, at time.Time) error {
-	_, err := s.DB.Exec(`INSERT INTO login_failures(email, at) VALUES (?,?)`,
-		strings.ToLower(strings.TrimSpace(email)), fmtTime(at))
-	return err
-}
-
-// CountLoginFailures conta as falhas do e-mail depois de `since`.
-func (s *Store) CountLoginFailures(email string, since time.Time) (int, error) {
+// RegisterLoginAttempt registra uma tentativa de login para o e-mail e devolve
+// quantas tentativas (contando esta) existem depois de `since`. Insere e conta
+// numa só transação imediata, então requisições concorrentes não furam o limite.
+func (s *Store) RegisterLoginAttempt(email string, at, since time.Time) (int, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
 	var n int
-	err := s.DB.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND at > ?`,
-		strings.ToLower(strings.TrimSpace(email)), fmtTime(since)).Scan(&n)
+	err := s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO login_failures(email, at) VALUES (?,?)`, email, fmtTime(at)); err != nil {
+			return err
+		}
+		return tx.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND at > ?`,
+			email, fmtTime(since)).Scan(&n)
+	})
 	return n, err
 }
 
-// ClearLoginFailures apaga as falhas do e-mail.
-func (s *Store) ClearLoginFailures(email string) error {
-	_, err := s.DB.Exec(`DELETE FROM login_failures WHERE email = ?`, strings.ToLower(strings.TrimSpace(email)))
-	return err
+// CompleteLogin apaga as tentativas do e-mail e cria a sessão, atomicamente.
+func (s *Store) CompleteLogin(email, tokenHash string, memberID int64, at, expires time.Time) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM login_failures WHERE email = ?`, email); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO login_sessions(token_hash, member_id, created_at, expires_at) VALUES (?,?,?,?)`,
+			tokenHash, memberID, fmtTime(at), fmtTime(expires))
+		return mapErr(err)
+	})
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,6 +61,24 @@ func novo(t *testing.T) *env {
 func (e *env) convida(t *testing.T, email, role string) string {
 	t.Helper()
 	tok, err := e.a.Invite(email, role, e.admin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func (e *env) aceita(t *testing.T, email, name, pw string) store.Member {
+	t.Helper()
+	m, err := e.a.AcceptInvite(e.convida(t, email, "membro"), name, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func (e *env) entra(t *testing.T, email, pw string) string {
+	t.Helper()
+	tok, _, err := e.a.Login(email, pw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,8 +224,7 @@ func TestInvite_Rejections(t *testing.T) {
 
 func TestInvite_EmailDeRemovidoContinuaOcupado(t *testing.T) {
 	e := novo(t)
-	tok := e.convida(t, "bia@x.com", "membro")
-	m, _ := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	m := e.aceita(t, "bia@x.com", "Bia", "senha-da-bia-123")
 	// novo convite emitido antes da remoção, aceito depois
 	tok2 := e.convida(t, "dud@x.com", "membro")
 	d, err := e.a.AcceptInvite(tok2, "Dud", "senha-do-dud-123")
@@ -224,7 +242,9 @@ func TestInvite_EmailDeRemovidoContinuaOcupado(t *testing.T) {
 	if err := e.a.St.CreateInvite("dud@x.com", "membro", hash, e.admin.ID, t0, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	e.a.St.RemoveMember(d.ID, t0)
+	if err := e.a.St.RemoveMember(d.ID, t0); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.a.AcceptInvite("tok-pendente", "Dud", "senha-do-dud-123"); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("aceitar para removido: %v", err)
 	}
@@ -232,12 +252,8 @@ func TestInvite_EmailDeRemovidoContinuaOcupado(t *testing.T) {
 
 func TestRemoveMember_KillsSessions(t *testing.T) {
 	e := novo(t)
-	tok := e.convida(t, "bia@x.com", "membro")
-	m, _ := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
-	st, _, err := e.a.Login("bia@x.com", "senha-da-bia-123")
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := e.aceita(t, "bia@x.com", "Bia", "senha-da-bia-123")
+	st := e.entra(t, "bia@x.com", "senha-da-bia-123")
 	if _, ok := e.a.Member(reqCom(st)); !ok {
 		t.Fatal("deveria estar logada")
 	}
@@ -251,9 +267,8 @@ func TestRemoveMember_KillsSessions(t *testing.T) {
 
 func TestMember_RemovidoMesmoComLinhaDeSessao(t *testing.T) {
 	e := novo(t)
-	tok := e.convida(t, "bia@x.com", "membro")
-	m, _ := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
-	st, _, _ := e.a.Login("bia@x.com", "senha-da-bia-123")
+	m := e.aceita(t, "bia@x.com", "Bia", "senha-da-bia-123")
+	st := e.entra(t, "bia@x.com", "senha-da-bia-123")
 	// remove direto no banco, sem apagar a sessão
 	if _, err := e.a.St.DB.Exec(`UPDATE members SET removed_at = ? WHERE id = ?`, "2026-11-19T10:00:00.000000000Z", m.ID); err != nil {
 		t.Fatal(err)
@@ -265,7 +280,7 @@ func TestMember_RemovidoMesmoComLinhaDeSessao(t *testing.T) {
 
 func TestSessao_Expira(t *testing.T) {
 	e := novo(t)
-	st, _, _ := e.a.Login("ana@x.com", "senha-do-admin")
+	st := e.entra(t, "ana@x.com", "senha-do-admin")
 	e.now = e.now.Add(29 * 24 * time.Hour)
 	if _, ok := e.a.Member(reqCom(st)); !ok {
 		t.Fatal("aos 29 dias ainda vale")
@@ -275,7 +290,9 @@ func TestSessao_Expira(t *testing.T) {
 		t.Fatal("aos 31 dias deveria ter expirado")
 	}
 	var n int
-	e.a.St.DB.QueryRow(`SELECT COUNT(*) FROM login_sessions`).Scan(&n)
+	if err := e.a.St.DB.QueryRow(`SELECT COUNT(*) FROM login_sessions`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if n != 0 {
 		t.Fatalf("sessão expirada não foi apagada: %d", n)
 	}
@@ -283,7 +300,7 @@ func TestSessao_Expira(t *testing.T) {
 
 func TestLogout(t *testing.T) {
 	e := novo(t)
-	st, _, _ := e.a.Login("ana@x.com", "senha-do-admin")
+	st := e.entra(t, "ana@x.com", "senha-do-admin")
 	if err := e.a.Logout(st); err != nil {
 		t.Fatal(err)
 	}
@@ -297,18 +314,27 @@ func TestLogout(t *testing.T) {
 
 func TestCookie(t *testing.T) {
 	e := novo(t)
-	e.a.Secure = true
+	// padrão: Secure=false
 	w := httptest.NewRecorder()
+	e.a.SetCookie(w, "abc")
+	if c := w.Result().Cookies()[0]; c.Secure {
+		t.Fatal("Secure deveria ser falso por padrão")
+	}
+	e.a.Secure = true
+	w = httptest.NewRecorder()
 	e.a.SetCookie(w, "abc")
 	c := w.Result().Cookies()[0]
 	if c.Name != CookieName || c.Value != "abc" || !c.HttpOnly || !c.Secure ||
 		c.SameSite != http.SameSiteLaxMode || c.MaxAge != 30*24*3600 || c.Path != "/" {
 		t.Fatalf("cookie: %+v", c)
 	}
+	if want := t0.Add(30 * 24 * time.Hour); !c.Expires.Equal(want) {
+		t.Fatalf("Expires = %v, quer %v", c.Expires, want)
+	}
 	w = httptest.NewRecorder()
 	e.a.ClearCookie(w)
 	c = w.Result().Cookies()[0]
-	if c.MaxAge >= 0 || c.Value != "" {
+	if c.MaxAge >= 0 || c.Value != "" || c.Path != "/" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
 		t.Fatalf("limpar: %+v", c)
 	}
 }
@@ -316,30 +342,124 @@ func TestCookie(t *testing.T) {
 func TestTokensHashed(t *testing.T) {
 	e := novo(t)
 	inv := e.convida(t, "bia@x.com", "membro")
-	sess, _, _ := e.a.Login("ana@x.com", "senha-do-admin")
-	for _, tok := range []string{inv, sess} {
-		for _, q := range []string{
-			`SELECT token_hash FROM invites`,
-			`SELECT token_hash FROM login_sessions`,
-		} {
-			rows, err := e.a.St.DB.Query(q)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for rows.Next() {
-				var v string
-				rows.Scan(&v)
-				if strings.Contains(v, tok) || v == tok {
-					t.Fatalf("token em claro: %s", q)
-				}
-				if len(v) != 64 {
-					t.Fatalf("esperava sha256 hex: %q", v)
-				}
-			}
-			rows.Close()
-		}
-	}
+	sess := e.entra(t, "ana@x.com", "senha-do-admin")
 	if len(inv) < 43 {
 		t.Fatalf("token curto: %d", len(inv))
+	}
+	// varre toda coluna TEXT de toda tabela atrás do token em claro
+	tabs, err := e.a.St.DB.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nomes []string
+	for tabs.Next() {
+		var n string
+		if err := tabs.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		nomes = append(nomes, n)
+	}
+	if err := tabs.Err(); err != nil {
+		t.Fatal(err)
+	}
+	tabs.Close()
+	for _, tb := range nomes {
+		cols, err := e.a.St.DB.Query(`SELECT name FROM pragma_table_info('` + tb + `') WHERE type = 'TEXT'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cs []string
+		for cols.Next() {
+			var c string
+			if err := cols.Scan(&c); err != nil {
+				t.Fatal(err)
+			}
+			cs = append(cs, c)
+		}
+		if err := cols.Err(); err != nil {
+			t.Fatal(err)
+		}
+		cols.Close()
+		for _, c := range cs {
+			for _, tok := range []string{inv, sess} {
+				var n int
+				q := `SELECT COUNT(*) FROM ` + tb + ` WHERE instr(` + c + `, ?) > 0`
+				if err := e.a.St.DB.QueryRow(q, tok).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				if n != 0 {
+					t.Fatalf("token em claro em %s.%s", tb, c)
+				}
+			}
+		}
+	}
+	// e o que está nas colunas de token é sha256 hex
+	for _, q := range []string{`SELECT token_hash FROM invites`, `SELECT token_hash FROM login_sessions`} {
+		rows, err := e.a.St.DB.Query(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			if len(v) != 64 {
+				t.Fatalf("esperava sha256 hex: %q", v)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+	}
+}
+
+func TestLogin_Concorrente(t *testing.T) {
+	e := novo(t)
+	const n = 10
+	res := make(chan error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, err := e.a.Login("ana@x.com", "errada")
+			res <- err
+		}()
+	}
+	wg.Wait()
+	close(res)
+	inv, many := 0, 0
+	for err := range res {
+		switch {
+		case errors.Is(err, ErrInvalid):
+			inv++
+		case errors.Is(err, ErrTooMany):
+			many++
+		default:
+			t.Fatalf("erro inesperado: %v", err)
+		}
+	}
+	if inv > 5 || inv+many != n {
+		t.Fatalf("ErrInvalid=%d ErrTooMany=%d", inv, many)
+	}
+}
+
+func TestHashPassword_Longa(t *testing.T) {
+	_, err := HashPassword(strings.Repeat("a", 73))
+	if err == nil || err.Error() != "a senha pode ter no máximo 72 bytes" {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := HashPassword(strings.Repeat("a", 72)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewAuth(t *testing.T) {
+	e := novo(t)
+	a := NewAuth(e.a.St, nil, true)
+	if a.St == nil || !a.Secure || a.now().IsZero() {
+		t.Fatal("NewAuth mal montado")
 	}
 }
