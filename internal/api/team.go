@@ -127,9 +127,22 @@ func (s *server) teamShareCost(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	cur, err := s.shareCost()
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
 	if err := s.st.PutKV(kvShareCost, in.Share); err != nil {
 		writeStoreError(w, err, "")
 		return
+	}
+	if cur != in.Share {
+		// O retrato muda (custo some ou volta): todos os cards sobem de novo.
+		if _, err := s.st.EnqueueSyncedCards(); err != nil {
+			writeStoreError(w, err, "")
+			return
+		}
+		s.deps.Team.Kick()
 	}
 	s.publish("team")
 	w.WriteHeader(http.StatusNoContent)
@@ -241,7 +254,8 @@ func (s *server) teamLink(w http.ResponseWriter, r *http.Request) {
 }
 
 // teamUnlink desliga o projeto: avisa o servidor primeiro, mas uma falha de
-// rede não impede o desligamento local (desligar tem de parar o envio).
+// rede não impede o desligamento local (desligar tem de parar o envio); o
+// aviso fica pendente e o worker reenvia (TeamSync.Unlink).
 func (s *server) teamUnlink(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Path string `json:"path"`
@@ -266,7 +280,7 @@ func (s *server) teamUnlink(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), teamTimeout)
 	defer cancel()
 	if err := s.deps.Team.Unlink(ctx, l.TeamProjectID); err != nil {
-		log.Printf("time: avisar o desligamento: %v", err)
+		log.Printf("time: avisar o desligamento (fica pendente se foi a rede): %v", err)
 	}
 	if err := s.st.UnlinkTeamProject(repo.ID); err != nil {
 		writeStoreError(w, err, "")

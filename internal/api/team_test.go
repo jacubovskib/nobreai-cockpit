@@ -336,3 +336,34 @@ func TestMeResume_AceitaChaveDoTime(t *testing.T) {
 		t.Fatalf("key = %q, quer %q", k, c.Key)
 	}
 }
+
+// Mudar "compartilhar custo" põe todos os cards sincronizados na fila: desligar
+// tem de tirar do servidor do time o custo que já subiu.
+func TestTeam_CompartilharCustoReenviaCards(t *testing.T) {
+	ft := &fakeTeam{status: teamsync.Status{Connected: true}}
+	a := newTeamAPI(t, ft)
+	p := a.project(t)
+	if _, err := a.st.LinkTeamProject(store.TeamLink{ProjectID: p.ID, TeamProjectID: 7, TeamProjectName: "API"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.st.CreateCard(domain.Card{Title: "c", ProjectID: p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.st.DB.Exec(`DELETE FROM team_outbox`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := a.do(t, "PUT", "/api/team/share-cost", map[string]bool{"share": false}, 0); rec.Code != 204 {
+		t.Fatalf("share-cost %d %s", rec.Code, rec.Body)
+	}
+	if n, _, _ := a.st.OutboxStats(); n != 1 || ft.kicks == 0 {
+		t.Fatalf("fila = %d, kicks = %d", n, ft.kicks)
+	}
+	// sem mudança, nada entra na fila
+	if _, err := a.st.DB.Exec(`DELETE FROM team_outbox`); err != nil {
+		t.Fatal(err)
+	}
+	a.do(t, "PUT", "/api/team/share-cost", map[string]bool{"share": false}, 0)
+	if n, _, _ := a.st.OutboxStats(); n != 0 {
+		t.Fatalf("fila sem mudança = %d", n)
+	}
+}

@@ -254,3 +254,20 @@ func TestTeamLogin_ToleraErroPassageiro(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestTeamStatus_MostraRecusados(t *testing.T) {
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"status":{"connected":true,"url":"https://time.example","pending":0,"failing":0,
+			"rejected":2,"rejected_reason":"o card PRD-3 pertence a outro dispositivo"},"links":[],"share_cost":true}`))
+	})
+	r := runTeam(t, addr, "", nil, "team", "status")
+	if want := "2 cards recusados pelo servidor do time: o card PRD-3 pertence a outro dispositivo"; r.code != 0 || !strings.Contains(r.stdout, want) {
+		t.Fatalf("falta %q em %+v", want, r)
+	}
+	addr = fake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"status":{"connected":true,"url":"https://time.example"},"links":[],"share_cost":true}`))
+	})
+	if r := runTeam(t, addr, "", nil, "team", "status"); strings.Contains(r.stdout, "recusad") {
+		t.Fatalf("sem recusa mostrou: %q", r.stdout)
+	}
+}

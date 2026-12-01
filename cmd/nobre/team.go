@@ -207,6 +207,13 @@ func (c *cli) teamStatus() error {
 		fmt.Fprintf(c.out, "Último erro: %s\n", s.LastError)
 	}
 	fmt.Fprintf(c.out, "Fila: %d pendentes, %d com erro\n", s.Pending, s.Failing)
+	if s.Rejected > 0 {
+		cards := "cards recusados"
+		if s.Rejected == 1 {
+			cards = "card recusado"
+		}
+		fmt.Fprintf(c.out, "%d %s pelo servidor do time: %s\n", s.Rejected, cards, s.RejectedReason)
+	}
 	if len(r.Links) == 0 {
 		fmt.Fprintln(c.out, "Projetos ligados: nenhum")
 		return nil
