@@ -248,8 +248,10 @@ func (a *Auth) InviteInfo(token string) (email, role string, err error) {
 }
 
 // AcceptInvite consome o convite e cria o membro; se o e-mail é de um membro
-// removido, reativa esse membro (mesmo id e histórico).
-func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) {
+// removido, reativa esse membro (mesmo id e histórico). ip é o IP do cliente
+// (api.ClientIP): vira par conhecido, para o teto por e-mail não barrar o
+// primeiro login dele.
+func (a *Auth) AcceptInvite(token, name, password, ip string) (store.Member, error) {
 	inv, err := a.pendente(token)
 	if err != nil {
 		return store.Member{}, err
@@ -268,7 +270,7 @@ func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) 
 	if err != nil {
 		return store.Member{}, err
 	}
-	m, err := a.St.AcceptInvite(hashToken(token), name, hash, a.now())
+	m, err := a.St.AcceptInvite(hashToken(token), name, hash, chaveIP(ip), a.now())
 	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
 		return store.Member{}, ErrInvalid
 	}
@@ -403,7 +405,8 @@ func (a *Auth) ResetInfo(token string) (store.Member, error) {
 
 // ResetPassword troca a senha pelo link de redefinição (mesmas regras de senha
 // do convite), derruba todas as sessões do membro e abre uma nova, que devolve.
-func (a *Auth) ResetPassword(token, password string) (string, store.Member, error) {
+// Os IPs conhecidos do membro são trocados pelo ip de quem usou o link.
+func (a *Auth) ResetPassword(token, password, ip string) (string, store.Member, error) {
 	if _, err := a.ResetInfo(token); err != nil {
 		return "", store.Member{}, err
 	}
@@ -416,7 +419,7 @@ func (a *Auth) ResetPassword(token, password string) (string, store.Member, erro
 		return "", store.Member{}, err
 	}
 	now := a.now()
-	m, err := a.St.ResetPassword(hashToken(token), hash, hashToken(sess), now, now.Add(sessionTTL))
+	m, err := a.St.ResetPassword(hashToken(token), hash, hashToken(sess), chaveIP(ip), now, now.Add(sessionTTL))
 	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrNotFound) {
 		return "", store.Member{}, ErrInvalid
 	}

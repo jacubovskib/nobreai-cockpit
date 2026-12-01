@@ -73,7 +73,7 @@ func (e *env) convida(t *testing.T, email, role string) string {
 
 func (e *env) aceita(t *testing.T, email, name, pw string) store.Member {
 	t.Helper()
-	m, err := e.a.AcceptInvite(e.convida(t, email, "membro"), name, pw)
+	m, err := e.a.AcceptInvite(e.convida(t, email, "membro"), name, pw, ipA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestLogin_EmailDesconhecido(t *testing.T) {
 func TestLogin_Removido(t *testing.T) {
 	e := novo(t)
 	tok := e.convida(t, "bia@x.com", "membro")
-	m, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	m, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123", ipA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestInvite_Aceitar(t *testing.T) {
 	if err != nil || email != "bia@x.com" || role != "membro" {
 		t.Fatalf("info: %q %q %v", email, role, err)
 	}
-	m, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	m, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123", ipA)
 	if err != nil || m.Email != "bia@x.com" || m.Role != "membro" || m.Name != "Bia" {
 		t.Fatalf("aceitar: %+v %v", m, err)
 	}
@@ -190,25 +190,25 @@ func TestInvite_Aceitar(t *testing.T) {
 func TestInvite_Rejections(t *testing.T) {
 	e := novo(t)
 	tok := e.convida(t, "bia@x.com", "membro")
-	if _, err := e.a.AcceptInvite(tok, "Bia", "curta"); err == nil {
+	if _, err := e.a.AcceptInvite(tok, "Bia", "curta", ipA); err == nil {
 		t.Fatal("senha curta aceita")
 	}
-	if _, err := e.a.AcceptInvite(tok, "", "senha-da-bia-123"); !errors.Is(err, ErrInvalid) {
+	if _, err := e.a.AcceptInvite(tok, "", "senha-da-bia-123", ipA); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("nome vazio: %v", err)
 	}
-	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123"); err != nil {
+	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123", ipA); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123"); !errors.Is(err, ErrInvalid) {
+	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123", ipA); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("segunda vez: %v", err)
 	}
-	if _, err := e.a.AcceptInvite("token-que-nao-existe", "X", "senha-longa-123"); !errors.Is(err, ErrInvalid) {
+	if _, err := e.a.AcceptInvite("token-que-nao-existe", "X", "senha-longa-123", ipA); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("token desconhecido: %v", err)
 	}
 	// expirado depois de 7 dias
 	tok2 := e.convida(t, "caio@x.com", "membro")
 	e.now = e.now.Add(7*24*time.Hour + time.Second)
-	if _, err := e.a.AcceptInvite(tok2, "Caio", "senha-do-caio-1"); !errors.Is(err, ErrExpired) {
+	if _, err := e.a.AcceptInvite(tok2, "Caio", "senha-do-caio-1", ipA); !errors.Is(err, ErrExpired) {
 		t.Fatalf("expirado: %v", err)
 	}
 	if _, _, err := e.a.InviteInfo(tok2); !errors.Is(err, ErrExpired) {
@@ -243,7 +243,7 @@ func TestInvite_ReativaRemovido(t *testing.T) {
 		t.Fatal(err)
 	}
 	// o convite antigo foi anulado na remoção: não reativa ninguém
-	if _, err := e.a.AcceptInvite(pendente, "Dud", "senha-do-dud-123"); !errors.Is(err, ErrExpired) {
+	if _, err := e.a.AcceptInvite(pendente, "Dud", "senha-do-dud-123", ipA); !errors.Is(err, ErrExpired) {
 		t.Fatalf("convite de antes da remoção: %v", err)
 	}
 	// convite novo para o e-mail removido reativa o mesmo membro
@@ -251,7 +251,7 @@ func TestInvite_ReativaRemovido(t *testing.T) {
 	if err != nil {
 		t.Fatalf("convite p/ removido: %v", err)
 	}
-	r, err := e.a.AcceptInvite(tok, "Bia Souza", "outra-senha-da-bia")
+	r, err := e.a.AcceptInvite(tok, "Bia Souza", "outra-senha-da-bia", ipA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -460,10 +460,10 @@ func TestPasswordReset(t *testing.T) {
 	if m, err := e.a.ResetInfo(tok); err != nil || m.ID != e.admin.ID {
 		t.Fatalf("info: %+v %v", m, err)
 	}
-	if _, _, err := e.a.ResetPassword(tok, "curta"); !errors.Is(err, ErrWeakPassword) || err.Error() != "a senha precisa de ao menos 10 caracteres" {
+	if _, _, err := e.a.ResetPassword(tok, "curta", ipA); !errors.Is(err, ErrWeakPassword) || err.Error() != "a senha precisa de ao menos 10 caracteres" {
 		t.Fatalf("senha fraca: %v", err)
 	}
-	sess, m, err := e.a.ResetPassword(tok, "senha-nova-da-ana")
+	sess, m, err := e.a.ResetPassword(tok, "senha-nova-da-ana", ipA)
 	if err != nil || m.ID != e.admin.ID {
 		t.Fatalf("reset: %v", err)
 	}
@@ -477,7 +477,7 @@ func TestPasswordReset(t *testing.T) {
 		t.Fatalf("senha antiga: %v", err)
 	}
 	e.entra(t, "ana@x.com", "senha-nova-da-ana")
-	if _, _, err := e.a.ResetPassword(tok, "mais-uma-senha-1"); !errors.Is(err, ErrInvalid) {
+	if _, _, err := e.a.ResetPassword(tok, "mais-uma-senha-1", ipA); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("segundo uso: %v", err)
 	}
 	if _, err := e.a.ResetInfo(tok); !errors.Is(err, ErrInvalid) {
@@ -489,7 +489,7 @@ func TestPasswordReset(t *testing.T) {
 	if _, err := e.a.ResetInfo(tok2); !errors.Is(err, ErrExpired) {
 		t.Fatalf("vencido: %v", err)
 	}
-	if _, _, err := e.a.ResetPassword(tok2, "senha-depois-de-vencer"); !errors.Is(err, ErrExpired) {
+	if _, _, err := e.a.ResetPassword(tok2, "senha-depois-de-vencer", ipA); !errors.Is(err, ErrExpired) {
 		t.Fatalf("reset vencido: %v", err)
 	}
 }
@@ -853,21 +853,42 @@ func TestLogin_ParConhecidoPulaTeto(t *testing.T) {
 	}
 }
 
-// Usar um link de redefinição esquece os IPs conhecidos do membro.
-func TestLogin_ResetEsqueceParesConhecidos(t *testing.T) {
+// Usar um link de redefinição esquece os IPs conhecidos do membro e guarda o
+// IP de onde o link foi usado.
+func TestLogin_ResetTrocaParesConhecidos(t *testing.T) {
 	e := novo(t)
-	const casa = "192.0.2.10"
+	const casa, celular = "192.0.2.10", "192.0.2.20"
 	e.entraDe(t, "ana@x.com", "senha-do-admin", casa)
 	tok, err := e.a.CreatePasswordReset("ana@x.com")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.a.ResetPassword(tok, "senha-nova-da-ana"); err != nil {
+	if _, _, err := e.a.ResetPassword(tok, "senha-nova-da-ana", celular); err != nil {
 		t.Fatal(err)
 	}
 	e.esgotaTeto(t, "ana@x.com")
 	if _, _, err := e.a.Login("ana@x.com", "senha-nova-da-ana", casa); !errors.Is(err, ErrTooMany) {
 		t.Fatalf("IP de antes do reset: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-nova-da-ana", celular); err != nil {
+		t.Fatalf("IP do reset: %v", err)
+	}
+}
+
+// Quem aceita o convite com o teto do e-mail cheio entra depois do mesmo /64;
+// de IP nunca visto continua barrado.
+func TestLogin_ConviteGravaParConhecido(t *testing.T) {
+	e := novo(t)
+	e.esgotaTeto(t, "bia@x.com") // antes de a Bia existir
+	tok := e.convida(t, "bia@x.com", "membro")
+	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123", "2001:db8:5:6::1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.Login("bia@x.com", "senha-da-bia-123", "2001:db8:5:6::99"); err != nil {
+		t.Fatalf("mesmo /64 do aceite: %v", err)
+	}
+	if _, _, err := e.a.Login("bia@x.com", "senha-da-bia-123", "192.0.2.77"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP nunca visto: %v", err)
 	}
 }
 

@@ -149,7 +149,7 @@ func TestAcceptInvite_ReativaRemovido(t *testing.T) {
 	if err := s.CreateInvite("BIA@x.com", "admin", "inv", m.ID, at, at.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.AcceptInvite("inv", "Bia Nova", "h-novo", at)
+	got, err := s.AcceptInvite("inv", "Bia Nova", "h-novo", "1.1.1.1", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +159,9 @@ func TestAcceptInvite_ReativaRemovido(t *testing.T) {
 	if ch, _ := s.Changes(c.ID); len(ch) != 1 {
 		t.Fatalf("histórico perdido: %+v", ch)
 	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE member_id = ? AND ip = '1.1.1.1'`, b.ID); n != 1 {
+		t.Fatalf("reativado sem par conhecido: %d", n)
+	}
 	if card, _ := s.Card(c.Key); card.CreatedBy != b.ID {
 		t.Fatalf("autoria do card mudou: %+v", card)
 	}
@@ -166,7 +169,7 @@ func TestAcceptInvite_ReativaRemovido(t *testing.T) {
 	if err := s.CreateInvite("bia@x.com", "membro", "inv2", m.ID, at, at.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcceptInvite("inv2", "Bia", "h", at); !errors.Is(err, ErrConflict) {
+	if _, err := s.AcceptInvite("inv2", "Bia", "h", "1.1.1.1", at); !errors.Is(err, ErrConflict) {
 		t.Fatalf("e-mail ativo: %v", err)
 	}
 	if inv, _ := s.InviteByHash("inv2"); inv.UsedAt != nil {
@@ -187,13 +190,13 @@ func TestPasswordReset(t *testing.T) {
 	if r, _ := s.PasswordResetByHash("r1"); r.ExpiresAt.After(t0) {
 		t.Fatal("link anterior deveria ter sido anulado")
 	}
-	if _, err := s.ResetPassword("r1", "h", "s0", t0, exp); !errors.Is(err, ErrConflict) {
+	if _, err := s.ResetPassword("r1", "h", "s0", "1.1.1.1", t0, exp); !errors.Is(err, ErrConflict) {
 		t.Fatalf("link anulado: %v", err)
 	}
 	s.CreateSession("velha-1", m.ID, t0, exp)
 	s.CreateSession("velha-2", m.ID, t0, exp)
 	s.RegisterLoginAttempt("ana@x.com", "1.1.1.1", t0, t0.Add(-time.Minute), 5, 30)
-	got, err := s.ResetPassword("r2", "h-novo", "s-nova", t0, exp)
+	got, err := s.ResetPassword("r2", "h-novo", "s-nova", "1.1.1.1", t0, exp)
 	if err != nil || got.ID != m.ID || got.PasswordHash != "h-novo" {
 		t.Fatalf("reset: %+v %v", got, err)
 	}
@@ -206,22 +209,22 @@ func TestPasswordReset(t *testing.T) {
 	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures`); n != 0 {
 		t.Fatalf("tentativas ficaram: %d", n)
 	}
-	if _, err := s.ResetPassword("r2", "h", "s3", t0, exp); !errors.Is(err, ErrConflict) {
+	if _, err := s.ResetPassword("r2", "h", "s3", "1.1.1.1", t0, exp); !errors.Is(err, ErrConflict) {
 		t.Fatalf("segundo uso: %v", err)
 	}
-	if _, err := s.ResetPassword("nao-existe", "h", "s4", t0, exp); !errors.Is(err, ErrNotFound) {
+	if _, err := s.ResetPassword("nao-existe", "h", "s4", "1.1.1.1", t0, exp); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("inexistente: %v", err)
 	}
 	// vencido
 	s.CreatePasswordReset("r3", m.ID, t0, t0.Add(time.Hour))
-	if _, err := s.ResetPassword("r3", "h", "s5", t0.Add(time.Hour), exp); !errors.Is(err, ErrConflict) {
+	if _, err := s.ResetPassword("r3", "h", "s5", "1.1.1.1", t0.Add(time.Hour), exp); !errors.Is(err, ErrConflict) {
 		t.Fatalf("vencido: %v", err)
 	}
 	// membro removido (direto no banco, sem passar pelo RemoveMember)
 	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
 	s.CreatePasswordReset("r4", b.ID, t0, exp)
 	s.DB.Exec(`UPDATE members SET removed_at = ? WHERE id = ?`, fmtTime(t0), b.ID)
-	if _, err := s.ResetPassword("r4", "h", "s6", t0, exp); !errors.Is(err, ErrConflict) {
+	if _, err := s.ResetPassword("r4", "h", "s6", "1.1.1.1", t0, exp); !errors.Is(err, ErrConflict) {
 		t.Fatalf("removido: %v", err)
 	}
 	if err := s.CreatePasswordReset("r5", b.ID, t0, exp); !errors.Is(err, ErrNotFound) {
@@ -242,7 +245,7 @@ func TestLimitesDeNome(t *testing.T) {
 		t.Fatalf("120 caracteres: %v", err)
 	}
 	s.CreateInvite("c@x.com", "membro", "inv", m.ID, t0, t0.Add(time.Hour))
-	if _, err := s.AcceptInvite("inv", longo, "h", t0); !errors.Is(err, ErrInvalid) {
+	if _, err := s.AcceptInvite("inv", longo, "h", "1.1.1.1", t0); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("aceite com nome longo: %v", err)
 	}
 	if err := s.SetSettings(longo, "PRD"); !errors.Is(err, ErrInvalid) {
@@ -332,10 +335,64 @@ func TestParConhecido_RemoverEResetLimpam(t *testing.T) {
 	if err := s.CreatePasswordReset("r1", m.ID, t0, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ResetPassword("r1", "h2", "s3", t0, t0.Add(time.Hour)); err != nil {
+	if _, err := s.ResetPassword("r1", "h2", "s3", "5.5.5.5", t0, t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE member_id = ?`, m.ID); n != 0 {
-		t.Fatalf("reset deixou %d pares", n)
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE member_id = ? AND ip <> '5.5.5.5'`, m.ID); n != 0 {
+		t.Fatalf("reset deixou %d pares antigos", n)
+	}
+}
+
+// Quem aceita o convite com o teto do e-mail cheio entra depois do mesmo IP;
+// de IP nunca visto continua barrado.
+func TestAcceptInvite_GravaParConhecido(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	encheTeto(t, s, "novo@x.com", t0)
+	if err := s.CreateInvite("novo@x.com", "membro", "inv", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AcceptInvite("inv", "Novo", "h", "7.7.7.7", t0); err != nil {
+		t.Fatal(err)
+	}
+	since := t0.Add(-15 * time.Minute)
+	if bloq, err := s.LoginBlocked("novo@x.com", "7.7.7.7", t0, since, 5, 30); bloq || err != nil {
+		t.Fatalf("IP do aceite: %v %v", bloq, err)
+	}
+	if bloq, err := s.LoginBlocked("novo@x.com", "9.9.9.9", t0, since, 5, 30); !bloq || err != nil {
+		t.Fatalf("IP nunca visto: %v %v", bloq, err)
+	}
+	// sem IP não grava par
+	if err := s.CreateInvite("outro@x.com", "membro", "inv2", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	o, err := s.AcceptInvite("inv2", "Outro", "h", "", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE member_id = ?`, o.ID); n != 0 {
+		t.Fatalf("aceite sem IP gravou %d pares", n)
+	}
+}
+
+// O reset esquece os IPs antigos e guarda o do próprio reset.
+func TestResetPassword_GravaParConhecido(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	if err := s.CompleteLogin("ana@x.com", "1.1.1.1", "s1", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreatePasswordReset("r1", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResetPassword("r1", "h2", "s2", "7.7.7.7", t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	encheTeto(t, s, "ana@x.com", t0)
+	since := t0.Add(-15 * time.Minute)
+	for ip, quer := range map[string]bool{"7.7.7.7": false, "1.1.1.1": true, "9.9.9.9": true} {
+		if bloq, err := s.LoginBlocked("ana@x.com", ip, t0, since, 5, 30); bloq != quer || err != nil {
+			t.Fatalf("%s: bloqueado = %v (%v), quero %v", ip, bloq, err, quer)
+		}
 	}
 }

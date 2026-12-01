@@ -243,7 +243,7 @@ func TestResetPasswordCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := auth.NewAuth(st, nil, true)
-	if _, err := a.AcceptInvite(strings.TrimPrefix(strings.TrimSpace(out.String()), "https://t.x/convite/"), "Ana", "senha-da-ana-1"); err != nil {
+	if _, err := a.AcceptInvite(strings.TrimPrefix(strings.TrimSpace(out.String()), "https://t.x/convite/"), "Ana", "senha-da-ana-1", "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 	st.Close()
@@ -280,7 +280,7 @@ func TestResetPasswordCommand(t *testing.T) {
 	if err != nil || m.Email != "ana@x.com" {
 		t.Fatalf("info: %+v %v", m, err)
 	}
-	if _, _, err := a.ResetPassword(tok, "senha-nova-da-ana"); err != nil {
+	if _, _, err := a.ResetPassword(tok, "senha-nova-da-ana", "192.0.2.1"); err != nil {
 		t.Fatal(err)
 	}
 }

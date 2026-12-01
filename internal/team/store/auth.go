@@ -48,10 +48,12 @@ func (s *Store) InviteByHash(tokenHash string) (Invite, error) {
 
 // AcceptInvite consome o convite e cria o membro numa só transação. Se o
 // e-mail é de um membro removido, ele é reativado: removed_at volta a NULL e
-// nome, senha e papel são os novos; id e histórico ficam. Erros: ErrNotFound
-// (convite inexistente), ErrConflict (já usado, expirado em `at` ou e-mail de
-// membro ativo), ErrInvalid (nome).
-func (s *Store) AcceptInvite(tokenHash, name, passwordHash string, at time.Time) (Member, error) {
+// nome, senha e papel são os novos; id e histórico ficam. ip (chave de IP do
+// cliente; vazio não grava) vira par conhecido, para o teto por e-mail não
+// barrar o primeiro login. Erros: ErrNotFound (convite inexistente),
+// ErrConflict (já usado, expirado em `at` ou e-mail de membro ativo),
+// ErrInvalid (nome).
+func (s *Store) AcceptInvite(tokenHash, name, passwordHash, ip string, at time.Time) (Member, error) {
 	if err := checkMemberName(name); err != nil {
 		return Member{}, err
 	}
@@ -80,15 +82,17 @@ func (s *Store) AcceptInvite(tokenHash, name, passwordHash string, at time.Time)
 				return mapErr(err)
 			}
 			id, _ = res.LastInsertId()
-			return nil
 		case err != nil:
 			return err
 		case !removed.Valid:
 			return ErrConflict // e-mail de membro ativo
+		default:
+			if _, err := tx.Exec(`UPDATE members SET removed_at = NULL, name = ?, role = ?, password_hash = ? WHERE id = ?`,
+				name, role, passwordHash, id); err != nil {
+				return err
+			}
 		}
-		_, err = tx.Exec(`UPDATE members SET removed_at = NULL, name = ?, role = ?, password_hash = ? WHERE id = ?`,
-			name, role, passwordHash, id)
-		return err
+		return marcaConhecido(tx, id, ip, at)
 	})
 	if err != nil {
 		return Member{}, err
@@ -198,6 +202,20 @@ func (s *Store) RegisterLoginAttempt(email, ip string, at, since time.Time, porI
 	return permitido, err
 }
 
+// marcaConhecido grava o par (membro, ip) como conhecido em `at`, podando os
+// vencidos. ip vazio não grava nada.
+func marcaConhecido(tx *sql.Tx, memberID int64, ip string, at time.Time) error {
+	if ip == "" {
+		return nil
+	}
+	if _, err := tx.Exec(`DELETE FROM login_known_ips WHERE last_seen <= ?`, fmtTime(at.Add(-KnownIPTTL))); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO login_known_ips(member_id, ip, last_seen) VALUES (?,?,?)
+		ON CONFLICT(member_id, ip) DO UPDATE SET last_seen = excluded.last_seen`, memberID, ip, fmtTime(at))
+	return err
+}
+
 // CompleteLogin apaga as tentativas do par (e-mail, ip), marca o par
 // (membro, ip) como conhecido (podando os vencidos) e cria a sessão,
 // atomicamente. As falhas de outros IPs ficam: o login do dono não zera o
@@ -208,16 +226,11 @@ func (s *Store) CompleteLogin(email, ip, tokenHash string, memberID int64, at, e
 		if _, err := tx.Exec(`DELETE FROM login_failures WHERE email = ? AND ip = ?`, email, ip); err != nil {
 			return err
 		}
-		ts := fmtTime(at)
-		if _, err := tx.Exec(`DELETE FROM login_known_ips WHERE last_seen <= ?`, fmtTime(at.Add(-KnownIPTTL))); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT INTO login_known_ips(member_id, ip, last_seen) VALUES (?,?,?)
-			ON CONFLICT(member_id, ip) DO UPDATE SET last_seen = excluded.last_seen`, memberID, ip, ts); err != nil {
+		if err := marcaConhecido(tx, memberID, ip, at); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO login_sessions(token_hash, member_id, created_at, expires_at) VALUES (?,?,?,?)`,
-			tokenHash, memberID, ts, fmtTime(expires))
+			tokenHash, memberID, fmtTime(at), fmtTime(expires))
 		return mapErr(err)
 	})
 }
@@ -268,10 +281,11 @@ func (s *Store) PasswordResetByHash(tokenHash string) (PasswordReset, error) {
 }
 
 // ResetPassword consome o link, troca a senha, apaga todas as sessões do
-// membro, as tentativas de login do e-mail dele e os IPs conhecidos dele e
-// abre a sessão nova, numa só transação. Link inexistente → ErrNotFound; já
-// usado, vencido em `at` ou de membro removido → ErrConflict.
-func (s *Store) ResetPassword(tokenHash, passwordHash, sessionHash string, at, sessionExpires time.Time) (Member, error) {
+// membro, as tentativas de login do e-mail dele e os IPs conhecidos dele,
+// grava ip (chave de IP de quem usou o link; vazio não grava) como par
+// conhecido e abre a sessão nova, numa só transação. Link inexistente →
+// ErrNotFound; já usado, vencido em `at` ou de membro removido → ErrConflict.
+func (s *Store) ResetPassword(tokenHash, passwordHash, sessionHash, ip string, at, sessionExpires time.Time) (Member, error) {
 	var id int64
 	err := s.tx(func(tx *sql.Tx) error {
 		if err := tx.QueryRow(`SELECT member_id FROM password_resets WHERE token_hash = ?`, tokenHash).Scan(&id); err != nil {
@@ -304,6 +318,9 @@ func (s *Store) ResetPassword(tokenHash, passwordHash, sessionHash string, at, s
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM login_known_ips WHERE member_id = ?`, id); err != nil {
+			return err
+		}
+		if err := marcaConhecido(tx, id, ip, at); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO login_sessions(token_hash, member_id, created_at, expires_at) VALUES (?,?,?,?)`,

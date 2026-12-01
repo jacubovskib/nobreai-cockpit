@@ -616,8 +616,13 @@ func TestTextLimits(t *testing.T) {
 
 // loginDe faz POST /api/login com RemoteAddr e X-Forwarded-For escolhidos.
 func loginDe(h http.Handler, remote, xff, email, pw string) *httptest.ResponseRecorder {
-	raw, _ := json.Marshal(map[string]string{"email": email, "password": pw})
-	r := httptest.NewRequest("POST", "/api/login", bytes.NewReader(raw))
+	return postDe(h, remote, xff, "/api/login", map[string]string{"email": email, "password": pw})
+}
+
+// postDe faz um POST JSON com cabeçalho anti-CSRF, RemoteAddr e X-Forwarded-For escolhidos.
+func postDe(h http.Handler, remote, xff, path string, body any) *httptest.ResponseRecorder {
+	raw, _ := json.Marshal(body)
+	r := httptest.NewRequest("POST", path, bytes.NewReader(raw))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("X-Nobre-Team", "1")
 	r.RemoteAddr = remote
@@ -627,6 +632,57 @@ func loginDe(h http.Handler, remote, xff, email, pw string) *httptest.ResponseRe
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, r)
 	return rr
+}
+
+// encheTeto gasta as 30 tentativas do e-mail vindas de 6 IPs de atacante.
+func encheTeto(t *testing.T, h http.Handler, email string) {
+	t.Helper()
+	for i := 0; i < 30; i++ {
+		wantErr(t, loginDe(h, "203.0.113."+strconv.Itoa(100+i/5)+":1", "", email, "errada"), 401, "")
+	}
+}
+
+// O convite aceito de um IP vira par conhecido: com o teto do e-mail cheio, o
+// novo membro entra desse IP; de IP nunca visto, 429.
+func TestInviteAccept_GravaParConhecido(t *testing.T) {
+	e := novoEnv(t)
+	rr := e.adm("POST", "/api/invites", map[string]string{"email": "novo@x.com", "role": "membro"})
+	if rr.Code != 200 {
+		t.Fatalf("convite: %d %s", rr.Code, rr.Body)
+	}
+	tok := strings.TrimPrefix(jsonOf[map[string]string](t, rr)["link"], "https://time.example.com/convite/")
+	encheTeto(t, e.h, "novo@x.com")
+	if rr := postDe(e.h, "198.51.100.40:1", "", "/api/invites/"+tok+"/accept",
+		map[string]string{"name": "Nova", "password": "outra-senha-9"}); rr.Code != 200 {
+		t.Fatalf("accept: %d %s", rr.Code, rr.Body)
+	}
+	if rr := loginDe(e.h, "198.51.100.40:2", "", "novo@x.com", "outra-senha-9"); rr.Code != 200 {
+		t.Fatalf("IP do aceite: %d %s", rr.Code, rr.Body)
+	}
+	wantErr(t, loginDe(e.h, "198.51.100.41:1", "", "novo@x.com", "outra-senha-9"), 429, "")
+}
+
+// O reset usado atrás de proxy confiável guarda o IP do cliente (X-Forwarded-For).
+func TestResetPassword_GravaParConhecidoAtrasDoProxy(t *testing.T) {
+	e := novoEnv(t)
+	trusted, err := ParseTrustedProxies("10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(e.st, e.a, Deps{Now: func() time.Time { return time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC) },
+		PublicURL: "https://time.example.com", TrustedProxies: trusted})
+	tok, err := e.a.CreatePasswordReset("m@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr := postDe(h, "10.0.0.1:5000", "198.51.100.50", "/api/resets/"+tok, map[string]string{"password": "senha-nova-beto"}); rr.Code != 200 {
+		t.Fatalf("reset: %d %s", rr.Code, rr.Body)
+	}
+	encheTeto(t, h, "m@x.com")
+	if rr := loginDe(h, "10.0.0.1:5000", "198.51.100.50", "m@x.com", "senha-nova-beto"); rr.Code != 200 {
+		t.Fatalf("IP do reset: %d %s", rr.Code, rr.Body)
+	}
+	wantErr(t, loginDe(h, "10.0.0.1:5000", "198.51.100.51", "m@x.com", "senha-nova-beto"), 429, "")
 }
 
 func (e *env) falhas() int {
