@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import { isLive, type TerminalInfo } from '../../api/terminals'
 import type { Project } from '../../api/types'
@@ -7,19 +7,24 @@ import { ProjectTag } from '../../ui/ProjectTag'
 import { agentInfo } from '../../ui/agents'
 import { LazyTerminalView } from '../../ui/LazyTerminalView'
 import type { Status } from '../../ui/TerminalView'
+import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
 import { PanelColumn } from './PanelColumn'
 import { CtxChip } from './TileContext'
 import { TileInput } from './TileInput'
 import { inputFor } from './inputRegistry'
 import { RUN_MAX_FONT, isRun } from './panelModel'
 
+export interface PanelTab { t: TerminalInfo; label: string; project: Project | null; cardKey: string; ctxPct: number | null }
 export interface TerminalPanelProps {
-  t: TerminalInfo; project: Project | null; projects: Project[]
-  cardKey: string
-  ctxPct: number | null; ctxLimit: number
+  tabs: PanelTab[]; active: string; projects: Project[]; ctxLimit: number
   escCloses: boolean // false enquanto a paleta Ctrl+K está aberta
-  onClose(): void
+  onActivate(id: string): void
+  onClosed(id: string): void // DELETE ok
+  onClose(): void // fecha o painel
 }
+
+// O que o corpo do terminal ativo informa ao cabeçalho e à aba.
+interface BodyState { id: string; status: Status; endedHere: boolean }
 
 const btn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 28, minHeight: 28, padding: '0 10px', borderRadius: 6, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)', font: 'inherit', cursor: 'pointer' }
 
@@ -40,22 +45,35 @@ function useNarrow(): boolean {
   return narrow
 }
 
-export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit, escCloses, onClose }: TerminalPanelProps) {
+// Confirmação do × de uma aba. Montado por clique no ×: pede o fechamento ao
+// montar (encerrado fecha direto; vivo pergunta).
+function TabCloser({ id, live, onClosed, onCancel }: { id: string; live: boolean; onClosed(id: string): void; onCancel(): void }) {
+  const s = useCloseTerminal({ id, live, onClosed: () => onClosed(id) })
+  useEffect(() => { s.request() }, [])
+  return <CloseConfirm s={{ ...s, cancel() { s.cancel(); onCancel() } }} />
+}
+
+export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onActivate, onClosed, onClose }: TerminalPanelProps) {
   const withP = useWithProject()
   const narrow = useNarrow()
   const closeBtn = useRef<HTMLButtonElement>(null)
-  const [status, setStatus] = useState<Status>('conectando')
-  const [endedHere, setEndedHere] = useState(false)
+  const strip = useRef<HTMLDivElement>(null)
   const [shown, setShown] = useState(false)
-  // Encerrado já ao abrir: só assiste, como o nobre run. Fixado na montagem:
-  // trocar as props da view no meio a faria reconectar.
-  const [endedAtOpen] = useState(() => !isLive(t))
+  const [body, setBody] = useState<BodyState | null>(null)
+  // Aba com o × pedido; n remonta a confirmação a cada clique (tentar de novo).
+  const [closing, setClosing] = useState<{ id: string; n: number } | null>(null)
+  // A troca veio das setas: o foco fica na faixa, não vai para a barra do corpo novo.
+  const keyNav = useRef(false)
 
-  const run = isRun(t)
-  const watch = run || endedAtOpen
-  const ended = !isLive(t) || endedHere
+  const cur = tabs.find((x) => x.t.id === active) ?? tabs[0]
+  const t = cur.t
+  // O que o corpo informou vale só para o terminal dele (o corpo novo ainda não falou).
+  const status = body?.id === t.id ? body.status : 'conectando'
+  const endedHere = (id: string) => body?.id === id && body.endedHere
+  const ended = !isLive(t) || endedHere(t.id)
   const agent = agentInfo(t.agent)
   const reduced = query('(prefers-reduced-motion: reduce)')?.matches ?? false
+  const closingTab = closing && tabs.find((x) => x.t.id === closing.id)
 
   // Foco de antes de abrir: volta para lá ao fechar (se o elemento ainda existe).
   const before = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement)
@@ -86,13 +104,13 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
     return () => cancelAnimationFrame(id)
   }, [reduced])
 
-  // Foco na barra (registrada pelos efeitos dos filhos, que rodam antes deste);
-  // sem barra, no Fechar.
+  // Depois do foco do corpo novo (efeito do filho, roda antes): troca pelas
+  // setas devolve o foco à aba ativa.
   useEffect(() => {
-    const h = inputFor(t.id)
-    if (h) h.focus()
-    else closeBtn.current?.focus()
-  }, [])
+    if (!keyNav.current) return
+    keyNav.current = false
+    strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+  }, [t.id])
 
   // Esc na janela: o foco pode estar no body. Esc de terminal interativo é do
   // agente, e a lista do # já tratou (preventDefault) o Esc que a fechou.
@@ -108,6 +126,17 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
   }, [])
+
+  // ←/→ com o foco na faixa: aba anterior/seguinte, dando a volta.
+  const onStripKey = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
+    const i = tabs.findIndex((x) => x.t.id === t.id)
+    const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length]
+    e.preventDefault()
+    if (next.t.id === t.id) return
+    keyNav.current = true
+    onActivate(next.t.id)
+  }
 
   const lost = !ended && status === 'desconectado'
   const stateText = ended
@@ -125,7 +154,7 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
         onKeyDown={onTab}
         role="dialog"
         aria-modal="true"
-        aria-label={`Terminal ${agent.name}`}
+        aria-label={`Terminal ${cur.label}`}
         style={{
           position: 'fixed', left: 0, right: 0, bottom: 0, top: 48, zIndex: 40, display: 'flex', flexDirection: 'column',
           background: 'var(--surface, #14171D)', borderTop: '1px solid var(--border)',
@@ -136,50 +165,125 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
         <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
             <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agent.color} /></svg>
-            {agent.name}
+            {cur.label}
           </span>
-          <ProjectTag project={project} projects={projects} />
-          {cardKey
-            ? <Link to={withP(`/cards/${cardKey}`)} className="mono">{cardKey}</Link>
+          <ProjectTag project={cur.project} projects={projects} />
+          {cur.cardKey
+            ? <Link to={withP(`/cards/${cur.cardKey}`)} className="mono">{cur.cardKey}</Link>
             : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
           <span role="status" style={{ color: stateColor }}>{stateText}</span>
-          {!ended && ctxPct !== null && <CtxChip pct={ctxPct} limit={ctxLimit} />}
+          {!ended && cur.ctxPct !== null && <CtxChip pct={cur.ctxPct} limit={ctxLimit} />}
           <button ref={closeBtn} type="button" style={{ ...btn, marginLeft: 'auto' }} onClick={onClose}>Fechar</button>
         </header>
-        <div
-          style={{
-            flex: '1 1 auto', minHeight: 0, display: 'grid', gap: 0,
-            gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 4fr) minmax(220px, 1fr)',
-            gridTemplateRows: narrow ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)',
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-            <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
-              <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-                <LazyTerminalView
-                  id={t.id}
-                  grid
-                  active
-                  readonly={watch ? true : undefined}
-                  fitOnOpen={watch ? undefined : true}
-                  restoreOnClose={watch ? undefined : true}
-                  maxFont={watch ? RUN_MAX_FONT : undefined}
-                  onStatus={setStatus}
-                  onEnded={() => setEndedHere(true)}
-                />
-              </div>
-            </div>
-            {!ended && (
-              <TileInput terminalId={t.id} agent={t.agent} agentName={agent.name} cardKey={cardKey} project={project} run={run} simple={false} />
-            )}
-          </div>
-          <div style={{ minHeight: 0, minWidth: 0, borderLeft: narrow ? 0 : '1px solid var(--border)', borderTop: narrow ? '1px solid var(--border)' : 0, display: 'flex', maxHeight: narrow ? '30vh' : undefined }}>
-            <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-              <PanelColumn terminalId={t.id} agent={t.agent} project={project} cardKey={cardKey} ended={ended} />
-            </div>
-          </div>
+        <div ref={strip} role="tablist" aria-label="Terminais" onKeyDown={onStripKey} style={{ display: 'flex', gap: 4, padding: '4px 8px', overflowX: 'auto', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+          {tabs.map((x) => {
+            const on = x.t.id === t.id
+            const off = !isLive(x.t) || endedHere(x.t.id)
+            return (
+              <span key={x.t.id} style={{ display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', borderRadius: 6, border: `1px solid ${on ? '#4A505D' : 'transparent'}`, background: on ? '#2A2F3A' : 'transparent' }}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={on}
+                  tabIndex={on ? 0 : -1}
+                  onClick={() => onActivate(x.t.id)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 28, padding: '0 4px 0 8px', border: 0, background: 'transparent', font: 'inherit', cursor: 'pointer', color: off ? 'var(--text-2)' : 'var(--text)' }}
+                >
+                  <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agentInfo(x.t.agent).color} /></svg>
+                  <span>{x.label}</span>
+                  {off && <>{' '}<span style={{ fontSize: 12 }}>encerrado</span></>}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Fechar terminal ${x.label}`}
+                  onClick={() => setClosing((c) => ({ id: x.t.id, n: (c?.n ?? 0) + 1 }))}
+                  style={{ ...btn, minWidth: 24, minHeight: 24, padding: '0 6px', border: 0 }}
+                >×</button>
+              </span>
+            )
+          })}
         </div>
+        {closing && closingTab && (
+          <TabCloser
+            key={`${closing.id}:${closing.n}`}
+            id={closing.id}
+            live={isLive(closingTab.t) && !endedHere(closing.id)}
+            onClosed={(id) => {
+              // Um DELETE que termina depois de outro × não tira a confirmação nova.
+              setClosing((c) => (c?.id === id ? null : c))
+              onClosed(id)
+            }}
+            onCancel={() => setClosing(null)}
+          />
+        )}
+        <PanelBody key={t.id} tab={cur} narrow={narrow} fallback={closeBtn} onState={setBody} />
       </div>
     </>
+  )
+}
+
+// Corpo de um terminal (view, barra, coluna de peças). Remontado por id: a view
+// que sai devolve o tamanho do PTY; a que entra ajusta ao painel.
+function PanelBody({ tab, narrow, fallback, onState }: {
+  tab: PanelTab; narrow: boolean
+  fallback: RefObject<HTMLButtonElement | null>
+  onState(s: BodyState): void
+}) {
+  const { t, project, cardKey } = tab
+  const [status, setStatus] = useState<Status>('conectando')
+  const [endedHere, setEndedHere] = useState(false)
+  // Encerrado já ao abrir: só assiste, como o nobre run. Fixado na montagem:
+  // trocar as props da view no meio a faria reconectar.
+  const [endedAtOpen] = useState(() => !isLive(t))
+
+  const run = isRun(t)
+  const watch = run || endedAtOpen
+  const ended = !isLive(t) || endedHere
+  const agent = agentInfo(t.agent)
+
+  useEffect(() => { onState({ id: t.id, status, endedHere }) }, [t.id, status, endedHere])
+
+  // Foco na barra (registrada pelos efeitos dos filhos, que rodam antes deste);
+  // sem barra, no Fechar.
+  useEffect(() => {
+    const h = inputFor(t.id)
+    if (h) h.focus()
+    else fallback.current?.focus()
+  }, [])
+
+  return (
+    <div
+      style={{
+        flex: '1 1 auto', minHeight: 0, display: 'grid', gap: 0,
+        gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 4fr) minmax(220px, 1fr)',
+        gridTemplateRows: narrow ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)',
+      }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+        <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
+          <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+            <LazyTerminalView
+              id={t.id}
+              grid
+              active
+              readonly={watch ? true : undefined}
+              fitOnOpen={watch ? undefined : true}
+              restoreOnClose={watch ? undefined : true}
+              maxFont={watch ? RUN_MAX_FONT : undefined}
+              onStatus={setStatus}
+              onEnded={() => setEndedHere(true)}
+            />
+          </div>
+        </div>
+        {!ended && (
+          <TileInput terminalId={t.id} agent={t.agent} agentName={agent.name} cardKey={cardKey} project={project} run={run} simple={false} />
+        )}
+      </div>
+      <div style={{ minHeight: 0, minWidth: 0, borderLeft: narrow ? 0 : '1px solid var(--border)', borderTop: narrow ? '1px solid var(--border)' : 0, display: 'flex', maxHeight: narrow ? '30vh' : undefined }}>
+        <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          <PanelColumn terminalId={t.id} agent={t.agent} project={project} cardKey={cardKey} ended={ended} />
+        </div>
+      </div>
+    </div>
   )
 }
