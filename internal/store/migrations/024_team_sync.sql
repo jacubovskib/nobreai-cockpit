@@ -45,9 +45,18 @@ BEGIN
   INSERT OR IGNORE INTO team_outbox(card_id) VALUES (NEW.id);
 END;
 
--- A atualização que grava a chave NAC-n logo após o insert não conta.
+-- Só suja quando muda um campo que sobe no retrato (syncproto.Snapshot). A
+-- atualização que grava a chave NAC-n logo após o insert não conta, e
+-- branch_head, branch_diverged, branch_merged_at, plan_path e updated_at
+-- sozinhos também não: o monitoramento reescreve isso a cada ciclo.
 CREATE TRIGGER team_sujo_cards AFTER UPDATE ON cards
-WHEN OLD.key <> ''
+WHEN OLD.key <> '' AND (
+     OLD.title IS NOT NEW.title OR OLD.goal IS NOT NEW.goal OR OLD.done_when IS NOT NEW.done_when
+  OR OLD.col IS NOT NEW.col OR OLD.where_stopped IS NOT NEW.where_stopped
+  OR OLD.where_stopped_at IS NOT NEW.where_stopped_at OR OLD.how_to_test IS NOT NEW.how_to_test
+  OR OLD.branch IS NOT NEW.branch OR OLD.pause_reason IS NOT NEW.pause_reason
+  OR OLD.blocked_by IS NOT NEW.blocked_by OR OLD.handoff_incomplete IS NOT NEW.handoff_incomplete
+  OR OLD.project_id IS NOT NEW.project_id)
 BEGIN
   INSERT INTO team_outbox(card_id) SELECT NEW.id WHERE EXISTS (SELECT 1 FROM team_synced_cards WHERE card_id = NEW.id)
   ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1;

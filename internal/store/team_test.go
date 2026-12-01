@@ -48,6 +48,13 @@ func newTeamFixture(t *testing.T) *teamFixture {
 	return f
 }
 
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *teamFixture) rev(t *testing.T, cardID int64) int64 {
 	t.Helper()
 	var r int64
@@ -173,7 +180,9 @@ func TestTeamTriggers_CadaEscritaMarcaSujo(t *testing.T) {
 				t.Fatal(err)
 			}
 			var n int
-			f.s.DB.QueryRow(`SELECT count(*) FROM team_outbox WHERE card_id=?`, f.cUnlink.ID).Scan(&n)
+			if err := f.s.DB.QueryRow(`SELECT count(*) FROM team_outbox WHERE card_id=?`, f.cUnlink.ID).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
 			if n != 0 {
 				t.Errorf("card do projeto não ligado entrou na fila")
 			}
@@ -235,13 +244,19 @@ func TestUnlink_EscritasNaoEntramNaFila(t *testing.T) {
 func TestLinkTeamProject_SubirAbertos(t *testing.T) {
 	for _, up := range []bool{true, false} {
 		s := newTestStore(t)
-		p, _ := s.CreateProject("a", "/w/a")
-		sub, _ := s.CreateProject("b", "/w/b")
-		s.DB.Exec(`UPDATE projects SET parent_id=? WHERE id=?`, p.ID, sub.ID)
+		p, err := s.CreateProject("a", "/w/a")
+		must(t, err)
+		sub, err := s.CreateProject("b", "/w/b")
+		must(t, err)
+		_, err = s.DB.Exec(`UPDATE projects SET parent_id=? WHERE id=?`, p.ID, sub.ID)
+		must(t, err)
 		var open, done, subOpen domain.Card
-		open, _ = s.CreateCard(domain.Card{Title: "a", ProjectID: p.ID})
-		done, _ = s.CreateCard(domain.Card{Title: "b", ProjectID: p.ID, Column: domain.Concluido})
-		subOpen, _ = s.CreateCard(domain.Card{Title: "c", ProjectID: sub.ID, Column: domain.Revisao})
+		open, err = s.CreateCard(domain.Card{Title: "a", ProjectID: p.ID})
+		must(t, err)
+		done, err = s.CreateCard(domain.Card{Title: "b", ProjectID: p.ID, Column: domain.Concluido})
+		must(t, err)
+		subOpen, err = s.CreateCard(domain.Card{Title: "c", ProjectID: sub.ID, Column: domain.Revisao})
+		must(t, err)
 		if n, err := s.OpenCardsCount(p.ID); err != nil || n != 2 {
 			t.Fatalf("OpenCardsCount = %d err=%v", n, err)
 		}
@@ -250,7 +265,8 @@ func TestLinkTeamProject_SubirAbertos(t *testing.T) {
 			t.Fatal(err)
 		}
 		dueIDs := func() map[int64]bool {
-			items, _ := s.DueOutbox(time.Now(), 0, 100)
+			items, err := s.DueOutbox(time.Now(), 0, 100)
+			must(t, err)
 			m := map[int64]bool{}
 			for _, it := range items {
 				m[it.CardID] = true
@@ -277,7 +293,7 @@ func TestLinkTeamProject_SubirAbertos(t *testing.T) {
 		if l, err := s.TeamLinkFor(sub.ID); err != nil || l == nil || l.ProjectID != p.ID {
 			t.Errorf("TeamLinkFor(sub) = %+v err=%v", l, err)
 		}
-		if ls, _ := s.TeamLinks(); len(ls) != 1 {
+		if ls, err := s.TeamLinks(); err != nil || len(ls) != 1 {
 			t.Errorf("TeamLinks = %d", len(ls))
 		}
 	}
@@ -289,7 +305,8 @@ func TestMarkPushed_NaoPerdeMudancaDuranteEnvio(t *testing.T) {
 	if err := f.s.SetWhereStopped(id, "1", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	items, _ := f.s.DueOutbox(time.Now(), 0, 10)
+	items, err := f.s.DueOutbox(time.Now(), 0, 10)
+	must(t, err)
 	if len(items) != 1 || items[0].Rev != 1 {
 		t.Fatalf("fila: %+v", items)
 	}
@@ -313,7 +330,7 @@ func TestMarkPushed_NaoPerdeMudancaDuranteEnvio(t *testing.T) {
 	if err != nil || st.TeamKey != "PRD-1" || st.SentTitle == nil || *st.SentTitle != "t" || st.PushedAt == nil {
 		t.Fatalf("estado: %+v err=%v", st, err)
 	}
-	if k, _ := f.s.TeamKeys(); k[id] != "PRD-1" {
+	if k, err := f.s.TeamKeys(); err != nil || k[id] != "PRD-1" {
 		t.Fatalf("TeamKeys: %v", k)
 	}
 }
@@ -321,46 +338,50 @@ func TestMarkPushed_NaoPerdeMudancaDuranteEnvio(t *testing.T) {
 func TestDueOutbox_RespeitaEsperaEIntervalo(t *testing.T) {
 	f := newTeamFixture(t)
 	a, b := f.cLinked.ID, f.cSub.ID
-	f.s.SetWhereStopped(a, "x", time.Now())
-	f.s.SetWhereStopped(b, "x", time.Now())
+	must(t, f.s.SetWhereStopped(a, "x", time.Now()))
+	must(t, f.s.SetWhereStopped(b, "x", time.Now()))
 	now := time.Now()
 	if err := f.s.MarkPushFailed(a, 1, now.Add(time.Minute), "boom"); err != nil {
 		t.Fatal(err)
 	}
-	if p, fl, _ := f.s.OutboxStats(); p != 2 || fl != 1 {
+	if p, fl, err := f.s.OutboxStats(); err != nil || p != 2 || fl != 1 {
 		t.Fatalf("stats = %d/%d", p, fl)
 	}
-	items, _ := f.s.DueOutbox(now, 0, 10)
+	items, err := f.s.DueOutbox(now, 0, 10)
+	must(t, err)
 	if len(items) != 1 || items[0].CardID != b {
 		t.Fatalf("espera: %+v", items)
 	}
-	items, _ = f.s.DueOutbox(now.Add(2*time.Minute), 0, 10)
+	items, err = f.s.DueOutbox(now.Add(2*time.Minute), 0, 10)
+	must(t, err)
 	if len(items) != 2 {
 		t.Fatalf("depois da espera: %+v", items)
 	}
 	// Intervalo mínimo entre envios do mesmo card.
-	f.s.MarkPushed(b, 1, "PRD-2", TeamCardState{}, now)
-	f.s.SetWhereStopped(b, "y", time.Now())
-	items, _ = f.s.DueOutbox(now.Add(2*time.Minute), 5*time.Minute, 10)
+	must(t, f.s.MarkPushed(b, 1, "PRD-2", TeamCardState{}, now))
+	must(t, f.s.SetWhereStopped(b, "y", time.Now()))
+	items, err = f.s.DueOutbox(now.Add(2*time.Minute), 5*time.Minute, 10)
+	must(t, err)
 	for _, it := range items {
 		if it.CardID == b {
 			t.Fatalf("card enviado há 2min saiu antes do intervalo: %+v", items)
 		}
 	}
-	items, _ = f.s.DueOutbox(now.Add(10*time.Minute), 5*time.Minute, 10)
+	items, err = f.s.DueOutbox(now.Add(10*time.Minute), 5*time.Minute, 10)
+	must(t, err)
 	if len(items) != 2 {
 		t.Fatalf("depois do intervalo: %+v", items)
 	}
-	if items, _ = f.s.DueOutbox(now.Add(10*time.Minute), 5*time.Minute, 1); len(items) != 1 {
+	if items, err = f.s.DueOutbox(now.Add(10*time.Minute), 5*time.Minute, 1); err != nil || len(items) != 1 {
 		t.Fatalf("limit: %+v", items)
 	}
 	if err := f.s.DropFromOutbox(a, "recusado"); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := f.s.TeamCard(a); st.Error != "recusado" {
+	if st, err := f.s.TeamCard(a); err != nil || st.Error != "recusado" {
 		t.Fatalf("erro não gravado: %+v", st)
 	}
-	if p, _, _ := f.s.OutboxStats(); p != 1 {
+	if p, _, err := f.s.OutboxStats(); err != nil || p != 1 {
 		t.Fatalf("pending = %d", p)
 	}
 }
@@ -410,5 +431,48 @@ func TestMigracao024_MantemDados(t *testing.T) {
 	}
 	if _, err := s.DB.Exec(`SELECT 1 FROM team_links, team_cards, team_outbox LIMIT 1`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// O monitoramento reescreve branch_head/branch_diverged a cada ciclo: sem
+// mudar nada que sobe no retrato, o card não pode voltar para a fila.
+func TestTeamTriggers_CampoQueNaoSobeNaoSuja(t *testing.T) {
+	f := newTeamFixture(t)
+	id := f.cLinked.ID
+	if _, err := f.s.SetCardBranch(id, "feat/x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.SetBranchHead(id, "feat/x", "abc", false); err != nil {
+		t.Fatal(err)
+	}
+	must(t, f.s.MarkPushed(id, f.rev(t, id), "PRD-1", TeamCardState{}, time.Now()))
+	if f.rev(t, id) != 0 {
+		t.Fatal("fila deveria estar vazia")
+	}
+	// Mesmos valores, e depois um head novo: nenhum dos dois suja.
+	for _, head := range []string{"abc", "def"} {
+		if _, err := f.s.SetBranchHead(id, "feat/x", head, false); err != nil {
+			t.Fatal(err)
+		}
+		if f.rev(t, id) != 0 {
+			t.Fatalf("SetBranchHead(%s) sujou o card", head)
+		}
+	}
+	if _, err := f.s.DB.Exec(`UPDATE cards SET plan_path='p.md', updated_at='x' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if f.rev(t, id) != 0 {
+		t.Fatal("plan_path/updated_at sujaram o card")
+	}
+	// Campo que sobe continua sujando.
+	if _, err := f.s.SetCardBranch(id, "feat/y"); err != nil {
+		t.Fatal(err)
+	}
+	if f.rev(t, id) != 1 {
+		t.Fatalf("SetCardBranch: rev = %d, quer 1", f.rev(t, id))
+	}
+	must(t, f.s.MoveCard(f.cLinked.Key, domain.Revisao))
+	if f.rev(t, id) != 2 {
+		t.Fatalf("MoveCard: rev = %d, quer 2", f.rev(t, id))
 	}
 }

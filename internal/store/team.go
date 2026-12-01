@@ -100,11 +100,12 @@ func (s *Store) UnlinkTeamProject(projectID int64) error {
 func scanTeamLink(sc interface{ Scan(...any) error }) (TeamLink, error) {
 	var l TeamLink
 	var at string
-	if err := sc.Scan(&l.ProjectID, &l.TeamProjectID, &l.TeamProjectName, &l.RepoURL, &at); err != nil {
+	err := sc.Scan(&l.ProjectID, &l.TeamProjectID, &l.TeamProjectName, &l.RepoURL, &at)
+	if err != nil {
 		return l, err
 	}
-	l.LinkedAt, _ = time.Parse(time.RFC3339Nano, at)
-	return l, nil
+	l.LinkedAt, err = time.Parse(time.RFC3339Nano, at)
+	return l, err
 }
 
 const teamLinkCols = `project_id, team_project_id, team_project_name, repo_url, linked_at`
