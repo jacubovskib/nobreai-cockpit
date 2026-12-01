@@ -2,6 +2,7 @@ package auth
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1155,21 +1156,81 @@ func TestLogin_GlobalVazioDeixaParConhecido(t *testing.T) {
 	}
 }
 
-// Recusa pelo limite global não roda bcrypt: a ficha do IP volta.
-func TestLogin_GlobalVazioDevolveFichaDoIP(t *testing.T) {
+// Com o global vazio, a recusa do par desconhecido gasta a ficha do IP (não
+// devolve): sondar quais pares são conhecidos custa o mesmo que tentar uma
+// senha, 10 por minuto por IP.
+func TestLogin_GlobalVazioGastaFichaDoIP(t *testing.T) {
 	e := novo(t)
 	esgotaGlobal(t, e)
 	const ip = "2001:db8:eeee:1::1"
 	for i := 0; i < 2*ipBurst; i++ {
-		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ip); !errors.Is(err, ErrTooMany) {
+		if _, _, err := e.a.Login("x"+strconv.Itoa(i)+"@x.com", "errada", ip); !errors.Is(err, ErrTooMany) {
 			t.Fatalf("tentativa %d: %v", i, err)
 		}
 	}
-	if f := e.a.porIP.porChave.m[chaveIP(ip)].fichas; f != ipBurst {
-		t.Fatalf("fichas do /64 = %v, quero %d", f, ipBurst)
+	if f := e.a.porIP.porChave.m[chaveIP(ip)].fichas; f != 0 {
+		t.Fatalf("fichas do /64 = %v, quero 0", f)
 	}
-	if f := e.a.porIP.porBloco.m[blocoIP(ip)].fichas; f != blocoBurst {
-		t.Fatalf("fichas do /48 = %v, quero %d", f, blocoBurst)
+	if f := e.a.porIP.porBloco.m[blocoIP(ip)].fichas; f != blocoBurst-ipBurst {
+		t.Fatalf("fichas do /48 = %v, quero %d", f, blocoBurst-ipBurst)
+	}
+}
+
+// O global esvaziando avisa no log, no máximo uma vez por minuto.
+func TestLogin_GlobalVazioAvisaNoLog(t *testing.T) {
+	e := novo(t)
+	var avisos []string
+	e.a.logf = func(format string, args ...any) { avisos = append(avisos, fmt.Sprintf(format, args...)) }
+	esgotaGlobal(t, e) // a última tentativa já esbarra no global vazio
+	for i := 0; i < 5; i++ {
+		e.a.Login("y"+strconv.Itoa(i)+"@x.com", "errada", ipv4N(i))
+	}
+	if len(avisos) != 1 || !strings.Contains(avisos[0], "reset-password") {
+		t.Fatalf("avisos = %q, quero um só, citando reset-password", avisos)
+	}
+	e.now = e.now.Add(avisoGlobalCada - time.Second)
+	esgotaGlobalDe(t, e, 1000)
+	if len(avisos) != 1 {
+		t.Fatalf("aviso repetido antes de %v: %q", avisoGlobalCada, avisos)
+	}
+	e.now = e.now.Add(time.Second)
+	esgotaGlobalDe(t, e, 2000)
+	if len(avisos) != 2 {
+		t.Fatalf("depois de %v, avisos = %d, quero 2", avisoGlobalCada, len(avisos))
+	}
+}
+
+// Erro de banco depois de ocupar a vaga, mas antes do bcrypt (ao registrar a
+// tentativa ou ao ler o membro), devolve as fichas do IP e a global.
+func TestLogin_ErroDeBancoAntesDoBcryptDevolveFichas(t *testing.T) {
+	for _, c := range []struct {
+		nome, sql string
+	}{
+		// a leitura (LoginBlocked) passa; a gravação da tentativa falha
+		{"RegisterLoginAttempt", `CREATE TRIGGER falha BEFORE INSERT ON login_failures BEGIN SELECT RAISE(ABORT, 'falha de teste'); END`},
+		// nada antes do MemberByEmail lê members (global cheio, teto do e-mail longe)
+		{"MemberByEmail", `ALTER TABLE members RENAME TO members_sumida`},
+	} {
+		t.Run(c.nome, func(t *testing.T) {
+			e := novo(t)
+			if _, err := e.a.St.DB.Exec(c.sql); err != nil {
+				t.Fatal(err)
+			}
+			const ip = "2001:db8:dddd:1::1"
+			_, _, err := e.a.Login("ana@x.com", "senha-do-admin", ip)
+			if err == nil || errors.Is(err, ErrInvalid) || errors.Is(err, ErrTooMany) {
+				t.Fatalf("queria erro de banco: %v", err)
+			}
+			if f := e.a.porIP.porChave.m[chaveIP(ip)].fichas; f != ipBurst {
+				t.Fatalf("fichas do /64 = %v, quero %d", f, ipBurst)
+			}
+			if f := e.a.porIP.porBloco.m[blocoIP(ip)].fichas; f != blocoBurst {
+				t.Fatalf("fichas do /48 = %v, quero %d", f, blocoBurst)
+			}
+			if f := e.a.global.m[chaveGlobal].fichas; f != globalBurst {
+				t.Fatalf("fichas globais = %v, quero %d", f, globalBurst)
+			}
+		})
 	}
 }
 
@@ -1234,5 +1295,20 @@ func esgotaGlobal(t *testing.T, e *env) {
 	}
 	if _, _, err := e.a.Login("x@x.com", "errada", ipDoBloco48(globalBurst)); !errors.Is(err, ErrTooMany) {
 		t.Fatalf("global deveria estar vazio: %v", err)
+	}
+}
+
+// esgotaGlobalDe gasta as fichas globais que houver (com o relógio parado),
+// a partir do /48 número base, e termina com uma tentativa barrada.
+func esgotaGlobalDe(t *testing.T, e *env, base int) {
+	t.Helper()
+	for i := base; ; i++ {
+		_, _, err := e.a.Login("z"+strconv.Itoa(i)+"@x.com", "errada", ipDoBloco48(i))
+		if errors.Is(err, ErrTooMany) {
+			return
+		}
+		if !errors.Is(err, ErrInvalid) || i > base+globalBurst {
+			t.Fatalf("atacante %d: %v", i, err)
+		}
 	}
 }

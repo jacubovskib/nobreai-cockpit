@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"log"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -71,6 +72,10 @@ type Auth struct {
 	porIP   limiteIP // limite por IP do cliente (limiteip.go)
 	global  baldes   // limite de todas as origens, chave chaveGlobal (limiteip.go)
 
+	logf      func(format string, args ...any) // nil usa log.Printf; os testes trocam
+	avisoMu   sync.Mutex
+	avisadoEm time.Time // último aviso de global vazio no log
+
 	// Limite por IP do início do login de dispositivo, no mesmo esquema de
 	// baldes do login, mas com as regras de regraInicioDispositivo.
 	porIPDispositivo limiteIP
@@ -87,6 +92,25 @@ var (
 // de dispositivo; false se o IP estourou (ip como vem de api.ClientIP).
 func (a *Auth) PermiteInicioDispositivo(ip string) bool {
 	return a.porIPDispositivo.tiraCom(regraInicioDispositivo, regraInicioDispositivoBloco, ip, a.now())
+}
+
+// avisaGlobalVazio registra no log que o limite global de logins esvaziou, no
+// máximo uma vez por avisoGlobalCada.
+func (a *Auth) avisaGlobalVazio(now time.Time) {
+	a.avisoMu.Lock()
+	if !a.avisadoEm.IsZero() && now.Sub(a.avisadoEm) < avisoGlobalCada {
+		a.avisoMu.Unlock()
+		return
+	}
+	a.avisadoEm = now
+	a.avisoMu.Unlock()
+	logf := a.logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	logf("aviso: limite global de logins esgotado (muitas tentativas somando todas as origens); "+
+		"até recarregar só entra quem já entrou do mesmo IP (rajada de %d, %v por ficha). "+
+		"Quem ficar barrado pode entrar por um link de nobre-team reset-password", globalBurst, globalRefill)
 }
 
 // vaga ocupa uma vaga do semáforo de bcrypt; devolve a função que a libera.
@@ -301,8 +325,8 @@ func (a *Auth) AcceptInvite(token, name, password, ip string) (store.Member, err
 // Ordem, do mais barato ao mais caro, para que nada chegue ao bcrypt sem passar
 // pelos limites: e-mail implausível → ErrInvalid sem gravar nada; balde do IP
 // (ou, no IPv6, do /48) vazio → ErrTooMany (limiteip.go); balde global vazio
-// e par (e-mail, ip) não conhecido → ErrTooMany (o par conhecido passa sem
-// ficha global); par já bloqueado (consulta só de leitura) → ErrTooMany. Só
+// e par (e-mail, ip) não conhecido → ErrTooMany, sem devolver a ficha do IP
+// (o par conhecido passa sem ficha global); par já bloqueado (consulta só de leitura) → ErrTooMany. Só
 // então o login ocupa uma vaga do semáforo de bcrypt (sem vaga a tempo →
 // ErrBusy, sem gravar), registra a
 // tentativa (a decisão que vale, em transação) e roda bcrypt. Toda recusa sem
@@ -332,13 +356,16 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 		}
 	}
 	if !global {
+		a.avisaGlobalVazio(now)
 		conhecido, err := a.St.LoginKnownIP(email, chave, now)
-		if err != nil || !conhecido {
+		if err != nil {
 			devolve(now) // não rodou bcrypt
-			if err == nil {
-				err = ErrTooMany
-			}
 			return "", store.Member{}, err
+		}
+		if !conhecido {
+			// A ficha do IP fica gasta: sem isso, sondar quais pares (e-mail,
+			// IP) são conhecidos sairia de graça com o global vazio.
+			return "", store.Member{}, ErrTooMany
 		}
 	}
 	since := now.Add(-failWindow)
@@ -359,6 +386,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	now = a.now()
 	ok, err := a.St.RegisterLoginAttempt(email, chave, now, now.Add(-failWindow), maxFailuresIP, maxFailuresAll)
 	if err != nil {
+		devolve(now) // não rodou bcrypt
 		return "", store.Member{}, err
 	}
 	if !ok {
@@ -371,6 +399,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 		a.gastaTempo(password)
 		return "", store.Member{}, ErrInvalid
 	case err != nil:
+		devolve(now) // não rodou bcrypt
 		return "", store.Member{}, err
 	}
 	if a.confere([]byte(m.PasswordHash), password) != nil || m.RemovedAt != nil {

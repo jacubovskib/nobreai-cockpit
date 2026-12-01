@@ -518,6 +518,13 @@ proxy na mesma máquina, `--trusted-proxy 127.0.0.1`). Assim o IP do cliente vem
 `X-Forwarded-For` e os limites de login valem por cliente; sem isso, todos dividem o limite do IP
 do proxy (o `serve` avisa no log quando a URL é https, a escuta é loopback e falta a opção).
 
+Além do limite por IP, há um limite global de tentativas de login, somando todas as origens
+(rajada de 300, cinco por segundo). Quando ele se esgota, o `serve` avisa no log (no máximo uma
+vez por minuto) e, até recarregar, só entra quem já entrou daquele IP (login certo, convite aceito
+ou link de redefinição usado de lá); os outros recebem "muitas tentativas". Para quem ficou barrado
+num IP novo, a saída é um link de redefinição: `nobre-team reset-password --public-url ... --email
+x@y` no servidor, que abre a sessão e torna aquele IP conhecido.
+
 O primeiro admin nasce de um convite criado na linha de comando:
 
 ```bash

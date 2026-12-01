@@ -16,9 +16,12 @@ import (
 //     tentativas/s e tomaria as 4 vagas de bcrypt de todo mundo.
 //
 // Acima deles há um balde global, de todas as origens (regraGlobal: rajada de
-// 100, uma ficha por segundo): quem tem um /32 IPv6 usa muitos /48 e passaria
-// pelos baldes por IP. Com o global vazio só entra o par (e-mail, IP)
-// conhecido (login certo, convite ou redefinição desse IP), sem gastar ficha.
+// 300, cinco fichas por segundo): quem tem um /32 IPv6 usa muitos /48 e
+// passaria pelos baldes por IP. Com o global vazio só entra o par (e-mail, IP)
+// conhecido (login certo, convite ou redefinição desse IP), sem gastar ficha;
+// o par desconhecido é recusado e a ficha do IP fica gasta, para sondar pares
+// custar o mesmo que tentar senha. O esvaziamento sai no log (no máximo um
+// aviso por avisoGlobalCada).
 //
 // Cada login que chega ao bcrypt gasta uma ficha de cada balde; o login certo
 // as devolve, então quem tem a senha não é limitado pelos baldes.
@@ -33,13 +36,20 @@ const (
 	blocoBurst  = 40
 	blocoRefill = 1500 * time.Millisecond
 
-	// Limite global, somando todas as origens: rajada de 100, uma ficha por
-	// segundo (60 por minuto). Quem tem um /32 IPv6 tem 65.536 /48 e passaria
-	// pelos baldes por IP; 1 bcrypt/s é pouco perto das 4 vagas (custo 12,
-	// ~16/s), então as vagas sobram para quem entra de IP conhecido. A rajada
-	// passa da do /48 (40) para um bloco sozinho não esvaziar o global.
-	globalBurst  = 100
-	globalRefill = time.Second
+	// Limite global, somando todas as origens: rajada de 300, cinco fichas por
+	// segundo (300 por minuto). Quem tem um /32 IPv6 tem 65.536 /48 e passaria
+	// pelos baldes por IP. 5 bcrypts/s ficam abaixo de 1/3 das 4 vagas (custo
+	// 12, ~16/s), então sobram vagas para quem entra de IP conhecido; e
+	// esvaziar o global de forma sustentada exige ~30 IPv4 (10/min cada) ou ~8
+	// /48, não um punhado, porque com ele vazio todo par ainda desconhecido
+	// (celular novo, CGNAT, prefixo IPv6 rotativo) fica de fora. A rajada passa
+	// da do /48 (40) para um bloco sozinho não esvaziar o global.
+	globalBurst  = 300
+	globalRefill = 200 * time.Millisecond
+
+	// Intervalo mínimo entre dois avisos de global vazio no log: o aviso serve
+	// para o admin saber do ataque, não para encher o disco durante ele.
+	avisoGlobalCada = time.Minute
 
 	// Poda: a cada minuto saem os baldes cheios (parados há rajada*recarga),
 	// que equivalem a balde novo. Com ipMaxKeys chaves mesmo depois da poda, o
