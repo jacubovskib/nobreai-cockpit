@@ -185,11 +185,13 @@ func avisoHTTPExposto(addr, pub string) string {
 }
 
 // avisoSemTrustedProxy devolve um aviso quando a URL pública é https e o serve
-// escuta só no loopback (portanto atrás de um proxy reverso) sem
-// --trusted-proxy: o IP do cliente nos limites vira o do proxy, e todos os
-// clientes dividem o mesmo balde de login. Só avisa.
+// escuta só no loopback (portanto atrás de um proxy reverso na mesma máquina)
+// sem --trusted-proxy que cubra o endereço da escuta: o proxy conecta por esse
+// endereço, o IP do cliente nos limites vira o do proxy e todos os clientes
+// dividem o mesmo balde de login. O exemplo usa o endereço da própria escuta
+// (localhost conta como 127.0.0.1, que é onde o Go escuta). Só avisa.
 func avisoSemTrustedProxy(addr, pub string, trusted []netip.Prefix) string {
-	if !strings.HasPrefix(pub, "https://") || len(trusted) > 0 {
+	if !strings.HasPrefix(pub, "https://") {
 		return ""
 	}
 	host, _, err := net.SplitHostPort(addr)
@@ -199,7 +201,26 @@ func avisoSemTrustedProxy(addr, pub string, trusted []netip.Prefix) string {
 	if host == "" || !isLoopbackHost(host) {
 		return ""
 	}
-	return fmt.Sprintf("aviso: escutando em %s (loopback) com --public-url https e sem --trusted-proxy: atrás de um proxy reverso, todos os clientes dividem o limite de login do IP do proxy; informe o IP dele em --trusted-proxy (ex.: --trusted-proxy 127.0.0.1)", addr)
+	ip := netip.MustParseAddr("127.0.0.1")
+	if !strings.EqualFold(host, "localhost") {
+		a, err := netip.ParseAddr(host)
+		if err != nil {
+			return ""
+		}
+		ip = a.Unmap().WithZone("")
+	}
+	for _, p := range trusted {
+		if p.Contains(ip) {
+			return ""
+		}
+	}
+	falta := "sem --trusted-proxy"
+	if len(trusted) > 0 {
+		falta = fmt.Sprintf("com --trusted-proxy que não cobre %s", ip)
+	}
+	return fmt.Sprintf("aviso: escutando em %s (loopback) com --public-url https e %s: atrás de um proxy reverso, "+
+		"todos os clientes dividem o limite de login do IP do proxy; informe o endereço por onde ele conecta "+
+		"(ex.: --trusted-proxy %s)", addr, falta, ip)
 }
 
 // isLoopbackHost diz se o host é local (localhost, 127.0.0.0/8 ou ::1).

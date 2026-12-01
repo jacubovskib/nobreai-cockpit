@@ -506,17 +506,22 @@ do `nobre` e do `nobred`) e é instalado em `~/.local/bin` pelo `make install`; 
 instala. Para compilar só ele, `make build-team` gera `./nobre-team` no clone.
 
 ```bash
-nobre-team serve --public-url https://time.exemplo.com --trusted-proxy 127.0.0.1   # escuta em 127.0.0.1:7430
+# escuta em 127.0.0.1:7430 (padrão); o proxy na mesma máquina conecta por 127.0.0.1
+nobre-team serve --public-url https://time.exemplo.com --trusted-proxy 127.0.0.1
+# escutando em [::1], o proxy conecta por ::1
+nobre-team serve --public-url https://time.exemplo.com --addr '[::1]:7430' --trusted-proxy ::1
 ```
 
 O banco fica em `$XDG_DATA_HOME/nobre-team/team.db` (`--db` muda; `--addr` muda a porta).
 Com `--public-url` sem `https://` o cookie de sessão não leva `Secure` (o servidor avisa no log se
 escutar fora do loopback). O `invite` precisa usar o mesmo `--db` do `serve`.
 
-Atrás do proxy, informe o IP dele em `--trusted-proxy` (IPs ou CIDRs separados por vírgula; com o
-proxy na mesma máquina, `--trusted-proxy 127.0.0.1`). Assim o IP do cliente vem do
+Atrás do proxy, informe em `--trusted-proxy` o endereço por onde ele conecta (IPs ou CIDRs
+separados por vírgula). Com o proxy na mesma máquina, é o endereço de loopback da escuta: o
+`127.0.0.1` do `--addr` padrão, ou `::1` se a escuta for em `[::1]`. Assim o IP do cliente vem do
 `X-Forwarded-For` e os limites de login valem por cliente; sem isso, todos dividem o limite do IP
-do proxy (o `serve` avisa no log quando a URL é https, a escuta é loopback e falta a opção).
+do proxy. Quando a URL é https e a escuta é loopback, o `serve` avisa no log se falta a opção ou se
+ela não cobre o endereço da escuta, com o valor a usar.
 
 Além do limite por IP, há um limite global de tentativas de login, somando todas as origens
 (rajada de 300, cinco por segundo). Quando ele se esgota, o `serve` avisa no log (no máximo uma
