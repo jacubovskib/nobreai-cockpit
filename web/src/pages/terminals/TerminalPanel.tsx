@@ -46,11 +46,20 @@ function useNarrow(): boolean {
 }
 
 // Confirmação do × de uma aba. Montado por clique no ×: pede o fechamento ao
-// montar (encerrado fecha direto; vivo pergunta).
-function TabCloser({ id, live, onClosed, onCancel }: { id: string; live: boolean; onClosed(id: string): void; onCancel(): void }) {
+// montar (encerrado fecha direto; vivo pergunta). Leva o rótulo da aba: a
+// confirmação fica abaixo da faixa, longe do × que a abriu.
+function TabCloser({ id, label, live, onClosed, onCancel }: { id: string; label: string; live: boolean; onClosed(id: string): void; onCancel(): void }) {
   const s = useCloseTerminal({ id, live, onClosed: () => onClosed(id) })
   useEffect(() => { s.request() }, [])
-  return <CloseConfirm s={{ ...s, cancel() { s.cancel(); onCancel() } }} />
+  if (!s.confirming && !s.error) return null
+  return (
+    <div data-testid="fechar-aba" style={{ display: 'flex', alignItems: 'stretch' }}>
+      <span style={{ display: 'flex', alignItems: 'center', padding: '6px 0 6px 12px', fontSize: 13, fontWeight: 600, borderBottom: '1px solid var(--border)' }}>{label}</span>
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        <CloseConfirm s={{ ...s, cancel() { s.cancel(); onCancel() } }} />
+      </div>
+    </div>
+  )
 }
 
 export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onActivate, onClosed, onClose }: TerminalPanelProps) {
@@ -207,6 +216,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
           <TabCloser
             key={`${closing.id}:${closing.n}`}
             id={closing.id}
+            label={closingTab.label}
             live={isLive(closingTab.t) && !endedHere(closing.id)}
             onClosed={(id) => {
               // Um DELETE que termina depois de outro × não tira a confirmação nova.

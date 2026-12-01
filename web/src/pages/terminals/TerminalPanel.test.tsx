@@ -258,6 +258,8 @@ describe('TerminalPanel', () => {
       const { props } = setup({ tabs: TWO(), active: 't1' })
       fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
       expect(screen.getByText('Fechar o terminal e encerrar o agente?')).toBeInTheDocument()
+      // A confirmação diz de qual aba é (não necessariamente a ativa).
+      expect(screen.getByTestId('fechar-aba')).toHaveTextContent(/^Claude Code · NAC-8Fechar o terminal/)
       expect(dels()).toHaveLength(0)
       fireEvent.click(screen.getByRole('button', { name: 'Sim, fechar' }))
       await waitFor(() => expect(props.onClosed).toHaveBeenCalledWith('t2'))
@@ -278,6 +280,7 @@ describe('TerminalPanel', () => {
       const { props } = setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
       fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
       expect(screen.queryByText('Fechar o terminal e encerrar o agente?')).toBeNull()
+      expect(screen.queryByTestId('fechar-aba')).toBeNull()
       await waitFor(() => expect(props.onClosed).toHaveBeenCalledWith('t2'))
       expect(dels().map(([u]) => u)).toEqual(['/api/terminals/t2?remove=1'])
     })
