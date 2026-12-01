@@ -850,3 +850,101 @@ func TestTerminalInputMarksPromptUsed(t *testing.T) {
 		t.Fatalf("encerrado: status=%d uses=%d", code, uses())
 	}
 }
+
+func TestCreateTerminalTitle(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	resp, info := e.create(t, map[string]any{"title": "  Revisar PR  "})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if l := e.mgr.List(); len(l) != 1 || l[0].Title != "Revisar PR" || info.Title != "Revisar PR" {
+		t.Fatalf("título = %+v / %q", l, info.Title)
+	}
+}
+
+func TestCreateTerminalTitleBlankIsDefault(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	resp, info := e.create(t, map[string]any{"title": "   "})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if info.Title != info.Agent {
+		t.Fatalf("título = %q, quero o automático %q", info.Title, info.Agent)
+	}
+}
+
+func TestCreateTerminalTitleInvalid(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	for _, title := range []string{"a\nb", strings.Repeat("é", 81)} {
+		resp, _ := e.create(t, map[string]any{"title": title})
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%q: status %d", title, resp.StatusCode)
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"title": "a\nb", "dir": t.TempDir()})
+	resp, err := http.Post(e.srv.URL+"/api/terminals", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]string
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if !strings.Contains(out["error"], "título inválido") {
+		t.Fatalf("erro = %v", out)
+	}
+	if resp, _ := e.create(t, map[string]any{"title": strings.Repeat("é", 80)}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("80 runas: status %d", resp.StatusCode)
+	}
+}
+
+func (e *termEnv) del(t *testing.T, id, query string) int {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodDelete, e.srv.URL+"/api/terminals/"+id+query, nil)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestDeleteTerminalRemove(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	_, info := e.create(t, map[string]any{})
+	ch, cancel := e.hub.Subscribe()
+	defer cancel()
+	if c := e.del(t, info.ID, "?remove=1"); c != http.StatusNoContent {
+		t.Fatalf("status %d", c)
+	}
+	resp, err := http.Get(e.srv.URL + "/api/terminals")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []pty.Info
+	json.NewDecoder(resp.Body).Decode(&list)
+	resp.Body.Close()
+	for _, i := range list {
+		if i.ID == info.ID {
+			t.Fatalf("terminal %s continua na lista", info.ID)
+		}
+	}
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case k := <-ch:
+			if k == "terminals" {
+				return
+			}
+		case <-timeout:
+			t.Fatal("não publicou terminals")
+		}
+	}
+}
+
+func TestDeleteTerminalRemoveUnknown(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	if c := e.del(t, "t-naoexiste", "?remove=1"); c != http.StatusNotFound {
+		t.Fatalf("status %d", c)
+	}
+}

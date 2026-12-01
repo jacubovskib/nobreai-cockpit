@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/coder/websocket"
 
@@ -23,6 +25,8 @@ import (
 const (
 	msgNoTerminals     = "terminais indisponíveis"
 	msgTerminalMissing = "terminal não encontrado"
+	msgTitleInvalid    = "título inválido (até 80 caracteres, sem quebra de linha)"
+	maxTitleRunes      = 80
 	wsWriteTimeout     = 10 * time.Second
 	wsReadLimit        = 1 << 20
 	maxTermDim         = 1000
@@ -66,6 +70,8 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 		Origin  string   `json:"origin"`
 		// ResumeKey liga o agente ao card (vira NOBRE_RESUME); `nobre run` o repassa.
 		ResumeKey string `json:"resume_key"`
+		// Title é o título dado pelo usuário; vazio mantém o automático.
+		Title string `json:"title"`
 		// Env é a lista permitida de variáveis do CLI (pty.AllowedEnv).
 		Env map[string]string `json:"env"`
 	}
@@ -102,6 +108,11 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "resume_key inválida (use NAC-<número>)")
 		return
 	}
+	title, ok := cleanTitle(in.Title)
+	if !ok {
+		writeError(w, http.StatusBadRequest, msgTitleInvalid)
+		return
+	}
 	for k, v := range in.Env {
 		if !pty.AllowedEnv(k) || strings.ContainsRune(v, 0) || len(v) > maxEnvValue {
 			writeError(w, http.StatusBadRequest, "variável de ambiente não permitida: "+k)
@@ -131,6 +142,7 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 	tm, err := s.startTerminal(pty.StartSpec{
 		Argv: append([]string{bin}, in.Args...), Dir: in.Dir, Env: env,
 		Cols: in.Cols, Rows: in.Rows, CardKey: in.CardKey, Agent: in.Agent, Origin: in.Origin,
+		Title: title,
 	})
 	switch {
 	case errors.Is(err, pty.ErrTooMany):
@@ -186,8 +198,30 @@ func setEnv(env []string, k, v string) []string {
 	return append(out, k+"="+v)
 }
 
+// cleanTitle apara o título dado pelo usuário e recusa o que passa de 80
+// caracteres ou tem caractere de controle. Vazio é válido (título automático).
+func cleanTitle(s string) (string, bool) {
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > maxTitleRunes || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return "", false
+	}
+	return s, true
+}
+
+// deleteTerminal: DELETE /api/terminals/{id} encerra o agente; com ?remove=1
+// também tira o terminal da lista (encerra antes, se estiver vivo).
 func (s *server) deleteTerminal(w http.ResponseWriter, r *http.Request) {
-	if err := s.deps.Terminals.Kill(r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if r.URL.Query().Get("remove") == "1" {
+		if err := s.deps.Terminals.Remove(id); err != nil {
+			writeError(w, http.StatusNotFound, msgTerminalMissing)
+			return
+		}
+		s.publish("terminals")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := s.deps.Terminals.Kill(id); err != nil {
 		writeError(w, http.StatusNotFound, msgTerminalMissing)
 		return
 	}
