@@ -351,6 +351,28 @@ describe('TerminalPanel', () => {
       expect(x).toBeEnabled()
     })
 
+    it('× de outra aba durante o DELETE não religa o × da primeira, e o fim dela ainda chega', async () => {
+      let reply!: (r: Response) => void
+      vi.stubGlobal('fetch', vi.fn((_u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Promise<Response>((res) => { reply = res })
+        : Promise.resolve(new Response('[]', { status: 200 })))))
+      const { props } = setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
+      const x2 = screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' })
+      fireEvent.click(x2)
+      await waitFor(() => expect(x2).toBeDisabled())
+      // × do t1 (vivo) remonta a confirmação para ele.
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-7' }))
+      expect(screen.getByTestId('fechar-aba')).toHaveTextContent(/^Claude Code · NAC-7/)
+      expect(x2).toBeDisabled()
+      fireEvent.click(x2)
+      expect(dels()).toHaveLength(1)
+      await act(async () => { reply(new Response(null, { status: 204 })) })
+      expect(props.onClosed).toHaveBeenCalledWith('t2')
+      expect(x2).toBeEnabled()
+      // A confirmação do t1 continua.
+      expect(screen.getByTestId('fechar-aba')).toHaveTextContent(/^Claude Code · NAC-7/)
+    })
+
     it('o rascunho de cada aba volta ao trocar de aba', () => {
       const { rerenderWith } = setup({ tabs: TWO(), active: 't1' })
       fireEvent.change(screen.getByLabelText('Enviar ao agente Claude Code'), { target: { value: 'rascunho do t1' } })

@@ -9,7 +9,8 @@ export interface CloseState {
 
 // Fechar = encerrar o agente (se vivo) e tirar o terminal da lista.
 // Vivo pede confirmação; encerrado fecha direto. Falha deixa o terminal onde está.
-export function useCloseTerminal(a: { id: string; live: boolean; onClosed(): void }): CloseState {
+// onBusy acompanha o pedido do começo ao fim, mesmo que quem pediu desmonte antes.
+export function useCloseTerminal(a: { id: string; live: boolean; onClosed(): void; onBusy?(busy: boolean): void }): CloseState {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -19,6 +20,7 @@ export function useCloseTerminal(a: { id: string; live: boolean; onClosed(): voi
     if (inFlight.current) return
     inFlight.current = true
     setBusy(true); setError('')
+    a.onBusy?.(true)
     try {
       await removeTerminal(a.id)
       setConfirming(false)
@@ -29,6 +31,7 @@ export function useCloseTerminal(a: { id: string; live: boolean; onClosed(): voi
     } finally {
       inFlight.current = false
       setBusy(false)
+      a.onBusy?.(false)
     }
   }
 
