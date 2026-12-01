@@ -35,6 +35,9 @@ export function Team() {
           {`${st.rejected} ${st.rejected === 1 ? 'card recusado' : 'cards recusados'} pelo servidor do time: ${st.rejected_reason ?? ''}`}
         </p>
       )}
+      {st?.pending_logout && (
+        <p role="status" style={{ margin: 0, color: 'var(--warn)' }}>logout ainda não chegou ao servidor do time; tentando de novo</p>
+      )}
       {st?.revoked && <p style={{ margin: 0, color: 'var(--warn)' }}>Dispositivo revogado. Rode <code>nobre team login</code> de novo.</p>}
       {st?.connected && !st.revoked && (
         <>

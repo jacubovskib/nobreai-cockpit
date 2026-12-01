@@ -19,12 +19,27 @@ type Member struct {
 }
 
 // Config é o conteúdo de team.json. O token mora só aqui, nunca no banco.
+// Sem login (URL, token e membro vazios), o arquivo só existe enquanto houver
+// logout pendente.
 type Config struct {
 	URL      string `json:"url"`
 	Token    string `json:"token"`
 	DeviceID int64  `json:"device_id"`
 	Member   Member `json:"member"`
+	// PendingLogouts são os logouts que não chegaram ao servidor do time
+	// (rede fora, 5xx, 408, 429); o worker reenvia até o servidor responder.
+	PendingLogouts []PendingLogout `json:"pending_logouts,omitempty"`
 }
+
+// PendingLogout é um logout ainda não avisado: o servidor e o token do
+// dispositivo que saiu.
+type PendingLogout struct {
+	URL   string `json:"url"`
+	Token string `json:"token"`
+}
+
+// loggedIn diz se o arquivo tem um login (e não só logouts pendentes).
+func (c *Config) loggedIn() bool { return c != nil && c.Token != "" }
 
 // DefaultConfigPath é $XDG_CONFIG_HOME/nobreai-cockpit/team.json (padrão ~/.config).
 func DefaultConfigPath() string {

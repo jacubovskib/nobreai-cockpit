@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
 // TeamLink liga um projeto local a um projeto do servidor do time.
@@ -81,8 +82,8 @@ func (s *Store) LinkTeamProject(l TeamLink, uploadOpen bool) (int, error) {
 		queued = int(n)
 	}
 	// Ligar de novo cancela o aviso de desligamento ainda não entregue.
-	if err := editPendingUnlinks(tx, func(ids []int64) []int64 {
-		return slices.DeleteFunc(ids, func(id int64) bool { return id == l.TeamProjectID })
+	if err := editPendingUnlinks(tx, func(ps []PendingUnlink) []PendingUnlink {
+		return slices.DeleteFunc(ps, func(p PendingUnlink) bool { return p.TeamProjectID == l.TeamProjectID })
 	}); err != nil {
 		return 0, err
 	}
@@ -334,6 +335,32 @@ func (s *Store) EnqueueSyncedCards() (int, error) {
 	return int(n), err
 }
 
+// RequeueTeamRejected põe de volta na fila, do zero, os cards que sincronizam
+// e que o servidor do time tinha recusado de vez, e limpa a recusa. Serve
+// quando o motivo pode ter deixado de valer (ex.: o dispositivo antigo, dono
+// do card, acabou de ser revogado). Devolve quantos voltaram.
+func (s *Store) RequeueTeamRejected() (int, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	const rejected = `SELECT tc.card_id FROM team_cards tc JOIN team_synced_cards v ON v.card_id = tc.card_id WHERE tc.error <> ''`
+	res, err := tx.Exec(`INSERT INTO team_outbox(card_id) ` + rejected + `
+		ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1, attempts = 0, next_try_ms = 0, last_error = ''`)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`UPDATE team_cards SET error = '' WHERE card_id IN (` + rejected + `)`); err != nil {
+		return 0, err
+	}
+	return int(n), tx.Commit()
+}
+
 // enqueueSynced põe na fila, do zero, todos os cards que sincronizam.
 const enqueueSynced = `INSERT INTO team_outbox(card_id) SELECT card_id FROM team_synced_cards WHERE true
 	ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1, attempts = 0, next_try_ms = 0, last_error = ''`
@@ -351,7 +378,8 @@ const (
 // kvTeamOwner guarda de quem é o estado local da sincronização: {url, device_id}.
 const kvTeamOwner = "team_sync_owner"
 
-// kvPendingUnlinks guarda os projetos do time cujo desligamento ainda não chegou ao servidor.
+// kvPendingUnlinks guarda os desligamentos que ainda não chegaram ao servidor
+// (lista de PendingUnlink; versões antigas gravavam só os números).
 const kvPendingUnlinks = "team_pending_unlinks"
 
 type teamOwner struct {
@@ -366,7 +394,7 @@ type teamOwner struct {
 // inteiro, com o título. Noutro servidor, as chaves e ligações eram do antigo:
 // apaga tudo, inclusive os avisos de desligamento pendentes.
 func (s *Store) ClaimTeamSync(url string, deviceID int64) (TeamClaim, error) {
-	url = strings.TrimRight(strings.TrimSpace(url), "/")
+	url = normServerURL(url)
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return "", err
@@ -380,7 +408,7 @@ func (s *Store) ClaimTeamSync(url string, deviceID int64) (TeamClaim, error) {
 	claim := ClaimPrimeiro
 	switch {
 	case !ok:
-	case strings.TrimRight(cur.URL, "/") != url:
+	case normServerURL(cur.URL) != url:
 		claim = ClaimServidor
 		for _, q := range []string{`DELETE FROM team_outbox`, `DELETE FROM team_cards`, `DELETE FROM team_links`,
 			`DELETE FROM settings WHERE key = '` + kvPendingUnlinks + `'`} {
@@ -406,31 +434,78 @@ func (s *Store) ClaimTeamSync(url string, deviceID int64) (TeamClaim, error) {
 	return claim, tx.Commit()
 }
 
-// PendingUnlinks lista os projetos do time com desligamento ainda não avisado.
-func (s *Store) PendingUnlinks() ([]int64, error) {
-	var ids []int64
-	_, err := s.GetKV(kvPendingUnlinks, &ids)
-	return ids, err
+// normServerURL é a forma usada para comparar o servidor do dono: a URL
+// normalizada (https://Time.X:443/ = https://time.x; localhost = 127.0.0.1)
+// ou, se ela não normaliza, o texto sem espaços nem barra final, como antes.
+func normServerURL(raw string) string {
+	if u, err := syncproto.NormalizeServerURL(raw); err == nil {
+		return u
+	}
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
-// AddPendingUnlink guarda o aviso de desligamento para o worker reenviar.
+// PendingUnlink é um aviso de desligamento que ainda não chegou ao servidor
+// do time, com as tentativas que falharam e a próxima tentativa (ms Unix).
+type PendingUnlink struct {
+	TeamProjectID int64 `json:"team_project_id"`
+	Attempts      int   `json:"attempts"`
+	NextTryMs     int64 `json:"next_try_ms"`
+}
+
+// UnmarshalJSON aceita também o formato antigo, só o número do projeto do time.
+func (p *PendingUnlink) UnmarshalJSON(b []byte) error {
+	var id int64
+	if err := json.Unmarshal(b, &id); err == nil {
+		*p = PendingUnlink{TeamProjectID: id}
+		return nil
+	}
+	type plain PendingUnlink
+	var v plain
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*p = PendingUnlink(v)
+	return nil
+}
+
+// PendingUnlinks lista os desligamentos ainda não avisados, na ordem em que entraram.
+func (s *Store) PendingUnlinks() ([]PendingUnlink, error) {
+	var ps []PendingUnlink
+	_, err := s.GetKV(kvPendingUnlinks, &ps)
+	return ps, err
+}
+
+// AddPendingUnlink guarda o aviso de desligamento para o worker reenviar. Se
+// o projeto já está na lista, mantém as tentativas e a espera dele.
 func (s *Store) AddPendingUnlink(teamProjectID int64) error {
-	return s.editPendingUnlinks(func(ids []int64) []int64 {
-		if slices.Contains(ids, teamProjectID) {
-			return ids
+	return s.editPendingUnlinks(func(ps []PendingUnlink) []PendingUnlink {
+		if slices.ContainsFunc(ps, func(p PendingUnlink) bool { return p.TeamProjectID == teamProjectID }) {
+			return ps
 		}
-		return append(ids, teamProjectID)
+		return append(ps, PendingUnlink{TeamProjectID: teamProjectID})
+	})
+}
+
+// DelayPendingUnlink registra a falha do aviso: tentativas e próxima tentativa.
+func (s *Store) DelayPendingUnlink(teamProjectID int64, attempts int, nextTry time.Time) error {
+	return s.editPendingUnlinks(func(ps []PendingUnlink) []PendingUnlink {
+		for i := range ps {
+			if ps[i].TeamProjectID == teamProjectID {
+				ps[i].Attempts, ps[i].NextTryMs = attempts, nextTry.UnixMilli()
+			}
+		}
+		return ps
 	})
 }
 
 // RemovePendingUnlink tira o aviso da lista (o servidor confirmou ou recusou de vez).
 func (s *Store) RemovePendingUnlink(teamProjectID int64) error {
-	return s.editPendingUnlinks(func(ids []int64) []int64 {
-		return slices.DeleteFunc(ids, func(id int64) bool { return id == teamProjectID })
+	return s.editPendingUnlinks(func(ps []PendingUnlink) []PendingUnlink {
+		return slices.DeleteFunc(ps, func(p PendingUnlink) bool { return p.TeamProjectID == teamProjectID })
 	})
 }
 
-func (s *Store) editPendingUnlinks(f func([]int64) []int64) error {
+func (s *Store) editPendingUnlinks(f func([]PendingUnlink) []PendingUnlink) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -442,13 +517,13 @@ func (s *Store) editPendingUnlinks(f func([]int64) []int64) error {
 	return tx.Commit()
 }
 
-func editPendingUnlinks(tx *sql.Tx, f func([]int64) []int64) error {
-	var ids []int64
-	ok, err := getKVTx(tx, kvPendingUnlinks, &ids)
+func editPendingUnlinks(tx *sql.Tx, f func([]PendingUnlink) []PendingUnlink) error {
+	var ps []PendingUnlink
+	ok, err := getKVTx(tx, kvPendingUnlinks, &ps)
 	if err != nil {
 		return err
 	}
-	out := f(slices.Clone(ids))
+	out := f(slices.Clone(ps))
 	if !ok && len(out) == 0 {
 		return nil
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
@@ -22,10 +21,11 @@ type loginRun struct {
 }
 
 // StartLogin abre o pedido no servidor e devolve o código para o membro
-// aprovar no navegador. O nome do dispositivo é o hostname.
-func (s *Syncer) StartLogin(ctx context.Context, url string) (LoginState, error) {
-	url = strings.TrimRight(strings.TrimSpace(url), "/")
-	if err := syncproto.CheckServerURL(url); err != nil {
+// aprovar no navegador. O nome do dispositivo é o hostname. A URL é gravada
+// normalizada (ver syncproto.NormalizeServerURL).
+func (s *Syncer) StartLogin(ctx context.Context, raw string) (LoginState, error) {
+	url, err := syncproto.NormalizeServerURL(raw)
+	if err != nil {
 		return LoginState{}, err
 	}
 	name, err := os.Hostname()
@@ -103,7 +103,11 @@ func (s *Syncer) pollLogin(ctx context.Context) {
 			s.mu.Unlock()
 			return
 		}
-		if err := SaveConfig(s.ConfigPath, cfg); err != nil {
+		// O login novo preserva os logouts pendentes do arquivo.
+		if err := s.editConfigLocked(func(c *Config) {
+			cfg.PendingLogouts = c.PendingLogouts
+			*c = cfg
+		}); err != nil {
 			s.mu.Unlock()
 			s.logf("time: gravar team.json: %v", err)
 			s.setLogin(run, "erro")

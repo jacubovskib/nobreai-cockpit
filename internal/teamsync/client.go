@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -30,6 +31,15 @@ func (e *HTTPError) Error() string {
 // Final diz se repetir o envio não adianta: 4xx, exceto 401 (revogado), 408 e 429.
 func (e *HTTPError) Final() bool {
 	return e.Status >= 400 && e.Status < 500 && e.Status != 401 && e.Status != 408 && e.Status != 429
+}
+
+// retryable diz se vale tentar de novo mais tarde: falha de rede, 5xx, 408 ou 429.
+func retryable(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) {
+		return true
+	}
+	return he.Status >= 500 || he.Status == http.StatusRequestTimeout || he.Status == http.StatusTooManyRequests
 }
 
 // DeviceStart é a resposta de /api/device/start.

@@ -65,4 +65,17 @@ describe('Team', () => {
     show()
     expect(await screen.findByText('2 cards recusados pelo servidor do time: o card PRD-3 pertence a outro dispositivo')).toBeInTheDocument()
   })
+
+  it('mostra o logout que ainda não chegou ao servidor do time', async () => {
+    mock({ status: { ...off, pending_logout: true }, links: [], share_cost: true })
+    show()
+    expect(await screen.findByText('logout ainda não chegou ao servidor do time; tentando de novo')).toBeInTheDocument()
+  })
+
+  it('sem logout pendente não mostra o aviso', async () => {
+    mock({ status: { ...off, connected: true, url: 'https://t' }, links: [], share_cost: true })
+    show()
+    expect(await screen.findByText(/Conectado como/)).toBeInTheDocument()
+    expect(screen.queryByText(/logout ainda não chegou/)).not.toBeInTheDocument()
+  })
 })

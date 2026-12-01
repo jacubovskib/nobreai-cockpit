@@ -49,3 +49,39 @@ func TestMaxSnapshotBytesCobreOPiorCaso(t *testing.T) {
 	}
 	t.Logf("pior caso = %.1f MiB de %d MiB", float64(len(raw))/(1<<20), MaxSnapshotBytes>>20)
 }
+
+func TestNormalizeServerURL(t *testing.T) {
+	grupos := [][]string{
+		{"https://Time.X:443/", "HTTPS://time.x", "https://time.x", " https://time.x/?a=1#f "},
+		{"http://localhost:7430", "http://127.0.0.1:7430", "http://LOCALHOST:7430/"},
+		{"http://localhost", "http://127.0.0.1:80/"},
+		{"http://[::1]:7430/", "http://[::1]:7430"},
+		{"https://time.x/base/", "https://TIME.x:443/base"},
+	}
+	for _, g := range grupos {
+		want, err := NormalizeServerURL(g[0])
+		if err != nil {
+			t.Fatalf("%s: %v", g[0], err)
+		}
+		for _, u := range g[1:] {
+			got, err := NormalizeServerURL(u)
+			if err != nil || got != want {
+				t.Errorf("%q = %q %v, quer %q", u, got, err, want)
+			}
+		}
+	}
+	if got, _ := NormalizeServerURL("https://Time.X:443/"); got != "https://time.x" {
+		t.Errorf("forma normal = %q", got)
+	}
+	if got, _ := NormalizeServerURL("http://localhost:7430/"); got != "http://127.0.0.1:7430" {
+		t.Errorf("localhost = %q", got)
+	}
+	if got, _ := NormalizeServerURL("https://time.x:8443"); got != "https://time.x:8443" {
+		t.Errorf("porta não padrão = %q", got)
+	}
+	for _, ruim := range []string{"http://time.x", "ftp://x", ""} {
+		if _, err := NormalizeServerURL(ruim); err == nil {
+			t.Errorf("%q deveria ser recusada", ruim)
+		}
+	}
+}
