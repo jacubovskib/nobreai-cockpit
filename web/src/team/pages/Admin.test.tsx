@@ -60,12 +60,20 @@ describe('Admin', () => {
     await waitFor(() => expect(inv).toHaveBeenCalledWith({ queryKey: ['cards'] }))
     expect(inv).toHaveBeenCalledWith({ queryKey: ['members'] })
   })
-  it('remover o último admin mostra o erro', async () => {
-    mockFetch(base({ 'DELETE /api/members/1': () => ({ status: 409, body: { error: 'não dá para remover o último administrador' } }) }))
+  it('erro do servidor ao remover aparece na página', async () => {
+    mockFetch(base({ 'DELETE /api/members/2': () => ({ status: 409, body: { error: 'não dá para remover o último administrador' } }) }))
     wrap(<Admin />)
-    await userEvent.click(await screen.findByRole('button', { name: 'Remover Ana' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Remover Beto' }))
     await userEvent.click(screen.getByRole('button', { name: 'Confirmar remoção' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('último administrador')
+  })
+  it('o admin não tem o botão de remover a si mesmo', async () => {
+    mockFetch(base())
+    wrap(<Admin />)
+    const m = await screen.findByRole('region', { name: 'Membros' })
+    expect(await within(m).findByRole('button', { name: 'Remover Beto' })).toBeInTheDocument()
+    expect(within(m).queryByRole('button', { name: 'Remover Ana' })).toBeNull()
+    expect(within(m).getByText('(você)')).toBeInTheDocument()
   })
   it('cadastrar projeto mostra o erro de repositório duplicado', async () => {
     mockFetch(base({ 'POST /api/projects': () => ({ status: 409, body: { error: 'esse repositório já é um projeto do time' } }) }))

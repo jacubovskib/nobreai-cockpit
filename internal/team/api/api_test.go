@@ -425,7 +425,7 @@ func TestInviteFlow(t *testing.T) {
 
 func TestAdminResources(t *testing.T) {
 	e := novoEnv(t)
-	wantErr(t, e.adm("DELETE", "/api/members/"+itoa(e.admin.ID), nil), 409, "não dá para remover o último administrador")
+	wantErr(t, e.adm("DELETE", "/api/members/"+itoa(e.admin.ID), nil), 409, "você não pode remover a si mesmo; peça a outro administrador")
 	wantErr(t, e.adm("DELETE", "/api/members/999", nil), 404, "")
 	if rr := e.adm("DELETE", "/api/members/"+itoa(e.membro.ID), nil); rr.Code != 204 {
 		t.Fatalf("remover: %d %s", rr.Code, rr.Body)
@@ -820,6 +820,19 @@ func TestRemoveMember_HistoricoDoResponsavel(t *testing.T) {
 	if d.Card.AssigneeID != nil || last.Field != "assignee_id" || last.Old != itoa(e.membro.ID) || last.New != "" ||
 		last.MemberID != e.admin.ID || last.Origin != "web" {
 		t.Fatalf("detalhe = %+v", d)
+	}
+}
+
+// Com outro admin no time, o admin ainda não remove a si mesmo: a conta continua.
+func TestRemoveMember_AdminNaoRemoveASiMesmo(t *testing.T) {
+	e := novoEnv(t)
+	hash, _ := auth.HashPassword("senha-segura-1")
+	if _, err := e.st.CreateMember("adm2@x.com", "Caio", "admin", hash, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, e.adm("DELETE", "/api/members/"+itoa(e.admin.ID), nil), 409, "você não pode remover a si mesmo; peça a outro administrador")
+	if rr := e.adm("GET", "/api/me", nil); rr.Code != 200 {
+		t.Fatalf("admin deve continuar logado: %d %s", rr.Code, rr.Body)
 	}
 }
 

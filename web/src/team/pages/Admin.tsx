@@ -8,7 +8,7 @@ import { ErrorLine, btn, btnPrimary, input, label, panel, when } from '../ui'
 
 const row = { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } as const
 
-function Members() {
+function Members({ meId }: { meId: number }) {
   const qc = useQueryClient()
   const members = useMembers()
   const [email, setEmail] = useState('')
@@ -38,7 +38,10 @@ function Members() {
           <li key={m.id} style={{ ...row, listStyle: 'none' }}>
             <span>{m.name} <span style={{ color: 'var(--text-2)' }}>({m.email})</span></span>
             <span className="badge">{m.role}</span>
-            {removing === m.id ? (
+            {/* O próprio admin não se remove (o servidor também recusa): outro admin faz isso. */}
+            {m.id === meId ? (
+              <span style={{ color: 'var(--text-2)' }}>(você)</span>
+            ) : removing === m.id ? (
               <>
                 <span>Remover {m.name}?</span>
                 <button type="button" style={btnPrimary} disabled={remove.isPending} onClick={() => remove.mutate(m.id)}>Confirmar remoção</button>
@@ -231,7 +234,7 @@ export function Admin() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
       <h1 style={{ fontSize: 22 }}>Time</h1>
       <Settings />
-      <Members />
+      <Members meId={me.data.id} />
       <Projects />
       <Devices />
     </div>
