@@ -34,6 +34,9 @@ export function Device() {
         <>
           <p style={{ margin: 0 }}>Ligar o Cockpit de <strong>{info.data?.name}</strong> à sua conta?</p>
           <p style={{ margin: 0, color: 'var(--text-2)' }}>Código: <span className="mono">{code}</span></p>
+          <p style={{ margin: 0, color: 'var(--warn)' }}>
+            Só confirme se você acabou de rodar <code className="mono">nobre team login</code> e o código bate com o do terminal.
+          </p>
           <ErrorLine text={approve.isError ? errText(approve.error) : ''} />
           <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={approve.isPending} onClick={() => approve.mutate()}>Ligar</button>
         </>

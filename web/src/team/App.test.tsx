@@ -12,6 +12,18 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Board' })).toBeInTheDocument()
     expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/)
   })
+  it('logado em /login?volta= com tab não sai do site', async () => {
+    mockFetch({ 'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [] })
+    wrap(<App />, '/login?volta=%2F%09%2Fevil.com')
+    expect(await screen.findByRole('heading', { name: 'Board' })).toBeInTheDocument()
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/)
+  })
+  it('logado em /login?volta= do próprio site volta para a página', async () => {
+    mockFetch({ 'GET /api/me': ana, 'GET /api/device/code/AB-12': { name: 'notebook-ana' } })
+    wrap(<App />, '/login?volta=%2Fdispositivo%3Fcodigo%3DAB-12')
+    expect(await screen.findByText('notebook-ana')).toBeInTheDocument()
+    expect(screen.getByTestId('loc')).toHaveTextContent('/dispositivo?codigo=AB-12')
+  })
   it('/redefinir/:token abre sem login', async () => {
     mockFetch({ 'GET /api/me': () => ({ status: 401, body: { error: 'faça login para continuar' } }), 'GET /api/resets/tok': { email: 'ana@x.com', name: 'Ana' } })
     wrap(<App />, '/redefinir/tok')

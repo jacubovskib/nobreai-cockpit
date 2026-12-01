@@ -219,6 +219,9 @@ export interface TeamStatus {
   last_error: string
   pending: number
   failing: number
+  // Cards recusados de vez pelo servidor do time e o motivo de um deles.
+  rejected?: number
+  rejected_reason?: string
   login: { user_code: string; verify_url: string; state: string; expires_at: string } | null
 }
 export interface TeamLink { project_id: number; team_project_id: number; team_project_name: string; repo_url: string; linked_at: string }

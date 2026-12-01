@@ -14,6 +14,14 @@ function staleMinutes(card: Card, staleAfterMin: number | undefined, now: number
   return min > staleAfterMin ? min : null
 }
 
+// Ao vivo só vale com a sincronização ativa e notícia recente do dispositivo:
+// sem notícia, o "ao vivo" do último retrato pode estar velho.
+function liveNow(card: Card, staleAfterMin: number | undefined, now: number) {
+  if (!card.live || !card.synced || !card.dev.last_seen) return false
+  if (!staleAfterMin) return true
+  return now - new Date(card.dev.last_seen).getTime() <= staleAfterMin * 60000
+}
+
 function BoardCard({ card, memberName, project, staleAfterMin, now }: {
   card: Card; memberName: string | null; project: string; staleAfterMin?: number; now: number
 }) {
@@ -41,7 +49,7 @@ function BoardCard({ card, memberName, project, staleAfterMin, now }: {
           <span aria-hidden="true">⚠</span>{' '}<span>Em andamento · sem notícia há {stale} min</span>
         </span>
       )}
-      {card.live && <span style={{ fontSize: 12, color: 'var(--ok)' }}>● sessão ao vivo</span>}
+      {liveNow(card, staleAfterMin, now) && <span style={{ fontSize: 12, color: 'var(--ok)' }}>● sessão ao vivo</span>}
       {card.dev.cost_usd != null && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{usd(card.dev.cost_usd)}</span>}
       {open > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>

@@ -59,4 +59,10 @@ describe('Team', () => {
       expect(JSON.parse(c![1]!.body!)).toEqual({ share: false })
     })
   })
+
+  it('mostra os cards recusados pelo servidor do time', async () => {
+    mock({ status: { ...off, connected: true, url: 'https://t', rejected: 2, rejected_reason: 'o card PRD-3 pertence a outro dispositivo' }, links: [], share_cost: true })
+    show()
+    expect(await screen.findByText('2 cards recusados pelo servidor do time: o card PRD-3 pertence a outro dispositivo')).toBeInTheDocument()
+  })
 })

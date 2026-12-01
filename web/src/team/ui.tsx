@@ -45,8 +45,16 @@ export function duration(sec: number) {
   return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}min`
 }
 
-// Destino depois do login: só caminhos do próprio site (nada de //outro-site).
+// Destino depois do login: só caminhos do próprio site. Quem decide é o
+// parser de URL do navegador (ele ignora tab e quebra de linha e trata \ como
+// /), não uma conferência de prefixo.
 export function voltaPara(params: URLSearchParams) {
   const v = params.get('volta') ?? ''
-  return v.startsWith('/') && !v.startsWith('//') && !v.startsWith('/\\') ? v : '/'
+  if (v === '') return '/'
+  try {
+    const u = new URL(v, location.origin)
+    return u.origin === location.origin ? u.pathname + u.search + u.hash : '/'
+  } catch {
+    return '/'
+  }
 }

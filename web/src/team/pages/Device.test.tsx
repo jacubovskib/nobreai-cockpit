@@ -15,6 +15,8 @@ describe('Device', () => {
     expect(await screen.findByText('notebook-ana')).toBeInTheDocument()
     expect(screen.getByText(/Ligar o Cockpit de/)).toHaveTextContent('Ligar o Cockpit de notebook-ana à sua conta?')
     expect(screen.getByText('ABCD-1234')).toBeInTheDocument()
+    expect(screen.getByText(/Só confirme se você acabou de rodar/)).toHaveTextContent(
+      'Só confirme se você acabou de rodar nobre team login e o código bate com o do terminal.')
   })
   it('ligar envia o código e mostra o aviso final', async () => {
     const f = mockFetch({

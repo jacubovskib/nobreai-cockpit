@@ -30,6 +30,11 @@ export function Team() {
       {st && !st.connected && !st.revoked && (
         <p style={{ margin: 0 }}>Não conectado. No terminal: <code>nobre team login &lt;url do servidor do time&gt;</code></p>
       )}
+      {st && (st.rejected ?? 0) > 0 && (
+        <p role="status" style={{ margin: 0, color: 'var(--warn)' }}>
+          {`${st.rejected} ${st.rejected === 1 ? 'card recusado' : 'cards recusados'} pelo servidor do time: ${st.rejected_reason ?? ''}`}
+        </p>
+      )}
       {st?.revoked && <p style={{ margin: 0, color: 'var(--warn)' }}>Dispositivo revogado. Rode <code>nobre team login</code> de novo.</p>}
       {st?.connected && !st.revoked && (
         <>

@@ -84,9 +84,25 @@ describe('Board do time', () => {
     vi.useRealTimers()
   })
   it('sessão ao vivo', async () => {
-    mockFetch(routes({ 'GET /api/cards': [card({ key: 'PRD-4', column: 'em_andamento', live: true })] }))
+    const recente = { ...card().dev, last_seen: new Date().toISOString() }
+    mockFetch(routes({ 'GET /api/cards': [card({ key: 'PRD-4', column: 'em_andamento', live: true, synced: true, dev: recente })] }))
     wrap(<Board />)
     expect(await screen.findByText('● sessão ao vivo')).toBeInTheDocument()
+  })
+  it('sem sincronização ou sem notícia, não mostra ao vivo', async () => {
+    const recente = { ...card().dev, last_seen: new Date().toISOString() }
+    const antiga = { ...card().dev, last_seen: new Date(Date.now() - 60 * 60000).toISOString() }
+    mockFetch(routes({
+      'GET /api/settings': { team_name: 'T', key_prefix: 'PRD', stale_after_min: 10 },
+      'GET /api/cards': [
+        card({ id: 4, key: 'PRD-4', column: 'em_andamento', live: true, synced: false, dev: recente }),
+        card({ id: 5, key: 'PRD-5', column: 'em_andamento', live: true, synced: true, dev: antiga }),
+      ],
+    }))
+    wrap(<Board />)
+    await screen.findByRole('article', { name: /PRD-4/ })
+    await screen.findByText(/sem notícia há/)
+    expect(screen.queryByText('● sessão ao vivo')).not.toBeInTheDocument()
   })
   it('custo', async () => {
     mockFetch(routes({ 'GET /api/cards': [card({ key: 'PRD-5', dev: { ...card().dev, cost_usd: 1.234 } })] }))
