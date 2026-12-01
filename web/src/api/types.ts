@@ -210,7 +210,23 @@ export interface SessionWithUsage extends Session { usage: Total; unpriced: bool
 export interface TouchedFile { path: string; kind: 'editado' | 'lido' | string; count: number; last_at: string }
 
 // GET /api/cards (item do board)
+export interface TeamStatus {
+  connected: boolean
+  revoked: boolean
+  url: string
+  member: { id: number; name: string; email: string } | null
+  last_contact: string | null
+  last_error: string
+  pending: number
+  failing: number
+  login: { user_code: string; verify_url: string; state: string; expires_at: string } | null
+}
+export interface TeamLink { project_id: number; team_project_id: number; team_project_name: string; repo_url: string; linked_at: string }
+export interface TeamInfo { status: TeamStatus; links: TeamLink[] | null; share_cost: boolean }
+
 export interface CardSummary extends Card {
+  // team_key: a chave do card no servidor do time, quando já subiu.
+  team_key?: string
   agent: string
   session_count: number
   // live: sessão viva (não encerrada e com processo existindo) é dona do card.
@@ -239,6 +255,7 @@ export interface CardSummary extends Card {
 
 // GET /api/cards/{key}
 export interface CardDetail extends Card {
+  team_key?: string
   content: Content
   // sessions: as ligadas ao card e as que deixaram uso/eventos nele, cada uma
   // com o uso daquele card.

@@ -56,6 +56,13 @@ function wrap(ui: React.ReactNode, path = '/cards/NAC-42') {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('CardPage', () => {
+  it('mostra a chave do time e a local', async () => {
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, team_key: 'PRD-3' } })
+    wrap(<CardPage />)
+    expect(await screen.findByText('PRD-3')).toBeInTheDocument()
+    expect(screen.getByText('· NAC-42')).toBeInTheDocument()
+    expect(screen.getByText('do time')).toBeInTheDocument()
+  })
   it('mostra o documento de handoff e o painel Continuar habilitado', async () => {
     mock({ ...base, '/api/cards/NAC-42': detail })
     wrap(<CardPage />)
