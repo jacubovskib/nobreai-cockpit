@@ -85,7 +85,8 @@ function ProjectItem({ p }: { p: Project }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(p.name)
   const [repo, setRepo] = useState(p.repo_url)
-  const [error, setError] = useState('')
+  // O erro vem do estado da mutação; fechar o formulário dá reset() nela, e um
+  // resultado que chega depois (sucesso ou erro) não reaparece ao reabrir.
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, string> = {}
@@ -93,9 +94,9 @@ function ProjectItem({ p }: { p: Project }) {
       if (repo !== p.repo_url) body.repo_url = repo
       return teamApi(`/api/projects/${p.id}`, { method: 'PATCH', body })
     },
-    onSuccess: () => { setEditing(false); setError(''); qc.invalidateQueries({ queryKey: ['projects'] }) },
-    onError: (e) => setError(errText(e)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['projects'] }) },
   })
+  const close = () => { save.reset(); setEditing(false) }
   if (!editing) {
     return (
       <li style={{ ...row, listStyle: 'none' }}>
@@ -113,10 +114,10 @@ function ProjectItem({ p }: { p: Project }) {
       <label style={label} htmlFor={`pr-${p.id}`}>Repositório</label>
       <input id={`pr-${p.id}`} style={input} maxLength={500} value={repo} onChange={(e) => setRepo(e.target.value)} />
       <div style={row}>
-        <button type="button" style={btnPrimary} disabled={!changed || save.isPending} onClick={() => save.mutate()}>Salvar projeto</button>
-        <button type="button" style={btn} onClick={() => { setEditing(false); setError('') }}>Cancelar</button>
+        <button type="button" style={btnPrimary} disabled={!changed || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: close })}>Salvar projeto</button>
+        <button type="button" style={btn} onClick={close}>Cancelar</button>
       </div>
-      <ErrorLine text={error} />
+      <ErrorLine text={save.isError ? errText(save.error) : ''} />
     </li>
   )
 }

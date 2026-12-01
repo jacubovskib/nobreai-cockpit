@@ -158,12 +158,12 @@ function QuestionItem({ q, cardKey, names }: { q: Question; cardKey: string; nam
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [answer, setAnswer] = useState('')
-  const [error, setError] = useState('')
+  // Erro no estado da mutação; Cancelar dá reset() e o formulário reabre limpo.
   const send = useMutation({
     mutationFn: () => teamApi(`/api/questions/${q.id}/answer`, { method: 'POST', body: { answer } }),
-    onSuccess: () => { setOpen(false); setAnswer(''); qc.invalidateQueries({ queryKey: ['card', cardKey] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
-    onError: (e) => setError(errText(e)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['card', cardKey] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
   })
+  const close = () => { send.reset(); setOpen(false) }
   const closed = q.answer !== ''
   return (
     <li style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, border: '1px solid var(--border)', borderRadius: 8, listStyle: 'none' }}>
@@ -185,10 +185,11 @@ function QuestionItem({ q, cardKey, names }: { q: Question; cardKey: string; nam
           <label style={label} htmlFor={`a-${q.id}`}>Resposta</label>
           <textarea id={`a-${q.id}`} style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={answer} onChange={(e) => setAnswer(e.target.value)} />
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={btnPrimary} disabled={send.isPending || answer.trim() === ''} onClick={() => send.mutate()}>Enviar resposta</button>
-            <button type="button" style={btn} onClick={() => setOpen(false)}>Cancelar</button>
+            <button type="button" style={btnPrimary} disabled={send.isPending || answer.trim() === ''}
+              onClick={() => send.mutate(undefined, { onSuccess: () => { close(); setAnswer('') } })}>Enviar resposta</button>
+            <button type="button" style={btn} onClick={close}>Cancelar</button>
           </div>
-          <ErrorLine text={error} />
+          <ErrorLine text={send.isError ? errText(send.error) : ''} />
         </>
       ) : (
         <button type="button" style={{ ...btn, alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Responder</button>
@@ -391,12 +392,12 @@ function History({ detail }: { detail: CardDetail }) {
 function Cancel({ card }: { card: Card }) {
   const qc = useQueryClient()
   const [ask, setAsk] = useState(false)
-  const [error, setError] = useState('')
+  // Erro no estado da mutação; Voltar dá reset() e some com ele.
   const cancel = useMutation({
     mutationFn: () => teamApi(`/api/cards/${card.key}/cancel`, { method: 'POST' }),
-    onSuccess: () => { setAsk(false); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
-    onError: (e) => setError(errText(e)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
   })
+  const back = () => { cancel.reset(); setAsk(false) }
   if (card.canceled_at) return null
   return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -408,11 +409,11 @@ function Cancel({ card }: { card: Card }) {
       ) : (
         <>
           <span>Cancelar este card?</span>
-          <button type="button" style={btnPrimary} disabled={cancel.isPending} onClick={() => cancel.mutate()}>Confirmar cancelamento</button>
-          <button type="button" style={btn} onClick={() => setAsk(false)}>Voltar</button>
+          <button type="button" style={btnPrimary} disabled={cancel.isPending} onClick={() => cancel.mutate(undefined, { onSuccess: back })}>Confirmar cancelamento</button>
+          <button type="button" style={btn} onClick={back}>Voltar</button>
         </>
       )}
-      <ErrorLine text={error} />
+      <ErrorLine text={cancel.isError ? errText(cancel.error) : ''} />
     </div>
   )
 }

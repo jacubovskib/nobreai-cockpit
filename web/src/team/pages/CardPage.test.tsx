@@ -85,6 +85,30 @@ describe('CardPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Enviar resposta' }))
     await waitFor(() => expect(bodies(f, 'POST')).toContainEqual({ answer: 'Google' }))
   })
+  it('cancelar a resposta e reabrir não mostra o erro antigo', async () => {
+    mockFetch(base({
+      'GET /api/cards/PRD-1': detail(card(), [q({})]),
+      'POST /api/questions/7/answer': () => ({ status: 400, body: { error: 'resposta recusada' } }),
+    }))
+    wrap(ui, '/card/PRD-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Responder' }))
+    await userEvent.type(screen.getByLabelText('Resposta'), 'x')
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar resposta' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('resposta recusada')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Responder' }))
+    expect(screen.getByLabelText('Resposta')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+  it('voltar do cancelamento do card limpa o erro', async () => {
+    mockFetch(base({ 'POST /api/cards/PRD-1/cancel': () => ({ status: 409, body: { error: 'não deu para cancelar' } }) }))
+    wrap(ui, '/card/PRD-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar card' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('não deu para cancelar')
+    await userEvent.click(screen.getByRole('button', { name: 'Voltar' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
   it('em Revisão: aprovar, e devolver exige o motivo', async () => {
     const rev = card({ column: 'revisao' })
     const f = mockFetch(base({

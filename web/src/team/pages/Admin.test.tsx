@@ -108,6 +108,33 @@ describe('Admin', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Salvar projeto' }))
     await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ name: 'api2' }]))
   })
+  it('erro do projeto que chega depois de cancelar não aparece ao reabrir', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((r) => { release = r })
+    const f = mockFetch(base())
+    const inner = f.getMockImplementation()!
+    f.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/projects/1' && init?.method === 'PATCH') {
+        await gate
+        return new Response(JSON.stringify({ error: 'nome recusado' }), { status: 400 })
+      }
+      return inner(url, init)
+    })
+    wrap(<Admin />)
+    const p = await screen.findByRole('region', { name: 'Projetos' })
+    await userEvent.click(await within(p).findByRole('button', { name: 'Editar api' }))
+    const n = within(p).getByLabelText('Nome do projeto')
+    await userEvent.clear(n)
+    await userEvent.type(n, 'api2')
+    await userEvent.click(within(p).getByRole('button', { name: 'Salvar projeto' }))
+    await userEvent.click(within(p).getByRole('button', { name: 'Cancelar' }))
+    // Deixa a resposta 400 chegar com o formulário já fechado.
+    release()
+    await new Promise((r) => setTimeout(r, 20))
+    await userEvent.click(within(p).getByRole('button', { name: 'Editar api' }))
+    expect(within(p).getByLabelText('Nome do projeto')).toHaveValue('api')
+    expect(within(p).queryByRole('alert')).toBeNull()
+  })
   it('edita nome e prefixo do time; prefixo inválido mostra o erro', async () => {
     const f = mockFetch(base({
       'PUT /api/settings': (init: RequestInit | undefined) => {
