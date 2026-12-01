@@ -317,3 +317,50 @@ func TestOpenDBApertaArquivosExistentes(t *testing.T) {
 		}
 	}
 }
+
+// invite e reset-password aplicam a mesma regra de --public-url do serve,
+// antes de abrir (e criar) o banco.
+func TestInviteResetPublicURLHTTPS(t *testing.T) {
+	for _, cmd := range [][]string{
+		{"invite", "--email", "a@x.com", "--role", "admin"},
+		{"reset-password", "--email", "a@x.com"},
+	} {
+		db := filepath.Join(t.TempDir(), "team.db")
+		err := run(context.Background(), append(cmd, "--db", db, "--public-url", "http://time.exemplo.com"), &bytes.Buffer{})
+		if err == nil || err.Error() != "--public-url precisa ser https (ou localhost para testes)" {
+			t.Fatalf("%s: err = %v", cmd[0], err)
+		}
+		if _, err := os.Stat(db); !os.IsNotExist(err) {
+			t.Fatalf("%s: banco criado mesmo recusando: %v", cmd[0], err)
+		}
+	}
+	db := filepath.Join(t.TempDir(), "team.db")
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"invite", "--db", db, "--public-url", "http://localhost:7430", "--email", "a@x.com"}, &out); err != nil {
+		t.Fatalf("localhost: %v", err)
+	}
+	if !strings.HasPrefix(out.String(), "http://localhost:7430/convite/") {
+		t.Fatalf("link = %q", out.String())
+	}
+}
+
+func TestAvisoHTTPExposto(t *testing.T) {
+	for _, c := range []struct {
+		addr, pub string
+		avisa     bool
+	}{
+		{"0.0.0.0:7430", "http://localhost", true},
+		{":7430", "http://localhost:7430", true},
+		{"[::]:7430", "http://127.0.0.1", true},
+		{"10.0.0.5:7430", "http://localhost", true},
+		{"127.0.0.1:7430", "http://localhost", false},
+		{"localhost:7430", "http://localhost", false},
+		{"[::1]:7430", "http://[::1]:7430", false},
+		{"0.0.0.0:7430", "https://time.exemplo.com", false},
+	} {
+		got := avisoHTTPExposto(c.addr, c.pub)
+		if (got != "") != c.avisa {
+			t.Errorf("%s %s: aviso = %q", c.addr, c.pub, got)
+		}
+	}
+}

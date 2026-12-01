@@ -92,6 +92,9 @@ func serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if aviso := avisoHTTPExposto(*addr, pub); aviso != "" {
+		log.Print(aviso)
+	}
 	st, err := openDB(*dbPath)
 	if err != nil {
 		return err
@@ -144,7 +147,8 @@ func buildHandler(st *store.Store, pub string, trusted ...netip.Prefix) http.Han
 
 // checkServePublicURL recusa --public-url sem https fora do loopback: o cookie
 // de sessão sairia sem Secure pela internet. http://localhost (ou 127.0.0.1,
-// [::1]) continua valendo para testes locais.
+// [::1]) continua valendo para testes locais. Vale para serve, invite e
+// reset-password (os links impressos usam a mesma URL).
 func checkServePublicURL(pub string) error {
 	if strings.HasPrefix(pub, "https://") {
 		return nil
@@ -154,6 +158,23 @@ func checkServePublicURL(pub string) error {
 		return errors.New("--public-url precisa ser https (ou localhost para testes)")
 	}
 	return nil
+}
+
+// avisoHTTPExposto devolve um aviso quando o serve escuta fora do loopback
+// com --public-url http: o login trafega em HTTP aberto e o cookie sai sem
+// Secure. Só avisa; quem decide é quem roda.
+func avisoHTTPExposto(addr, pub string) string {
+	if strings.HasPrefix(pub, "https://") {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	if host != "" && isLoopbackHost(host) {
+		return ""
+	}
+	return fmt.Sprintf("aviso: escutando em %s (fora do loopback) com --public-url sem https: o login passa em HTTP aberto e o cookie sai sem Secure", addr)
 }
 
 // isLoopbackHost diz se o host é local (localhost, 127.0.0.0/8 ou ::1).
@@ -178,6 +199,9 @@ func invite(args []string, stdout io.Writer) error {
 	}
 	pub, err := cleanPublicURL(*publicURL)
 	if err != nil {
+		return err
+	}
+	if err := checkServePublicURL(pub); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*email) == "" {
@@ -212,6 +236,9 @@ func resetPassword(args []string, stdout io.Writer) error {
 	}
 	pub, err := cleanPublicURL(*publicURL)
 	if err != nil {
+		return err
+	}
+	if err := checkServePublicURL(pub); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*email) == "" {
