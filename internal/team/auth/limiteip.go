@@ -7,19 +7,38 @@ import (
 )
 
 // Limite por IP do cliente, somando todos os e-mails, conferido antes da vaga
-// de bcrypt: um cliente sozinho não enche a fila do semáforo. Balde de fichas
-// com rajada de 10 e uma ficha nova a cada 6 s (10 por minuto sustentado).
-// Cada login que chega ao bcrypt gasta uma ficha; o login certo a devolve, então
-// quem tem a senha não é limitado pelo balde.
+// de bcrypt: um cliente sozinho não enche a fila do semáforo. Baldes de fichas
+// em dois níveis:
+//   - por chave (chaveIP: IPv4 por endereço, IPv6 por /64): rajada de 10, uma
+//     ficha a cada 6 s (10 por minuto sustentado);
+//   - só para IPv6, por /48: rajada de 40, uma ficha a cada 1,5 s (40 por
+//     minuto). Quem tem um /48 tem 65.536 /64; sem esse balde passaria ~10.900
+//     tentativas/s e tomaria as 4 vagas de bcrypt de todo mundo.
+//
+// Cada login que chega ao bcrypt gasta uma ficha de cada balde; o login certo
+// as devolve, então quem tem a senha não é limitado pelos baldes.
 const (
-	ipBurst  = 10
-	ipRefill = 6 * time.Second
+	ipBurst     = 10
+	ipRefill    = 6 * time.Second
+	blocoBurst  = 40
+	blocoRefill = 1500 * time.Millisecond
 
-	// Poda: a cada minuto saem os baldes cheios (parados há ipBurst*ipRefill),
+	// Poda: a cada minuto saem os baldes cheios (parados há rajada*recarga),
 	// que equivalem a balde novo. Com ipMaxKeys chaves mesmo depois da poda, o
 	// mapa recomeça vazio: falha aberta, o semáforo ainda segura a CPU.
 	ipPruneEvery = time.Minute
 	ipMaxKeys    = 100_000
+)
+
+// regra é a rajada e a recarga de um nível de balde.
+type regra struct {
+	rajada  float64
+	recarga time.Duration
+}
+
+var (
+	regraIP    = regra{ipBurst, ipRefill}
+	regraBloco = regra{blocoBurst, blocoRefill}
 )
 
 type balde struct {
@@ -27,7 +46,7 @@ type balde struct {
 	em     time.Time
 }
 
-// baldes guarda um balde por chave de IP; o valor zero funciona.
+// baldes guarda um balde por chave; o valor zero funciona.
 type baldes struct {
 	mu     sync.Mutex
 	m      map[string]*balde
@@ -35,32 +54,32 @@ type baldes struct {
 }
 
 // enche atualiza as fichas de b até now.
-func (b *balde) enche(now time.Time) {
+func (b *balde) enche(r regra, now time.Time) {
 	if d := now.Sub(b.em); d > 0 {
-		b.fichas += float64(d) / float64(ipRefill)
-		if b.fichas > ipBurst {
-			b.fichas = ipBurst
+		b.fichas += float64(d) / float64(r.recarga)
+		if b.fichas > r.rajada {
+			b.fichas = r.rajada
 		}
 		b.em = now
 	}
 }
 
 // tira gasta uma ficha da chave; false se o balde está vazio.
-func (bs *baldes) tira(chave string, now time.Time) bool {
+func (bs *baldes) tira(r regra, chave string, now time.Time) bool {
 	bs.mu.Lock()
 	defer bs.mu.Unlock()
 	if bs.m == nil {
 		bs.m = make(map[string]*balde)
 	}
 	if now.Sub(bs.podado) >= ipPruneEvery || len(bs.m) >= ipMaxKeys {
-		bs.poda(now)
+		bs.poda(r, now)
 	}
 	b := bs.m[chave]
 	if b == nil {
-		b = &balde{fichas: ipBurst, em: now}
+		b = &balde{fichas: r.rajada, em: now}
 		bs.m[chave] = b
 	}
-	b.enche(now)
+	b.enche(r, now)
 	if b.fichas < 1 {
 		return false
 	}
@@ -68,22 +87,23 @@ func (bs *baldes) tira(chave string, now time.Time) bool {
 	return true
 }
 
-// devolve repõe uma ficha da chave (login certo, ou recusado sem bcrypt).
-func (bs *baldes) devolve(chave string, now time.Time) {
+// devolve repõe uma ficha da chave.
+func (bs *baldes) devolve(r regra, chave string, now time.Time) {
 	bs.mu.Lock()
 	defer bs.mu.Unlock()
 	if b := bs.m[chave]; b != nil {
-		b.enche(now)
-		if b.fichas++; b.fichas > ipBurst {
-			b.fichas = ipBurst
+		b.enche(r, now)
+		if b.fichas++; b.fichas > r.rajada {
+			b.fichas = r.rajada
 		}
 	}
 }
 
-func (bs *baldes) poda(now time.Time) {
+func (bs *baldes) poda(r regra, now time.Time) {
 	bs.podado = now
+	cheio := time.Duration(r.rajada) * r.recarga
 	for k, b := range bs.m {
-		if now.Sub(b.em) >= ipBurst*ipRefill {
+		if now.Sub(b.em) >= cheio {
 			delete(bs.m, k)
 		}
 	}
@@ -92,21 +112,71 @@ func (bs *baldes) poda(now time.Time) {
 	}
 }
 
+// limiteIP junta os dois níveis; o valor zero funciona.
+type limiteIP struct {
+	porChave baldes // chaveIP
+	porBloco baldes // blocoIP (só IPv6)
+}
+
+// tira gasta uma ficha do balde da chave e, no IPv6, uma do /48; se o /48
+// está vazio, devolve a da chave. ip é o IP do cliente como veio.
+func (l *limiteIP) tira(ip string, now time.Time) bool {
+	chave, bloco := chaveIP(ip), blocoIP(ip)
+	if !l.porChave.tira(regraIP, chave, now) {
+		return false
+	}
+	if bloco != "" && !l.porBloco.tira(regraBloco, bloco, now) {
+		l.porChave.devolve(regraIP, chave, now)
+		return false
+	}
+	return true
+}
+
+// devolve repõe as fichas que tira gastou (login certo, ou recusado sem bcrypt).
+func (l *limiteIP) devolve(ip string, now time.Time) {
+	l.porChave.devolve(regraIP, chaveIP(ip), now)
+	if bloco := blocoIP(ip); bloco != "" {
+		l.porBloco.devolve(regraBloco, bloco, now)
+	}
+}
+
+// ipNormal lê o IP sem zona e com IPv4 mapeado desembrulhado.
+func ipNormal(ip string) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return a.Unmap().WithZone(""), true
+}
+
 // chaveIP é a chave do IP do cliente nos limites de login: IPv4 por endereço,
 // IPv6 pelo bloco /64 (um cliente costuma ter o /64 inteiro). Texto que não é
 // IP fica como veio.
 func chaveIP(ip string) string {
-	a, err := netip.ParseAddr(ip)
-	if err != nil {
+	a, ok := ipNormal(ip)
+	if !ok {
 		return ip
 	}
-	a = a.Unmap().WithZone("")
 	if a.Is4() {
 		return a.String()
 	}
 	p, err := a.Prefix(64)
 	if err != nil {
 		return a.String()
+	}
+	return p.String()
+}
+
+// blocoIP é o /48 de um IPv6 (o bloco que um provedor costuma dar a um
+// cliente); "" para IPv4 ou texto que não é IP.
+func blocoIP(ip string) string {
+	a, ok := ipNormal(ip)
+	if !ok || a.Is4() {
+		return ""
+	}
+	p, err := a.Prefix(48)
+	if err != nil {
+		return ""
 	}
 	return p.String()
 }
