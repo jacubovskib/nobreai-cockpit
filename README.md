@@ -183,7 +183,8 @@ O script faz, em ordem:
 1. descobre o sistema (macOS ou Linux) e a arquitetura (arm64 ou amd64);
 2. baixa o pacote da release e o `checksums.txt`;
 3. confere o sha256 e para se não bater;
-4. instala `nobre` e `nobred` em `~/.local/bin`;
+4. instala `nobre` e `nobred` em `~/.local/bin` (o pacote também traz o `nobre-team`, o
+   [servidor do time](#servidor-do-time), que o script não instala);
 5. acrescenta `~/.local/bin` ao PATH do seu shell de login, se faltar;
 6. roda `nobre setup`: hooks, skill e serviço de usuário;
 7. se o nobred que responde depois do setup está em outra versão, reinicia o serviço;
@@ -216,9 +217,9 @@ make setup     # compila, instala em ~/.local/bin e configura tudo
 
 O `make setup` faz, em ordem:
 
-1. `make build`: compila a interface web (`pnpm`) e os binários `nobre` e
-   `nobred`, com a interface embutida.
-2. `make install`: copia os binários para `~/.local/bin`.
+1. `make build`: compila a interface web (`pnpm`) e os binários `nobre`,
+   `nobred` e `nobre-team` (o servidor do time), com a interface embutida.
+2. `make install`: copia os três binários para `~/.local/bin`.
 3. Roda `~/.local/bin/nobre setup`, que:
    - instala os hooks e a status line no `~/.claude/settings.json`, depois de
      gravar um backup `settings.json.bak-<data>` ao lado. O arquivo é regravado
@@ -420,8 +421,9 @@ procurado em `NOBRE_ADDR` (padrão `127.0.0.1:7420`).
 | `make check` | Confere go, node, pnpm, git, curl, systemd (ou launchd), claude ou kiro-cli e o `PATH` |
 | `make setup` | Compila, instala e configura (primeira instalação) |
 | `make setup-dry-run` | Mostra o que o setup mudaria, sem gravar nada |
-| `make build` | Compila `./nobre` e `./nobred` com a interface embutida |
-| `make install` | Copia os binários para `$(BINDIR)` (padrão `~/.local/bin`) sem reiniciar o daemon |
+| `make build` | Compila `./nobre`, `./nobred` e `./nobre-team` com a interface embutida |
+| `make build-team` | Compila só o `./nobre-team` |
+| `make install` | Copia `nobre`, `nobred` e `nobre-team` para `$(BINDIR)` (padrão `~/.local/bin`) sem reiniciar o daemon |
 | `make update` | Reinstala e reinicia o daemon |
 | `make restart` | Reinicia o daemon |
 | `make status` | Mostra o serviço e se a API responde |
@@ -497,11 +499,14 @@ Para fazer backup dos seus dados, copie o `cockpit.db` com o daemon parado.
 
 O `nobre-team` é um servidor separado do `nobred`, para o time compartilhar
 cards (login por e-mail e senha, convites por link). Ele escuta em HTTP; rode-o
-atrás de um proxy reverso com HTTPS (Caddy, nginx) e informe a URL pública:
+atrás de um proxy reverso com HTTPS (Caddy, nginx) e informe a URL pública.
+
+O binário vem nos pacotes da release (`nobreai-cockpit_<versão>_<sistema>_<arq>.tar.gz`, ao lado
+do `nobre` e do `nobred`) e é instalado em `~/.local/bin` pelo `make install`; o `install.sh` não o
+instala. Para compilar só ele, `make build-team` gera `./nobre-team` no clone.
 
 ```bash
-make build-team
-./nobre-team serve --public-url https://time.exemplo.com   # escuta em 127.0.0.1:7430
+nobre-team serve --public-url https://time.exemplo.com --trusted-proxy 127.0.0.1   # escuta em 127.0.0.1:7430
 ```
 
 O banco fica em `$XDG_DATA_HOME/nobre-team/team.db` (`--db` muda; `--addr` muda a porta).
@@ -516,7 +521,7 @@ do proxy (o `serve` avisa no log quando a URL é https, a escuta é loopback e f
 O primeiro admin nasce de um convite criado na linha de comando:
 
 ```bash
-./nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
+nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
 # imprime https://time.exemplo.com/convite/<token> (vale 7 dias, uso único)
 ```
 
@@ -555,7 +560,7 @@ guarda os hooks de quando começou e continuaria chamando o `nobre` apagado.
 go run ./cmd/nobred          # daemon em :7420 (use NOBRE_ADDR para outra porta)
 pnpm -C web dev              # Vite em :5173, com proxy de /api para o daemon
 make test                    # go vet, go test e vitest
-make dist                    # empacota os binários de macOS e Linux em dist/
+make dist                    # empacota nobre, nobred e nobre-team de macOS e Linux em dist/
 make test-install            # testa o install.sh com binários falsos
 make test-release-notes      # testa a extração das notas do CHANGELOG.md
 ```
