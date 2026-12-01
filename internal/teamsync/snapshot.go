@@ -4,14 +4,39 @@ import (
 	"errors"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
 // maxSessions é o teto de sessões por retrato; o servidor recusa listas maiores.
-const maxSessions = 200
+const maxSessions = syncproto.MaxListItems
+
+// clip corta o texto em max caracteres, com "…" no fim quando corta: o
+// servidor do time recusa o que passar dos limites de syncproto.
+func clip(s string, max int) string {
+	if utf8.RuneCountInString(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:max-1]) + "…"
+}
+
+// oneLine troca as quebras de linha por espaço (o título tem uma linha só).
+func oneLine(s string) string {
+	return strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
+}
+
+// lastN fica com os n itens do fim (os mais recentes: as listas vêm por id).
+func lastN[T any](v []T, n int) []T {
+	if len(v) > n {
+		return v[len(v)-n:]
+	}
+	return v
+}
 
 // ShareCost lê "compartilhar custo" (KV team_share_cost, padrão true).
 func ShareCost(st *store.Store) bool {
@@ -40,28 +65,35 @@ func BuildSnapshot(st *store.Store, cardID int64, link store.TeamLink, shareCost
 	snap = syncproto.Snapshot{
 		ProjectID: link.TeamProjectID,
 		LocalKey:  c.Key,
+		TeamKey:   state.TeamKey,
 		Column:    c.Column,
 		Dev: syncproto.Dev{
-			WhereStopped:      c.WhereStopped,
+			WhereStopped:      clip(c.WhereStopped, syncproto.MaxText),
 			WhereStoppedAt:    c.WhereStoppedAt,
-			HowToTest:         c.HowToTest,
-			Branch:            c.Branch,
-			PauseReason:       c.PauseReason,
-			BlockedBy:         c.BlockedBy,
+			HowToTest:         clip(c.HowToTest, syncproto.MaxText),
+			Branch:            clip(c.Branch, syncproto.MaxShort),
+			PauseReason:       clip(c.PauseReason, syncproto.MaxShort),
+			BlockedBy:         clip(c.BlockedBy, syncproto.MaxShort),
 			HandoffIncomplete: c.HandoffIncomplete,
 		},
 	}
-	// Campos de produto: só sobem quando mudaram desde o último envio.
-	field := func(sent *string, cur string) *syncproto.ProductField {
+	// Campos de produto: só sobem quando mudaram desde o último envio (sem
+	// envio confirmado para este dispositivo, sent é nil e todos sobem). A
+	// data é a da mudança do campo; sem registro, a do card.
+	field := func(sent *string, cur string, at *time.Time) *syncproto.ProductField {
 		if sent != nil && *sent == cur {
 			return nil
 		}
-		return &syncproto.ProductField{Value: cur, At: c.UpdatedAt}
+		if at == nil {
+			at = &c.UpdatedAt
+		}
+		return &syncproto.ProductField{Value: cur, At: *at}
 	}
-	snap.Title = field(state.SentTitle, c.Title)
-	snap.Goal = field(state.SentGoal, c.Goal)
-	snap.DoneWhen = field(state.SentDoneWhen, c.DoneWhen)
-	title, goal, done := c.Title, c.Goal, c.DoneWhen
+	title := clip(oneLine(c.Title), syncproto.MaxTitle)
+	goal, done := clip(c.Goal, syncproto.MaxText), clip(c.DoneWhen, syncproto.MaxText)
+	snap.Title = field(state.SentTitle, title, state.TitleAt)
+	snap.Goal = field(state.SentGoal, goal, state.GoalAt)
+	snap.DoneWhen = field(state.SentDoneWhen, done, state.DoneWhenAt)
 	state.SentTitle, state.SentGoal, state.SentDoneWhen = &title, &goal, &done
 
 	if snap.Live, err = st.HasLiveSession(cardID); err != nil {
@@ -72,26 +104,37 @@ func BuildSnapshot(st *store.Store, cardID int64, link store.TeamLink, shareCost
 	if err != nil {
 		return snap, state, err
 	}
+	// Listas: textos cortados nos limites e só os itens mais recentes.
 	snap.Dev.Decisions = []syncproto.Decision{}
-	for _, d := range ct.Decisions {
-		snap.Dev.Decisions = append(snap.Dev.Decisions, syncproto.Decision{What: d.What, Why: d.Why, At: d.At})
+	for _, d := range lastN(ct.Decisions, syncproto.MaxListItems) {
+		snap.Dev.Decisions = append(snap.Dev.Decisions, syncproto.Decision{
+			What: clip(d.What, syncproto.MaxText), Why: clip(d.Why, syncproto.MaxText), At: d.At})
 	}
 	snap.Dev.Files = []syncproto.File{}
 	for _, f := range ct.Files {
-		// Só caminhos relativos e dentro do repositório.
-		if !filepath.IsLocal(filepath.Clean(f.Path)) {
+		// Só caminhos relativos e dentro do repositório, já limpos. Caminho
+		// além do limite não sobe: cortado, apontaria para outro arquivo.
+		p := filepath.Clean(f.Path)
+		if !filepath.IsLocal(p) || utf8.RuneCountInString(p) > syncproto.MaxPath {
 			continue
 		}
-		snap.Dev.Files = append(snap.Dev.Files, syncproto.File{Path: f.Path, Lines: f.Lines, Why: f.Why})
+		snap.Dev.Files = append(snap.Dev.Files, syncproto.File{Path: filepath.ToSlash(p),
+			Lines: clip(f.Lines, syncproto.MaxLines), Why: clip(f.Why, syncproto.MaxText)})
 	}
+	snap.Dev.Files = lastN(snap.Dev.Files, syncproto.MaxListItems)
 	snap.Dev.Todos = []syncproto.Todo{}
-	for _, t := range ct.Todos {
-		snap.Dev.Todos = append(snap.Dev.Todos, syncproto.Todo{Text: t.Text, Done: t.Done})
+	for _, t := range lastN(ct.Todos, syncproto.MaxListItems) {
+		snap.Dev.Todos = append(snap.Dev.Todos, syncproto.Todo{Text: clip(t.Text, syncproto.MaxText), Done: t.Done})
 	}
 	snap.Questions = []syncproto.Question{}
 	for _, q := range ct.Questions {
-		snap.Questions = append(snap.Questions, syncproto.Question{LocalID: q.ID, Text: q.Text, Answer: q.Answer})
+		if strings.TrimSpace(q.Text) == "" {
+			continue // o servidor recusa pergunta vazia
+		}
+		snap.Questions = append(snap.Questions, syncproto.Question{LocalID: q.ID,
+			Text: clip(q.Text, syncproto.MaxQuestion), Answer: clip(q.Answer, syncproto.MaxQuestion)})
 	}
+	snap.Questions = lastN(snap.Questions, syncproto.MaxListItems)
 
 	snap.Dev.Sessions, snap.Dev.CostUSD, err = buildSessions(st, cardID, shareCost)
 	return snap, state, err
@@ -130,7 +173,7 @@ func buildSessions(st *store.Store, cardID int64, shareCost bool) ([]syncproto.S
 			end = *s.EndedAt
 		}
 		ps := syncproto.Session{
-			Agent: s.Agent, Model: s.Model, StartedAt: s.StartedAt, EndedAt: s.EndedAt,
+			Agent: clip(s.Agent, syncproto.MaxLabel), Model: clip(s.Model, syncproto.MaxLabel), StartedAt: s.StartedAt, EndedAt: s.EndedAt,
 			DurationS: max(int64(end.Sub(s.StartedAt)/time.Second), 0),
 		}
 		if shareCost {

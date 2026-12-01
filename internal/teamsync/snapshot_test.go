@@ -9,6 +9,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
 func openStore(t *testing.T) *store.Store {
@@ -190,5 +191,124 @@ func TestShareCost_PadraoETrue(t *testing.T) {
 	must(t, st.PutKV("team_share_cost", false))
 	if ShareCost(st) {
 		t.Fatal("deveria ser false")
+	}
+}
+
+func runes(s string) int { return len([]rune(s)) }
+
+// Texto além do limite do servidor é cortado com "…"; o título vira uma linha.
+func TestBuildSnapshot_CortaNosLimites(t *testing.T) {
+	f := newSnapFixture(t)
+	long := func(n int) string { return strings.Repeat("é", n) }
+	c, err := f.st.GetCardByID(f.card.ID)
+	must(t, err)
+	c.Title = "linha 1\nlinha 2\r\n" + long(300)
+	c.Goal, c.DoneWhen, c.HowToTest = long(5000), long(5000), long(5000)
+	c.Branch, c.PauseReason, c.BlockedBy = long(300), long(300), long(300)
+	must(t, f.st.UpdateCard(c))
+	must(t, f.st.SetWhereStopped(c.ID, long(5000), time.Now()))
+	_, err = f.st.AddDecision(domain.Decision{CardID: c.ID, What: long(5000), Why: long(5000)})
+	must(t, err)
+	must(t, f.st.UpsertEssentialFile(domain.EssentialFile{CardID: c.ID, Path: "a.go", Lines: long(200), Why: long(5000)}))
+	_, err = f.st.AddTodo(domain.Todo{CardID: c.ID, Text: long(5000)})
+	must(t, err)
+	_, err = f.st.AddQuestion(domain.Question{CardID: c.ID, Text: long(3000), Answer: long(3000)})
+	must(t, err)
+	cid, pid := c.ID, f.proj.ID
+	must(t, f.st.StartSession(domain.Session{ID: "s1", Agent: long(200), Model: long(200), CardID: &cid, ProjectID: &pid, StartedAt: time.Now()}))
+
+	snap, _, err := BuildSnapshot(f.st, c.ID, f.link, true)
+	must(t, err)
+	if strings.ContainsAny(snap.Title.Value, "\r\n") || !strings.HasPrefix(snap.Title.Value, "linha 1 linha 2 ") {
+		t.Fatalf("título = %q", snap.Title.Value)
+	}
+	d := snap.Dev
+	for _, x := range []struct {
+		campo string
+		v     string
+		max   int
+	}{
+		{"título", snap.Title.Value, syncproto.MaxTitle}, {"objetivo", snap.Goal.Value, syncproto.MaxText},
+		{"critério", snap.DoneWhen.Value, syncproto.MaxText}, {"onde parei", d.WhereStopped, syncproto.MaxText},
+		{"como testar", d.HowToTest, syncproto.MaxText}, {"branch", d.Branch, syncproto.MaxShort},
+		{"pausa", d.PauseReason, syncproto.MaxShort}, {"bloqueio", d.BlockedBy, syncproto.MaxShort},
+		{"decisão", d.Decisions[0].What, syncproto.MaxText}, {"motivo", d.Decisions[0].Why, syncproto.MaxText},
+		{"linhas", d.Files[0].Lines, syncproto.MaxLines}, {"motivo do arquivo", d.Files[0].Why, syncproto.MaxText},
+		{"pendência", d.Todos[0].Text, syncproto.MaxText}, {"pergunta", snap.Questions[0].Text, syncproto.MaxQuestion},
+		{"resposta", snap.Questions[0].Answer, syncproto.MaxQuestion},
+		{"agente", d.Sessions[0].Agent, syncproto.MaxLabel}, {"modelo", d.Sessions[0].Model, syncproto.MaxLabel},
+	} {
+		if runes(x.v) != x.max || !strings.HasSuffix(x.v, "…") {
+			t.Errorf("%s: %d caracteres (limite %d), fim %q", x.campo, runes(x.v), x.max, string([]rune(x.v)[runes(x.v)-1:]))
+		}
+	}
+}
+
+// Cada lista leva só os 200 itens mais recentes.
+func TestBuildSnapshot_Mantem200MaisRecentes(t *testing.T) {
+	f := newSnapFixture(t)
+	id := f.card.ID
+	const n = syncproto.MaxListItems + 10
+	for i := 1; i <= n; i++ {
+		s := fmt.Sprint(i)
+		_, err := f.st.AddDecision(domain.Decision{CardID: id, What: "d" + s})
+		must(t, err)
+		must(t, f.st.UpsertEssentialFile(domain.EssentialFile{CardID: id, Path: "f" + s + ".go"}))
+		_, err = f.st.AddTodo(domain.Todo{CardID: id, Text: "t" + s})
+		must(t, err)
+		_, err = f.st.AddQuestion(domain.Question{CardID: id, Text: "q" + s})
+		must(t, err)
+	}
+	snap, _, err := BuildSnapshot(f.st, id, f.link, true)
+	must(t, err)
+	d := snap.Dev
+	if len(d.Decisions) != 200 || d.Decisions[0].What != "d11" || d.Decisions[199].What != "d210" {
+		t.Errorf("decisões: %d, %+v", len(d.Decisions), d.Decisions[0])
+	}
+	if len(d.Files) != 200 || d.Files[0].Path != "f11.go" || d.Files[199].Path != "f210.go" {
+		t.Errorf("arquivos: %d, %+v", len(d.Files), d.Files[0])
+	}
+	if len(d.Todos) != 200 || d.Todos[0].Text != "t11" {
+		t.Errorf("pendências: %d, %+v", len(d.Todos), d.Todos[0])
+	}
+	if len(snap.Questions) != 200 || snap.Questions[0].Text != "q11" || snap.Questions[199].Text != "q210" {
+		t.Errorf("perguntas: %d, %+v", len(snap.Questions), snap.Questions[0])
+	}
+}
+
+// O caminho sobe limpo (a/../b vira b); caminho que nem cabe no limite não sobe.
+func TestBuildSnapshot_CaminhoLimpo(t *testing.T) {
+	f := newSnapFixture(t)
+	must(t, f.st.UpsertEssentialFile(domain.EssentialFile{CardID: f.card.ID, Path: "a/../b.go"}))
+	must(t, f.st.UpsertEssentialFile(domain.EssentialFile{CardID: f.card.ID, Path: "./web/x.ts"}))
+	must(t, f.st.UpsertEssentialFile(domain.EssentialFile{CardID: f.card.ID, Path: strings.Repeat("d/", 300) + "x.go"}))
+	snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, true)
+	must(t, err)
+	if len(snap.Dev.Files) != 2 || snap.Dev.Files[0].Path != "b.go" || snap.Dev.Files[1].Path != "web/x.ts" {
+		t.Fatalf("arquivos = %+v", snap.Dev.Files)
+	}
+}
+
+// O retrato leva a chave do time já conhecida e a data da mudança de cada
+// campo (não o updated_at do card, que anda com qualquer escrita).
+func TestBuildSnapshot_ChaveDoTimeEDataDoCampo(t *testing.T) {
+	f := newSnapFixture(t)
+	snap, state, err := BuildSnapshot(f.st, f.card.ID, f.link, true)
+	must(t, err)
+	if snap.TeamKey != "" {
+		t.Fatalf("primeiro envio com chave %q", snap.TeamKey)
+	}
+	must(t, f.st.MarkPushed(f.card.ID, 1, "PRD-1", state, time.Now()))
+	c, _ := f.st.GetCardByID(f.card.ID)
+	c.Title = "Novo"
+	must(t, f.st.UpdateCard(c))
+	c, _ = f.st.GetCardByID(f.card.ID)
+	titleAt := c.UpdatedAt
+	time.Sleep(5 * time.Millisecond)
+	must(t, f.st.SetWhereStopped(c.ID, "parei", time.Now()))
+	snap, _, err = BuildSnapshot(f.st, f.card.ID, f.link, true)
+	must(t, err)
+	if snap.TeamKey != "PRD-1" || snap.Title == nil || !snap.Title.At.Equal(titleAt) {
+		t.Fatalf("chave %q, título %+v, quer data %v", snap.TeamKey, snap.Title, titleAt)
 	}
 }

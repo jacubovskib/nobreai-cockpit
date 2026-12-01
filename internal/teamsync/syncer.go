@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,15 +29,19 @@ const (
 
 // Status é o estado da sincronização para a UI e para o `nobre team status`.
 type Status struct {
-	Connected   bool        `json:"connected"`
-	Revoked     bool        `json:"revoked"`
-	URL         string      `json:"url"`
-	Member      *Member     `json:"member"`
-	LastContact *time.Time  `json:"last_contact"`
-	LastError   string      `json:"last_error"`
-	Pending     int         `json:"pending"`
-	Failing     int         `json:"failing"`
-	Login       *LoginState `json:"login"`
+	Connected   bool       `json:"connected"`
+	Revoked     bool       `json:"revoked"`
+	URL         string     `json:"url"`
+	Member      *Member    `json:"member"`
+	LastContact *time.Time `json:"last_contact"`
+	LastError   string     `json:"last_error"`
+	Pending     int        `json:"pending"`
+	Failing     int        `json:"failing"`
+	// Rejected: cards que o servidor do time recusou de vez (fora da fila);
+	// RejectedReason é o motivo de um deles.
+	Rejected       int         `json:"rejected"`
+	RejectedReason string      `json:"rejected_reason"`
+	Login          *LoginState `json:"login"`
 }
 
 // LoginState é o login por código em andamento.
@@ -62,6 +67,7 @@ type Syncer struct {
 	cfgInfo      os.FileInfo // do arquivo lido (nil = não existe)
 	cfgLoaded    bool
 	revokedToken string // token que o servidor recusou com 401
+	owner        owner  // dono já conferido do estado local (ClaimTeamSync)
 	lastContact  time.Time
 	lastError    string
 	login        *loginRun
@@ -165,15 +171,56 @@ func (s *Syncer) usable() *Config {
 
 func (s *Syncer) client(c *Config) *Client { return &Client{URL: c.URL, Token: c.Token, HC: s.HC} }
 
+// owner é o par (servidor, dispositivo) a quem pertence o estado local da sincronização.
+type owner struct {
+	url      string
+	deviceID int64
+}
+
+// claimLocked registra o login atual como dono do estado local (ver
+// store.ClaimTeamSync). Chamar com s.mu travado; devolve se algo mudou.
+func (s *Syncer) claimLocked(cfg *Config) (bool, error) {
+	o := owner{strings.TrimRight(cfg.URL, "/"), cfg.DeviceID}
+	if s.owner == o {
+		return false, nil
+	}
+	claim, err := s.St.ClaimTeamSync(o.url, o.deviceID)
+	if err != nil {
+		return false, err
+	}
+	s.owner = o
+	if claim == store.ClaimDispositivo || claim == store.ClaimServidor {
+		s.logf("time: login novo (%s): estado local da sincronização refeito", claim)
+		return true, nil
+	}
+	return false, nil
+}
+
+// ensureOwner confere o dono do estado local antes de qualquer envio: um
+// team.json de outro dispositivo ou servidor não pode usar o estado do antigo.
+func (s *Syncer) ensureOwner(cfg *Config) bool {
+	s.mu.Lock()
+	changed, err := s.claimLocked(cfg)
+	s.mu.Unlock()
+	if err != nil {
+		s.logf("time: conferir o dono da sincronização: %v", err)
+		return false
+	}
+	if changed {
+		s.changed("team", "cards")
+	}
+	return true
+}
+
 // tick é uma volta do worker.
 func (s *Syncer) tick(ctx context.Context) {
 	s.pollLogin(ctx)
 	cfg := s.usable()
-	if cfg == nil {
+	if cfg == nil || !s.ensureOwner(cfg) {
 		return
 	}
 	cl := s.client(cfg)
-	if !s.pushOutbox(ctx, cl, cfg) {
+	if !s.sendPendingUnlinks(ctx, cl, cfg) || !s.pushOutbox(ctx, cl, cfg) {
 		return
 	}
 	s.mu.Lock()
@@ -233,6 +280,35 @@ func backoff(attempts int) time.Duration {
 		return backoffMax
 	}
 	return min(backoffBase<<(attempts-1), backoffMax)
+}
+
+// sendPendingUnlinks reenvia os avisos de desligamento que não chegaram ao
+// servidor. Confirmado (2xx) ou recusado de vez (4xx), sai da lista. Devolve
+// false quando a volta deve parar (rede fora, 401, 5xx).
+func (s *Syncer) sendPendingUnlinks(ctx context.Context, cl *Client, cfg *Config) bool {
+	ids, err := s.St.PendingUnlinks()
+	if err != nil {
+		s.logf("time: ler os desligamentos pendentes: %v", err)
+		return false
+	}
+	for _, id := range ids {
+		err := cl.Unlink(ctx, id)
+		var he *HTTPError
+		if err != nil && !(errors.As(err, &he) && he.Final()) {
+			s.fail(cfg, err)
+			return false
+		}
+		if err != nil {
+			s.logf("time: aviso de desligamento do projeto %d recusado: %s", id, errText(err))
+		} else {
+			s.ok()
+		}
+		if err := s.St.RemovePendingUnlink(id); err != nil {
+			s.logf("time: tirar o desligamento pendente: %v", err)
+			return false
+		}
+	}
+	return true
 }
 
 // pushOutbox envia os cards prontos da fila. Devolve false quando a volta deve
@@ -351,6 +427,9 @@ func (s *Syncer) Status() Status {
 	if st.Pending, st.Failing, err = s.St.OutboxStats(); err != nil {
 		s.logf("time: contar a fila: %v", err)
 	}
+	if st.Rejected, st.RejectedReason, err = s.St.TeamRejected(); err != nil {
+		s.logf("time: contar as recusas: %v", err)
+	}
 	return st
 }
 
@@ -394,7 +473,23 @@ func (s *Syncer) Projects(ctx context.Context) (out []syncproto.TeamProject, err
 	return out, err
 }
 
-// Unlink avisa o servidor que o projeto deixou de sincronizar.
+// Unlink avisa o servidor que o projeto deixou de sincronizar. Se o aviso
+// não chega (rede fora, 5xx), fica pendente e o worker reenvia. Sem login ou
+// com o dispositivo revogado não há o que avisar: o servidor já parou os
+// cards do dispositivo.
 func (s *Syncer) Unlink(ctx context.Context, teamProjectID int64) error {
-	return s.withClient(func(c *Client) error { return c.Unlink(ctx, teamProjectID) })
+	if s.usable() == nil {
+		return errors.New(msgSemLogin)
+	}
+	err := s.withClient(func(c *Client) error { return c.Unlink(ctx, teamProjectID) })
+	var he *HTTPError
+	if err == nil || (errors.As(err, &he) && (he.Final() || he.Status == http.StatusUnauthorized)) {
+		return err
+	}
+	if e := s.St.AddPendingUnlink(teamProjectID); e != nil {
+		s.logf("time: guardar o desligamento pendente: %v", e)
+		return err
+	}
+	s.Kick()
+	return err
 }

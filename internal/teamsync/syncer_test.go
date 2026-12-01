@@ -246,6 +246,10 @@ func TestSyncer_RecusaDefinitivaNaoTravaFila(t *testing.T) {
 	if keys, _ := e.local.TeamKeys(); keys[bom.ID] == "" || keys[ruim.ID] != "" {
 		t.Fatalf("chaves = %v", keys)
 	}
+	// a recusa aparece no status, mesmo depois de um envio bom
+	if s := e.sy.Status(); s.Rejected != 1 || s.RejectedReason == "" {
+		t.Fatalf("status = %+v", s)
+	}
 }
 
 func TestSyncer_Revogado(t *testing.T) {
@@ -301,8 +305,8 @@ func TestSyncer_SemConfigNaoFazNada(t *testing.T) {
 	e := newSyncEnv(t)
 	e.card("Login")
 	e.tick()
-	if len(e.snapshotHits()) != 0 || e.sy.Status().Connected {
-		t.Fatalf("hits=%v status=%+v", e.hits, e.sy.Status())
+	if hits := e.snapshotHits(); len(hits) != 0 || e.sy.Status().Connected {
+		t.Fatalf("hits=%v status=%+v", hits, e.sy.Status())
 	}
 }
 
@@ -486,5 +490,197 @@ func TestSyncer_Push404EhDefinitivo(t *testing.T) {
 	must(t, err)
 	if st.Error == "" {
 		t.Fatal("sem error gravado")
+	}
+}
+
+// loginWeb faz o login como o usuário faz: StartLogin, aprovar no navegador e
+// o worker buscar o token.
+func (e *syncEnv) loginWeb() {
+	e.t.Helper()
+	ls, err := e.sy.StartLogin(context.Background(), e.srv.URL)
+	must(e.t, err)
+	must(e.t, e.st.ApproveDeviceCode(ls.UserCode, e.member.ID, time.Now()))
+	e.clock.Add(5 * time.Second)
+	e.tick()
+	if s := e.sy.Status(); s.Login == nil || s.Login.State != "ok" || !s.Connected {
+		e.t.Fatalf("login = %+v", s)
+	}
+}
+
+func (e *syncEnv) serverCards() []teamstore.Card {
+	e.t.Helper()
+	cs, err := e.st.ListCards(teamstore.CardFilter{})
+	must(e.t, err)
+	return cs
+}
+
+// Sair e entrar de novo (dispositivo novo, o antigo revogado pelo logout): o
+// mesmo PRD-1 continua sendo atualizado, sem PRD-2, e editar o título segue valendo.
+func TestSyncer_LoginDeNovoMesmoServidorContinuaOCard(t *testing.T) {
+	e := newSyncEnv(t)
+	e.loginWeb()
+	c := e.card("Login")
+	quieto := e.card("Sem mudança")
+	e.tick()
+	k1, _ := e.local.TeamKeys()
+	must(t, e.sy.Logout(context.Background()))
+	if s, _ := e.st.Card(k1[quieto.ID]); s.Synced {
+		t.Fatal("logout não parou a sincronização no servidor")
+	}
+	e.loginWeb()
+	must(t, e.local.SetWhereStopped(c.ID, "parei aqui", time.Now()))
+	e.clock.Add(time.Minute)
+	e.tick()
+	srv := e.serverCards()
+	tc, _ := e.local.TeamCard(c.ID)
+	if len(srv) != 2 || tc.Error != "" {
+		t.Fatalf("servidor = %+v, erro local = %q", srv, tc.Error)
+	}
+	if s, _ := e.st.Card(k1[c.ID]); s.Dev.WhereStopped != "parei aqui" || !s.Synced {
+		t.Fatalf("card editado = %+v", s)
+	}
+	// o card que não mudou também volta a sincronizar com o dispositivo novo
+	if s, _ := e.st.Card(k1[quieto.ID]); !s.Synced {
+		t.Fatal("card sem mudança ficou parado")
+	}
+	cur, _ := e.local.GetCardByID(c.ID)
+	cur.Title = "Login 2"
+	must(t, e.local.UpdateCard(cur))
+	e.clock.Add(time.Minute)
+	e.tick()
+	k2, _ := e.local.TeamKeys()
+	if s, _ := e.st.Card(k1[c.ID]); s.Title.Value != "Login 2" || k2[c.ID] != k1[c.ID] || len(e.serverCards()) != 2 {
+		t.Fatalf("depois do título: %+v chave %s -> %s", s.Title, k1[c.ID], k2[c.ID])
+	}
+}
+
+// Login com dispositivo novo enquanto o antigo segue ativo: o servidor recusa
+// assumir o card (409), nada duplica e a chave local não muda.
+func TestSyncer_DispositivoAntigoAtivoNaoDuplica(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Login")
+	e.tick()
+	k1, _ := e.local.TeamKeys()
+	e.login()
+	cur, _ := e.local.GetCardByID(c.ID)
+	cur.Title = "Login 2"
+	must(t, e.local.UpdateCard(cur))
+	e.clock.Add(time.Minute)
+	e.tick()
+	srv := e.serverCards()
+	k2, _ := e.local.TeamKeys()
+	tc, _ := e.local.TeamCard(c.ID)
+	if len(srv) != 1 || k2[c.ID] != k1[c.ID] || !strings.Contains(tc.Error, "outro dispositivo") {
+		t.Fatalf("servidor=%d chave %s -> %s erro=%q", len(srv), k1[c.ID], k2[c.ID], tc.Error)
+	}
+	if s := e.sy.Status(); s.Rejected != 1 || !strings.Contains(s.RejectedReason, "outro dispositivo") {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+// Login noutro servidor: as ligações e chaves eram do antigo e somem.
+func TestSyncer_LoginEmOutroServidorLimpaLigacoes(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Login")
+	e.tick()
+	outro := newTeamEnv(t)
+	must(t, SaveConfig(e.cfgPath, outro.pareia()))
+	e.tick()
+	if l, _ := e.local.TeamLinkFor(e.proj.ID); l != nil {
+		t.Fatalf("ligação ficou: %+v", l)
+	}
+	if keys, _ := e.local.TeamKeys(); keys[c.ID] != "" {
+		t.Fatalf("chave do servidor antigo ficou: %v", keys)
+	}
+	if n := outro.hit("PUT /api/sync/v1/cards/" + itoa(c.ID)); n != 0 {
+		t.Fatalf("enviou ao servidor novo: %d", n)
+	}
+}
+
+// O dev muda o título offline ANTES do PM e depois escreve "onde parei": o
+// título do PM, mais novo, continua valendo.
+func TestSyncer_TituloAntigoDoDevNaoVenceOPM(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Original")
+	e.tick()
+	key, _ := e.local.TeamKeys()
+	e.down.Store(true)
+	cur, _ := e.local.GetCardByID(c.ID)
+	cur.Title = "Dev (antigo)"
+	must(t, e.local.UpdateCard(cur))
+	time.Sleep(20 * time.Millisecond)
+	pm := "PM (novo)"
+	if _, _, err := e.st.PatchCard(key[c.ID], teamstore.CardPatch{Title: &pm}, e.member.ID, "web", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	must(t, e.local.SetWhereStopped(c.ID, "parei", time.Now()))
+	e.down.Store(false)
+	e.clock.Add(time.Hour)
+	e.tick()
+	srv, err := e.st.Card(key[c.ID])
+	must(t, err)
+	if srv.Title.Value != pm || srv.Dev.WhereStopped != "parei" {
+		t.Fatalf("título = %q, onde parei = %q", srv.Title.Value, srv.Dev.WhereStopped)
+	}
+}
+
+// Texto além do limite sobe cortado em vez de ser recusado para sempre.
+func TestSyncer_TextoLongoSobeCortado(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Login")
+	must(t, e.local.SetWhereStopped(c.ID, strings.Repeat("x", 4001), time.Now()))
+	e.tick()
+	tc, _ := e.local.TeamCard(c.ID)
+	srv := e.serverCards()
+	if len(srv) != 1 || tc.Error != "" || len([]rune(srv[0].Dev.WhereStopped)) != 4000 {
+		t.Fatalf("servidor=%d erro=%q", len(srv), tc.Error)
+	}
+}
+
+// Desligar sem rede: o aviso fica pendente e o worker reenvia até o servidor confirmar.
+func TestSyncer_DesligarSemRedeReenviaOAviso(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Login")
+	e.tick()
+	key, _ := e.local.TeamKeys()
+	e.down.Store(true)
+	if err := e.sy.Unlink(context.Background(), e.teamEnv.proj.ID); err == nil {
+		t.Fatal("sem rede deveria falhar")
+	}
+	if ids, _ := e.local.PendingUnlinks(); len(ids) != 1 || ids[0] != e.teamEnv.proj.ID {
+		t.Fatalf("pendentes = %v", ids)
+	}
+	e.clock.Add(time.Minute)
+	e.tick()
+	if ids, _ := e.local.PendingUnlinks(); len(ids) != 1 {
+		t.Fatalf("pendentes com o servidor fora = %v", ids)
+	}
+	e.down.Store(false)
+	e.clock.Add(time.Minute)
+	e.tick()
+	if ids, _ := e.local.PendingUnlinks(); len(ids) != 0 {
+		t.Fatalf("pendentes depois da volta = %v", ids)
+	}
+	srv, err := e.st.Card(key[c.ID])
+	must(t, err)
+	if srv.Synced {
+		t.Fatal("o servidor não soube do desligamento")
+	}
+}
+
+// Sem login não há a quem avisar: nada fica pendente.
+func TestSyncer_DesligarSemLoginNaoGuardaAviso(t *testing.T) {
+	e := newSyncEnv(t)
+	if err := e.sy.Unlink(context.Background(), 5); err == nil {
+		t.Fatal("sem login deveria falhar")
+	}
+	if ids, _ := e.local.PendingUnlinks(); len(ids) != 0 {
+		t.Fatalf("pendentes = %v", ids)
 	}
 }

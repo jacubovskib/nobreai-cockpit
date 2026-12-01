@@ -111,7 +111,16 @@ func (s *Syncer) pollLogin(ctx context.Context) {
 		}
 		s.cfgLoaded = false // relê o arquivo novo na próxima consulta
 		s.revokedToken, s.lastError = "", ""
+		// Ainda travado: nenhuma rota usa o login novo com o estado do antigo.
+		// Se falhar, o worker tenta de novo antes do próximo envio.
+		changed, err := s.claimLocked(&cfg)
 		s.mu.Unlock()
+		if err != nil {
+			s.logf("time: conferir o dono da sincronização: %v", err)
+		}
+		if changed {
+			s.changed("cards")
+		}
 		s.setLogin(run, "ok")
 	}
 }
