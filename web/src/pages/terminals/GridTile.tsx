@@ -258,7 +258,7 @@ function GridTileView(p: GridTileProps) {
           <div style={overlay}>
             <div role="status">Contexto limpo. O agente novo abriu em outro terminal.</div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {live && !ended && <button type="button" style={btnDanger} onClick={close.request}>Encerrar este terminal</button>}
+              {live && !ended && <button type="button" style={btnDanger} onClick={close.request}>Fechar este terminal</button>}
               <button type="button" style={btn} onClick={() => setCleared(false)}>Fechar</button>
             </div>
           </div>

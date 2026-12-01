@@ -417,7 +417,7 @@ describe('Limpar e continuar', () => {
     expect(panel()).toBeNull()
     expect(screen.queryByTestId('ctx-warning')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Limpar' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Encerrar este terminal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar este terminal' }))
     expect(screen.getByText('Fechar o terminal e encerrar o agente?')).toBeInTheDocument()
     expect(handle.kill).not.toHaveBeenCalled()
   })
@@ -430,7 +430,7 @@ describe('Limpar e continuar', () => {
     await screen.findByText('Contexto limpo. O agente novo abriu em outro terminal.')
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }))
     expect(screen.queryByText('Contexto limpo. O agente novo abriu em outro terminal.')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Encerrar este terminal' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fechar este terminal' })).toBeNull()
   })
 
   it('registro velho: aviso e confirmar desabilitado com o texto vazio', () => {
@@ -492,7 +492,7 @@ describe('Limpar e continuar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Limpar' }))
     fireEvent.click(confirm())
     await screen.findByText('Contexto limpo. O agente novo abriu em outro terminal.')
-    expect(screen.queryByRole('button', { name: 'Encerrar este terminal' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fechar este terminal' })).toBeNull()
   })
 })
 

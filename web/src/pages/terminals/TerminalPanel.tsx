@@ -48,9 +48,20 @@ function useNarrow(): boolean {
 // Confirmação do × de uma aba. Montado por clique no ×: pede o fechamento ao
 // montar (encerrado fecha direto; vivo pergunta). Leva o rótulo da aba: a
 // confirmação fica abaixo da faixa, longe do × que a abriu.
-function TabCloser({ id, label, live, onClosed, onCancel }: { id: string; label: string; live: boolean; onClosed(id: string): void; onCancel(): void }) {
+function TabCloser({ id, label, live, onClosed, onCancel, onBusy }: {
+  id: string; label: string; live: boolean
+  onClosed(id: string): void; onCancel(): void; onBusy(id: string, busy: boolean): void
+}) {
   const s = useCloseTerminal({ id, live, onClosed: () => onClosed(id) })
   useEffect(() => { s.request() }, [])
+  // Agente que sai sozinho com a pergunta aberta: não há mais o que confirmar (como no tile).
+  useEffect(() => { if (!live && s.confirming) { s.cancel(); onCancel() } }, [live])
+  // O × da aba fica desligado enquanto o pedido corre.
+  useEffect(() => {
+    if (!s.busy) return
+    onBusy(id, true)
+    return () => onBusy(id, false)
+  }, [s.busy])
   if (!s.confirming && !s.error) return null
   return (
     <div data-testid="fechar-aba" style={{ display: 'flex', alignItems: 'stretch' }}>
@@ -71,6 +82,8 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   const [body, setBody] = useState<BodyState | null>(null)
   // Aba com o × pedido; n remonta a confirmação a cada clique (tentar de novo).
   const [closing, setClosing] = useState<{ id: string; n: number } | null>(null)
+  // Aba com o DELETE em andamento.
+  const [busyId, setBusyId] = useState<string | null>(null)
   // A troca veio das setas: o foco fica na faixa, não vai para a barra do corpo novo.
   const keyNav = useRef(false)
 
@@ -128,7 +141,10 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
     if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || !escCloses) return
     if (e.target instanceof Element && e.target.closest('[data-interactive="1"]')) return
     e.preventDefault()
-    onClose()
+    // Com a confirmação (ou o erro) do × aberta, o Esc só a tira. Com o
+    // pedido já correndo não há o que cancelar.
+    if (closingTab && busyId !== closingTab.t.id) setClosing(null)
+    else onClose()
   }
   useEffect(() => {
     const h = (e: KeyboardEvent) => onKey.current(e)
@@ -205,6 +221,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
                 <button
                   type="button"
                   aria-label={`Fechar terminal ${x.label}`}
+                  disabled={busyId === x.t.id}
                   onClick={() => setClosing((c) => ({ id: x.t.id, n: (c?.n ?? 0) + 1 }))}
                   style={{ ...btn, minWidth: 24, minHeight: 24, padding: '0 6px', border: 0 }}
                 >×</button>
@@ -224,6 +241,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
               onClosed(id)
             }}
             onCancel={() => setClosing(null)}
+            onBusy={(id, b) => setBusyId((c) => (b ? id : c === id ? null : c))}
           />
         )}
         <PanelBody key={t.id} tab={cur} narrow={narrow} fallback={closeBtn} onState={setBody} />
