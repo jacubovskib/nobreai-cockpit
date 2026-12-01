@@ -46,7 +46,7 @@ afterEach(() => { off(); vi.unstubAllGlobals() })
 describe('PanelColumn', () => {
   it('três abas, Prompts selecionada ao abrir', async () => {
     mount()
-    expect(screen.getByRole('tablist', { name: 'Peças' })).toBeInTheDocument()
+    expect(screen.getByRole('tablist', { name: 'Tipo de peça' })).toBeInTheDocument()
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Prompts', 'Memórias', 'Cards'])
     expect(screen.getByRole('tab', { name: 'Prompts' })).toHaveAttribute('aria-selected', 'true')
     await screen.findByText('Revisar')
@@ -105,5 +105,43 @@ describe('PanelColumn', () => {
     mount({ ended: true })
     expect(await screen.findByText('Terminal encerrado.')).toBeInTheDocument()
     expect(screen.queryByText('Libere a entrada para inserir.')).toBeNull()
+  })
+
+  it('tabpanel ligado à aba ativa, ids e roving tabIndex', async () => {
+    mount()
+    const tab = screen.getByRole('tab', { name: 'Prompts' })
+    const panel = screen.getByRole('tabpanel')
+    expect(panel).toHaveAttribute('aria-labelledby', tab.id)
+    expect(tab).toHaveAttribute('aria-controls', panel.id)
+    expect(tab).toHaveAttribute('tabindex', '0')
+    expect(screen.getByRole('tab', { name: 'Cards' })).toHaveAttribute('tabindex', '-1')
+    expect(screen.getByRole('tablist', { name: 'Tipo de peça' })).toBeInTheDocument()
+    await screen.findByText('Revisar')
+  })
+
+  it('setas trocam de aba e levam o foco', async () => {
+    mount()
+    const prompts = screen.getByRole('tab', { name: 'Prompts' })
+    prompts.focus()
+    fireEvent.keyDown(prompts, { key: 'ArrowRight' })
+    const mems = screen.getByRole('tab', { name: 'Memórias' })
+    expect(mems).toHaveAttribute('aria-selected', 'true')
+    expect(mems).toHaveFocus()
+    fireEvent.keyDown(mems, { key: 'ArrowLeft' })
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Prompts' }), { key: 'ArrowLeft' })
+    expect(screen.getByRole('tab', { name: 'Cards' })).toHaveFocus()
+    await screen.findByText('NAC-7 · Título')
+  })
+
+  it('enquanto carrega mostra Carregando…, não Nada encontrado.', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+    mount()
+    expect(screen.getByText('Carregando…')).toBeInTheDocument()
+    expect(screen.queryByText('Nada encontrado.')).toBeNull()
+  })
+
+  it('itens levam title com o rótulo', async () => {
+    mount()
+    expect(await screen.findByRole('button', { name: /Revisar/ })).toHaveAttribute('title', 'Revisar')
   })
 })

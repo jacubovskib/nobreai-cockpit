@@ -23,6 +23,8 @@ export interface TerminalPanelProps {
 
 const btn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 28, minHeight: 28, padding: '0 10px', borderRadius: 6, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)', font: 'inherit', cursor: 'pointer' }
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]'
+
 const query = (q: string) => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(q) : null)
 
 // Abaixo de 900 px a coluna de peças desce para baixo do terminal.
@@ -53,6 +55,28 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
   const ended = !isLive(t) || endedHere
   const agent = agentInfo(t.agent)
   const reduced = query('(prefers-reduced-motion: reduce)')?.matches ?? false
+
+  // Foco de antes de abrir: volta para lá ao fechar (se o elemento ainda existe).
+  const before = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement)
+  useEffect(() => () => {
+    const el = before.current
+    if (el instanceof HTMLElement && el.isConnected) el.focus()
+  }, [])
+  const root = useRef<HTMLDivElement>(null)
+
+  // aria-modal não prende o Tab sozinho: o foco volta ao outro extremo do diálogo.
+  // Dentro do terminal interativo o Tab é do agente.
+  const onTab = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !root.current) return
+    if (e.target instanceof Element && e.target.closest('[data-interactive="1"]')) return
+    const items = Array.from(root.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.tabIndex >= 0)
+    if (items.length === 0) return
+    const first = items[0]
+    const lastEl = items[items.length - 1]
+    const cur = document.activeElement
+    if (e.shiftKey && (cur === first || !root.current.contains(cur))) { e.preventDefault(); lastEl.focus() }
+    else if (!e.shiftKey && (cur === lastEl || !root.current.contains(cur))) { e.preventDefault(); first.focus() }
+  }
 
   // Entra de baixo para cima: o primeiro quadro nasce deslocado.
   useEffect(() => {
@@ -92,6 +116,8 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
 
   return (
     <div
+      ref={root}
+      onKeyDown={onTab}
       role="dialog"
       aria-modal="true"
       aria-label={`Terminal ${agent.name}`}

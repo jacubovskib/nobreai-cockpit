@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useCards, useMemories, usePrompts } from '../../api/queries'
 import type { Card, Memory, Project, Prompt } from '../../api/types'
 import { cardPiece, memoryPiece, promptsFor } from './inputModel'
@@ -34,6 +34,19 @@ export function PanelColumn({ terminalId, agent, project, cardKey, ended }: Pane
   const cards = Array.isArray(cardsQ.data) ? cardsQ.data : NO_CARDS
   const mems = Array.isArray(memsQ.data) ? memsQ.data : NO_MEMS
   const q = queries[tab].trim()
+  const pending = tab === 'prompts' ? promptsQ.isPending : tab === 'memorias' ? memsQ.isPending : cardsQ.isPending
+  const tabRefs = useRef<Record<Tab, HTMLButtonElement | null>>({ prompts: null, memorias: null, cards: null })
+  const ids = (t: Tab) => ({ tab: `${terminalId}-tab-${t}`, panel: `${terminalId}-panel` })
+
+  // Setas trocam de aba e levam o foco (roving tabIndex).
+  const onTabKey = (e: React.KeyboardEvent) => {
+    const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+    if (d === 0) return
+    e.preventDefault()
+    const next = TABS[(TABS.findIndex((t) => t.id === tab) + d + TABS.length) % TABS.length].id
+    setTab(next)
+    tabRefs.current[next]?.focus()
+  }
 
   const all = useMemo<Item[]>(() => {
     if (tab === 'prompts') {
@@ -57,13 +70,17 @@ export function PanelColumn({ terminalId, agent, project, cardKey, ended }: Pane
         onChange={(e) => setQueries({ ...queries, [tab]: e.target.value })}
         style={{ font: 'inherit', padding: '6px 8px', borderRadius: 8, border: '1px solid #3A404D', background: 'transparent', color: 'inherit' }}
       />
-      <div role="tablist" aria-label="Peças" style={{ display: 'flex', gap: 4 }}>
+      <div role="tablist" aria-label="Tipo de peça" onKeyDown={onTabKey} style={{ display: 'flex', gap: 4 }}>
         {TABS.map((t) => (
           <button
             key={t.id}
+            ref={(el) => { tabRefs.current[t.id] = el }}
+            id={ids(t.id).tab}
             type="button"
             role="tab"
             aria-selected={tab === t.id}
+            aria-controls={ids(t.id).panel}
+            tabIndex={tab === t.id ? 0 : -1}
             onClick={() => setTab(t.id)}
             style={{
               flex: 1, font: 'inherit', fontSize: 13, padding: '4px 6px', borderRadius: 6, border: '1px solid #3A3F4B', cursor: 'pointer',
@@ -73,13 +90,14 @@ export function PanelColumn({ terminalId, agent, project, cardKey, ended }: Pane
         ))}
       </div>
       {!usable && <p style={muted}>{ended ? 'Terminal encerrado.' : 'Libere a entrada para inserir.'}</p>}
-      <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {shown.length === 0 && <p style={muted}>Nada encontrado.</p>}
+      <div role="tabpanel" id={ids(tab).panel} aria-labelledby={ids(tab).tab} style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {shown.length === 0 && <p style={muted}>{pending ? 'Carregando…' : 'Nada encontrado.'}</p>}
         {shown.map((it) => (
           <button
             key={it.key}
             type="button"
             disabled={!usable}
+            title={it.label}
             onClick={() => { const h = inputFor(terminalId); if (h) it.pick(h) }}
             style={{
               font: 'inherit', fontSize: 13, textAlign: 'left', padding: '6px 8px', borderRadius: 8, border: 0, background: 'transparent',

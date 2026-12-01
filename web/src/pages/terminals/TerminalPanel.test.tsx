@@ -117,4 +117,54 @@ describe('TerminalPanel', () => {
     setup()
     expect(screen.getByLabelText('Enviar ao agente Claude Code')).toHaveFocus()
   })
+
+  it('sem barra (encerrado) o foco vai para Fechar', () => {
+    setup({ t: term({ ended_at: new Date().toISOString(), exit_code: 0 }) })
+    expect(screen.getByRole('button', { name: 'Fechar' })).toHaveFocus()
+  })
+
+  it('Esc com foco num filho aninhado do terminal interativo não fecha', () => {
+    const { props, container } = setup()
+    const inner = document.createElement('textarea')
+    container.ownerDocument.querySelector('[data-interactive="1"]')!.appendChild(inner)
+    inner.focus()
+    fireEvent.keyDown(inner, { key: 'Escape' })
+    expect(props.onClose).not.toHaveBeenCalled()
+  })
+
+  it('Tab prende o foco no diálogo', () => {
+    setup()
+    const close = screen.getByRole('button', { name: 'Fechar' })
+    const dialog = screen.getByRole('dialog')
+    const items = Array.from(dialog.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input, textarea, [tabindex]')).filter((e) => e.tabIndex >= 0)
+    const first = items[0]
+    const last = items[items.length - 1]
+    last.focus()
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(first).toHaveFocus()
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(last).toHaveFocus()
+    close.focus()
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+  })
+
+  it('Tab dentro do terminal interativo não é interceptado', () => {
+    setup()
+    const inner = document.createElement('textarea')
+    document.querySelector('[data-interactive="1"]')!.appendChild(inner)
+    inner.focus()
+    const notPrevented = fireEvent.keyDown(inner, { key: 'Tab' })
+    expect(notPrevented).toBe(true)
+  })
+
+  it('ao desmontar devolve o foco ao elemento de antes', () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const { unmount } = setup()
+    expect(opener).not.toHaveFocus()
+    unmount()
+    expect(opener).toHaveFocus()
+    opener.remove()
+  })
 })
