@@ -684,7 +684,36 @@ describe('Terminais em grade', () => {
   it('mostra estado vazio', async () => {
     api([])
     renderAt()
-    expect(await screen.findByText('Nenhum terminal aberto. Inicie um agente em um card, em segundo plano, para vê-lo aqui.')).toBeInTheDocument()
+    expect(await screen.findByText('Nenhum terminal aberto. Crie um em Novo terminal.')).toBeInTheDocument()
+  })
+
+  describe('Novo terminal', () => {
+    const AGENTS = [{ agent: 'claude', detection: { found: true } }]
+
+    it('o botão aparece com zero terminais e abre o diálogo', async () => {
+      api([], PROJECTS, [], { '/api/agents': AGENTS })
+      renderAt()
+      fireEvent.click(await screen.findByRole('button', { name: 'Novo terminal' }))
+      expect(screen.getByRole('dialog', { name: 'Novo terminal' })).toBeInTheDocument()
+    })
+
+    it('depois de criar, recarrega a lista e abre o painel no terminal novo', async () => {
+      let created = false
+      api([], PROJECTS, [], {
+        '/api/agents': AGENTS,
+        '/api/terminals': (init?: RequestInit) => {
+          if (init?.method === 'POST') { created = true; return json(info({ id: 'novo', card_key: '', dir: '/w/loja' }), 201) }
+          return json(created ? [info({ id: 'novo', card_key: '', dir: '/w/loja' })] : [])
+        },
+      })
+      renderAt()
+      fireEvent.click(await screen.findByRole('button', { name: 'Novo terminal' }))
+      const dlg = screen.getByRole('dialog', { name: 'Novo terminal' })
+      await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Criar terminal' })).toBeEnabled())
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Criar terminal' }))
+      expect(await screen.findByRole('dialog', { name: 'Terminal Claude Code' })).toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'Novo terminal' })).toBeNull()
+    })
   })
 
   it('id desconhecido mostra que o terminal não existe mais', async () => {

@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isLive, useTerminals, type TerminalInfo } from '../api/terminals'
 import { useCards, useContextLive, useOverview, useProjects, useSettings } from '../api/queries'
@@ -6,6 +7,7 @@ import type { ActiveSession, CardSummary, LiveContextSummary, Project } from '..
 import { useProjectFilter } from '../app/project'
 import { agentInfo } from '../ui/agents'
 import { GridTile } from './terminals/GridTile'
+import { NewTerminal } from './terminals/NewTerminal'
 import { Palette } from './terminals/Palette'
 import { PlanStrip } from './terminals/PlanStrip'
 import { TerminalPanel } from './terminals/TerminalPanel'
@@ -186,6 +188,8 @@ export function Terminals() {
   // Terminal aberto no painel grande; pendingOpen espera o id chegar na lista.
   const [open, setOpen] = useState<string | null>(null)
   const [pendingOpen, setPendingOpen] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const qc = useQueryClient()
   const gridRef = useRef<HTMLDivElement>(null)
   const onScreen = useOnScreen(gridRef)
   const pageHidden = usePageHidden()
@@ -351,6 +355,7 @@ export function Terminals() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100%' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
         <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em', marginRight: 'auto' }}>Terminais</h1>
+        <button type="button" style={seg(false)} onClick={() => setCreating(true)}>Novo terminal</button>
         {list.length > 0 && (
           <>
             <div role="group" aria-label="Modo" style={groupStyle}>
@@ -375,7 +380,7 @@ export function Terminals() {
       {isError && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>Não foi possível carregar os terminais.</p>}
       {isPending && <p className="placeholder">Carregando…</p>}
       {!isPending && !isError && list.length === 0 && (
-        <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum terminal aberto. Inicie um agente em um card, em segundo plano, para vê-lo aqui.</p>
+        <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum terminal aberto. Crie um em Novo terminal.</p>
       )}
       {!isPending && !isError && selected && !current && (
         <p role="status" style={{ margin: 0, color: 'var(--text-2)' }}>Este terminal não existe mais (encerrado e removido).</p>
@@ -448,8 +453,22 @@ export function Terminals() {
           cardKey={meters.get(openT.id)?.cardKey ?? ''}
           ctxPct={meters.get(openT.id)?.ctxPct ?? null}
           ctxLimit={limit}
-          escCloses={!palette}
+          escCloses={!palette && !creating}
           onClose={closePanel}
+        />
+      )}
+      {creating && (
+        <NewTerminal
+          projects={projects}
+          cards={cards}
+          // Chip vale mais que a aba; em "Todos" não há projeto padrão.
+          defaultProjectId={typeof sub === 'number' ? sub : typeof tab === 'number' ? tab : null}
+          onCreated={(id) => {
+            qc.invalidateQueries({ queryKey: ['terminals'] })
+            setCreating(false)
+            setPendingOpen(id)
+          }}
+          onClose={() => setCreating(false)}
         />
       )}
       {palette && (
