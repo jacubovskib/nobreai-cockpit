@@ -9,7 +9,7 @@ import { draftFor, resetDrafts } from './inputDrafts'
 import { inputFor } from './inputRegistry'
 
 // Terminal simulado: guarda as props e o handle para o teste comandar.
-const handle = { setReadonly: vi.fn(), kill: vi.fn(), fit: vi.fn(), reconnect: vi.fn(), holdFit: vi.fn(), releaseFit: vi.fn() }
+const handle = { setReadonly: vi.fn(), fit: vi.fn(), reconnect: vi.fn(), holdFit: vi.fn(), releaseFit: vi.fn() }
 let last: TerminalViewProps | null = null
 vi.mock('../../ui/LazyTerminalView', () => ({
   LazyTerminalView: forwardRef<TerminalHandle, TerminalViewProps>(function Fake(props, ref) {
@@ -105,20 +105,73 @@ describe('GridTile', () => {
     expect(screen.getByRole('menuitem', { name: 'Somente assistir' })).toBeInTheDocument()
   })
 
-  it('Encerrar agente pede confirmação no tile e só então chama kill', () => {
-    const confirmSpy = vi.spyOn(window, 'confirm')
+  it('menu ⋯ não tem mais Encerrar agente', () => {
     setup()
     fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Encerrar agente' }))
-    expect(handle.kill).not.toHaveBeenCalled()
-    expect(screen.getByText('Encerrar o agente e o terminal?')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
-    expect(screen.queryByText('Encerrar o agente e o terminal?')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Mais ações' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Encerrar agente' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Sim, encerrar' }))
-    expect(handle.kill).toHaveBeenCalledOnce()
-    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(screen.queryByRole('menuitem', { name: 'Encerrar agente' })).toBeNull()
+  })
+
+  describe('× fechar terminal', () => {
+    const delFn = (status = 200, body: unknown = {}) => {
+      const fn = vi.fn(async () => new Response(JSON.stringify(body), { status }))
+      vi.stubGlobal('fetch', fn)
+      return fn
+    }
+    const dels = (fn: ReturnType<typeof delFn>) => (fn.mock.calls as unknown as [string, { method?: string }?][]).filter(([, i]) => i?.method === 'DELETE')
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('em terminal vivo pede confirmação e fecha', async () => {
+      const fn = delFn()
+      const { props } = setup({ onClosed: vi.fn() })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal' }))
+      expect(dels(fn)).toHaveLength(0)
+      expect(screen.getByText('Fechar o terminal e encerrar o agente?')).toBeInTheDocument()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sim, fechar' })) })
+      expect(fn).toHaveBeenCalledWith('/api/terminals/t1?remove=1', expect.objectContaining({ method: 'DELETE' }))
+      expect(props.onClosed).toHaveBeenCalledOnce()
+    })
+
+    it('Cancelar desfaz a confirmação sem chamar nada', () => {
+      const fn = delFn()
+      const { props } = setup({ onClosed: vi.fn() })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+      expect(screen.queryByText('Fechar o terminal e encerrar o agente?')).toBeNull()
+      expect(dels(fn)).toHaveLength(0)
+      expect(props.onClosed).not.toHaveBeenCalled()
+    })
+
+    it('em terminal encerrado fecha sem perguntar', async () => {
+      const fn = delFn()
+      const { props } = setup({ t: term({ ended_at: new Date().toISOString(), exit_code: 0 }), onClosed: vi.fn() })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal' })) })
+      expect(screen.queryByText('Fechar o terminal e encerrar o agente?')).toBeNull()
+      expect(fn).toHaveBeenCalledWith('/api/terminals/t1?remove=1', expect.objectContaining({ method: 'DELETE' }))
+      expect(props.onClosed).toHaveBeenCalledOnce()
+    })
+
+    it('erro ao fechar aparece em linha e o tile fica', async () => {
+      delFn(404, { error: 'terminal não encontrado' })
+      const { props } = setup({ onClosed: vi.fn(), onCloseFailed: vi.fn() })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal' }))
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sim, fechar' })) })
+      expect(screen.getByRole('alert')).toHaveTextContent('terminal não encontrado')
+      expect(props.onClosed).not.toHaveBeenCalled()
+      // A lista pode estar velha (o terminal expirou): quem monta o tile recarrega.
+      expect(props.onCloseFailed).toHaveBeenCalledOnce()
+    })
+  })
+
+  describe('título', () => {
+    it('o do usuário aparece e vai no aria-label; o automático não repete', () => {
+      const a = setup({ t: term({ title: 'Revisar PR' }) })
+      expect(screen.getByText('Revisar PR')).toBeInTheDocument()
+      expect(screen.getByRole('region', { name: /^Revisar PR/ })).toBeInTheDocument()
+      a.unmount()
+      setup({ t: term({ title: 'NAC-7' }) })
+      expect(screen.getAllByText('NAC-7')).toHaveLength(1)
+      expect(screen.getByRole('region', { name: /^Terminal / })).toBeInTheDocument()
+    })
   })
 
   it('conexão perdida mostra Desconectado e Tentar de novo; terminal encerrado nunca', () => {
@@ -365,12 +418,8 @@ describe('Limpar e continuar', () => {
     expect(panel()).toBeNull()
     expect(screen.queryByTestId('ctx-warning')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Limpar' })).toBeNull()
-    expect(handle.kill).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Encerrar este terminal' }))
-    expect(screen.getByText('Encerrar o agente e o terminal?')).toBeInTheDocument()
-    expect(handle.kill).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Sim, encerrar' }))
-    expect(handle.kill).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar este terminal' }))
+    expect(screen.getByText('Fechar o terminal e encerrar o agente?')).toBeInTheDocument()
   })
 
   it('Fechar tira o aviso de contexto limpo', async () => {
@@ -381,7 +430,7 @@ describe('Limpar e continuar', () => {
     await screen.findByText('Contexto limpo. O agente novo abriu em outro terminal.')
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }))
     expect(screen.queryByText('Contexto limpo. O agente novo abriu em outro terminal.')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Encerrar este terminal' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fechar este terminal' })).toBeNull()
   })
 
   it('registro velho: aviso e confirmar desabilitado com o texto vazio', () => {
@@ -443,7 +492,7 @@ describe('Limpar e continuar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Limpar' }))
     fireEvent.click(confirm())
     await screen.findByText('Contexto limpo. O agente novo abriu em outro terminal.')
-    expect(screen.queryByRole('button', { name: 'Encerrar este terminal' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Fechar este terminal' })).toBeNull()
   })
 })
 

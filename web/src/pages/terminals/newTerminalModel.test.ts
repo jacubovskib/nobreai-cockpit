@@ -46,6 +46,17 @@ describe('createTerminal', () => {
     await createTerminal({ agent: 'codex', dir: '/w/1', cardKey: 'NAC-3', force: true })
     expect(sent(f).body).toEqual({ agent: 'codex', mode: 'background', force: true })
   })
+  it('envia title aparado nas duas rotas e omite vazio', async () => {
+    let f = stub({ id: 't9' }, 201)
+    await createTerminal({ agent: 'claude', dir: '/w/1', cardKey: '', title: '  Revisar  ' })
+    expect(sent(f).body).toEqual({ agent: 'claude', dir: '/w/1', title: 'Revisar' })
+    f = stub({ terminal_id: 't7' })
+    await createTerminal({ agent: 'claude', dir: '/w/1', cardKey: 'NAC-3', title: ' X ' })
+    expect(sent(f).body).toEqual({ agent: 'claude', mode: 'background', title: 'X' })
+    f = stub({ id: 't9' }, 201)
+    await createTerminal({ agent: 'claude', dir: '/w/1', cardKey: '', title: '   ' })
+    expect(sent(f).body).toEqual({ agent: 'claude', dir: '/w/1' })
+  })
   it('continue sem terminal_id vira erro', async () => {
     stub({})
     await expect(createTerminal({ agent: 'claude', dir: '/w/1', cardKey: 'NAC-3' })).rejects.toThrow('O agente abriu fora do Cockpit.')

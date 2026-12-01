@@ -128,7 +128,6 @@ export type Status = 'conectando' | 'conectado' | 'reconectando' | 'desconectado
 // gesto de redimensionar).
 export interface TerminalHandle {
   setReadonly(ro: boolean): void
-  kill(): void
   fit(): void
   reconnect(): void
   // Durante o gesto de redimensionar o tile só o CSS muda: holdFit faz o
@@ -482,7 +481,6 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
   const toggleMode = (next: boolean) => { engaged.current = !next; setRo(next) }
   useImperativeHandle(ref, () => ({
     setReadonly: (next) => { if (next !== ro) toggleMode(next) },
-    kill: () => { void kill() },
     fit: () => live.current?.fit(),
     reconnect: () => live.current?.reconnect(),
     holdFit: () => { held.current = true },

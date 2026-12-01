@@ -15,7 +15,7 @@ const renders: Record<string, number> = {}
 vi.mock('../ui/LazyTerminalView', () => ({
   LazyTerminalView: forwardRef<TerminalHandle, TerminalViewProps>(function Fake(props, ref) {
     renders[props.id] = (renders[props.id] ?? 0) + 1
-    useImperativeHandle(ref, () => ({ setReadonly() {}, kill() {}, fit() {}, reconnect() {}, holdFit() {}, releaseFit() {} }))
+    useImperativeHandle(ref, () => ({ setReadonly() {}, fit() {}, reconnect() {}, holdFit() {}, releaseFit() {} }))
     return <div data-testid="tv" data-id={props.id} data-readonly={String(!!props.readonly)} data-active={String(!!props.active)}>{props.id}</div>
   }),
 }))
@@ -85,6 +85,8 @@ const tileIds = () => tiles().map((s) => s.getAttribute('data-tile'))
 const tile = (id: string) => document.querySelector<HTMLElement>(`section[data-tile="${id}"]`)!
 const saved = () => JSON.parse(localStorage.getItem(KEY) ?? 'null')
 const tabList = () => screen.getByRole('tablist', { name: 'Projetos' })
+// O diálogo do painel leva o rótulo do terminal ativo ("Claude Code · NAC-1").
+const PANEL = /^Terminal Claude Code/
 const findTabList = () => screen.findByRole('tablist', { name: 'Projetos' })
 // Deixa as consultas e os efeitos assentarem antes de medir.
 const settle = async () => { for (let i = 0; i < 5; i++) await act(() => new Promise((r) => setTimeout(r, 0))) }
@@ -597,7 +599,7 @@ describe('Terminais em grade', () => {
   describe('painel grande', () => {
     const openPanel = async (id = 'a') => {
       fireEvent.click(within(tile(id)).getByRole('button', { name: 'Abrir em painel' }))
-      return screen.findByRole('dialog', { name: 'Terminal Claude Code' })
+      return screen.findByRole('dialog', { name: PANEL })
     }
     const ctrlK = () => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })) })
 
@@ -617,7 +619,7 @@ describe('Terminais em grade', () => {
       await screen.findAllByTestId('tv')
       const dlg = await openPanel()
       fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar' }))
-      expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull()
+      expect(screen.queryByRole('dialog', { name: PANEL })).toBeNull()
       await waitFor(() => expect(within(tile('a')).getByTestId('tv')).toHaveAttribute('data-active', 'true'))
       expect(within(tile('b')).getByTestId('tv')).toHaveAttribute('data-active', 'false')
     })
@@ -666,19 +668,126 @@ describe('Terminais em grade', () => {
       await screen.findByTestId('tv')
       await openPanel()
       fireEvent.click(screen.getByTestId('painel-fundo'))
-      expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull()
+      expect(screen.queryByRole('dialog', { name: PANEL })).toBeNull()
     })
 
-    it('o terminal some da lista com o painel aberto: o painel fecha', async () => {
+    it('o terminal ativo some da lista (fechado em outro lugar): ativa o vizinho; sem nenhum, fecha', async () => {
       let terms: object[] = [info({ id: 'a' }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(1) })]
       // O painel também lê prompts e memórias: só /api/terminals devolve a lista.
       vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })))
       const { qc } = renderAt()
       await waitFor(() => expect(screen.getAllByTestId('tv')).toHaveLength(2))
-      await openPanel()
+      const dlg = await openPanel()
       terms = [info({ id: 'b', card_key: 'NAC-2', started_at: ago(1) })]
       await act(() => qc.invalidateQueries({ queryKey: ['terminals'] }))
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull())
+      await waitFor(() => expect(screen.getByRole('dialog', { name: 'Terminal Claude Code · NAC-2' })).toBe(dlg))
+      terms = []
+      await act(() => qc.invalidateQueries({ queryKey: ['terminals'] }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: PANEL })).toBeNull())
+    })
+
+    it('Abrir mostra uma aba por terminal da grade', async () => {
+      api([info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(2) }), info({ id: 'c', card_key: 'NAC-3', title: 'Tela de login', started_at: ago(3) })])
+      renderAt()
+      await waitFor(() => expect(screen.getAllByTestId('tv')).toHaveLength(3))
+      const dlg = await openPanel('b')
+      const strip = within(dlg).getByRole('tablist', { name: 'Terminais' })
+      const tabs = within(strip).getAllByRole('tab')
+      expect(tabs.map((x) => x.textContent)).toEqual(['Claude Code · NAC-1', 'Claude Code · NAC-2', 'Tela de login'])
+      expect(tabs.map((x) => x.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false'])
+      fireEvent.click(tabs[2])
+      expect(await screen.findByRole('dialog', { name: 'Terminal Tela de login' })).toBe(dlg)
+      expect(within(dlg).getByTestId('tv')).toHaveAttribute('data-id', 'c')
+    })
+
+    it('fechar a aba ativa ativa a da direita; a última fecha o painel', async () => {
+      let terms: object[] = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', ended_at: ago(0), exit_code: 0, started_at: ago(2) })]
+      const fn = vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') {
+          const id = decodeURIComponent(url.split('/')[3].split('?')[0])
+          terms = terms.filter((t) => (t as { id: string }).id !== id)
+          return new Response(null, { status: 204 })
+        }
+        return new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })
+      })
+      vi.stubGlobal('fetch', fn)
+      renderAt()
+      await waitFor(() => expect(tiles()).toHaveLength(2))
+      const dlg = await openPanel('a')
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar terminal Claude Code · NAC-1' }))
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Sim, fechar' }))
+      // Mesmo diálogo, agora no vizinho da direita.
+      await waitFor(() => expect(screen.getByRole('dialog', { name: 'Terminal Claude Code · NAC-2' })).toBe(dlg))
+      expect(fn).toHaveBeenCalledWith('/api/terminals/a?remove=1', expect.objectContaining({ method: 'DELETE' }))
+      expect(within(within(dlg).getByRole('tablist', { name: 'Terminais' })).getAllByRole('tab')).toHaveLength(1)
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar terminal Claude Code · NAC-2' }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: PANEL })).toBeNull())
+      expect(fn).toHaveBeenCalledWith('/api/terminals/b?remove=1', expect.objectContaining({ method: 'DELETE' }))
+    })
+
+    it('a aba do ativo que o filtro tirou volta na posição da grade (ordem arrastada)', async () => {
+      localStorage.setItem(KEY, JSON.stringify({ order: ['c', 'b', 'a'], sizes: {}, cols: 3, simple: false, tab: 'all', sub: 'all' }))
+      let terms: object[] = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(2) }), info({ id: 'c', card_key: 'NAC-3', started_at: ago(3) })]
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })))
+      const { qc } = renderAt()
+      await waitFor(() => expect(tileIds()).toEqual(['c', 'b', 'a']))
+      fireEvent.click(within(screen.getByRole('group', { name: 'Estado' })).getByRole('button', { name: 'Ao vivo' }))
+      const dlg = await openPanel('b')
+      terms = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', ended_at: ago(0), exit_code: 0, started_at: ago(2) }), info({ id: 'c', card_key: 'NAC-3', started_at: ago(3) })]
+      await act(() => qc.invalidateQueries({ queryKey: ['terminals'] }))
+      await waitFor(() => expect(tileIds()).toEqual(['c', 'a']))
+      const tabs = within(within(dlg).getByRole('tablist', { name: 'Terminais' })).getAllByRole('tab')
+      expect(tabs.map((x) => x.textContent)).toEqual(['Claude Code · NAC-3', 'Claude Code · NAC-2 encerrado', 'Claude Code · NAC-1'])
+    })
+
+    it('fechar que falha (terminal expirado) recarrega a lista: a aba e o tile somem', async () => {
+      let terms: object[] = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', ended_at: ago(0), exit_code: 0, started_at: ago(2) })]
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') {
+          // Expirou no daemon entre a última lista e o clique.
+          terms = terms.filter((t) => (t as { id: string }).id !== 'b')
+          return new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })
+        }
+        return new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })
+      }))
+      renderAt()
+      await waitFor(() => expect(tiles()).toHaveLength(2))
+      const dlg = await openPanel('a')
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar terminal Claude Code · NAC-2' }))
+      await waitFor(() => expect(within(dlg).queryByRole('tab', { name: /NAC-2/ })).toBeNull())
+      expect(tileIds()).toEqual(['a'])
+    })
+
+    it('fechar pelo tile que falha também recarrega a lista', async () => {
+      let terms: object[] = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', ended_at: ago(0), exit_code: 0, started_at: ago(2) })]
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') {
+          terms = terms.filter((t) => (t as { id: string }).id !== 'b')
+          return new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })
+        }
+        return new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })
+      }))
+      renderAt()
+      await waitFor(() => expect(tiles()).toHaveLength(2))
+      fireEvent.click(within(tile('b')).getByRole('button', { name: 'Fechar terminal' }))
+      await waitFor(() => expect(tileIds()).toEqual(['a']))
+    })
+
+    it('terminal ativo que encerra com filtro Ao vivo continua na aba', async () => {
+      let terms: object[] = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(2) })]
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })))
+      const { qc } = renderAt()
+      await waitFor(() => expect(tiles()).toHaveLength(2))
+      fireEvent.click(within(screen.getByRole('group', { name: 'Estado' })).getByRole('button', { name: 'Ao vivo' }))
+      const dlg = await openPanel('b')
+      terms = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', ended_at: ago(0), exit_code: 4, started_at: ago(2) })]
+      await act(() => qc.invalidateQueries({ queryKey: ['terminals'] }))
+      await waitFor(() => expect(tileIds()).toEqual(['a']))
+      expect(screen.getByRole('dialog', { name: 'Terminal Claude Code · NAC-2' })).toBe(dlg)
+      const tabs = within(within(dlg).getByRole('tablist', { name: 'Terminais' })).getAllByRole('tab')
+      expect(tabs.map((x) => x.getAttribute('aria-selected'))).toEqual(['false', 'true'])
+      expect(tabs[1]).toHaveAccessibleName('Claude Code · NAC-2 encerrado')
+      expect(within(dlg).getByText('encerrado (código 4)')).toBeInTheDocument()
     })
 
     it('com a paleta aberta sobre o painel, Esc fecha só a paleta', async () => {
@@ -690,9 +799,9 @@ describe('Terminais em grade', () => {
       const pal = await screen.findByRole('dialog', { name: 'Buscar' })
       fireEvent.keyDown(pal, { key: 'Escape' })
       expect(screen.queryByRole('dialog', { name: 'Buscar' })).toBeNull()
-      expect(screen.getByRole('dialog', { name: 'Terminal Claude Code' })).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: PANEL })).toBeInTheDocument()
       fireEvent.keyDown(window, { key: 'Escape' })
-      expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull()
+      expect(screen.queryByRole('dialog', { name: PANEL })).toBeNull()
     })
   })
 
@@ -738,7 +847,7 @@ describe('Terminais em grade', () => {
       const dlg = screen.getByRole('dialog', { name: 'Novo terminal' })
       await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Criar terminal' })).toBeEnabled())
       fireEvent.click(within(dlg).getByRole('button', { name: 'Criar terminal' }))
-      expect(await screen.findByRole('dialog', { name: 'Terminal Claude Code' })).toBeInTheDocument()
+      expect(await screen.findByRole('dialog', { name: PANEL })).toBeInTheDocument()
       expect(screen.queryByRole('dialog', { name: 'Novo terminal' })).toBeNull()
     })
 
@@ -759,7 +868,7 @@ describe('Terminais em grade', () => {
       const btn = await screen.findByRole('button', { name: 'Novo terminal' })
       btn.focus() // o navegador foca o botão clicado
       fireEvent.click(btn)
-      expect(screen.getByLabelText('Projeto')).toHaveFocus()
+      expect(screen.getByLabelText('Título')).toHaveFocus()
       fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
       expect(screen.queryByRole('dialog', { name: 'Novo terminal' })).toBeNull()
       expect(btn).toHaveFocus()
@@ -785,7 +894,7 @@ describe('Terminais em grade', () => {
       fireEvent.change(within(dlg).getByLabelText('Projeto'), { target: { value: '1' } })
       await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Criar terminal' })).toBeEnabled())
       fireEvent.click(within(dlg).getByRole('button', { name: 'Criar terminal' }))
-      const panel = await screen.findByRole('dialog', { name: 'Terminal Claude Code' })
+      const panel = await screen.findByRole('dialog', { name: PANEL })
       fireEvent.click(within(panel).getByRole('button', { name: 'Fechar' }))
       expect(within(tabList()).getByRole('tab', { name: /Todos/ })).toHaveAttribute('aria-selected', 'true')
       expect(screen.getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'true')

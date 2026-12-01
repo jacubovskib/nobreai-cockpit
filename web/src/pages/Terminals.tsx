@@ -10,14 +10,16 @@ import { GridTile } from './terminals/GridTile'
 import { NewTerminal } from './terminals/NewTerminal'
 import { Palette } from './terminals/Palette'
 import { PlanStrip } from './terminals/PlanStrip'
-import { TerminalPanel } from './terminals/TerminalPanel'
+import { TerminalPanel, type PanelTab } from './terminals/TerminalPanel'
 import { ctxLimit, tileMeter } from './terminals/contextLevel'
 import {
   FULL_H, chips, move, place, reconcile, sizeOf, step, tabs, toggleFull, visible,
   type Cols, type Layout, type Placed, type StateFilter, type TileSize,
 } from './terminals/gridModel'
 import { loadLayout, saveLayout } from './terminals/gridStore'
+import { dropDraft } from './terminals/inputDrafts'
 import { liveSet } from './terminals/liveBudget'
+import { nextActive, panelStrip, tabLabel } from './terminals/panelModel'
 import { matchSessions } from './terminals/sessionMatch'
 import { useOnScreen } from './terminals/useOnScreen'
 import { usePageHidden } from './terminals/usePageHidden'
@@ -105,6 +107,8 @@ interface TileActions {
   drop(id: string, after: boolean): void
   dragEnd(): void
   restarted(terminalId: string): void // "Limpar e continuar" abriu o agente novo neste terminal
+  closed(id: string): void // × fechou o terminal: atualiza a lista
+  closeFailed(id: string): void // × falhou (talvez já expirado): atualiza a lista
 }
 
 interface SlotProps {
@@ -133,12 +137,14 @@ const TileSlot = memo(function TileSlot({ t, span, h, actions, ...rest }: SlotPr
   const onDropTile = useCallback((after: boolean) => actions.drop(id, after), [actions, id])
   const onOpen = useCallback(() => actions.open(id), [actions, id])
   const onRestarted = useCallback((tid: string) => actions.restarted(tid), [actions])
+  const onClosed = useCallback(() => actions.closed(id), [actions, id])
+  const onCloseFailed = useCallback(() => actions.closeFailed(id), [actions, id])
   return (
     <GridTile
       {...rest} t={t} size={size}
       onFocus={onFocus} onWake={onWake} onStep={onStep} onToggleFull={onToggleFull} onResize={onResize}
       onDragStart={onDragStart} onDragOverTile={onDragOverTile} onDropTile={onDropTile} onDragEnd={actions.dragEnd}
-      onOpen={onOpen} onRestarted={onRestarted}
+      onOpen={onOpen} onRestarted={onRestarted} onClosed={onClosed} onCloseFailed={onCloseFailed}
     />
   )
 })
@@ -218,6 +224,8 @@ export function Terminals() {
     },
     dragEnd() { dragging.current = null; setMark(null) },
     restarted(terminalId) { setPendingFocus(terminalId) },
+    closed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
+    closeFailed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
   }), [])
 
   // Mais novo primeiro, como a tabela de antes; terminal novo entra no início.
@@ -245,6 +253,8 @@ export function Terminals() {
   const chipList = useMemo(() => chips(placed, projects, tab), [placed, projects, tab])
   const sub = !ready || layout.sub === 'all' || chipList.some((x) => x.id === layout.sub) ? layout.sub : 'all'
   const shown = visible(placed, { ...layout, tab, sub }, filter)
+  // Mesma ordem da grade sem o filtro de estado: referência da faixa de abas.
+  const gridAll = visible(placed, { ...layout, tab, sub }, 'all')
 
   // Terminal que encerra com o tile ligado continua ligado (entra em woken),
   // para quem assiste não perder a saída final. Tem de ser no render: um
@@ -316,10 +326,18 @@ export function Terminals() {
     actions.open(pendingOpen)
     setPendingOpen(null)
   }, [pendingOpen, data, actions])
-  // Terminal que some da lista fecha o painel; antes da lista carregar não vale.
+  // Terminal ativo que sai de `data` (sair só de `shown` não conta) passa a
+  // vez ao vizinho da faixa de antes da recarga; sem vizinho, o painel fecha.
+  // Calculado no render: o painel não some por um quadro esperando o efeito.
+  const prevStrip = useRef<string[]>([])
+  const active = open === null || !data || data.some((t) => t.id === open)
+    ? open
+    : nextActive(prevStrip.current, open, new Set(data.map((t) => t.id)))
   useEffect(() => {
-    if (open !== null && data && !data.some((t) => t.id === open)) setOpen(null)
-  }, [open, data])
+    if (active === open) return
+    if (active === null) setOpen(null)
+    else actions.open(active)
+  }, [active, open, actions])
   // Sem dependências: rola assim que o tile aparecer na grade.
   useEffect(() => {
     if (!scrollTo) return
@@ -350,10 +368,23 @@ export function Terminals() {
   const targetPid = targetPlaced ? targetPlaced.subId ?? targetPlaced.rootId : null
   const targetCard = target ? meters.get(target.id)?.cardKey ?? '' : ''
 
-  const openT = open === null ? undefined : list.find((t) => t.id === open)
-  const openPlaced = openT ? placedById.get(openT.id) : undefined
-  const openPid = openPlaced ? openPlaced.subId ?? openPlaced.rootId : null
+  const openT = active === null ? undefined : list.find((t) => t.id === active)
+  const panelTabs = openT ? panelStrip(shown, gridAll, openT).map((t): PanelTab => {
+    const x = placedById.get(t.id)
+    const pid = x ? x.subId ?? x.rootId : null
+    const project = pid === null ? null : projectById.get(pid) ?? null
+    const m = meters.get(t.id)
+    const cardKey = m?.cardKey ?? ''
+    return { t, label: tabLabel(t, cardKey, project?.name ?? ''), project, cardKey, ctxPct: m?.ctxPct ?? null }
+  }) : []
+  // Ordem da faixa deste render: a próxima recarga escolhe o vizinho por ela.
+  // Só com `open` já em dia: até o vizinho assumir, vale a faixa de antes.
+  useEffect(() => { if (active === open) prevStrip.current = panelTabs.map((x) => x.t.id) })
   const closePanel = useCallback(() => setOpen(null), [])
+  const panelClosed = useCallback((id: string) => {
+    dropDraft(id)
+    qc.invalidateQueries({ queryKey: ['terminals'] })
+  }, [qc])
 
   const current = list.find((t) => t.id === selected)
 
@@ -452,14 +483,14 @@ export function Terminals() {
       </div>
       {openT && (
         <TerminalPanel
-          key={openT.id}
-          t={openT}
-          project={openPid === null ? null : projectById.get(openPid) ?? null}
+          tabs={panelTabs}
+          active={openT.id}
           projects={projects}
-          cardKey={meters.get(openT.id)?.cardKey ?? ''}
-          ctxPct={meters.get(openT.id)?.ctxPct ?? null}
           ctxLimit={limit}
           escCloses={!palette && !creating}
+          onActivate={actions.open}
+          onClosed={panelClosed}
+          onCloseFailed={actions.closeFailed}
           onClose={closePanel}
         />
       )}

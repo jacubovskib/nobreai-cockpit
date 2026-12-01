@@ -119,6 +119,8 @@ type continueInput struct {
 	Mode       string `json:"mode"`
 	PromptSlug string `json:"prompt_slug"`
 	Force      bool   `json:"force"`
+	// Title só vale no modo background (título do terminal); vazio = automático.
+	Title string `json:"title"`
 }
 
 // continuePlan é tudo o que o Continuar decide antes de abrir o agente.
@@ -138,6 +140,12 @@ type continuePlan struct {
 // continueKey é o núcleo do Continuar: valida, abre o agente do card key e
 // responde em w.
 func (s *server) continueKey(w http.ResponseWriter, key string, in continueInput) {
+	title, ok := cleanTitle(in.Title)
+	if !ok {
+		writeError(w, http.StatusBadRequest, msgTitleInvalid)
+		return
+	}
+	in.Title = title
 	pl, ok := s.prepareContinue(w, key, in, true)
 	if !ok {
 		return
@@ -286,7 +294,7 @@ func (s *server) runContinue(w http.ResponseWriter, pl continuePlan, errSuffix s
 	if background {
 		tm, err := s.startTerminal(pty.StartSpec{
 			Argv: argv, Dir: dir, Env: setEnv(s.terminalEnv(path), "NOBRE_RESUME", c.Key),
-			CardKey: c.Key, Agent: in.Agent, Origin: termOriginPlatform,
+			CardKey: c.Key, Agent: in.Agent, Origin: termOriginPlatform, Title: in.Title,
 		})
 		switch {
 		case errors.Is(err, pty.ErrTooMany):
