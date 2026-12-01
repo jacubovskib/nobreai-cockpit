@@ -69,6 +69,7 @@ function Members({ meId }: { meId: number }) {
           <input id="c-link" readOnly style={input} value={link} onFocus={(e) => e.currentTarget.select()} />
           <div style={row}>
             <button type="button" style={btn} onClick={async () => setCopy((await copyText(link)) ? 'ok' : 'fail')}>Copiar link</button>
+            <button type="button" style={btn} onClick={() => { setLink(''); setCopy('') }}>Dispensar link</button>
             {copy === 'ok' && <span role="status" style={{ color: 'var(--ok)' }}>Copiado</span>}
             {copy === 'fail' && <span role="status" style={{ color: 'var(--warn)' }}>Não foi possível copiar; selecione o link acima.</span>}
           </div>
