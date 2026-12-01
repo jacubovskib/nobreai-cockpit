@@ -47,22 +47,22 @@ describe('TerminalPanel', () => {
     expect(d).toHaveTextContent('ao vivo')
   })
 
-  it('terminal da plataforma: fitOnOpen, sem readonly, restoreSize do primeiro render', () => {
-    const { rerenderWith } = setup()
+  it('terminal da plataforma: fitOnOpen e restoreOnClose, sem readonly', () => {
+    setup()
     expect(last?.fitOnOpen).toBe(true)
     expect(last?.readonly).toBeFalsy()
     expect(last?.grid).toBe(true)
-    expect(last?.restoreSize).toEqual({ cols: 120, rows: 40 })
-    rerenderWith({ t: term({ cols: 200, rows: 60 }) })
-    expect(last?.restoreSize).toEqual({ cols: 120, rows: 40 })
+    // O tamanho devolvido vem do socket (primeiro info), não do TerminalInfo da lista.
+    expect(last?.restoreOnClose).toBe(true)
+    expect(last).not.toHaveProperty('restoreSize')
   })
 
-  it('nobre run: readonly e maxFont 22, sem fitOnOpen nem restoreSize', () => {
+  it('nobre run: readonly e maxFont 22, sem fitOnOpen nem restoreOnClose', () => {
     setup({ t: term({ origin: 'nobre run' }) })
     expect(last?.readonly).toBe(true)
     expect(last?.maxFont).toBe(22)
     expect(last?.fitOnOpen).toBeFalsy()
-    expect(last?.restoreSize).toBeUndefined()
+    expect(last?.restoreOnClose).toBeFalsy()
   })
 
   it('Fechar chama onClose', () => {

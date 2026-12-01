@@ -159,9 +159,10 @@ export interface TerminalViewProps {
   fitOnOpen?: boolean
   // maxFont: teto da fonte enquanto segue o PTY (padrão BASE_FONT).
   maxFont?: number
-  // restoreSize: tamanho que volta ao PTY quando a view desmonta, para o
-  // terminal de origem não ficar com as medidas do painel.
-  restoreSize?: { cols: number; rows: number }
+  // restoreOnClose (com fitOnOpen): ao desmontar devolve ao PTY o tamanho do
+  // primeiro info desta view, para o terminal de origem não ficar com as
+  // medidas do painel. Nenhum resize sai antes desse info.
+  restoreOnClose?: boolean
 }
 
 // Quem só assiste nunca muda o PTY: o xterm segue o tamanho dele (mensagem
@@ -173,7 +174,7 @@ export interface TerminalViewProps {
 
 export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(function TerminalView({
   id, readonly = false, autoFocus = false, termFactory = xtermFactory, wsFactory: makeWs = wsFactory, onEnded,
-  grid = false, active = false, onMode, onStatus, fitOnOpen = false, maxFont = BASE_FONT, restoreSize,
+  grid = false, active = false, onMode, onStatus, fitOnOpen = false, maxFont = BASE_FONT, restoreOnClose = false,
 }, ref) {
   const host = useRef<HTMLDivElement>(null)
   const screenRef = useRef<HTMLDivElement>(null)
@@ -191,8 +192,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
   statusCb.current = onStatus
   const activeRef = useRef(active)
   activeRef.current = active
-  const restoreRef = useRef(restoreSize)
-  restoreRef.current = restoreSize
+  const restoreRef = useRef(restoreOnClose)
+  restoreRef.current = restoreOnClose
   const maxFontRef = useRef(maxFont)
   maxFontRef.current = maxFont
   // engaged: o usuário interagiu; só então o PTY segue o tamanho desta view.
@@ -233,16 +234,46 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
     let ready = false // snapshot desta conexão já escrito
     let gotSnapshot = false
+    // Tamanho do PTY no primeiro info desta view (antes de qualquer resize
+    // dela): é o que restoreOnClose devolve. Reconexões não o trocam (o info
+    // delas já traz as medidas desta view).
+    let origin: { cols: number; rows: number } | null = null
+    const waitOrigin = () => fitOnOpen && restoreRef.current && origin === null
 
     const followPty = () => ro || !engaged.current
+    let RO: ResizeObserver | null = null
+    // A tela do xterm (.xterm-screen) também é observada: ela só muda de
+    // tamanho depois de redesenhar, e uma fonte calculada com a medida velha
+    // é corrigida quando a nova chega.
+    let watched: Element | null = null
+    const watchScreen = () => {
+      const xs = scr.querySelector('.xterm-screen')
+      if (xs && xs !== watched && RO) { if (watched) RO.unobserve(watched); RO.observe(xs); watched = xs }
+    }
+    // Trava contra o vaivém com medidas atrasadas: depois de crescer e
+    // encolher, não cresce de novo até o contêiner mudar ou chegar outro info.
+    let lastAvail = ''
+    let lastDir = 0
+    let noGrow = false
+    const unlockFont = () => { lastDir = 0; noGrow = false }
     // Seguindo o PTY o xterm não é ajustado ao contêiner: diminui a fonte para
     // as linhas e colunas do PTY caberem inteiras (sem transform, o mouse e a
     // seleção continuam alinhados). Fora disso a fonte volta à base.
     const applyFont = () => {
       if (!followPty()) { term.fontSize = BASE_FONT; return }
+      watchScreen()
       const natural = scr.querySelector<HTMLElement>('.xterm-screen') ?? scr
-      const next = fontToFit(term.fontSize, el.clientWidth - 2 * HOST_PADDING, el.clientHeight - 2 * HOST_PADDING, natural.offsetWidth, natural.offsetHeight, maxFontRef.current)
-      if (next !== term.fontSize) term.fontSize = next
+      const availW = el.clientWidth - 2 * HOST_PADDING
+      const availH = el.clientHeight - 2 * HOST_PADDING
+      const avail = `${availW}x${availH}`
+      if (avail !== lastAvail) { lastAvail = avail; unlockFont() }
+      let next = fontToFit(term.fontSize, availW, availH, natural.offsetWidth, natural.offsetHeight, maxFontRef.current)
+      if (noGrow && next > term.fontSize) next = term.fontSize
+      if (next === term.fontSize) return
+      const dir = next > term.fontSize ? 1 : -1
+      if (dir < 0 && lastDir > 0) noGrow = true
+      lastDir = dir
+      term.fontSize = next
     }
     let raf = 0
     const refont = () => {
@@ -254,7 +285,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
       }
     }
     const sendResize = () => {
-      if (followPty() || !ws || ws.readyState !== OPEN) return
+      if (followPty() || waitOrigin() || !ws || ws.readyState !== OPEN) return
       ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }))
     }
     // Captura: roda antes do xterm transformar a tecla em onData, então o
@@ -341,9 +372,18 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
         if (typeof d === 'string') {
           try {
             const m = JSON.parse(d) as { type?: string; code?: number; cols?: number; rows?: number }
-            if (m.type === 'info' && followPty() && m.cols && m.rows) {
-              term.resize(m.cols, m.rows)
-              refont()
+            if (m.type === 'info' && m.cols && m.rows) {
+              const waited = waitOrigin()
+              if (origin === null) origin = { cols: m.cols, rows: m.rows }
+              if (followPty()) {
+                term.resize(m.cols, m.rows)
+                unlockFont() // PTY de outro tamanho: a fonte pode crescer de novo
+                refont()
+              } else if (waited) {
+                // o resize esperava este info (ver waitOrigin)
+                term.fit()
+                sendResize()
+              }
             }
             if (m.type === 'exit') {
               flushNow() // a saída anterior ao exit vai para o xterm antes do aviso
@@ -384,9 +424,18 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
     live.current = { fit: onWinResize, reconnect }
     window.addEventListener('resize', onWinResize)
     if (grid) document.addEventListener('visibilitychange', flushNow)
-    const RO = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { if (!held.current) onWinResize() })
+    RO = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver((entries?: ResizeObserverEntry[]) => {
+      if (held.current) return
+      // Só a tela do xterm mudou: confere a fonte, sem fit (o contêiner é o mesmo).
+      if (watched && entries?.length && entries.every((e) => e.target === watched)) {
+        if (followPty()) applyFont()
+        return
+      }
+      onWinResize()
+    })
     RO?.observe(el)
     RO?.observe(scr)
+    watchScreen()
 
     return () => {
       disposed = true
@@ -401,9 +450,8 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
       dropOut()
       // Devolve o tamanho de origem antes de fechar (depois o PTY ficaria com
       // as medidas deste painel); só vale se ainda há quem o redimensione.
-      const back = restoreRef.current
-      if (fitOnOpen && !ro && !exited && back && ws && ws.readyState === OPEN) {
-        ws.send(JSON.stringify({ type: 'resize', cols: back.cols, rows: back.rows }))
+      if (fitOnOpen && restoreRef.current && !ro && !exited && origin && ws && ws.readyState === OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols: origin.cols, rows: origin.rows }))
       }
       if (ws) { ws.onclose = null; ws.onmessage = null; ws.onopen = null; ws.close() }
       live.current = null

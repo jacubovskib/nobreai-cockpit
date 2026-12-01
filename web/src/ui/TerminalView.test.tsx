@@ -118,15 +118,22 @@ describe('TerminalView', () => {
   })
 
   it('fitOnOpen com readonly não manda resize ao conectar nem ao desmontar', () => {
-    const { socks, unmount } = setup({ fitOnOpen: true, readonly: true, restoreSize: { cols: 110, rows: 36 } })
+    const { socks, unmount } = setup({ fitOnOpen: true, readonly: true, restoreOnClose: true })
     act(() => socks[0].open())
+    act(() => socks[0].msg(JSON.stringify({ type: 'info', id: 't1', cols: 110, rows: 36 })))
     unmount()
     expect(resizes(socks[0])).toHaveLength(0)
   })
 
-  it('restoreSize devolve o tamanho ao desmontar, antes do close', () => {
-    const { socks, unmount } = setup({ fitOnOpen: true, restoreSize: { cols: 110, rows: 36 } })
+  const info = (w: FakeWs, cols: number, rows: number) => act(() => w.msg(JSON.stringify({ type: 'info', id: 't1', cols, rows })))
+
+  it('restoreOnClose espera o info, guarda o tamanho dele e o devolve ao desmontar, antes do close', () => {
+    const { term, socks, unmount } = setup({ fitOnOpen: true, restoreOnClose: true })
     act(() => socks[0].open())
+    // Nenhum resize antes do info: o tamanho de origem vem dele.
+    expect(resizes(socks[0])).toHaveLength(0)
+    info(socks[0], 110, 36)
+    expect(resizes(socks[0])).toEqual([{ type: 'resize', cols: term.cols, rows: term.rows }])
     const order: string[] = []
     const send = socks[0].send.bind(socks[0])
     socks[0].send = (d) => { order.push('send'); send(d) }
@@ -137,15 +144,48 @@ describe('TerminalView', () => {
     expect(resizes(socks[0]).at(-1)).toEqual({ type: 'resize', cols: 110, rows: 36 })
   })
 
-  it('restoreSize não manda nada com o socket fechado nem depois do exit', () => {
-    const a = setup({ fitOnOpen: true, restoreSize: { cols: 110, rows: 36 } })
+  it('restoreOnClose: na reconexão manda o resize de novo e não troca o tamanho guardado', () => {
+    vi.useFakeTimers()
+    const { term, socks, unmount } = setup({ fitOnOpen: true, restoreOnClose: true })
+    act(() => socks[0].open())
+    info(socks[0], 80, 24)
+    act(() => socks[0].drop())
+    act(() => { vi.advanceTimersByTime(500) })
+    act(() => socks[1].open())
+    expect(resizes(socks[1])).toEqual([{ type: 'resize', cols: term.cols, rows: term.rows }])
+    info(socks[1], term.cols, term.rows) // a reconexão já traz o tamanho do painel
+    unmount()
+    expect(resizes(socks[1]).at(-1)).toEqual({ type: 'resize', cols: 80, rows: 24 })
+  })
+
+  it('fitOnOpen sem restoreOnClose manda o resize de novo na reconexão', () => {
+    vi.useFakeTimers()
+    const { term, socks } = setup({ fitOnOpen: true })
+    act(() => socks[0].open())
+    act(() => socks[0].drop())
+    act(() => { vi.advanceTimersByTime(500) })
+    act(() => socks[1].open())
+    expect(resizes(socks[1])).toEqual([{ type: 'resize', cols: term.cols, rows: term.rows }])
+  })
+
+  it('restoreOnClose sem info não devolve nada', () => {
+    const { socks, unmount } = setup({ fitOnOpen: true, restoreOnClose: true })
+    act(() => socks[0].open())
+    unmount()
+    expect(resizes(socks[0])).toHaveLength(0)
+  })
+
+  it('restoreOnClose não manda nada com o socket fechado nem depois do exit', () => {
+    const a = setup({ fitOnOpen: true, restoreOnClose: true })
     act(() => a.socks[0].open())
+    info(a.socks[0], 110, 36)
     const before = a.socks[0].sent.length
     act(() => { a.socks[0].readyState = 3 })
     a.unmount()
     expect(a.socks[0].sent).toHaveLength(before)
-    const b = setup({ fitOnOpen: true, restoreSize: { cols: 110, rows: 36 } })
+    const b = setup({ fitOnOpen: true, restoreOnClose: true })
     act(() => b.socks[0].open())
+    info(b.socks[0], 110, 36)
     act(() => b.socks[0].msg(JSON.stringify({ type: 'exit', code: 0, reason: 'agent' })))
     const sent = b.socks[0].sent.length
     b.unmount()
@@ -736,6 +776,92 @@ describe('TerminalView: gesto de redimensionar (holdFit/releaseFit)', () => {
     expect(term.fits).toBe(f + 2)
     act(() => { vi.advanceTimersByTime(150) })
     expect(resizes(socks[0])).toHaveLength(n + 2)
+  })
+})
+
+describe('TerminalView: fonte acima da base com a medida atrasada', () => {
+  // ResizeObserver simulado por alvo: fireFor(el) só chama quem observa el.
+  let watching: Map<(e: { target: Element }[]) => void, Set<Element>>
+  const fireFor = (el: Element) => act(() => { watching.forEach((set, cb) => { if (set.has(el)) cb([{ target: el }]) }) })
+  beforeEach(() => {
+    watching = new Map()
+    vi.stubGlobal('ResizeObserver', class {
+      cb: (e: { target: Element }[]) => void
+      constructor(cb: (e: { target: Element }[]) => void) { this.cb = cb; watching.set(cb, new Set()) }
+      observe(el: Element) { watching.get(this.cb)?.add(el) }
+      unobserve(el: Element) { watching.get(this.cb)?.delete(el) }
+      disconnect() { watching.delete(this.cb) }
+    })
+  })
+
+  // Como o xterm real: a tela só muda de tamanho quando redesenha (redraw),
+  // com células arredondadas; antes disso a medida é a da fonte e do PTY antigos.
+  function mountRun() {
+    const term = new FakeTerm()
+    term.cols = 40; term.rows = 12
+    const socks: FakeWs[] = []
+    render(<TerminalView id="t1" grid readonly maxFont={22} termFactory={() => term} wsFactory={(u) => { const w = new FakeWs(u); socks.push(w); return w }} />)
+    const h = host()
+    Object.defineProperty(h, 'clientWidth', { configurable: true, value: 1016 })
+    Object.defineProperty(h, 'clientHeight', { configurable: true, value: 555 }) // 1000×539 úteis
+    const xs = document.createElement('div')
+    xs.className = 'xterm-screen'
+    ;(h.firstElementChild as HTMLElement).appendChild(xs)
+    let drawn = { font: term.fontSize, cols: term.cols, rows: term.rows }
+    const w = (d = drawn) => d.cols * Math.round(d.font * 0.6)
+    const hh = (d = drawn) => d.rows * Math.round(d.font * 1.2)
+    Object.defineProperty(xs, 'offsetWidth', { configurable: true, get: () => w() })
+    Object.defineProperty(xs, 'offsetHeight', { configurable: true, get: () => hh() })
+    const redraw = () => {
+      const next = { font: term.fontSize, cols: term.cols, rows: term.rows }
+      const changed = w(next) !== w() || hh(next) !== hh()
+      drawn = next
+      if (changed) fireFor(xs)
+    }
+    const fits = () => { redraw(); return w() <= 1000 && hh() <= 539 }
+    return { term, socks, redraw, fits }
+  }
+
+  it('a fonte que cresceu com a medida velha encolhe quando a tela redesenha', () => {
+    vi.useFakeTimers()
+    const { term, socks, redraw, fits } = mountRun()
+    act(() => socks[0].open())
+    act(() => socks[0].msg(JSON.stringify({ type: 'info', id: 't1', cols: 80, rows: 24 })))
+    act(() => { vi.advanceTimersToNextFrame() })
+    expect(term.fontSize).toBe(22) // a tela ainda tem o tamanho de antes
+    for (let i = 0; i < 6; i++) redraw()
+    expect(fits()).toBe(true)
+    expect(term.fontSize).toBeGreaterThan(BASE_FONT)
+  })
+
+  it('com medições velhas entre os redesenhos a fonte converge e não alterna', () => {
+    vi.useFakeTimers()
+    const { term, socks, redraw, fits } = mountRun()
+    act(() => socks[0].open())
+    act(() => socks[0].msg(JSON.stringify({ type: 'info', id: 't1', cols: 80, rows: 24 })))
+    const seen: number[] = []
+    for (let i = 0; i < 8; i++) {
+      redraw()
+      // medição antes do próximo redesenho (a tela ainda é a da fonte anterior)
+      act(() => { window.dispatchEvent(new Event('resize')) })
+      seen.push(term.fontSize)
+    }
+    expect(seen.slice(-4).every((f) => f === seen.at(-1))).toBe(true)
+    expect(fits()).toBe(true)
+  })
+
+  it('depois de travar, o contêiner que muda de tamanho volta a deixar crescer', () => {
+    vi.useFakeTimers()
+    const { term, socks, redraw } = mountRun()
+    act(() => socks[0].open())
+    act(() => socks[0].msg(JSON.stringify({ type: 'info', id: 't1', cols: 80, rows: 24 })))
+    for (let i = 0; i < 4; i++) { redraw(); act(() => { window.dispatchEvent(new Event('resize')) }) }
+    const locked = term.fontSize
+    const h = host()
+    Object.defineProperty(h, 'clientWidth', { configurable: true, value: 2016 })
+    Object.defineProperty(h, 'clientHeight', { configurable: true, value: 1116 })
+    fireFor(h)
+    expect(term.fontSize).toBeGreaterThan(locked)
   })
 })
 

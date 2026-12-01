@@ -47,9 +47,6 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
   const [status, setStatus] = useState<Status>('conectando')
   const [endedHere, setEndedHere] = useState(false)
   const [shown, setShown] = useState(false)
-  // Tamanho do PTY quando o painel abriu: devolvido ao fechar, mesmo que o
-  // TerminalInfo mude enquanto o painel está aberto.
-  const [restoreSize] = useState(() => ({ cols: t.cols, rows: t.rows }))
 
   const run = isRun(t)
   const ended = !isLive(t) || endedHere
@@ -157,7 +154,7 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
                 active
                 readonly={run ? true : undefined}
                 fitOnOpen={run ? undefined : true}
-                restoreSize={run ? undefined : restoreSize}
+                restoreOnClose={run ? undefined : true}
                 maxFont={run ? RUN_MAX_FONT : undefined}
                 onStatus={setStatus}
                 onEnded={() => setEndedHere(true)}
