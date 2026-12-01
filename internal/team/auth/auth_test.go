@@ -1009,3 +1009,71 @@ func TestBlocoIP(t *testing.T) {
 		}
 	}
 }
+
+// Com ipMaxKeys chaves recentes (a poda não tira nenhuma), o mapa recomeça
+// vazio: falha aberta, e a chave nova passa.
+func TestBaldes_TetoDeChavesRecomeca(t *testing.T) {
+	var bs baldes
+	bs.m = make(map[string]*balde, ipMaxKeys)
+	for i := 0; i < ipMaxKeys; i++ {
+		bs.m[strconv.Itoa(i)] = &balde{fichas: 0, em: t0}
+	}
+	bs.podado = t0
+	if !bs.tira(regraIP, "198.51.100.1", t0) {
+		t.Fatal("chave nova barrada")
+	}
+	if len(bs.m) != 1 {
+		t.Fatalf("chaves = %d, quero só a nova", len(bs.m))
+	}
+}
+
+// Par bloqueado recusa antes do bcrypt e devolve a ficha: o IP continua
+// podendo tentar outros e-mails.
+func TestLogin_BloqueadoDevolveFicha(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < maxFailuresIP; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "errada", ipA); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	for i := 0; i < 2*ipBurst; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); !errors.Is(err, ErrTooMany) {
+			t.Fatalf("bloqueada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ninguem@x.com", "errada", ipA); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("outro e-mail do mesmo IP: %v", err)
+	}
+}
+
+// Senha errada (ou e-mail desconhecido) rodou bcrypt: a ficha fica gasta nos
+// dois baldes.
+func TestLogin_ErradaGastaFicha(t *testing.T) {
+	e := novo(t)
+	const ip = "2001:db8:4:1::1"
+	if _, _, err := e.a.Login("ana@x.com", "errada", ip); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.Login("ninguem@x.com", "errada", ip); !errors.Is(err, ErrInvalid) {
+		t.Fatal(err)
+	}
+	if f := e.a.porIP.porChave.m[chaveIP(ip)].fichas; f != ipBurst-2 {
+		t.Fatalf("fichas do /64 = %v, quero %d", f, ipBurst-2)
+	}
+	if f := e.a.porIP.porBloco.m[blocoIP(ip)].fichas; f != blocoBurst-2 {
+		t.Fatalf("fichas do /48 = %v, quero %d", f, blocoBurst-2)
+	}
+}
+
+// Par conhecido no IPv6 vale para o /64 inteiro, não para o /48.
+func TestLogin_ParConhecidoIPv6PorBloco64(t *testing.T) {
+	e := novo(t)
+	e.entraDe(t, "ana@x.com", "senha-do-admin", "2001:db8:3:1::1")
+	e.esgotaTeto(t, "ana@x.com")
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:3:1:ffff::7"); err != nil {
+		t.Fatalf("mesmo /64: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:3:2::1"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("outro /64 do mesmo /48: %v", err)
+	}
+}

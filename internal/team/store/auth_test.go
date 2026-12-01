@@ -303,10 +303,15 @@ func TestParConhecido_PulaTeto(t *testing.T) {
 func TestParConhecido_PodaVencidos(t *testing.T) {
 	s := novo(t)
 	m, _ := base(t, s)
-	s.CompleteLogin("ana@x.com", "1.1.1.1", "s1", m.ID, t0, t0.Add(time.Hour))
-	s.CompleteLogin("ana@x.com", "2.2.2.2", "s2", m.ID, t0.Add(time.Hour), t0.Add(2*time.Hour))
 	at := t0.Add(KnownIPTTL + 30*time.Minute)
-	s.CompleteLogin("ana@x.com", "3.3.3.3", "s3", m.ID, at, at.Add(time.Hour))
+	for _, l := range []struct {
+		ip, sess string
+		at       time.Time
+	}{{"1.1.1.1", "s1", t0}, {"2.2.2.2", "s2", t0.Add(time.Hour)}, {"3.3.3.3", "s3", at}} {
+		if err := s.CompleteLogin("ana@x.com", l.ip, l.sess, m.ID, l.at, l.at.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE ip = '1.1.1.1'`); n != 0 {
 		t.Fatal("par vencido não foi podado")
 	}
@@ -314,7 +319,9 @@ func TestParConhecido_PodaVencidos(t *testing.T) {
 		t.Fatalf("pares = %d, quero 2.2.2.2 e 3.3.3.3", n)
 	}
 	// novo login do mesmo par só atualiza a data
-	s.CompleteLogin("ana@x.com", "3.3.3.3", "s4", m.ID, at.Add(time.Minute), at.Add(time.Hour))
+	if err := s.CompleteLogin("ana@x.com", "3.3.3.3", "s4", m.ID, at.Add(time.Minute), at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE ip = '3.3.3.3' AND last_seen = ?`, fmtTime(at.Add(time.Minute))); n != 1 {
 		t.Fatal("last_seen não atualizado")
 	}
@@ -324,8 +331,15 @@ func TestParConhecido_RemoverEResetLimpam(t *testing.T) {
 	s := novo(t)
 	m, _ := base(t, s)
 	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
-	s.CompleteLogin("ana@x.com", "1.1.1.1", "s1", m.ID, t0, t0.Add(time.Hour))
-	s.CompleteLogin("bia@x.com", "1.1.1.1", "s2", b.ID, t0, t0.Add(time.Hour))
+	if err := s.CompleteLogin("ana@x.com", "1.1.1.1", "s1", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteLogin("bia@x.com", "1.1.1.1", "s2", b.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips`); n != 2 {
+		t.Fatalf("pares = %d, quero 2", n)
+	}
 	if err := s.RemoveMember(b.ID, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
