@@ -52,6 +52,13 @@ export function tabStrip(shown: TerminalInfo[], all: TerminalInfo[], active: str
   return [...shown.slice(0, i), all[at], ...shown.slice(i)]
 }
 
+// Faixa do painel: o ativo entra sempre, mesmo que a sessão casada o tenha
+// levado para outro projeto (fora da grade da aba atual): aí vai para o fim.
+export function panelStrip(shown: TerminalInfo[], grid: TerminalInfo[], active: TerminalInfo): TerminalInfo[] {
+  const ref = grid.some((t) => t.id === active.id) ? grid : [...grid, active]
+  return tabStrip(shown, ref, active.id)
+}
+
 // Aba que assume quando `gone` sai: a vizinha à direita, senão à esquerda.
 export function nextActive(prevIds: string[], gone: string, nowIds: Set<string>): string | null {
   const at = prevIds.indexOf(gone)

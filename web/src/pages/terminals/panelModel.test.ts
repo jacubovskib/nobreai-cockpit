@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Card, Memory } from '../../api/types'
 import type { TerminalInfo } from '../../api/terminals'
-import { columnCards, columnMemories, isRun, nextActive, tabLabel, tabStrip } from './panelModel'
+import { columnCards, columnMemories, isRun, nextActive, panelStrip, tabLabel, tabStrip } from './panelModel'
 
 const card = (o: Partial<Card>) => ({ id: 1, key: 'NAC-1', title: 'T', column: 'em_andamento', updated_at: '2026-11-20T10:00:00Z', ...o }) as Card
 const mem = (o: Partial<Memory>) => ({ id: 1, project_id: null, rule: 'regra', do: 'fazer', status: 'ativa', ...o }) as Memory
@@ -60,6 +60,12 @@ describe('tabStrip', () => {
     expect(tabStrip(ts('a', 'b'), ts('a', 'b', 'c'), 'b').map((t) => t.id)).toEqual(['a', 'b'])
   })
   it('ativo desconhecido não muda nada', () => expect(tabStrip(ts('a'), ts('a'), 'z').map((t) => t.id)).toEqual(['a']))
+  it('panelStrip: ativo fora da grade da aba atual entra no fim', () => {
+    const [z] = ts('z')
+    expect(panelStrip(ts('a', 'b'), ts('a', 'b'), z).map((t) => t.id)).toEqual(['a', 'b', 'z'])
+    expect(panelStrip([], [], z).map((t) => t.id)).toEqual(['z'])
+    expect(panelStrip(ts('a', 'c'), ts('a', 'b', 'c'), ts('b')[0]).map((t) => t.id)).toEqual(['a', 'b', 'c'])
+  })
 })
 
 describe('nextActive', () => {

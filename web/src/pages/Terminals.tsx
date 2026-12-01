@@ -19,7 +19,7 @@ import {
 import { loadLayout, saveLayout } from './terminals/gridStore'
 import { dropDraft } from './terminals/inputDrafts'
 import { liveSet } from './terminals/liveBudget'
-import { nextActive, tabLabel, tabStrip } from './terminals/panelModel'
+import { nextActive, panelStrip, tabLabel } from './terminals/panelModel'
 import { matchSessions } from './terminals/sessionMatch'
 import { useOnScreen } from './terminals/useOnScreen'
 import { usePageHidden } from './terminals/usePageHidden'
@@ -369,7 +369,7 @@ export function Terminals() {
   const targetCard = target ? meters.get(target.id)?.cardKey ?? '' : ''
 
   const openT = active === null ? undefined : list.find((t) => t.id === active)
-  const panelTabs = openT ? tabStrip(shown, gridAll, openT.id).map((t): PanelTab => {
+  const panelTabs = openT ? panelStrip(shown, gridAll, openT).map((t): PanelTab => {
     const x = placedById.get(t.id)
     const pid = x ? x.subId ?? x.rootId : null
     const project = pid === null ? null : projectById.get(pid) ?? null

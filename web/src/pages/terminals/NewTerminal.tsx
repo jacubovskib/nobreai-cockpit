@@ -34,7 +34,7 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), texta
 const defaultProject = (projects: Project[], id: number | null) =>
   id !== null && projects.some((p) => p.id === id) ? String(id) : projects.length > 0 ? String(projects[0].id) : OTHER
 
-const CONTROL = /[\u0000-\u001f\u007f]/g
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
 const suggestTitle = (t: string) => Array.from(t.replace(CONTROL, ' ')).slice(0, 80).join('')
 
 export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onClose }: NewTerminalProps) {
