@@ -518,6 +518,7 @@ describe('barra de entrada no tile', () => {
     const a = setup()
     fireEvent.click(screen.getByRole('button', { name: 'Abrir em painel' }))
     expect(a.props.onOpen).toHaveBeenCalledOnce()
+    expect(a.props.onOpen).toHaveBeenCalledWith() // sem o evento do clique
     expect(screen.getByRole('button', { name: 'Abrir em painel' })).toHaveTextContent('Abrir')
     a.unmount()
     const b = setup({ live: false })

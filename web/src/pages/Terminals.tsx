@@ -307,9 +307,12 @@ export function Terminals() {
     setScrollTo(pendingFocus)
     setPendingFocus(null)
   }, [pendingFocus, data, actions])
-  // Abre o painel quando o terminal pedido chega na lista.
+  // Abre o painel quando o terminal pedido chega na lista. A grade vai para
+  // "Todos" (aba e estado), como no ?id=: ao fechar o painel o tile está lá.
   useEffect(() => {
     if (!pendingOpen || !data?.some((t) => t.id === pendingOpen)) return
+    dispatch({ type: 'tab', tab: 'all' })
+    setFilter('all')
     actions.open(pendingOpen)
     setPendingOpen(null)
   }, [pendingOpen, data, actions])
@@ -327,10 +330,13 @@ export function Terminals() {
   })
 
   // Ctrl+K: um listener só. Com o foco no terminal em "Interagir" a tecla é do
-  // agente e passa direto.
+  // agente e passa direto; com o diálogo "Novo terminal" aberto não há paleta.
+  const creatingRef = useRef(creating)
+  creatingRef.current = creating
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) return
+      if (creatingRef.current) return
       if (document.activeElement?.closest('[data-interactive="1"]')) return
       e.preventDefault()
       setPalette(true)

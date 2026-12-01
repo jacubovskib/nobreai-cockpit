@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { invalidateForKind } from '../api/useStream'
 import type { TerminalHandle, TerminalViewProps } from '../ui/TerminalView'
 import { KEY } from './terminals/gridStore'
+import { resetDrafts } from './terminals/inputDrafts'
 import { Terminals } from './Terminals'
 
 // Terminal simulado: conta quantas vezes cada tile desenhou o terminal (o
@@ -632,14 +633,40 @@ describe('Terminais em grade', () => {
     })
 
     it('depois de fechar, Ctrl+K insere no mesmo terminal', async () => {
-      api([info({ id: 'a', agent: 'claude', card_key: 'NAC-1' })])
+      resetDrafts() // o rascunho de outro teste não entra na conta
+      const CARD = { id: 9, key: 'NAC-9', title: 'Tela de login', project_id: 1, column: 'backlog', updated_at: ago(1) }
+      api([info({ id: 'a', agent: 'claude', card_key: 'NAC-1' })], [], [CARD])
       renderAt()
       await screen.findByTestId('tv')
       const dlg = await openPanel()
       fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar' }))
+      await waitFor(() => expect(within(tile('a')).getByRole('textbox', { name: /Enviar ao agente/ })).toBeInTheDocument())
+      ctrlK()
+      const pal = await screen.findByRole('dialog', { name: 'Buscar' })
+      expect(screen.getByText('Inserir em: Claude Code · NAC-1')).toBeInTheDocument()
+      fireEvent.click(await within(pal).findByRole('button', { name: /NAC-9 · Tela de login/ }))
+      expect(screen.queryByRole('dialog', { name: 'Buscar' })).toBeNull()
+      await waitFor(() => expect(within(tile('a')).getByRole('textbox', { name: /Enviar ao agente/ })).toHaveValue('NAC-9 · Tela de login'))
+    })
+
+    it('com o painel aberto, Ctrl+K insere no terminal do painel', async () => {
+      api([info({ id: 'a', agent: 'claude', card_key: 'NAC-1' }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(1) })])
+      renderAt()
+      await waitFor(() => expect(screen.getAllByTestId('tv')).toHaveLength(2))
+      fireEvent.click(within(tile('b')).getByRole('button', { name: 'Aumentar terminal' })) // b em foco
+      await openPanel('a')
       ctrlK()
       await screen.findByRole('dialog', { name: 'Buscar' })
       expect(screen.getByText('Inserir em: Claude Code · NAC-1')).toBeInTheDocument()
+    })
+
+    it('clicar no fundo escurecido fecha o painel', async () => {
+      api([info({ id: 'a' })])
+      renderAt()
+      await screen.findByTestId('tv')
+      await openPanel()
+      fireEvent.click(screen.getByTestId('painel-fundo'))
+      expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull()
     })
 
     it('o terminal some da lista com o painel aberto: o painel fecha', async () => {
@@ -713,6 +740,56 @@ describe('Terminais em grade', () => {
       fireEvent.click(within(dlg).getByRole('button', { name: 'Criar terminal' }))
       expect(await screen.findByRole('dialog', { name: 'Terminal Claude Code' })).toBeInTheDocument()
       expect(screen.queryByRole('dialog', { name: 'Novo terminal' })).toBeNull()
+    })
+
+    it('com o diálogo aberto, Ctrl+K não abre a paleta', async () => {
+      api([info({ id: 'a' })], PROJECTS, [], { '/api/agents': AGENTS })
+      renderAt()
+      await screen.findByTestId('tv')
+      fireEvent.click(screen.getByRole('button', { name: 'Novo terminal' }))
+      await screen.findByRole('dialog', { name: 'Novo terminal' })
+      act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })) })
+      await settle()
+      expect(screen.queryByRole('dialog', { name: 'Buscar' })).toBeNull()
+    })
+
+    it('ao fechar o diálogo o foco volta ao botão Novo terminal', async () => {
+      api([], PROJECTS, [], { '/api/agents': AGENTS })
+      renderAt()
+      const btn = await screen.findByRole('button', { name: 'Novo terminal' })
+      btn.focus() // o navegador foca o botão clicado
+      fireEvent.click(btn)
+      expect(screen.getByLabelText('Projeto')).toHaveFocus()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+      expect(screen.queryByRole('dialog', { name: 'Novo terminal' })).toBeNull()
+      expect(btn).toHaveFocus()
+    })
+
+    it('o terminal novo leva a grade para a aba Todos e o filtro Todos', async () => {
+      let created = false
+      const old = info({ id: 'velho', card_key: 'NAC-3', dir: '/w/solo', started_at: ago(5) })
+      const novo = info({ id: 'novo', card_key: '', dir: '/w/loja', started_at: ago(0) })
+      api([], PROJECTS, [], {
+        '/api/agents': AGENTS,
+        '/api/terminals': (init?: RequestInit) => {
+          if (init?.method === 'POST') { created = true; return json(novo, 201) }
+          return json(created ? [novo, old] : [old])
+        },
+      })
+      renderAt()
+      await screen.findByTestId('tv')
+      fireEvent.click(within(await findTabList()).getByRole('tab', { name: /solo/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Ao vivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Novo terminal' }))
+      const dlg = screen.getByRole('dialog', { name: 'Novo terminal' })
+      fireEvent.change(within(dlg).getByLabelText('Projeto'), { target: { value: '1' } })
+      await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Criar terminal' })).toBeEnabled())
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Criar terminal' }))
+      const panel = await screen.findByRole('dialog', { name: 'Terminal Claude Code' })
+      fireEvent.click(within(panel).getByRole('button', { name: 'Fechar' }))
+      expect(within(tabList()).getByRole('tab', { name: /Todos/ })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'true')
+      expect(tileIds()).toContain('novo')
     })
   })
 

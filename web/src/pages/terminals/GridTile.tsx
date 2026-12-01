@@ -186,7 +186,7 @@ function GridTileView(p: GridTileProps) {
           </>
         )}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4, position: 'relative' }}>
-          <button type="button" style={btn} aria-label="Abrir em painel" onClick={p.onOpen}>Abrir</button>
+          <button type="button" style={btn} aria-label="Abrir em painel" onClick={() => p.onOpen?.()}>Abrir</button>
           <button type="button" style={btn} aria-label="Diminuir terminal" onClick={() => p.onStep(-1)}>−</button>
           <button type="button" style={btn} aria-label="Aumentar terminal" onClick={() => p.onStep(1)}>+</button>
           <button type="button" style={btn} aria-label="Ocupar a linha toda" onClick={p.onToggleFull}>⤢</button>
