@@ -18,6 +18,8 @@ Como escrever:
 
 ## Ainda não lançado
 
+## v0.3.0 — 2026-12-01
+
 ### Novidades
 
 - **Terminais em abas no painel.** O painel aberto ganha uma aba por
@@ -25,18 +27,36 @@ Como escrever:
   o agente e tira o terminal da grade e do painel, depois de pedir
   confirmação com o nome dele. O Novo terminal pede um título, que aparece
   na aba, no cabeçalho do painel e no tile. (NAC-79)
+- **Notas de versão.** Cada versão passa a ter notas no `CHANGELOG.md`, e a
+  página da release no GitHub mostra essas notas. (NAC-84)
+
+### Melhorias
+
+- No painel de terminais, o foco não se perde quando uma aba é fechada ou
+  some, a faixa de abas rola só o necessário para mostrar a aba ativa, e
+  um erro ao fechar um terminal some depois que o fechamento seguinte dá
+  certo. (NAC-81)
 
 ### Experimental
 
-- **Servidor do time (`nobre-team`).** Um binário novo para o time, que por
-  enquanto é compilado a partir do código (`make build-team`) e não vem nos
-  pacotes da release. Tem login com convites e sessões, board, página do card, novo card colando markdown e
-  administração de membros e dispositivos. Tem limite de tentativas de login
-  por IP (IPv6 agrupado por /64 e /48) e recuperação de conta. (NAC-35)
-- **Sincronização com o servidor do time.** `nobre team login`, `link`,
-  `unlink`, `status` e `logout`. O `nobred` sobe para o servidor os cards dos
-  projetos ligados. Há também a tela Configuração › Time e a chave do time
-  nos cards. Ainda falta o teste de ponta a ponta. (NAC-35)
+- **Servidor do time (`nobre-team`).** Um binário novo para o time, com
+  login por convite, board, página do card, novo card colando markdown e
+  administração de membros e dispositivos. Ele vem nos pacotes da release e
+  o `make install` o instala, mas o `install.sh` não. (NAC-35, NAC-91)
+- **Sincronização com o servidor do time.** Os comandos `nobre team login`,
+  `link`, `unlink`, `status` e `logout`. O `nobred` envia ao servidor os
+  cards dos projetos ligados, guarda o que não conseguiu enviar enquanto o
+  servidor está fora e para de enviar quando o dispositivo é revogado. Há
+  também a tela Configuração › Time, e os cards mostram a chave do time. O
+  fluxo completo foi testado de ponta a ponta. (NAC-35, NAC-87)
+- **Proteção do servidor do time.** Limite de tentativas de login por IP
+  (no IPv6, por /64 e /48) e um limite geral para todas as origens. Quando
+  esse limite geral se esgota, só entra quem já entrou daquele IP, e o
+  `nobre-team reset-password` libera quem ficou de fora. O `serve` avisa
+  quando roda atrás de um proxy sem `--trusted-proxy`. (NAC-35, NAC-91)
+- **Web do time.** O link de convite pode ser dispensado, e o admin não
+  consegue remover a si mesmo. Um erro antigo não reaparece quando um
+  formulário é reaberto. (NAC-88)
 
 ## v0.2.0 — 2026-11-30
 
