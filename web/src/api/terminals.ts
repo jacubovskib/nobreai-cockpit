@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { get } from './client'
+import { del, get } from './client'
 
 // Espelha pty.Info do daemon (snake_case).
 export interface TerminalInfo {
@@ -25,6 +25,13 @@ export const isLive = (t: TerminalInfo) => !t.ended_at
 
 export const useTerminals = () =>
   useQuery({ queryKey: ['terminals'], queryFn: () => get<TerminalInfo[]>('/api/terminals'), retry: false })
+
+// customTitle: o título que o usuário deu; o automático (card ou agente) vira ''.
+export const customTitle = (t: TerminalInfo): string =>
+  t.title && t.title !== t.card_key && t.title !== t.agent ? t.title : ''
+
+// removeTerminal: encerra (se vivo) e tira o terminal da lista.
+export const removeTerminal = (id: string) => del<void>(`/api/terminals/${encodeURIComponent(id)}?remove=1`)
 
 const startedMs = (t: TerminalInfo) => Date.parse(t.started_at) || 0
 

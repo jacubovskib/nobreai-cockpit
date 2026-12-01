@@ -14,13 +14,14 @@ export function cardsForProject(cards: Card[], projects: Project[], projectId: n
 
 // Sem card, o daemon abre o agente na pasta; com card, a rota Continuar decide
 // pasta, branch e pacote de retomada. Devolve o id do terminal.
-export async function createTerminal(a: { agent: string; dir: string; cardKey: string; force?: boolean }): Promise<string> {
+export async function createTerminal(a: { agent: string; dir: string; cardKey: string; title?: string; force?: boolean }): Promise<string> {
+  const title = a.title?.trim() ? { title: a.title.trim() } : {}
   if (a.cardKey === '') {
-    const t = await post<{ id: string }>('/api/terminals', { agent: a.agent, dir: a.dir })
+    const t = await post<{ id: string }>('/api/terminals', { agent: a.agent, dir: a.dir, ...title })
     return t.id
   }
   const r = await post<{ terminal_id?: string }>(`/api/cards/${encodeURIComponent(a.cardKey)}/continue`, {
-    agent: a.agent, mode: 'background', ...(a.force ? { force: true } : {}),
+    agent: a.agent, mode: 'background', ...title, ...(a.force ? { force: true } : {}),
   })
   // Sem terminal_id o agente abriu em janela do sistema: não há o que mostrar aqui.
   if (!r?.terminal_id) throw new Error('O agente abriu fora do Cockpit.')

@@ -1,4 +1,5 @@
-import type { TerminalInfo } from '../../api/terminals'
+import { customTitle, type TerminalInfo } from '../../api/terminals'
+import { agentInfo } from '../../ui/agents'
 import type { Card, Memory, Project } from '../../api/types'
 import { matches } from './inputModel'
 
@@ -28,3 +29,32 @@ export function columnMemories(mems: Memory[], project: Project | null, query: s
 }
 
 export const isRun = (t: TerminalInfo): boolean => t.origin === 'nobre run'
+
+// Rótulo da aba: o título do usuário, ou "Agente · card/projeto/pasta".
+export function tabLabel(t: TerminalInfo, cardKey: string, projectName: string): string {
+  const custom = customTitle(t)
+  if (custom) return custom
+  const folder = (t.dir ?? '').split('/').filter(Boolean).pop() ?? ''
+  const x = cardKey || projectName || folder
+  const name = agentInfo(t.agent).name
+  return x ? `${name} · ${x}` : name
+}
+
+// Abas: as da lista filtrada; o ativo que o filtro tirou volta na posição que
+// ocupa em `all`. Na dúvida, no fim.
+export function tabStrip(shown: TerminalInfo[], all: TerminalInfo[], active: string): TerminalInfo[] {
+  if (shown.some((t) => t.id === active)) return shown
+  const at = all.findIndex((t) => t.id === active)
+  if (at < 0) return shown
+  const pos = new Map(all.map((t, i) => [t.id, i]))
+  let i = shown.findIndex((t) => (pos.get(t.id) ?? -1) > at)
+  if (i < 0) i = shown.length
+  return [...shown.slice(0, i), all[at], ...shown.slice(i)]
+}
+
+// Aba que assume quando `gone` sai: a vizinha à direita, senão à esquerda.
+export function nextActive(prevIds: string[], gone: string, nowIds: Set<string>): string | null {
+  const at = prevIds.indexOf(gone)
+  if (at < 0) return null
+  return prevIds.slice(at + 1).find((id) => nowIds.has(id)) ?? prevIds.slice(0, at).reverse().find((id) => nowIds.has(id)) ?? null
+}
