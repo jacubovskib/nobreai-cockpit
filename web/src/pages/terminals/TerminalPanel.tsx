@@ -59,7 +59,7 @@ function TabCloser({ id, label, live, onClosed, onCancel, onBusy, onError }: {
   useEffect(() => { if (!live && s.confirming) { s.cancel(); onCancel() } }, [live])
   if (!s.confirming && !s.error) return null
   return (
-    <div data-testid="fechar-aba" style={{ display: 'flex', alignItems: 'stretch' }}>
+    <div data-testid="fechar-aba" data-tab-id={id} style={{ display: 'flex', alignItems: 'stretch' }}>
       <span style={{ display: 'flex', alignItems: 'center', padding: '6px 0 6px 12px', fontSize: 13, fontWeight: 600, borderBottom: '1px solid var(--border)' }}>{label}</span>
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
         <CloseConfirm s={{ ...s, cancel() { s.cancel(); onCancel() } }} />
@@ -107,6 +107,13 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   const staleErrors = tabs.filter((x) => x.t.id !== closingTab?.t.id && errors.has(x.t.id))
   const activeId = useRef(t.id)
   activeId.current = t.id
+  const focusActiveTab = () => strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+  // O foco está em algo da aba que vai sair (aba, × ou confirmação) ou já caiu no body.
+  const focusLeaving = (id: string) => {
+    const el = document.activeElement
+    if (!el || el === document.body) return true
+    return el.closest('[data-tab-id]')?.getAttribute('data-tab-id') === id
+  }
 
   // Foco de antes de abrir: volta para lá ao fechar (se o elemento ainda existe).
   const before = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement)
@@ -142,8 +149,26 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   useEffect(() => {
     if (!keyNav.current) return
     keyNav.current = false
-    strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+    focusActiveTab()
   }, [t.id])
+
+  // Aba que sai da lista sem passar pelo × daqui (404, fechada em outro lugar,
+  // expirou) leva junto o elemento focado: o foco cai no body e volta à aba
+  // ativa. Roda depois do foco do corpo novo (quando quem saiu era a ativa).
+  const ids = tabs.map((x) => x.t.id).join('\n')
+  const prevIds = useRef(ids)
+  useEffect(() => {
+    if (prevIds.current === ids) return
+    prevIds.current = ids
+    const el = document.activeElement
+    if (!el || el === document.body) focusActiveTab()
+  }, [ids])
+
+  // Faixa com rolagem: a aba ativa (com o ×) entra na vista ao abrir, ao trocar
+  // e quando abas entram ou saem antes dela.
+  useEffect(() => {
+    strip.current?.querySelector('[data-tab-id][data-active="1"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [t.id, ids])
 
   // Esc na janela: o foco pode estar no body. Esc de terminal interativo é do
   // agente, e a lista do # já tratou (preventDefault) o Esc que a fechou.
@@ -217,7 +242,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
             const on = x.t.id === t.id
             const off = !isLive(x.t) || endedHere(x.t.id)
             return (
-              <span key={x.t.id} style={{ display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', borderRadius: 6, border: `1px solid ${on ? '#4A505D' : 'transparent'}`, background: on ? '#2A2F3A' : 'transparent' }}>
+              <span key={x.t.id} data-tab-id={x.t.id} data-active={on ? '1' : undefined} style={{ display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', borderRadius: 6, border: `1px solid ${on ? '#4A505D' : 'transparent'}`, background: on ? '#2A2F3A' : 'transparent' }}>
                 <button
                   type="button"
                   role="tab"
@@ -251,11 +276,13 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
             onClosed={(id) => {
               // Um DELETE que termina depois de outro × não tira a confirmação nova.
               setClosing((c) => (c?.id === id ? null : c))
-              setError(id, null)
-              // Fechou outra aba: o foco não cai no body quando o × some.
-              if (id !== activeId.current && !document.activeElement?.closest('[data-panel-body]')) {
-                strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
-              }
+              // Deu certo: as linhas de erro de antes (desta ou de outras abas)
+              // ficaram velhas; a lista recarrega e quem falhou ainda tem o ×.
+              setErrors((c) => (c.size === 0 ? c : new Map()))
+              // Fechou outra aba: o foco não cai no body quando o × (ou a
+              // confirmação) some. Foco em outro lugar (corpo, confirmação de
+              // outra aba) fica onde está.
+              if (id !== activeId.current && focusLeaving(id)) focusActiveTab()
               onClosed(id)
             }}
             onCancel={() => dismiss(closing.id)}

@@ -438,6 +438,104 @@ describe('TerminalPanel', () => {
       expect(screen.queryByText(/terminal não encontrado/)).toBeNull()
     })
 
+    it('fechar outra aba não tira o foco da confirmação aberta de uma terceira', async () => {
+      let reply!: (r: Response) => void
+      vi.stubGlobal('fetch', vi.fn((_u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Promise<Response>((res) => { reply = res })
+        : Promise.resolve(new Response('[]', { status: 200 })))))
+      const tabs = [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED })), tab(term({ id: 't3', card_key: 'NAC-9' }))]
+      const { props } = setup({ tabs, active: 't1' })
+      // t2 (encerrado) fecha direto e fica esperando; o × do t3 (vivo) abre a confirmação.
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-9' }))
+      const yes = screen.getByRole('button', { name: 'Sim, fechar' })
+      yes.focus()
+      await act(async () => { reply(new Response(null, { status: 204 })) })
+      expect(props.onClosed).toHaveBeenCalledWith('t2')
+      expect(yes).toHaveFocus()
+    })
+
+    it('fechar outra aba com o foco no corpo não mexe no foco', async () => {
+      const { props } = setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
+      const bar = screen.getByLabelText('Enviar ao agente Claude Code')
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      bar.focus()
+      await waitFor(() => expect(props.onClosed).toHaveBeenCalledWith('t2'))
+      expect(bar).toHaveFocus()
+    })
+
+    it('aba que some da lista (404) com o foco no × dela devolve o foco à aba ativa', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (_u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })
+        : new Response('[]', { status: 200 }))))
+      const { props, rerenderWith } = setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
+      const x = screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' })
+      x.focus()
+      fireEvent.click(x)
+      await waitFor(() => expect(props.onCloseFailed).toHaveBeenCalledWith('t2'))
+      // A lista recarregada já não tem o t2.
+      rerenderWith({ tabs: [tab(term())], active: 't1' })
+      expect(x).not.toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: /NAC-7/ })).toHaveFocus()
+    })
+
+    it('aba que some da lista (404) com o foco na confirmação dela devolve o foco à aba ativa', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (_u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })
+        : new Response('[]', { status: 200 }))))
+      const { props, rerenderWith } = setup({ tabs: TWO(), active: 't1' })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      const yes = screen.getByRole('button', { name: 'Sim, fechar' })
+      yes.focus()
+      fireEvent.click(yes)
+      await waitFor(() => expect(props.onCloseFailed).toHaveBeenCalledWith('t2'))
+      rerenderWith({ tabs: [tab(term())], active: 't1' })
+      expect(yes).not.toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: /NAC-7/ })).toHaveFocus()
+    })
+
+    it('aba que some da lista não tira o foco de quem não estava nela', () => {
+      const { rerenderWith } = setup({ tabs: TWO(), active: 't1' })
+      const bar = screen.getByLabelText('Enviar ao agente Claude Code')
+      bar.focus()
+      rerenderWith({ tabs: [tab(term())], active: 't1' })
+      expect(bar).toHaveFocus()
+    })
+
+    it('fechar com sucesso tira a linha de erro antiga de outra aba', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (u: string, i?: RequestInit) => (i?.method === 'DELETE' && u.includes('/t2')
+        ? new Response(JSON.stringify({ error: 'daemon fora' }), { status: 502 })
+        : new Response(i?.method === 'DELETE' ? null : '[]', { status: i?.method === 'DELETE' ? 204 : 200 }))))
+      const tabs = [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED })), tab(term({ id: 't3', card_key: 'NAC-9', ...ENDED }))]
+      const { props } = setup({ tabs, active: 't1' })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      expect(await screen.findByText(/daemon fora/)).toBeInTheDocument()
+      // A ação seguinte (fechar o t3) dá certo: o erro do t2 não fica para trás.
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-9' }))
+      await waitFor(() => expect(props.onClosed).toHaveBeenCalledWith('t3'))
+      expect(screen.queryByText(/daemon fora/)).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('a aba ativa rola para a vista ao abrir e ao trocar de aba', () => {
+      const scroll = vi.fn()
+      const orig = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scroll
+      try {
+        const tabs = [...TWO(), tab(term({ id: 't3', card_key: 'NAC-9' }))]
+        const { rerenderWith } = setup({ tabs, active: 't3' })
+        const holder = (name: RegExp) => screen.getByRole('tab', { name }).parentElement
+        // A aba inteira (com o ×) entra na vista, sem rolar a página na vertical.
+        expect(scroll.mock.contexts.at(-1)).toBe(holder(/NAC-9/))
+        expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest', inline: 'nearest' })
+        expect(holder(/NAC-9/)).toContainElement(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-9' }))
+        rerenderWith({ tabs, active: 't1' })
+        expect(scroll.mock.contexts.at(-1)).toBe(holder(/NAC-7/))
+      } finally {
+        Element.prototype.scrollIntoView = orig
+      }
+    })
+
     it('aba encerrada aparece em cinza com o estado', () => {
       setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
       const ended = screen.getByRole('tab', { name: /NAC-8/ })
