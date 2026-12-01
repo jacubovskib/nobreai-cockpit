@@ -38,6 +38,7 @@ func (s *Syncer) StartLogin(ctx context.Context, url string) (LoginState, error)
 		if errors.As(err, &he) {
 			return LoginState{}, err
 		}
+		s.logf("time: iniciar o login: %v", err)
 		return LoginState{}, errors.New(msgSemRede)
 	}
 	now := s.now()
@@ -93,14 +94,21 @@ func (s *Syncer) pollLogin(ctx context.Context) {
 		s.setLogin(run, "erro")
 	case err != nil:
 		// Falha de rede: tenta de novo na próxima hora, até o código vencer.
+		s.logf("time: consultar o login: %v", err)
 	default:
 		cfg := Config{URL: url, Token: tok.Token, DeviceID: tok.DeviceID, Member: tok.Member}
+		s.mu.Lock()
+		if s.login != run {
+			// Logout (ou novo login) aconteceu durante a consulta: descarta.
+			s.mu.Unlock()
+			return
+		}
 		if err := SaveConfig(s.ConfigPath, cfg); err != nil {
+			s.mu.Unlock()
 			s.logf("time: gravar team.json: %v", err)
 			s.setLogin(run, "erro")
 			return
 		}
-		s.mu.Lock()
 		s.cfgLoaded = false // relê o arquivo novo na próxima consulta
 		s.revokedToken, s.lastError = "", ""
 		s.mu.Unlock()

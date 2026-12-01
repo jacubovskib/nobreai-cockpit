@@ -162,8 +162,7 @@ func TestSyncer_SobeCardEGuardaChave(t *testing.T) {
 	e.login()
 	c := e.card("Login")
 	e.tick()
-	key := e.local
-	keys, err := key.TeamKeys()
+	keys, err := e.local.TeamKeys()
 	must(t, err)
 	srvCards, err := e.st.ListCards(teamstore.CardFilter{})
 	must(t, err)
@@ -204,7 +203,7 @@ func TestSyncer_ServidorForaDoArGuardaFila(t *testing.T) {
 		e.clock.Add(w)
 	}
 	// teto de 10 min
-	e.local.MarkPushFailed(c.ID, 20, e.clock.Now().Add(-time.Second), "x")
+	must(t, e.local.MarkPushFailed(c.ID, 20, e.clock.Now().Add(-time.Second), "x"))
 	e.tick()
 	_, next, _, _ := e.outbox(c.ID)
 	if got := time.UnixMilli(next).Sub(e.clock.Now()); got != 10*time.Minute {
@@ -302,7 +301,7 @@ func TestSyncer_SemConfigNaoFazNada(t *testing.T) {
 	e := newSyncEnv(t)
 	e.card("Login")
 	e.tick()
-	if len(e.hits) != 0 || e.sy.Status().Connected {
+	if len(e.snapshotHits()) != 0 || e.sy.Status().Connected {
 		t.Fatalf("hits=%v status=%+v", e.hits, e.sy.Status())
 	}
 }
@@ -434,5 +433,58 @@ func TestSyncer_RunSobeEParaComOContexto(t *testing.T) {
 	}
 	if keys, _ := e.local.TeamKeys(); keys[c.ID] == "" {
 		t.Fatal("Run não subiu o card")
+	}
+}
+
+func (e *teamEnv) snapshotHits() map[string]int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := map[string]int{}
+	for k, v := range e.hits {
+		out[k] = v
+	}
+	return out
+}
+
+func TestSyncer_CardComErroLocalNaoTravaFila(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	a := e.card("A")
+	b := e.card("B")
+	// dado ilegível: o retrato de A falha sempre
+	_, err := e.local.DB.Exec(`UPDATE cards SET updated_at='lixo' WHERE id=?`, a.ID)
+	must(t, err)
+	e.tick()
+	att, next, msg, ok := e.outbox(a.ID)
+	if !ok || att != 1 || msg == "" || time.UnixMilli(next).Sub(e.clock.Now()) != 5*time.Second {
+		t.Fatalf("A: att=%d next=%d msg=%q ok=%v", att, next, msg, ok)
+	}
+	if _, _, _, ok := e.outbox(b.ID); ok {
+		t.Fatal("B não subiu")
+	}
+	// na volta seguinte A espera o prazo e B não é atrapalhado
+	e.tick()
+	if a2, _, _, _ := e.outbox(a.ID); a2 != 1 {
+		t.Fatalf("A tentou antes do prazo: %d", a2)
+	}
+}
+
+func TestSyncer_Push404EhDefinitivo(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	p2, err := e.local.CreateProject("outro", "/w/outro")
+	must(t, err)
+	_, err = e.local.LinkTeamProject(store.TeamLink{ProjectID: p2.ID, TeamProjectID: 9999, TeamProjectName: "Sumiu"}, false)
+	must(t, err)
+	c, err := e.local.CreateCard(domain.Card{Title: "X", ProjectID: p2.ID})
+	must(t, err)
+	e.tick()
+	if _, _, _, ok := e.outbox(c.ID); ok {
+		t.Fatal("card com 404 continua na fila")
+	}
+	st, err := e.local.TeamCard(c.ID)
+	must(t, err)
+	if st.Error == "" {
+		t.Fatal("sem error gravado")
 	}
 }

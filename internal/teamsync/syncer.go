@@ -207,7 +207,7 @@ func (s *Syncer) fail(cfg *Config, err error) {
 	}
 	s.lastError = msg
 	s.mu.Unlock()
-	s.logf("time: %s", msg)
+	s.logf("time: %s: %v", msg, err) // a causa real (TLS, DNS, tempo esgotado) vai só para o log
 	if revoked {
 		s.changed("team")
 	}
@@ -255,13 +255,13 @@ func (s *Syncer) pushOutbox(ctx context.Context, cl *Client, cfg *Config) bool {
 			continue
 		}
 		if err != nil {
-			s.logf("time: ler o card %d: %v", it.CardID, err)
-			return false
+			s.cardFailed(it, now, "não foi possível ler o card", err)
+			continue
 		}
 		link, err := s.St.TeamLinkFor(card.ProjectID)
 		if err != nil {
-			s.logf("time: ler o link: %v", err)
-			return false
+			s.cardFailed(it, now, "não foi possível ler a ligação do projeto", err)
+			continue
 		}
 		if link == nil {
 			// Defesa em profundidade: os gatilhos locais já evitam isso.
@@ -270,15 +270,15 @@ func (s *Syncer) pushOutbox(ctx context.Context, cl *Client, cfg *Config) bool {
 		}
 		snap, state, err := BuildSnapshot(s.St, it.CardID, *link, share)
 		if err != nil {
-			s.logf("time: montar o retrato do card %d: %v", it.CardID, err)
-			return false
+			s.cardFailed(it, now, "não foi possível montar o retrato do card", err)
+			continue
 		}
 		key, err := cl.PushCard(ctx, it.CardID, snap)
 		if err == nil {
 			state.TeamKey = key
 			if err := s.St.MarkPushed(it.CardID, it.Rev, key, state, now); err != nil {
-				s.logf("time: gravar o envio: %v", err)
-				return false
+				s.cardFailed(it, now, "não foi possível gravar o envio", err)
+				continue
 			}
 			s.ok()
 			s.changed("cards")
@@ -300,6 +300,19 @@ func (s *Syncer) pushOutbox(ctx context.Context, cl *Client, cfg *Config) bool {
 		return false
 	}
 	return true
+}
+
+// cardFailed registra uma falha local, própria do card, com a espera normal:
+// o card sai do início da fila e os outros continuam subindo.
+func (s *Syncer) cardFailed(it store.OutboxItem, now time.Time, msg string, err error) {
+	s.logf("time: card %d: %s: %v", it.CardID, msg, err)
+	attempts := it.Attempts + 1
+	if e := s.St.MarkPushFailed(it.CardID, attempts, now.Add(backoff(attempts)), msg); e != nil {
+		s.logf("time: gravar a falha: %v", e)
+	}
+	s.mu.Lock()
+	s.lastError = msg
+	s.mu.Unlock()
 }
 
 // drop tira o card da fila por recusa definitiva.
@@ -334,7 +347,10 @@ func (s *Syncer) Status() Status {
 		st.Login = &l
 	}
 	s.mu.Unlock()
-	st.Pending, st.Failing, _ = s.St.OutboxStats()
+	var err error
+	if st.Pending, st.Failing, err = s.St.OutboxStats(); err != nil {
+		s.logf("time: contar a fila: %v", err)
+	}
 	return st
 }
 
