@@ -121,12 +121,17 @@ type limiteIP struct {
 // tira gasta uma ficha do balde da chave e, no IPv6, uma do /48; se o /48
 // está vazio, devolve a da chave. ip é o IP do cliente como veio.
 func (l *limiteIP) tira(ip string, now time.Time) bool {
+	return l.tiraCom(regraIP, regraBloco, ip, now)
+}
+
+// tiraCom é tira com regras próprias (rc por chave, rb por /48).
+func (l *limiteIP) tiraCom(rc, rb regra, ip string, now time.Time) bool {
 	chave, bloco := chaveIP(ip), blocoIP(ip)
-	if !l.porChave.tira(regraIP, chave, now) {
+	if !l.porChave.tira(rc, chave, now) {
 		return false
 	}
-	if bloco != "" && !l.porBloco.tira(regraBloco, bloco, now) {
-		l.porChave.devolve(regraIP, chave, now)
+	if bloco != "" && !l.porBloco.tira(rb, bloco, now) {
+		l.porChave.devolve(rc, chave, now)
 		return false
 	}
 	return true

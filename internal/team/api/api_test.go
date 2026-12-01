@@ -958,3 +958,14 @@ func TestNameLimitsAPI(t *testing.T) {
 	wantErr(t, e.do("POST", "/api/invites/"+tok+"/accept", map[string]string{"name": "a\nb", "password": "senha-boa-123"}, nil, true),
 		400, "o nome deve ter uma linha só")
 }
+
+func TestSettings_RecusaPrefixoNAC(t *testing.T) {
+	e := novoEnv(t)
+	for _, p := range []string{"NAC", "nac", "Nac"} {
+		wantErr(t, e.adm("PUT", "/api/settings", map[string]string{"name": "T", "key_prefix": p}), 400,
+			"NAC é a chave local do Cockpit; escolha outro prefixo")
+	}
+	if rr := e.adm("PUT", "/api/settings", map[string]string{"name": "T", "key_prefix": "PRD"}); rr.Code != 200 {
+		t.Fatalf("PRD = %d %s", rr.Code, rr.Body)
+	}
+}

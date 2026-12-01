@@ -1,9 +1,13 @@
 package api
 
 import (
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 )
 
@@ -99,12 +103,16 @@ func TestDeviceStart_SemCSRFOuCookieFunciona(t *testing.T) {
 
 func TestDeviceStart_TetoDePendentes(t *testing.T) {
 	e := novoEnv(t)
+	// IPs diferentes: o limite por IP não entra na conta do teto.
+	start := func(i int) *httptest.ResponseRecorder {
+		return postDe(e.h, "198.51.100."+strconv.Itoa(i+1)+":1", "", "/api/device/start", map[string]string{"name": "x"})
+	}
 	for i := 0; i < store.MaxPendingCodes; i++ {
-		if rr := e.do("POST", "/api/device/start", map[string]string{"name": "x"}, nil, true); rr.Code != 200 {
+		if rr := start(i); rr.Code != 200 {
 			t.Fatalf("start %d = %d %s", i, rr.Code, rr.Body)
 		}
 	}
-	wantErr(t, e.do("POST", "/api/device/start", map[string]string{"name": "x"}, nil, true), 429,
+	wantErr(t, start(store.MaxPendingCodes), 429,
 		"muitos códigos pendentes; tente de novo em alguns minutos")
 }
 
@@ -127,5 +135,28 @@ func TestDevices_AdminOnly(t *testing.T) {
 	// o token revogado deixa de valer
 	if rr := e.bearer("POST", "/api/sync/v1/heartbeat", tk.Token, nil); rr.Code != 401 {
 		t.Fatalf("heartbeat revogado = %d", rr.Code)
+	}
+}
+
+func TestDeviceStart_LimitePorIP(t *testing.T) {
+	e := novoEnv(t)
+	agora := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
+	a := auth.NewAuth(e.st, func() time.Time { return agora }, false)
+	h := New(e.st, a, Deps{Now: func() time.Time { return agora }, PublicURL: "https://time.example.com"})
+	start := func(ip string) *httptest.ResponseRecorder {
+		return postDe(h, ip+":1", "", "/api/device/start", map[string]string{"name": "x"})
+	}
+	for i := 0; i < 10; i++ {
+		if rr := start("203.0.113.5"); rr.Code != 200 {
+			t.Fatalf("pedido %d = %d %s", i, rr.Code, rr.Body)
+		}
+	}
+	wantErr(t, start("203.0.113.5"), 429, "muitos pedidos; tente de novo em alguns minutos")
+	if rr := start("203.0.113.6"); rr.Code != 200 {
+		t.Fatalf("outro IP = %d", rr.Code)
+	}
+	agora = agora.Add(10 * time.Minute)
+	if rr := start("203.0.113.5"); rr.Code != 200 {
+		t.Fatalf("depois de 10 min = %d", rr.Code)
 	}
 }

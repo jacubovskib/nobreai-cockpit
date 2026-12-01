@@ -52,6 +52,10 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request, me store.Me
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
+	if strings.EqualFold(in.KeyPrefix, "NAC") {
+		writeError(w, http.StatusBadRequest, "NAC é a chave local do Cockpit; escolha outro prefixo")
+		return
+	}
 	if !rePrefixo.MatchString(in.KeyPrefix) {
 		writeError(w, http.StatusBadRequest, "o prefixo deve ter de 2 a 6 letras maiúsculas")
 		return

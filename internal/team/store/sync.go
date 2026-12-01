@@ -85,6 +85,11 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
+		if found && cur.SyncStoppedAt != nil && mexidoPeloPM(cur, member) {
+			// Desligou e religou: se o PM reatribuiu ou cancelou no intervalo,
+			// o envio não religa o card.
+			return fmt.Errorf("%w: %s", ErrConflict, msgMexido(cur.Key))
+		}
 		if !found && snap.TeamKey != "" {
 			if cur, err = adoptCard(tx, dev, member, localID, snap.TeamKey); err != nil {
 				return err
@@ -156,16 +161,26 @@ func notAfter(f *syncproto.ProductField, at time.Time) *syncproto.ProductField {
 	return &c
 }
 
+func msgMexido(key string) string {
+	return "o card " + key + " foi reatribuído ou cancelado no servidor do time"
+}
+
+// mexidoPeloPM diz se o card foi cancelado ou passou a outro responsável
+// (sem responsável não conta como reatribuído).
+func mexidoPeloPM(c Card, member Member) bool {
+	return c.CanceledAt != nil || (c.AssigneeID != nil && *c.AssigneeID != member.ID)
+}
+
 // adoptCard passa para o dispositivo o card de chave key, desde que o dono
 // atual seja um dispositivo revogado do mesmo membro. As perguntas do card
 // vindas do dispositivo antigo passam junto (o id local delas não muda).
 func adoptCard(tx *sql.Tx, dev Device, member Member, localID int64, key string) (Card, error) {
 	var id int64
-	var owner, ownerMember sql.NullInt64
-	var revoked sql.NullString
-	err := tx.QueryRow(`SELECT c.id, c.owner_device_id, d.member_id, d.revoked_at
+	var owner, ownerMember, assignee sql.NullInt64
+	var revoked, canceled sql.NullString
+	err := tx.QueryRow(`SELECT c.id, c.owner_device_id, d.member_id, d.revoked_at, c.assignee_id, c.canceled_at
  FROM cards c LEFT JOIN devices d ON d.id = c.owner_device_id WHERE c.key = ?`, key).
-		Scan(&id, &owner, &ownerMember, &revoked)
+		Scan(&id, &owner, &ownerMember, &revoked, &assignee, &canceled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Card{}, fmt.Errorf("%w: o card %s não existe no servidor do time", ErrConflict, key)
 	}
@@ -174,6 +189,10 @@ func adoptCard(tx *sql.Tx, dev Device, member Member, localID int64, key string)
 	}
 	if !owner.Valid || ownerMember.Int64 != member.ID || !revoked.Valid {
 		return Card{}, fmt.Errorf("%w: o card %s pertence a outro dispositivo", ErrConflict, key)
+	}
+	// O PM reatribuiu ou cancelou: adotar religaria um card que não é mais do dono.
+	if canceled.Valid || (assignee.Valid && assignee.Int64 != member.ID) {
+		return Card{}, fmt.Errorf("%w: %s", ErrConflict, msgMexido(key))
 	}
 	if _, err := tx.Exec(`UPDATE cards SET owner_device_id = ?, local_card_id = ? WHERE id = ?`, dev.ID, localID, id); err != nil {
 		return Card{}, mapErr(err)
