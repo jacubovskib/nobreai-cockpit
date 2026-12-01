@@ -9,7 +9,7 @@ import { draftFor, resetDrafts } from './inputDrafts'
 import { inputFor } from './inputRegistry'
 
 // Terminal simulado: guarda as props e o handle para o teste comandar.
-const handle = { setReadonly: vi.fn(), kill: vi.fn(), fit: vi.fn(), reconnect: vi.fn(), holdFit: vi.fn(), releaseFit: vi.fn() }
+const handle = { setReadonly: vi.fn(), fit: vi.fn(), reconnect: vi.fn(), holdFit: vi.fn(), releaseFit: vi.fn() }
 let last: TerminalViewProps | null = null
 vi.mock('../../ui/LazyTerminalView', () => ({
   LazyTerminalView: forwardRef<TerminalHandle, TerminalViewProps>(function Fake(props, ref) {
@@ -129,7 +129,6 @@ describe('GridTile', () => {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sim, fechar' })) })
       expect(fn).toHaveBeenCalledWith('/api/terminals/t1?remove=1', expect.objectContaining({ method: 'DELETE' }))
       expect(props.onClosed).toHaveBeenCalledOnce()
-      expect(handle.kill).not.toHaveBeenCalled()
     })
 
     it('Cancelar desfaz a confirmação sem chamar nada', () => {
@@ -153,11 +152,13 @@ describe('GridTile', () => {
 
     it('erro ao fechar aparece em linha e o tile fica', async () => {
       delFn(404, { error: 'terminal não encontrado' })
-      const { props } = setup({ onClosed: vi.fn() })
+      const { props } = setup({ onClosed: vi.fn(), onCloseFailed: vi.fn() })
       fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal' }))
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sim, fechar' })) })
       expect(screen.getByRole('alert')).toHaveTextContent('terminal não encontrado')
       expect(props.onClosed).not.toHaveBeenCalled()
+      // A lista pode estar velha (o terminal expirou): quem monta o tile recarrega.
+      expect(props.onCloseFailed).toHaveBeenCalledOnce()
     })
   })
 
@@ -419,7 +420,6 @@ describe('Limpar e continuar', () => {
     expect(screen.queryByRole('button', { name: 'Limpar' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Fechar este terminal' }))
     expect(screen.getByText('Fechar o terminal e encerrar o agente?')).toBeInTheDocument()
-    expect(handle.kill).not.toHaveBeenCalled()
   })
 
   it('Fechar tira o aviso de contexto limpo', async () => {

@@ -657,14 +657,6 @@ describe('TerminalView na grade', () => {
     expect(onStatus).toHaveBeenLastCalledWith('conectado')
   })
 
-  it('kill() chama o DELETE do terminal', async () => {
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))
-    vi.stubGlobal('fetch', fetchMock)
-    const { ref } = gridSetup({ readonly: true })
-    await act(async () => { ref.current!.kill() })
-    expect(fetchMock).toHaveBeenCalledWith('/api/terminals/t1', expect.objectContaining({ method: 'DELETE' }))
-  })
-
   it('o LazyTerminalView repassa o ref ao TerminalView', async () => {
     const ref = createRef<TerminalHandle>()
     const socks: FakeWs[] = []

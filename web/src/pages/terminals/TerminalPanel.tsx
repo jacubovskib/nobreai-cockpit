@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
-import { isLive, type TerminalInfo } from '../../api/terminals'
+import { customTitle, isLive, type TerminalInfo } from '../../api/terminals'
 import type { Project } from '../../api/types'
 import { useWithProject } from '../../app/project'
 import { ProjectTag } from '../../ui/ProjectTag'
@@ -20,6 +20,7 @@ export interface TerminalPanelProps {
   escCloses: boolean // false enquanto a paleta Ctrl+K está aberta
   onActivate(id: string): void
   onClosed(id: string): void // DELETE ok
+  onCloseFailed(id: string): void // DELETE falhou: a lista pode estar velha
   onClose(): void // fecha o painel
 }
 
@@ -48,11 +49,11 @@ function useNarrow(): boolean {
 // Confirmação do × de uma aba. Montado por clique no ×: pede o fechamento ao
 // montar (encerrado fecha direto; vivo pergunta). Leva o rótulo da aba: a
 // confirmação fica abaixo da faixa, longe do × que a abriu.
-function TabCloser({ id, label, live, onClosed, onCancel, onBusy }: {
+function TabCloser({ id, label, live, onClosed, onCancel, onBusy, onError }: {
   id: string; label: string; live: boolean
-  onClosed(id: string): void; onCancel(): void; onBusy(id: string, busy: boolean): void
+  onClosed(id: string): void; onCancel(): void; onBusy(id: string, busy: boolean): void; onError(id: string, message: string): void
 }) {
-  const s = useCloseTerminal({ id, live, onClosed: () => onClosed(id), onBusy: (b) => onBusy(id, b) })
+  const s = useCloseTerminal({ id, live, onClosed: () => onClosed(id), onBusy: (b) => onBusy(id, b), onError: (m) => onError(id, m) })
   useEffect(() => { s.request() }, [])
   // Agente que sai sozinho com a pergunta aberta: não há mais o que confirmar (como no tile).
   useEffect(() => { if (!live && s.confirming) { s.cancel(); onCancel() } }, [live])
@@ -67,7 +68,7 @@ function TabCloser({ id, label, live, onClosed, onCancel, onBusy }: {
   )
 }
 
-export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onActivate, onClosed, onClose }: TerminalPanelProps) {
+export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onActivate, onClosed, onCloseFailed, onClose }: TerminalPanelProps) {
   const withP = useWithProject()
   const narrow = useNarrow()
   const closeBtn = useRef<HTMLButtonElement>(null)
@@ -79,6 +80,17 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   // Abas com o DELETE em andamento: o × delas fica desligado até o pedido
   // acabar, mesmo que outro × tenha remontado a confirmação.
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set())
+  // Último erro de fechar por aba: sobrevive à confirmação ir para outra aba.
+  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const setError = (id: string, msg: string | null) => setErrors((c) => {
+    if (msg === null && !c.has(id)) return c
+    const n = new Map(c)
+    if (msg === null) n.delete(id)
+    else n.set(id, msg)
+    return n
+  })
+  // Tira a confirmação (Cancelar, Esc, agente que saiu) e o erro dela.
+  const dismiss = (id: string) => { setClosing(null); setError(id, null) }
   // A troca veio das setas: o foco fica na faixa, não vai para a barra do corpo novo.
   const keyNav = useRef(false)
 
@@ -91,6 +103,10 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   const agent = agentInfo(t.agent)
   const reduced = query('(prefers-reduced-motion: reduce)')?.matches ?? false
   const closingTab = closing && tabs.find((x) => x.t.id === closing.id)
+  // Erros de abas cuja confirmação não está montada (a montada mostra o seu).
+  const staleErrors = tabs.filter((x) => x.t.id !== closingTab?.t.id && errors.has(x.t.id))
+  const activeId = useRef(t.id)
+  activeId.current = t.id
 
   // Foco de antes de abrir: volta para lá ao fechar (se o elemento ainda existe).
   const before = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement)
@@ -138,7 +154,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
     e.preventDefault()
     // Com a confirmação (ou o erro) do × aberta, o Esc só a tira. Com o
     // pedido já correndo não há o que cancelar.
-    if (closingTab && !busy.has(closingTab.t.id)) setClosing(null)
+    if (closingTab && !busy.has(closingTab.t.id)) dismiss(closingTab.t.id)
     else onClose()
   }
   useEffect(() => {
@@ -185,7 +201,8 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
         <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
             <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agent.color} /></svg>
-            {cur.label}
+            {/* Sem título do usuário o rótulo repetiria o card do link ao lado. */}
+            {customTitle(t) ? cur.label : agent.name}
           </span>
           <ProjectTag project={cur.project} projects={projects} />
           {cur.cardKey
@@ -206,11 +223,12 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
                   role="tab"
                   aria-selected={on}
                   tabIndex={on ? 0 : -1}
+                  title={x.label}
                   onClick={() => onActivate(x.t.id)}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 28, padding: '0 4px 0 8px', border: 0, background: 'transparent', font: 'inherit', cursor: 'pointer', color: off ? 'var(--text-2)' : 'var(--text)' }}
                 >
                   <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agentInfo(x.t.agent).color} /></svg>
-                  <span>{x.label}</span>
+                  <span style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.label}</span>
                   {off && <>{' '}<span style={{ fontSize: 12 }}>encerrado</span></>}
                 </button>
                 <button
@@ -233,17 +251,31 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
             onClosed={(id) => {
               // Um DELETE que termina depois de outro × não tira a confirmação nova.
               setClosing((c) => (c?.id === id ? null : c))
+              setError(id, null)
+              // Fechou outra aba: o foco não cai no body quando o × some.
+              if (id !== activeId.current && !document.activeElement?.closest('[data-panel-body]')) {
+                strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
+              }
               onClosed(id)
             }}
-            onCancel={() => setClosing(null)}
-            onBusy={(id, b) => setBusy((c) => {
-              const n = new Set(c)
-              if (b) n.add(id)
-              else n.delete(id)
-              return n
-            })}
+            onCancel={() => dismiss(closing.id)}
+            onBusy={(id, b) => {
+              if (b) setError(id, null)
+              setBusy((c) => {
+                const n = new Set(c)
+                if (b) n.add(id)
+                else n.delete(id)
+                return n
+              })
+            }}
+            onError={(id, msg) => { setError(id, msg); onCloseFailed(id) }}
           />
         )}
+        {staleErrors.map((x) => (
+          <p key={x.t.id} role="alert" style={{ margin: 0, padding: '6px 12px', fontSize: 13, color: 'var(--err)', borderBottom: '1px solid var(--border)' }}>
+            {x.label}: {errors.get(x.t.id)}
+          </p>
+        ))}
         <PanelBody key={t.id} tab={cur} narrow={narrow} fallback={closeBtn} onState={setBody} />
       </div>
     </>
@@ -281,6 +313,7 @@ function PanelBody({ tab, narrow, fallback, onState }: {
 
   return (
     <div
+      data-panel-body
       style={{
         flex: '1 1 auto', minHeight: 0, display: 'grid', gap: 0,
         gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 4fr) minmax(220px, 1fr)',

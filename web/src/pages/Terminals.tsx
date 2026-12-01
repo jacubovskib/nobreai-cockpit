@@ -108,6 +108,7 @@ interface TileActions {
   dragEnd(): void
   restarted(terminalId: string): void // "Limpar e continuar" abriu o agente novo neste terminal
   closed(id: string): void // × fechou o terminal: atualiza a lista
+  closeFailed(id: string): void // × falhou (talvez já expirado): atualiza a lista
 }
 
 interface SlotProps {
@@ -137,12 +138,13 @@ const TileSlot = memo(function TileSlot({ t, span, h, actions, ...rest }: SlotPr
   const onOpen = useCallback(() => actions.open(id), [actions, id])
   const onRestarted = useCallback((tid: string) => actions.restarted(tid), [actions])
   const onClosed = useCallback(() => actions.closed(id), [actions, id])
+  const onCloseFailed = useCallback(() => actions.closeFailed(id), [actions, id])
   return (
     <GridTile
       {...rest} t={t} size={size}
       onFocus={onFocus} onWake={onWake} onStep={onStep} onToggleFull={onToggleFull} onResize={onResize}
       onDragStart={onDragStart} onDragOverTile={onDragOverTile} onDropTile={onDropTile} onDragEnd={actions.dragEnd}
-      onOpen={onOpen} onRestarted={onRestarted} onClosed={onClosed}
+      onOpen={onOpen} onRestarted={onRestarted} onClosed={onClosed} onCloseFailed={onCloseFailed}
     />
   )
 })
@@ -223,6 +225,7 @@ export function Terminals() {
     dragEnd() { dragging.current = null; setMark(null) },
     restarted(terminalId) { setPendingFocus(terminalId) },
     closed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
+    closeFailed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
   }), [])
 
   // Mais novo primeiro, como a tabela de antes; terminal novo entra no início.
@@ -250,6 +253,8 @@ export function Terminals() {
   const chipList = useMemo(() => chips(placed, projects, tab), [placed, projects, tab])
   const sub = !ready || layout.sub === 'all' || chipList.some((x) => x.id === layout.sub) ? layout.sub : 'all'
   const shown = visible(placed, { ...layout, tab, sub }, filter)
+  // Mesma ordem da grade sem o filtro de estado: referência da faixa de abas.
+  const gridAll = visible(placed, { ...layout, tab, sub }, 'all')
 
   // Terminal que encerra com o tile ligado continua ligado (entra em woken),
   // para quem assiste não perder a saída final. Tem de ser no render: um
@@ -364,7 +369,7 @@ export function Terminals() {
   const targetCard = target ? meters.get(target.id)?.cardKey ?? '' : ''
 
   const openT = active === null ? undefined : list.find((t) => t.id === active)
-  const panelTabs = openT ? tabStrip(shown, list, openT.id).map((t): PanelTab => {
+  const panelTabs = openT ? tabStrip(shown, gridAll, openT.id).map((t): PanelTab => {
     const x = placedById.get(t.id)
     const pid = x ? x.subId ?? x.rootId : null
     const project = pid === null ? null : projectById.get(pid) ?? null
@@ -485,6 +490,7 @@ export function Terminals() {
           escCloses={!palette && !creating}
           onActivate={actions.open}
           onClosed={panelClosed}
+          onCloseFailed={actions.closeFailed}
           onClose={closePanel}
         />
       )}

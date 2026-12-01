@@ -15,7 +15,7 @@ const renders: Record<string, number> = {}
 vi.mock('../ui/LazyTerminalView', () => ({
   LazyTerminalView: forwardRef<TerminalHandle, TerminalViewProps>(function Fake(props, ref) {
     renders[props.id] = (renders[props.id] ?? 0) + 1
-    useImperativeHandle(ref, () => ({ setReadonly() {}, kill() {}, fit() {}, reconnect() {}, holdFit() {}, releaseFit() {} }))
+    useImperativeHandle(ref, () => ({ setReadonly() {}, fit() {}, reconnect() {}, holdFit() {}, releaseFit() {} }))
     return <div data-testid="tv" data-id={props.id} data-readonly={String(!!props.readonly)} data-active={String(!!props.active)}>{props.id}</div>
   }),
 }))
@@ -723,6 +723,54 @@ describe('Terminais em grade', () => {
       fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar terminal Claude Code · NAC-2' }))
       await waitFor(() => expect(screen.queryByRole('dialog', { name: PANEL })).toBeNull())
       expect(fn).toHaveBeenCalledWith('/api/terminals/b?remove=1', expect.objectContaining({ method: 'DELETE' }))
+    })
+
+    it('a aba do ativo que o filtro tirou volta na posição da grade (ordem arrastada)', async () => {
+      localStorage.setItem(KEY, JSON.stringify({ order: ['c', 'b', 'a'], sizes: {}, cols: 3, simple: false, tab: 'all', sub: 'all' }))
+      let terms: object[] = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(2) }), info({ id: 'c', card_key: 'NAC-3', started_at: ago(3) })]
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })))
+      const { qc } = renderAt()
+      await waitFor(() => expect(tileIds()).toEqual(['c', 'b', 'a']))
+      fireEvent.click(within(screen.getByRole('group', { name: 'Estado' })).getByRole('button', { name: 'Ao vivo' }))
+      const dlg = await openPanel('b')
+      terms = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', ended_at: ago(0), exit_code: 0, started_at: ago(2) }), info({ id: 'c', card_key: 'NAC-3', started_at: ago(3) })]
+      await act(() => qc.invalidateQueries({ queryKey: ['terminals'] }))
+      await waitFor(() => expect(tileIds()).toEqual(['c', 'a']))
+      const tabs = within(within(dlg).getByRole('tablist', { name: 'Terminais' })).getAllByRole('tab')
+      expect(tabs.map((x) => x.textContent)).toEqual(['Claude Code · NAC-3', 'Claude Code · NAC-2 encerrado', 'Claude Code · NAC-1'])
+    })
+
+    it('fechar que falha (terminal expirado) recarrega a lista: a aba e o tile somem', async () => {
+      let terms: object[] = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', ended_at: ago(0), exit_code: 0, started_at: ago(2) })]
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') {
+          // Expirou no daemon entre a última lista e o clique.
+          terms = terms.filter((t) => (t as { id: string }).id !== 'b')
+          return new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })
+        }
+        return new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })
+      }))
+      renderAt()
+      await waitFor(() => expect(tiles()).toHaveLength(2))
+      const dlg = await openPanel('a')
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar terminal Claude Code · NAC-2' }))
+      await waitFor(() => expect(within(dlg).queryByRole('tab', { name: /NAC-2/ })).toBeNull())
+      expect(tileIds()).toEqual(['a'])
+    })
+
+    it('fechar pelo tile que falha também recarrega a lista', async () => {
+      let terms: object[] = [info({ id: 'a', started_at: ago(1) }), info({ id: 'b', card_key: 'NAC-2', ended_at: ago(0), exit_code: 0, started_at: ago(2) })]
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'DELETE') {
+          terms = terms.filter((t) => (t as { id: string }).id !== 'b')
+          return new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })
+        }
+        return new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })
+      }))
+      renderAt()
+      await waitFor(() => expect(tiles()).toHaveLength(2))
+      fireEvent.click(within(tile('b')).getByRole('button', { name: 'Fechar terminal' }))
+      await waitFor(() => expect(tileIds()).toEqual(['a']))
     })
 
     it('terminal ativo que encerra com filtro Ao vivo continua na aba', async () => {

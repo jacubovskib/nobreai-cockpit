@@ -36,6 +36,7 @@ export interface GridTileProps {
   onOpen?(): void          // abre o terminal no painel grande
   onRestarted?(terminalId: string): void                  // o agente novo abriu no terminal terminalId
   onClosed?(): void        // o DELETE deu certo: o terminal saiu da lista
+  onCloseFailed?(): void   // o DELETE falhou: a lista pode estar velha
 }
 
 const btn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 28, minHeight: 28, padding: '0 8px', borderRadius: 6, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)', font: 'inherit', cursor: 'pointer' }
@@ -62,7 +63,7 @@ function GridTileView(p: GridTileProps) {
   const [cleared, setCleared] = useState(false)
 
   const ended = !isLive(t) || endedHere
-  const close = useCloseTerminal({ id: t.id, live: !ended, onClosed: () => p.onClosed?.() })
+  const close = useCloseTerminal({ id: t.id, live: !ended, onClosed: () => p.onClosed?.(), onError: () => p.onCloseFailed?.() })
   const title = customTitle(t)
   const agent = agentInfo(t.agent)
   const card = p.cardKey ?? t.card_key

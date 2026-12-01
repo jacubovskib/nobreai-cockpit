@@ -10,7 +10,8 @@ export interface CloseState {
 // Fechar = encerrar o agente (se vivo) e tirar o terminal da lista.
 // Vivo pede confirmação; encerrado fecha direto. Falha deixa o terminal onde está.
 // onBusy acompanha o pedido do começo ao fim, mesmo que quem pediu desmonte antes.
-export function useCloseTerminal(a: { id: string; live: boolean; onClosed(): void; onBusy?(busy: boolean): void }): CloseState {
+// onError avisa a falha (a lista pode estar velha: o terminal expirou).
+export function useCloseTerminal(a: { id: string; live: boolean; onClosed(): void; onBusy?(busy: boolean): void; onError?(message: string): void }): CloseState {
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -27,7 +28,9 @@ export function useCloseTerminal(a: { id: string; live: boolean; onClosed(): voi
       dropDraft(a.id)
       a.onClosed()
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'não foi possível fechar o terminal')
+      const msg = e instanceof Error ? e.message : 'não foi possível fechar o terminal'
+      setError(msg)
+      a.onError?.(msg)
     } finally {
       inFlight.current = false
       setBusy(false)

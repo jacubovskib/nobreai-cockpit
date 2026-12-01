@@ -19,7 +19,7 @@ vi.mock('../../ui/LazyTerminalView', () => ({
       life.push(`mount ${props.id}`)
       return () => { life.push(`unmount ${props.id}`) }
     }, [props.id])
-    useImperativeHandle(ref, () => ({ setReadonly: vi.fn(), kill: vi.fn(), fit: vi.fn(), reconnect: vi.fn(), holdFit: vi.fn(), releaseFit: vi.fn() }))
+    useImperativeHandle(ref, () => ({ setReadonly: vi.fn(), fit: vi.fn(), reconnect: vi.fn(), holdFit: vi.fn(), releaseFit: vi.fn() }))
     return <div data-testid="fake-term" />
   }),
 }))
@@ -38,7 +38,7 @@ const withT = ({ t, ...o }: Over): Partial<TerminalPanelProps> => (t ? { tabs: [
 function setup(over: Over = {}) {
   const props: TerminalPanelProps = {
     tabs: [tab(term())], active: 't1', projects: [], ctxLimit: 80, escCloses: true,
-    onActivate: vi.fn(), onClosed: vi.fn(), onClose: vi.fn(), ...withT(over),
+    onActivate: vi.fn(), onClosed: vi.fn(), onCloseFailed: vi.fn(), onClose: vi.fn(), ...withT(over),
   }
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const ui = (p: TerminalPanelProps) => <QueryClientProvider client={qc}><MemoryRouter><TerminalPanel {...p} /></MemoryRouter></QueryClientProvider>
@@ -383,11 +383,59 @@ describe('TerminalPanel', () => {
     })
 
     it('cabeçalho e rótulo do diálogo usam o rótulo do ativo', () => {
-      const { rerenderWith } = setup({ tabs: [tab(term(), { label: 'Tela de login' }), tab(term({ id: 't2', card_key: 'NAC-8' }))], active: 't1' })
+      const tabs = [tab(term({ title: 'Tela de login' }), { label: 'Tela de login' }), tab(term({ id: 't2', card_key: 'NAC-8' }))]
+      const { rerenderWith } = setup({ tabs, active: 't1' })
       const d = screen.getByRole('dialog', { name: 'Terminal Tela de login' })
       expect(within(d.querySelector('header')!).getByText('Tela de login')).toBeInTheDocument()
-      rerenderWith({ tabs: [tab(term(), { label: 'Tela de login' }), tab(term({ id: 't2', card_key: 'NAC-8' }))], active: 't2' })
+      rerenderWith({ tabs, active: 't2' })
       expect(screen.getByRole('dialog', { name: 'Terminal Claude Code · NAC-8' })).toBeInTheDocument()
+      // Sem título do usuário o cabeçalho mostra só o agente: o card já vem no link ao lado.
+      const header = d.querySelector('header')!
+      expect(within(header).queryByText('Claude Code · NAC-8')).toBeNull()
+      expect(within(header).getByText('Claude Code')).toBeInTheDocument()
+      expect(within(header).getByRole('link', { name: 'NAC-8' })).toBeInTheDocument()
+    })
+
+    it('rótulo longo da aba corta com reticências e leva o rótulo inteiro no title', () => {
+      const long = 'Um título bem comprido para a aba do terminal que não cabe'
+      setup({ tabs: [tab(term({ title: long }), { label: long })], active: 't1' })
+      const t = screen.getByRole('tab', { name: long })
+      expect(t).toHaveAttribute('title', long)
+      const text = within(t).getByText(long)
+      expect(text.style.textOverflow).toBe('ellipsis')
+      expect(text.style.overflow).toBe('hidden')
+      expect(text.style.whiteSpace).toBe('nowrap')
+      expect(text.style.maxWidth).not.toBe('')
+    })
+
+    it('depois de fechar uma aba que não é a ativa, o foco vai para a aba ativa', async () => {
+      const { props } = setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
+      const x = screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' })
+      x.focus()
+      fireEvent.click(x)
+      await waitFor(() => expect(props.onClosed).toHaveBeenCalledWith('t2'))
+      expect(screen.getByRole('tab', { name: /NAC-7/ })).toHaveFocus()
+    })
+
+    it('erro do DELETE de uma aba continua visível depois de outro ×, e avisa para recarregar', async () => {
+      let reply!: (r: Response) => void
+      vi.stubGlobal('fetch', vi.fn((_u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Promise<Response>((res) => { reply = res })
+        : Promise.resolve(new Response('[]', { status: 200 })))))
+      const { props } = setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-7' }))
+      await act(async () => { reply(new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })) })
+      const alert = screen.getByRole('alert')
+      expect(alert).toHaveTextContent('Claude Code · NAC-8')
+      expect(alert).toHaveTextContent('terminal não encontrado')
+      expect(props.onCloseFailed).toHaveBeenCalledWith('t2')
+      expect(props.onClosed).not.toHaveBeenCalled()
+      // A confirmação do t1 continua.
+      expect(screen.getByTestId('fechar-aba')).toHaveTextContent(/^Claude Code · NAC-7/)
+      // Nova tentativa no t2 tira o erro antigo.
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      expect(screen.queryByText(/terminal não encontrado/)).toBeNull()
     })
 
     it('aba encerrada aparece em cinza com o estado', () => {
