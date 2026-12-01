@@ -60,7 +60,7 @@ func (s *server) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	token := r.PathValue("token")
-	m, err := s.auth.AcceptInvite(token, in.Name, in.Password)
+	m, err := s.auth.AcceptInvite(token, in.Name, in.Password, ClientIP(r, s.deps.TrustedProxies))
 	switch {
 	case errors.Is(err, auth.ErrInvalid):
 		writeError(w, http.StatusBadRequest, "convite inválido ou dados incorretos")
@@ -109,7 +109,7 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	sess, m, err := s.auth.ResetPassword(r.PathValue("token"), in.Password)
+	sess, m, err := s.auth.ResetPassword(r.PathValue("token"), in.Password, ClientIP(r, s.deps.TrustedProxies))
 	switch {
 	case errors.Is(err, auth.ErrInvalid):
 		writeError(w, http.StatusNotFound, msgResetInvalido)
