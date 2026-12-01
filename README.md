@@ -554,7 +554,8 @@ make uninstall
 ```
 
 O `make uninstall` roda `nobre setup --remover` e depois apaga os binários de
-`~/.local/bin`. O `--remover` desfaz o setup na ordem certa:
+`~/.local/bin`: `nobre`, `nobred` e também o `nobre-team`. O `--remover` desfaz o
+setup na ordem certa:
 
 1. tira os hooks do Cockpit do `~/.claude/settings.json` e devolve a status
    line original, mantendo os hooks e as configurações de outras ferramentas
@@ -563,6 +564,11 @@ O `make uninstall` roda `nobre setup --remover` e depois apaga os binários de
 3. para o `nobred` e apaga a unidade do systemd.
 
 O banco em `~/.local/share/nobreai-cockpit/` fica, caso você queira guardá-lo.
+
+O setup não conhece o servidor do time: se você criou um serviço próprio para o
+`nobre-team` (unidade do systemd, LaunchAgent), pare e remova esse serviço antes do
+`make uninstall`, que só apaga o binário. O banco do time
+(`$XDG_DATA_HOME/nobre-team/team.db`, ou o `--db` que você usou) também fica.
 Depois, reinicie as sessões do Claude Code que estiverem abertas: cada sessão
 guarda os hooks de quando começou e continuaria chamando o `nobre` apagado.
 
