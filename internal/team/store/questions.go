@@ -94,6 +94,11 @@ func (s *Store) AnswerQuestion(id, by int64, answer, origin string, at time.Time
 	return q, err
 }
 
+// Question devolve uma pergunta pelo id; inexistente → ErrNotFound.
+func (s *Store) Question(id int64) (Question, error) {
+	return scanQuestion(s.DB.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, id))
+}
+
 // Questions lista as perguntas do card em ordem de criação.
 func (s *Store) Questions(cardID int64) ([]Question, error) {
 	rows, err := s.DB.Query(`SELECT `+questionCols+` FROM questions WHERE card_id = ? ORDER BY id`, cardID)

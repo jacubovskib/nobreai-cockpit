@@ -17,6 +17,7 @@ const (
 	msgRespondida = "a pergunta já foi respondida"
 	msgCancelado  = "o card já foi cancelado"
 	msgRemovido   = "esse membro foi removido e não pode ser responsável"
+	msgDescida    = "disponível quando a descida chegar (plano 2b)"
 )
 
 func parseID(w http.ResponseWriter, s string) (int64, bool) {
@@ -176,6 +177,9 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		writeError(w, http.StatusBadRequest, "o título não pode ser vazio")
 		return
 	}
+	if in.AssigneeID != nil && s.cardSincronizado(w, r.PathValue("key")) {
+		return
+	}
 	p := store.CardPatch{Title: in.Title, Goal: in.Goal, DoneWhen: in.DoneWhen}
 	if in.AssigneeID != nil {
 		var id *int64
@@ -233,6 +237,9 @@ func (s *server) returnCard(w http.ResponseWriter, r *http.Request, me store.Mem
 }
 
 func (s *server) cancel(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if s.cardSincronizado(w, r.PathValue("key")) {
+		return
+	}
 	c, err := s.st.Cancel(r.PathValue("key"), me.ID, origem, s.deps.Now())
 	if err != nil {
 		fail(w, err, msgCancelado)
@@ -280,6 +287,10 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, me store.Member)
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	if cur, err := s.st.Question(id); err == nil && cur.FromDevice {
+		writeError(w, http.StatusConflict, msgDescida)
 		return
 	}
 	q, err := s.st.AnswerQuestion(id, me.ID, in.Answer, origem, s.deps.Now())
@@ -335,4 +346,16 @@ func (s *server) parseMarkdown(w http.ResponseWriter, r *http.Request, me store.
 	}
 	f := cardmd.Parse(in.Text)
 	writeJSON(w, http.StatusOK, map[string]string{"title": f.Title, "goal": f.Goal, "done_when": f.DoneWhen})
+}
+
+// cardSincronizado responde 409 e devolve true se o card tem sincronização
+// ativa: cancelar e trocar o responsável ainda não descem para o dispositivo.
+// Card inexistente segue adiante para o store responder 404.
+func (s *server) cardSincronizado(w http.ResponseWriter, key string) bool {
+	c, err := s.st.Card(key)
+	if err != nil || !c.Synced {
+		return false
+	}
+	writeError(w, http.StatusConflict, msgDescida)
+	return true
 }

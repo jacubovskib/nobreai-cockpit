@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
 	"github.com/nobretech/nobreai-cockpit/internal/team/repourl"
@@ -38,7 +39,8 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, me store.Membe
 		fail(w, err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"name": name, "key_prefix": prefix})
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "key_prefix": prefix,
+		"stale_after_min": int(s.deps.StaleAfter / time.Minute)})
 }
 
 func (s *server) putSettings(w http.ResponseWriter, r *http.Request, me store.Member) {
