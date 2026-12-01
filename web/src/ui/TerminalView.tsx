@@ -242,11 +242,14 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
 
     const followPty = () => ro || !engaged.current
     let RO: ResizeObserver | null = null
-    // A tela do xterm (.xterm-screen) também é observada: ela só muda de
-    // tamanho depois de redesenhar, e uma fonte calculada com a medida velha
-    // é corrigida quando a nova chega.
+    // Com teto acima da base, a tela do xterm (.xterm-screen) também é
+    // observada: ela só muda de tamanho depois de redesenhar, e uma fonte que
+    // cresceu com a medida velha é corrigida quando a nova chega. Na grade
+    // (teto 13) fica como antes.
+    const above = () => maxFontRef.current > BASE_FONT
     let watched: Element | null = null
     const watchScreen = () => {
+      if (!above()) return
       const xs = scr.querySelector('.xterm-screen')
       if (xs && xs !== watched && RO) { if (watched) RO.unobserve(watched); RO.observe(xs); watched = xs }
     }
@@ -271,7 +274,7 @@ export const TerminalView = forwardRef<TerminalHandle, TerminalViewProps>(functi
       if (noGrow && next > term.fontSize) next = term.fontSize
       if (next === term.fontSize) return
       const dir = next > term.fontSize ? 1 : -1
-      if (dir < 0 && lastDir > 0) noGrow = true
+      if (dir < 0 && lastDir > 0 && above()) noGrow = true
       lastDir = dir
       term.fontSize = next
     }

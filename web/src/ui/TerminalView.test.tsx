@@ -796,11 +796,11 @@ describe('TerminalView: fonte acima da base com a medida atrasada', () => {
 
   // Como o xterm real: a tela só muda de tamanho quando redesenha (redraw),
   // com células arredondadas; antes disso a medida é a da fonte e do PTY antigos.
-  function mountRun() {
+  function mountRun({ maxFont }: { maxFont?: number } = { maxFont: 22 }) {
     const term = new FakeTerm()
     term.cols = 40; term.rows = 12
     const socks: FakeWs[] = []
-    render(<TerminalView id="t1" grid readonly maxFont={22} termFactory={() => term} wsFactory={(u) => { const w = new FakeWs(u); socks.push(w); return w }} />)
+    render(<TerminalView id="t1" grid readonly maxFont={maxFont} termFactory={() => term} wsFactory={(u) => { const w = new FakeWs(u); socks.push(w); return w }} />)
     const h = host()
     Object.defineProperty(h, 'clientWidth', { configurable: true, value: 1016 })
     Object.defineProperty(h, 'clientHeight', { configurable: true, value: 555 }) // 1000×539 úteis
@@ -819,8 +819,17 @@ describe('TerminalView: fonte acima da base com a medida atrasada', () => {
       if (changed) fireFor(xs)
     }
     const fits = () => { redraw(); return w() <= 1000 && hh() <= 539 }
-    return { term, socks, redraw, fits }
+    return { term, socks, redraw, fits, xs }
   }
+
+  it('sem maxFont (teto 13, a grade) a tela do xterm não é observada: fica como antes', () => {
+    vi.useFakeTimers()
+    const { socks, xs } = mountRun({})
+    act(() => socks[0].open())
+    act(() => socks[0].msg(JSON.stringify({ type: 'info', id: 't1', cols: 80, rows: 24 })))
+    act(() => { vi.advanceTimersToNextFrame() })
+    expect([...watching.values()].some((set) => set.has(xs))).toBe(false)
+  })
 
   it('a fonte que cresceu com a medida velha encolhe quando a tela redesenha', () => {
     vi.useFakeTimers()
