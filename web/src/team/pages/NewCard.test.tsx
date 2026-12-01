@@ -34,6 +34,27 @@ describe('NewCard', () => {
     expect(screen.getByLabelText('Pronto quando')).toHaveValue('P')
     expect(bodies(f, 'POST')).toEqual([{ text: '# T' }])
   })
+  it('colar markdown parcial preenche só as seções que vieram', async () => {
+    // O servidor devolve "" para a seção que falta no markdown colado.
+    const respostas = [{ title: 'Só título', goal: '', done_when: '' }, { title: '', goal: '', done_when: 'Testes passam' }]
+    let n = 0
+    mockFetch({ 'GET /api/projects': projs, 'POST /api/markdown/parse': () => ({ body: respostas[n++] }) })
+    wrap(ui, '/novo')
+    await userEvent.type(await screen.findByLabelText('Objetivo'), 'objetivo digitado')
+    await userEvent.click(screen.getByRole('button', { name: 'Colar markdown' }))
+    await userEvent.type(screen.getByLabelText('Markdown colado'), '# Só título')
+    await userEvent.click(screen.getByRole('button', { name: 'Preencher' }))
+    await waitFor(() => expect(screen.getByLabelText('Título')).toHaveValue('Só título'))
+    expect(screen.getByLabelText('Objetivo')).toHaveValue('objetivo digitado')
+    expect(screen.getByLabelText('Pronto quando')).toHaveValue('')
+    // Segunda colagem só com "Pronto quando": o título e o objetivo ficam.
+    await userEvent.click(screen.getByRole('button', { name: 'Colar markdown' }))
+    await userEvent.type(screen.getByLabelText('Markdown colado'), '## Pronto quando')
+    await userEvent.click(screen.getByRole('button', { name: 'Preencher' }))
+    await waitFor(() => expect(screen.getByLabelText('Pronto quando')).toHaveValue('Testes passam'))
+    expect(screen.getByLabelText('Título')).toHaveValue('Só título')
+    expect(screen.getByLabelText('Objetivo')).toHaveValue('objetivo digitado')
+  })
   it('mostra o prompt e copia', async () => {
     mockFetch({ 'GET /api/projects': projs })
     wrap(ui, '/novo')
