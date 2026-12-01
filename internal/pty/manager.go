@@ -64,6 +64,7 @@ type StartSpec struct {
 	Env                    []string
 	Cols, Rows             uint16
 	CardKey, Agent, Origin string
+	Title                  string // título dado; vazio cai no automático
 }
 
 // Info é a visão pública de um terminal.
@@ -162,7 +163,10 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 		_ = cmd.Wait()
 		return nil, err
 	}
-	title := spec.CardKey
+	title := spec.Title
+	if title == "" {
+		title = spec.CardKey
+	}
 	if title == "" {
 		title = spec.Agent
 	}
@@ -270,6 +274,20 @@ func (m *Manager) List() []Info {
 // Terminal já encerrado: sem efeito.
 func (m *Manager) Kill(id string) error {
 	t, ok := m.Get(id)
+	if !ok {
+		return ErrNotFound
+	}
+	m.kill(t, EndKilled)
+	return nil
+}
+
+// Remove tira o terminal do mapa e o mata se ainda vivo. Encerrado: só descarta.
+// O processo que morre fora do mapa segue no wg até sair.
+func (m *Manager) Remove(id string) error {
+	m.mu.Lock()
+	t, ok := m.terms[id]
+	delete(m.terms, id)
+	m.mu.Unlock()
 	if !ok {
 		return ErrNotFound
 	}
