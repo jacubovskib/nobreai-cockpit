@@ -162,13 +162,27 @@ func loginBloqueado(q querier, email, ip string, at, since time.Time, porIP, por
 	if nEmail < porEmail {
 		return false, nil
 	}
-	var conhecido int
+	conhecido, err := parConhecido(q, email, ip, at)
+	return !conhecido, err
+}
+
+// parConhecido diz se o par (e-mail de membro ativo, ip) teve login certo,
+// convite aceito ou redefinição de senha nos últimos KnownIPTTL antes de `at`.
+func parConhecido(q querier, email, ip string, at time.Time) (bool, error) {
+	var n int
 	if err := q.QueryRow(`SELECT COUNT(*) FROM login_known_ips k JOIN members m ON m.id = k.member_id
 		WHERE m.email = ? AND m.removed_at IS NULL AND k.ip = ? AND k.last_seen > ?`,
-		email, ip, fmtTime(at.Add(-KnownIPTTL))).Scan(&conhecido); err != nil {
+		email, ip, fmtTime(at.Add(-KnownIPTTL))).Scan(&n); err != nil {
 		return false, err
 	}
-	return conhecido == 0, nil
+	return n > 0, nil
+}
+
+// LoginKnownIP diz, sem gravar nada, se o par (e-mail, ip) é conhecido em `at`
+// (veja parConhecido). O login usa para deixar passar quem já entrou desse IP
+// quando o limite global está vazio.
+func (s *Store) LoginKnownIP(email, ip string, at time.Time) (bool, error) {
+	return parConhecido(s.DB, strings.ToLower(strings.TrimSpace(email)), ip, at)
 }
 
 // LoginBlocked diz, sem gravar nada, se a próxima tentativa do par seria

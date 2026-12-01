@@ -410,3 +410,28 @@ func TestResetPassword_GravaParConhecido(t *testing.T) {
 		}
 	}
 }
+
+// LoginKnownIP só lê: conhecido para o par do login certo (com o e-mail em
+// qualquer caixa), não para outro IP, outro e-mail ou par vencido.
+func TestLoginKnownIP(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	if err := s.CompleteLogin("ana@x.com", "1.1.1.1", "sess", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		email, ip string
+		at        time.Time
+		quer      bool
+	}{
+		{"ana@x.com", "1.1.1.1", t0, true},
+		{" ANA@x.com ", "1.1.1.1", t0, true},
+		{"ana@x.com", "9.9.9.9", t0, false},
+		{"bia@x.com", "1.1.1.1", t0, false},
+		{"ana@x.com", "1.1.1.1", t0.Add(KnownIPTTL + time.Minute), false},
+	} {
+		if got, err := s.LoginKnownIP(c.email, c.ip, c.at); got != c.quer || err != nil {
+			t.Errorf("%q %s %v: %v %v, quer %v", c.email, c.ip, c.at, got, err, c.quer)
+		}
+	}
+}

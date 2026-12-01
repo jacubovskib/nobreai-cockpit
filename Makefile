@@ -82,9 +82,9 @@ build: web build-team ## compila ./nobre, ./nobred e ./nobre-team (com a interfa
 build-team: web ## compila só o servidor do time (./nobre-team)
 	go build -ldflags "$(GO_LDFLAGS)" -o nobre-team ./cmd/nobre-team
 
-install: build ## instala nobre e nobred em BINDIR (não reinicia o daemon)
+install: build ## instala nobre, nobred e nobre-team em BINDIR (não reinicia o daemon)
 	install -d "$(BINDIR)"
-	install -m755 nobre nobred "$(BINDIR)/"
+	install -m755 nobre nobred nobre-team "$(BINDIR)/"
 	@echo "Instalado em $(BINDIR)."
 	@if [ "$(filter update,$(MAKECMDGOALS))" = "" ] && $(SVC_ACTIVE); then \
 	  echo "O nobred está rodando com a versão anterior. Rode 'make restart' para trocar."; fi
@@ -114,13 +114,13 @@ status: ## mostra o serviço e se a API responde
 uninstall: ## desfaz o setup (hooks, status line, skill, serviço) e apaga os binários; o banco fica
 	@test -x "$(BINDIR)/nobre" || { echo "! $(BINDIR)/nobre não encontrado"; exit 1; }
 	"$(BINDIR)/nobre" setup --remover
-	rm -f "$(BINDIR)/nobre" "$(BINDIR)/nobred"
+	rm -f "$(BINDIR)/nobre" "$(BINDIR)/nobred" "$(BINDIR)/nobre-team"
 	@echo "Binários apagados de $(BINDIR)."
 
 uninstall-dry-run: ## mostra o que o make uninstall removeria
 	@test -x "$(BINDIR)/nobre" || { echo "! $(BINDIR)/nobre não encontrado"; exit 1; }
 	"$(BINDIR)/nobre" setup --remover --dry-run
-	@echo "[dry-run] Apagaria $(BINDIR)/nobre e $(BINDIR)/nobred"
+	@echo "[dry-run] Apagaria $(BINDIR)/nobre, $(BINDIR)/nobred e $(BINDIR)/nobre-team"
 
 logs: ## acompanha o log do nobred
 	$(SVC_LOGS)
@@ -147,7 +147,7 @@ test-release-notes: ## testa a extração das notas de versão do CHANGELOG.md
 # Pacotes da release: um tar.gz por plataforma e o checksums.txt.
 DIST_TARGETS = darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
 
-dist: web ## empacota nobre e nobred para macOS e Linux em dist/ (VERSION=v0.1.0)
+dist: web ## empacota nobre, nobred e nobre-team para macOS e Linux em dist/ (VERSION=v0.1.0)
 	rm -rf dist
 	mkdir -p dist/work
 	@set -e; for t in $(DIST_TARGETS); do \
@@ -155,10 +155,10 @@ dist: web ## empacota nobre e nobred para macOS e Linux em dist/ (VERSION=v0.1.0
 	  pkg=nobreai-cockpit_$(VERSION)_$${os}_$${arch}.tar.gz; \
 	  echo "==> $$pkg"; \
 	  mkdir -p $$w; \
-	  for c in nobre nobred; do \
+	  for c in nobre nobred nobre-team; do \
 	    CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w $(GO_LDFLAGS)" -o $$w/$$c ./cmd/$$c; \
 	  done; \
-	  tar -C $$w -czf dist/$$pkg nobre nobred; \
+	  tar -C $$w -czf dist/$$pkg nobre nobred nobre-team; \
 	done
 	rm -rf dist/work
 	@cd dist && if command -v sha256sum >/dev/null 2>&1; then sha256sum *.tar.gz; else shasum -a 256 *.tar.gz; fi > checksums.txt

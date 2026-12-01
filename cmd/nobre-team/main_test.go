@@ -7,12 +7,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/team/api"
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 )
@@ -361,6 +363,54 @@ func TestAvisoHTTPExposto(t *testing.T) {
 		got := avisoHTTPExposto(c.addr, c.pub)
 		if (got != "") != c.avisa {
 			t.Errorf("%s %s: aviso = %q", c.addr, c.pub, got)
+		}
+	}
+}
+
+func TestAvisoSemTrustedProxy(t *testing.T) {
+	proxies := func(s string) []netip.Prefix {
+		p, err := api.ParseTrustedProxies(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const pub = "https://time.exemplo.com"
+	for _, c := range []struct {
+		addr, pub string
+		trusted   []netip.Prefix
+		exemplo   string // "" = não avisa
+	}{
+		{"127.0.0.1:7430", pub, nil, "--trusted-proxy 127.0.0.1"},
+		{"localhost:7430", pub, nil, "--trusted-proxy 127.0.0.1"},
+		{"[::1]:7430", pub, nil, "--trusted-proxy ::1"},
+		{"127.0.0.2:7430", pub, nil, "--trusted-proxy 127.0.0.2"},
+		// --trusted-proxy que não cobre o loopback da escuta
+		{"[::1]:7430", pub, proxies("127.0.0.1"), "--trusted-proxy ::1"},
+		{"127.0.0.1:7430", pub, proxies("10.0.0.1"), "--trusted-proxy 127.0.0.1"},
+		{"127.0.0.1:7430", pub, proxies("::1"), "--trusted-proxy 127.0.0.1"},
+		{"localhost:7430", pub, proxies("10.0.0.0/8"), "--trusted-proxy 127.0.0.1"},
+		// cobre
+		{"127.0.0.1:7430", pub, proxies("127.0.0.1"), ""},
+		{"127.0.0.2:7430", pub, proxies("127.0.0.0/8"), ""},
+		{"[::1]:7430", pub, proxies("::1"), ""},
+		{"[::1]:7430", pub, proxies("10.0.0.1,::1"), ""},
+		{"localhost:7430", pub, proxies("127.0.0.1"), ""},
+		// fora do caso
+		{"127.0.0.1:7430", "http://localhost:7430", nil, ""},
+		{"0.0.0.0:7430", pub, nil, ""},
+		{":7430", pub, nil, ""},
+		{"10.0.0.5:7430", pub, nil, ""},
+	} {
+		got := avisoSemTrustedProxy(c.addr, c.pub, c.trusted)
+		if c.exemplo == "" {
+			if got != "" {
+				t.Errorf("%s %s %v: não devia avisar, veio %q", c.addr, c.pub, c.trusted, got)
+			}
+			continue
+		}
+		if !strings.Contains(got, "("+"ex.: "+c.exemplo+")") {
+			t.Errorf("%s %s %v: aviso = %q, quer o exemplo %q", c.addr, c.pub, c.trusted, got, c.exemplo)
 		}
 	}
 }

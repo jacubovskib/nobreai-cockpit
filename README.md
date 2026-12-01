@@ -183,7 +183,8 @@ O script faz, em ordem:
 1. descobre o sistema (macOS ou Linux) e a arquitetura (arm64 ou amd64);
 2. baixa o pacote da release e o `checksums.txt`;
 3. confere o sha256 e para se não bater;
-4. instala `nobre` e `nobred` em `~/.local/bin`;
+4. instala `nobre` e `nobred` em `~/.local/bin` (o pacote também traz o `nobre-team`, o
+   [servidor do time](#servidor-do-time), que o script não instala);
 5. acrescenta `~/.local/bin` ao PATH do seu shell de login, se faltar;
 6. roda `nobre setup`: hooks, skill e serviço de usuário;
 7. se o nobred que responde depois do setup está em outra versão, reinicia o serviço;
@@ -216,9 +217,9 @@ make setup     # compila, instala em ~/.local/bin e configura tudo
 
 O `make setup` faz, em ordem:
 
-1. `make build`: compila a interface web (`pnpm`) e os binários `nobre` e
-   `nobred`, com a interface embutida.
-2. `make install`: copia os binários para `~/.local/bin`.
+1. `make build`: compila a interface web (`pnpm`) e os binários `nobre`,
+   `nobred` e `nobre-team` (o servidor do time), com a interface embutida.
+2. `make install`: copia os três binários para `~/.local/bin`.
 3. Roda `~/.local/bin/nobre setup`, que:
    - instala os hooks e a status line no `~/.claude/settings.json`, depois de
      gravar um backup `settings.json.bak-<data>` ao lado. O arquivo é regravado
@@ -420,8 +421,9 @@ procurado em `NOBRE_ADDR` (padrão `127.0.0.1:7420`).
 | `make check` | Confere go, node, pnpm, git, curl, systemd (ou launchd), claude ou kiro-cli e o `PATH` |
 | `make setup` | Compila, instala e configura (primeira instalação) |
 | `make setup-dry-run` | Mostra o que o setup mudaria, sem gravar nada |
-| `make build` | Compila `./nobre` e `./nobred` com a interface embutida |
-| `make install` | Copia os binários para `$(BINDIR)` (padrão `~/.local/bin`) sem reiniciar o daemon |
+| `make build` | Compila `./nobre`, `./nobred` e `./nobre-team` com a interface embutida |
+| `make build-team` | Compila só o `./nobre-team` |
+| `make install` | Copia `nobre`, `nobred` e `nobre-team` para `$(BINDIR)` (padrão `~/.local/bin`) sem reiniciar o daemon |
 | `make update` | Reinstala e reinicia o daemon |
 | `make restart` | Reinicia o daemon |
 | `make status` | Mostra o serviço e se a API responde |
@@ -497,21 +499,41 @@ Para fazer backup dos seus dados, copie o `cockpit.db` com o daemon parado.
 
 O `nobre-team` é um servidor separado do `nobred`, para o time compartilhar
 cards (login por e-mail e senha, convites por link). Ele escuta em HTTP; rode-o
-atrás de um proxy reverso com HTTPS (Caddy, nginx) e informe a URL pública:
+atrás de um proxy reverso com HTTPS (Caddy, nginx) e informe a URL pública.
+
+O binário vem nos pacotes da release (`nobreai-cockpit_<versão>_<sistema>_<arq>.tar.gz`, ao lado
+do `nobre` e do `nobred`) e é instalado em `~/.local/bin` pelo `make install`; o `install.sh` não o
+instala. Para compilar só ele, `make build-team` gera `./nobre-team` no clone.
 
 ```bash
-make build-team
-./nobre-team serve --public-url https://time.exemplo.com   # escuta em 127.0.0.1:7430
+# escuta em 127.0.0.1:7430 (padrão); o proxy na mesma máquina conecta por 127.0.0.1
+nobre-team serve --public-url https://time.exemplo.com --trusted-proxy 127.0.0.1
+# escutando em [::1], o proxy conecta por ::1
+nobre-team serve --public-url https://time.exemplo.com --addr '[::1]:7430' --trusted-proxy ::1
 ```
 
 O banco fica em `$XDG_DATA_HOME/nobre-team/team.db` (`--db` muda; `--addr` muda a porta).
 Com `--public-url` sem `https://` o cookie de sessão não leva `Secure` (o servidor avisa no log se
 escutar fora do loopback). O `invite` precisa usar o mesmo `--db` do `serve`.
 
+Atrás do proxy, informe em `--trusted-proxy` o endereço por onde ele conecta (IPs ou CIDRs
+separados por vírgula). Com o proxy na mesma máquina, é o endereço de loopback da escuta: o
+`127.0.0.1` do `--addr` padrão, ou `::1` se a escuta for em `[::1]`. Assim o IP do cliente vem do
+`X-Forwarded-For` e os limites de login valem por cliente; sem isso, todos dividem o limite do IP
+do proxy. Quando a URL é https e a escuta é loopback, o `serve` avisa no log se falta a opção ou se
+ela não cobre o endereço da escuta, com o valor a usar.
+
+Além do limite por IP, há um limite global de tentativas de login, somando todas as origens
+(rajada de 300, cinco por segundo). Quando ele se esgota, o `serve` avisa no log (no máximo uma
+vez por minuto) e, até recarregar, só entra quem já entrou daquele IP (login certo, convite aceito
+ou link de redefinição usado de lá); os outros recebem "muitas tentativas". Para quem ficou barrado
+num IP novo, a saída é um link de redefinição: `nobre-team reset-password --public-url ... --email
+x@y` no servidor, que abre a sessão e torna aquele IP conhecido.
+
 O primeiro admin nasce de um convite criado na linha de comando:
 
 ```bash
-./nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
+nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
 # imprime https://time.exemplo.com/convite/<token> (vale 7 dias, uso único)
 ```
 
@@ -532,7 +554,8 @@ make uninstall
 ```
 
 O `make uninstall` roda `nobre setup --remover` e depois apaga os binários de
-`~/.local/bin`. O `--remover` desfaz o setup na ordem certa:
+`~/.local/bin`: `nobre`, `nobred` e também o `nobre-team`. O `--remover` desfaz o
+setup na ordem certa:
 
 1. tira os hooks do Cockpit do `~/.claude/settings.json` e devolve a status
    line original, mantendo os hooks e as configurações de outras ferramentas
@@ -541,6 +564,11 @@ O `make uninstall` roda `nobre setup --remover` e depois apaga os binários de
 3. para o `nobred` e apaga a unidade do systemd.
 
 O banco em `~/.local/share/nobreai-cockpit/` fica, caso você queira guardá-lo.
+
+O setup não conhece o servidor do time: se você criou um serviço próprio para o
+`nobre-team` (unidade do systemd, LaunchAgent), pare e remova esse serviço antes do
+`make uninstall`, que só apaga o binário. O banco do time
+(`$XDG_DATA_HOME/nobre-team/team.db`, ou o `--db` que você usou) também fica.
 Depois, reinicie as sessões do Claude Code que estiverem abertas: cada sessão
 guarda os hooks de quando começou e continuaria chamando o `nobre` apagado.
 
@@ -550,7 +578,7 @@ guarda os hooks de quando começou e continuaria chamando o `nobre` apagado.
 go run ./cmd/nobred          # daemon em :7420 (use NOBRE_ADDR para outra porta)
 pnpm -C web dev              # Vite em :5173, com proxy de /api para o daemon
 make test                    # go vet, go test e vitest
-make dist                    # empacota os binários de macOS e Linux em dist/
+make dist                    # empacota nobre, nobred e nobre-team de macOS e Linux em dist/
 make test-install            # testa o install.sh com binários falsos
 make test-release-notes      # testa a extração das notas do CHANGELOG.md
 ```

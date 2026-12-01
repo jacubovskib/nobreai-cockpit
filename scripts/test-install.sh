@@ -120,7 +120,12 @@ EOF
 #!/bin/sh
 echo "nobred $*" >>"$T_LOG"
 EOF
-	chmod 755 "$1/nobre" "$1/nobred"
+	# O pacote também traz o servidor do time, que o install.sh não instala.
+	cat >"$1/nobre-team" <<'EOF'
+#!/bin/sh
+echo "nobre-team $*" >>"$T_LOG"
+EOF
+	chmod 755 "$1/nobre" "$1/nobred" "$1/nobre-team"
 }
 
 # Comandos falsos no começo do PATH. O curl decide pela URL (o último
@@ -184,7 +189,7 @@ escreve_release() { # <dir>
 	mkdir -p "$1"
 	escreve_falsos "$1/work"
 	for t in darwin_arm64 darwin_amd64 linux_amd64 linux_arm64; do
-		tar -C "$1/work" -czf "$1/nobreai-cockpit_vT_$t.tar.gz" nobre nobred
+		tar -C "$1/work" -czf "$1/nobreai-cockpit_vT_$t.tar.gz" nobre nobred nobre-team
 	done
 	rm -rf "$1/work"
 	(cd "$1" && for f in *.tar.gz; do printf '%s  %s\n' "$(sha256 "$f")" "$f"; done >checksums.txt)
@@ -233,6 +238,7 @@ roda
 assert_exit 0
 assert_file "$BINDIR/nobre"
 assert_file "$BINDIR/nobred"
+assert_no_file "$BINDIR/nobre-team"
 assert_count "$H/.zprofile" "# nobreai-cockpit: PATH" 1
 assert_contains "$(log)" "nobre setup" "log"
 assert_not_contains "$(log)" "stdin-com-dados" "log"
@@ -413,6 +419,8 @@ if [ -f "$ROOT/dist/checksums.txt" ]; then
 	assert_exit 0
 	assert_not_contains "$(log)" "launchctl" "log"
 	assert_not_contains "$(log)" "systemctl" "log"
+	assert_contains "$(tar -tzf "$ROOT/dist/$PKG")" "nobre-team" "conteúdo de $PKG"
+	assert_no_file "$BINDIR/nobre-team"
 	V=$(env -i HOME="$H" PATH="$P" NOBRE_ADDR=127.0.0.1:1 "$BINDIR/nobre" version </dev/null 2>&1)
 	case "$V" in
 	"nobre $VER"*) ;;
