@@ -1,5 +1,6 @@
+import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { inputFor, registerInput, type TileInputHandle } from './inputRegistry'
+import { inputFor, registerInput, useInputReady, type TileInputHandle } from './inputRegistry'
 
 const handle = (): TileInputHandle => ({ insert: vi.fn(), pickPrompt: vi.fn(), focus: vi.fn() })
 
@@ -32,5 +33,17 @@ describe('registro de entrada', () => {
     expect(inputFor('x')).toBe(h2)
     off2()
     expect(inputFor('x')).toBeNull()
+  })
+})
+
+describe('useInputReady', () => {
+  it('vira true ao registrar e false ao cancelar', () => {
+    const { result } = renderHook(() => useInputReady('r1'))
+    expect(result.current).toBe(false)
+    let off: () => void = () => {}
+    act(() => { off = registerInput('r1', handle()) })
+    expect(result.current).toBe(true)
+    act(() => off())
+    expect(result.current).toBe(false)
   })
 })

@@ -1,0 +1,120 @@
+import '@testing-library/jest-dom/vitest'
+import { forwardRef, useImperativeHandle } from 'react'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { TerminalInfo } from '../../api/terminals'
+import type { TerminalHandle, TerminalViewProps } from '../../ui/TerminalView'
+import { TerminalPanel, type TerminalPanelProps } from './TerminalPanel'
+import { resetDrafts, saveText } from './inputDrafts'
+
+let last: TerminalViewProps | null = null
+vi.mock('../../ui/LazyTerminalView', () => ({
+  LazyTerminalView: forwardRef<TerminalHandle, TerminalViewProps>(function Fake(props, ref) {
+    last = props
+    useImperativeHandle(ref, () => ({ setReadonly: vi.fn(), kill: vi.fn(), fit: vi.fn(), reconnect: vi.fn(), holdFit: vi.fn(), releaseFit: vi.fn() }))
+    return <div data-testid="fake-term" />
+  }),
+}))
+
+const term = (o: Partial<TerminalInfo> = {}): TerminalInfo => ({
+  id: 't1', card_key: 'NAC-7', agent: 'claude', origin: 'cockpit', title: '', pid: 1,
+  started_at: new Date().toISOString(), ended_at: null, exit_code: null, cols: 120, rows: 40, clients: 1, ...o,
+})
+
+function setup(over: Partial<TerminalPanelProps> = {}) {
+  const props: TerminalPanelProps = { t: term(), project: null, projects: [], cardKey: 'NAC-7', ctxPct: null, ctxLimit: 80, escCloses: true, onClose: vi.fn(), ...over }
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const ui = (p: TerminalPanelProps) => <QueryClientProvider client={qc}><MemoryRouter><TerminalPanel {...p} /></MemoryRouter></QueryClientProvider>
+  const r = render(ui(props))
+  return { props, ...r, rerenderWith: (o: Partial<TerminalPanelProps>) => r.rerender(ui({ ...props, ...o })) }
+}
+
+beforeEach(() => {
+  last = null
+  resetDrafts()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })))
+})
+
+describe('TerminalPanel', () => {
+  it('é um diálogo com o nome do agente e mostra agente, card e ao vivo', () => {
+    setup()
+    const d = screen.getByRole('dialog', { name: 'Terminal Claude Code' })
+    expect(d).toHaveAttribute('aria-modal', 'true')
+    expect(d).toHaveTextContent('Claude Code')
+    expect(d).toHaveTextContent('NAC-7')
+    expect(d).toHaveTextContent('ao vivo')
+  })
+
+  it('terminal da plataforma: fitOnOpen, sem readonly, restoreSize do primeiro render', () => {
+    const { rerenderWith } = setup()
+    expect(last?.fitOnOpen).toBe(true)
+    expect(last?.readonly).toBeFalsy()
+    expect(last?.grid).toBe(true)
+    expect(last?.restoreSize).toEqual({ cols: 120, rows: 40 })
+    rerenderWith({ t: term({ cols: 200, rows: 60 }) })
+    expect(last?.restoreSize).toEqual({ cols: 120, rows: 40 })
+  })
+
+  it('nobre run: readonly e maxFont 22, sem fitOnOpen nem restoreSize', () => {
+    setup({ t: term({ origin: 'nobre run' }) })
+    expect(last?.readonly).toBe(true)
+    expect(last?.maxFont).toBe(22)
+    expect(last?.fitOnOpen).toBeFalsy()
+    expect(last?.restoreSize).toBeUndefined()
+  })
+
+  it('Fechar chama onClose', () => {
+    const { props } = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }))
+    expect(props.onClose).toHaveBeenCalledOnce()
+  })
+
+  it('Esc fecha, exceto com escCloses falso, foco no terminal ou evento já tratado', () => {
+    const a = setup()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(a.props.onClose).toHaveBeenCalledOnce()
+    a.unmount()
+
+    const b = setup({ escCloses: false })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(b.props.onClose).not.toHaveBeenCalled()
+    b.unmount()
+
+    const c = setup()
+    const inner = document.querySelector('[data-interactive="1"]') as HTMLElement
+    expect(inner).not.toBeNull()
+    fireEvent.keyDown(inner, { key: 'Escape' })
+    expect(c.props.onClose).not.toHaveBeenCalled()
+    c.unmount()
+
+    const d = setup()
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    ev.preventDefault()
+    window.dispatchEvent(ev)
+    expect(d.props.onClose).not.toHaveBeenCalled()
+  })
+
+  it('terminal encerrado: sem barra e com o código', () => {
+    setup({ t: term({ ended_at: new Date().toISOString(), exit_code: 3 }) })
+    expect(screen.getByText('encerrado (código 3)')).toBeInTheDocument()
+    expect(screen.queryByLabelText(/Enviar ao agente/)).toBeNull()
+  })
+
+  it('terminal vivo mostra a barra', () => {
+    setup()
+    expect(screen.getByLabelText('Enviar ao agente Claude Code')).toBeInTheDocument()
+  })
+
+  it('a barra parte do rascunho salvo', () => {
+    saveText('t1', 'rascunho do tile')
+    setup()
+    expect(screen.getByDisplayValue('rascunho do tile')).toBeInTheDocument()
+  })
+
+  it('o foco vai para a barra ao abrir', () => {
+    setup()
+    expect(screen.getByLabelText('Enviar ao agente Claude Code')).toHaveFocus()
+  })
+})
