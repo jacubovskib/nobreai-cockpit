@@ -59,7 +59,7 @@ describe('voltaPara', () => {
     expect(volta('/dispositivo?codigo=AB-12')).toBe('/dispositivo?codigo=AB-12')
     expect(volta('/card/PRD-1#perguntas')).toBe('/card/PRD-1#perguntas')
   })
-  it.each(['/\t/evil.com', '/\n/evil.com', '/\r/evil.com', '/\\evil.com', '//evil.com', 'https://evil.com', 'javascript:alert(1)', 'http://[', ''])(
+  it.each(['/\t/evil.com', '/\n/evil.com', '/\r/evil.com', '/\\evil.com', '//evil.com', 'https://evil.com', 'javascript:alert(1)', 'http://[', '', '/.//evil.com', '/x/..//evil.com', '/%2e//evil.com'])(
     'recusa %j', (raw) => expect(volta(raw)).toBe('/'),
   )
   it('sem ?volta= vai para o board', () => expect(voltaPara(new URLSearchParams())).toBe('/'))

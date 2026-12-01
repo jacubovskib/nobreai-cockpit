@@ -46,14 +46,18 @@ export function duration(sec: number) {
 }
 
 // Destino depois do login: só caminhos do próprio site. Quem decide é o
-// parser de URL do navegador (ele ignora tab e quebra de linha e trata \ como
-// /), não uma conferência de prefixo.
+// parser de URL do navegador (ele ignora tab e quebra de linha, trata \ como
+// / e resolve . e ..), não uma conferência de prefixo.
 export function voltaPara(params: URLSearchParams) {
   const v = params.get('volta') ?? ''
   if (v === '') return '/'
   try {
     const u = new URL(v, location.origin)
-    return u.origin === location.origin ? u.pathname + u.search + u.hash : '/'
+    if (u.origin !== location.origin) return '/'
+    // "/.//evil.com" resolve para o pathname "//evil.com": o resultado também
+    // tem de ser um caminho do próprio site quando lido de novo.
+    const out = u.pathname + u.search + u.hash
+    return !out.startsWith('//') && new URL(out, location.origin).origin === location.origin ? out : '/'
   } catch {
     return '/'
   }

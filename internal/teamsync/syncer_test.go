@@ -684,3 +684,30 @@ func TestSyncer_DesligarSemLoginNaoGuardaAviso(t *testing.T) {
 		t.Fatalf("pendentes = %v", ids)
 	}
 }
+
+// Login de novo não apaga a data de cada campo: o título antigo do dev, que
+// volta a subir inteiro, não passa por cima do título mais novo do PM só
+// porque o card teve outra escrita ("onde parei") depois.
+func TestSyncer_LoginDeNovoMantemADataDosCampos(t *testing.T) {
+	e := newSyncEnv(t)
+	e.loginWeb()
+	c := e.card("Original")
+	e.tick()
+	key, _ := e.local.TeamKeys()
+	time.Sleep(20 * time.Millisecond)
+	pm := "PM (novo)"
+	if _, _, err := e.st.PatchCard(key[c.ID], teamstore.CardPatch{Title: &pm}, e.member.ID, "web", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(20 * time.Millisecond)
+	must(t, e.local.SetWhereStopped(c.ID, "parei", time.Now()))
+	must(t, e.sy.Logout(context.Background()))
+	e.loginWeb()
+	e.clock.Add(time.Minute)
+	e.tick()
+	srv, err := e.st.Card(key[c.ID])
+	must(t, err)
+	if srv.Title.Value != pm || srv.Dev.WhereStopped != "parei" || !srv.Synced {
+		t.Fatalf("título = %q, onde parei = %q, synced = %v", srv.Title.Value, srv.Dev.WhereStopped, srv.Synced)
+	}
+}
