@@ -79,7 +79,7 @@ func (s *Store) ListMembers() ([]Member, error) {
 
 // RemoveMember marca removed_at, tira o membro de responsável dos cards (cada
 // card ganha uma mudança de responsável em card_changes, feita por `by` com a
-// origem dada), apaga as sessões de login e os IPs conhecidos dele e anula os
+// origem dada), revoga os dispositivos, apaga as sessões de login e os IPs conhecidos dele e anula os
 // convites pendentes criados por ele ou endereçados ao e-mail dele (vencem em
 // `at`) e os links de redefinição de senha. Remover o único admin ativo → ErrConflict.
 func (s *Store) RemoveMember(id, by int64, origin string, at time.Time) error {
@@ -134,6 +134,9 @@ func (s *Store) RemoveMember(id, by int64, origin string, at time.Time) error {
 			}
 		}
 		if _, err := tx.Exec(`DELETE FROM login_sessions WHERE member_id = ?`, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE devices SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL`, ts, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM login_known_ips WHERE member_id = ?`, id); err != nil {
