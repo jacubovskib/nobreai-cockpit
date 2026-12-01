@@ -49,9 +49,11 @@ terminal pela web, sem abrir janela nenhuma no sistema.
   cabeçalho, ao lado do `⤢`. Duplo clique no cabeçalho do tile também abre. O
   clique simples continua só selecionando. Duplo clique no corpo do terminal
   não abre (ali ele seleciona palavra).
-- Tile em pausa ou encerrado também abre (encerrado mostra a saída final, sem
-  barra).
-- Fecha pelo botão **Fechar** (sempre funciona) e por `Esc`, com esta
+- Tile em pausa ou encerrado também abre. Terminal já encerrado ao abrir é
+  tratado como o de `nobre run`: só assistindo (fonte até 22 px, sem ajuste
+  nem devolução do tamanho), com a saída final e sem barra.
+- Fecha pelo botão **Fechar** (sempre funciona), pelo clique no fundo
+  escurecido e por `Esc`, com esta
   precedência: se o foco está dentro de um terminal interativo
   (`[data-interactive="1"]`), a tecla é do agente e não fecha; se a paleta
   `Ctrl+K` está aberta, fecha a paleta; se a lista do `#` está aberta, fecha a
@@ -66,6 +68,9 @@ terminal pela web, sem abrir janela nenhuma no sistema.
   da página a partir de baixo (altura 100% da janela menos 48 px no topo, onde
   a grade aparece escurecida); entra com transição de 180 ms de baixo para
   cima, sem transição com `prefers-reduced-motion`.
+- Atrás do painel, uma camada fixa semitransparente (`rgba(0,0,0,.5)`) cobre a
+  janela inteira, inclusive a faixa de 48 px do topo; clicar nela fecha o
+  painel.
 - Cabeçalho: agente, projeto, card (link), estado (ao vivo, encerrado com
   código, reconectando), percentual de contexto quando houver, **Fechar**.
 - Corpo em duas colunas: terminal `minmax(0, 4fr)` e peças `minmax(220px, 1fr)`.
@@ -79,11 +84,17 @@ terminal pela web, sem abrir janela nenhuma no sistema.
 - **Terminal da plataforma** (origem diferente de `nobre run`): o painel abre
   já interagindo e ajusta o PTY ao tamanho do painel ao conectar, sem esperar
   uma tecla. Ao fechar, devolve ao PTY o tamanho que ele tinha quando o painel
-  abriu (`cols`/`rows` do `TerminalInfo` naquele momento), para o tile da grade
-  não ficar cortado.
+  abriu, para o tile da grade não ficar cortado. Esse tamanho vem do próprio
+  socket: é o da primeira mensagem `info` que o servidor manda ao conectar (o
+  `TerminalInfo` da lista não é recarregado depois do resize e pode trazer as
+  medidas do painel). Nenhum resize sai antes desse `info`; reconexões não
+  trocam o tamanho guardado; sem `info`, nada é devolvido.
 - **Terminal de `nobre run`**: o painel só assiste, nunca redimensiona. A fonte
   cresce até 22 px para o terminal ocupar o painel (na grade o teto continua
-  13 px). A barra aparece depois de "Liberar entrada", como no tile.
+  13 px). A fonte é conferida de novo quando a tela do xterm redesenha (a
+  primeira medida pode ser a do tamanho antigo) e, depois de crescer e
+  encolher, só volta a crescer quando o painel muda de tamanho ou chega outro
+  `info`. A barra aparece depois de "Liberar entrada", como no tile.
 
 ### Grade em pausa
 
@@ -117,18 +128,28 @@ do terminal aberto volta em "assistir".
     campo de caminho absoluto. O padrão é o projeto da aba atual.
   - **Agente**: os de `GET /api/agents` com `detection.found`; os outros
     aparecem desligados com "(não instalado)". Sem nenhum instalado, o botão de
-    criar fica desligado e aparece "Nenhum agente instalado."
+    criar fica desligado e aparece "Nenhum agente instalado." (também quando
+    `GET /api/agents` falha, já na primeira tentativa)
   - **Card** (opcional): os não concluídos do projeto escolhido (e dos filhos
     dele); "Nenhum" é o padrão. Com "Outra pasta…" o campo some.
 - Criar:
   - sem card: `POST /api/terminals {agent, dir}`;
   - com card: `POST /api/cards/{key}/continue {agent, mode: 'background'}` (o
-    servidor decide pasta e branch e entrega o pacote de retomada). O 409 de
-    sessão viva aparece em linha com **Forçar mesmo assim**, como no card.
+    servidor decide pasta e branch e entrega o pacote de retomada; o projeto
+    não precisa ter pasta). O 409 de sessão viva (`code: live_session`)
+    aparece em linha com **Forçar mesmo assim**, como no card; outros 409 só
+    mostram a mensagem.
+  - projeto sem pasta e sem card: "Este projeto não tem pasta definida. Use
+    Outra pasta…" e o botão fica desligado.
 - Erros aparecem em linha com a mensagem do servidor (pasta inexistente,
-  terminais demais, agente sem binário).
+  terminais demais, agente sem binário) e somem ao mudar projeto, agente, card
+  ou caminho.
+- Com a criação em andamento o diálogo não fecha (Esc, Cancelar e fundo).
+- Foco começa no Projeto, Tab fica preso no diálogo e, ao fechar, o foco volta
+  ao botão **Novo terminal**. Com o diálogo aberto, `Ctrl+K` não abre a paleta.
 - Com sucesso o diálogo fecha, a lista é recarregada e, quando o terminal novo
-  chega nela, o painel abre nele.
+  chega nela, a grade vai para a aba "Todos" com o estado "Todos" (para o tile
+  estar lá ao fechar) e o painel abre nele.
 
 ## Decisões minhas (o usuário aprovou o desenho, não estes detalhes)
 
