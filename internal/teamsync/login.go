@@ -1,0 +1,116 @@
+package teamsync
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
+)
+
+// loginRun é um login por código em andamento; o worker consulta o servidor
+// até o membro aprovar ou o código vencer.
+type loginRun struct {
+	url        string
+	deviceCode string
+	interval   time.Duration
+	nextPoll   time.Time
+	state      LoginState
+}
+
+// StartLogin abre o pedido no servidor e devolve o código para o membro
+// aprovar no navegador. O nome do dispositivo é o hostname.
+func (s *Syncer) StartLogin(ctx context.Context, url string) (LoginState, error) {
+	url = strings.TrimRight(strings.TrimSpace(url), "/")
+	if err := syncproto.CheckServerURL(url); err != nil {
+		return LoginState{}, err
+	}
+	name, err := os.Hostname()
+	if err != nil || name == "" {
+		name = "nobred"
+	}
+	ds, err := (&Client{URL: url, HC: s.HC}).StartDevice(ctx, name)
+	if err != nil {
+		var he *HTTPError
+		if errors.As(err, &he) {
+			return LoginState{}, err
+		}
+		return LoginState{}, errors.New(msgSemRede)
+	}
+	now := s.now()
+	interval := time.Duration(ds.Interval) * time.Second
+	if interval <= 0 {
+		interval = 3 * time.Second
+	}
+	run := &loginRun{
+		url: url, deviceCode: ds.DeviceCode, interval: interval, nextPoll: now.Add(interval),
+		state: LoginState{
+			UserCode: ds.UserCode, VerifyURL: ds.VerifyURL, State: "pendente",
+			ExpiresAt: now.Add(time.Duration(ds.ExpiresIn) * time.Second),
+		},
+	}
+	s.mu.Lock()
+	s.login = run
+	s.mu.Unlock()
+	return run.state, nil
+}
+
+// pollLogin consulta o login pendente quando chega a hora.
+func (s *Syncer) pollLogin(ctx context.Context) {
+	s.mu.Lock()
+	run := s.login
+	if run == nil || run.state.State != "pendente" {
+		s.mu.Unlock()
+		return
+	}
+	now := s.now()
+	if now.After(run.state.ExpiresAt) {
+		run.state.State = "vencido"
+		s.mu.Unlock()
+		s.changed("team")
+		return
+	}
+	if now.Before(run.nextPoll) {
+		s.mu.Unlock()
+		return
+	}
+	run.nextPoll = now.Add(run.interval)
+	url, code := run.url, run.deviceCode
+	s.mu.Unlock()
+
+	tok, pending, err := (&Client{URL: url, HC: s.HC}).PollDevice(ctx, code)
+	if pending {
+		return
+	}
+	var he *HTTPError
+	switch {
+	case errors.As(err, &he) && he.Status == http.StatusGone:
+		s.setLogin(run, "vencido")
+	case errors.As(err, &he) && he.Final():
+		s.setLogin(run, "erro")
+	case err != nil:
+		// Falha de rede: tenta de novo na próxima hora, até o código vencer.
+	default:
+		cfg := Config{URL: url, Token: tok.Token, DeviceID: tok.DeviceID, Member: tok.Member}
+		if err := SaveConfig(s.ConfigPath, cfg); err != nil {
+			s.logf("time: gravar team.json: %v", err)
+			s.setLogin(run, "erro")
+			return
+		}
+		s.mu.Lock()
+		s.cfgLoaded = false // relê o arquivo novo na próxima consulta
+		s.revokedToken, s.lastError = "", ""
+		s.mu.Unlock()
+		s.setLogin(run, "ok")
+	}
+}
+
+func (s *Syncer) setLogin(run *loginRun, state string) {
+	s.mu.Lock()
+	run.state.State = state
+	s.mu.Unlock()
+	s.changed("team")
+}
