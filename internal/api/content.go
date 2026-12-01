@@ -23,7 +23,7 @@ func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 // withCardKey resolve {key} e chama h com o card.
 func (s *server) withCardKey(h func(http.ResponseWriter, *http.Request, domain.Card, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		c, err := s.st.GetCard(r.PathValue("key"))
+		c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 		if err != nil {
 			writeStoreError(w, err, msgCardNotFound)
 			return

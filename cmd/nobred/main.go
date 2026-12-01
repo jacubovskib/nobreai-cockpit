@@ -30,6 +30,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/resources"
 	"github.com/nobretech/nobreai-cockpit/internal/rtk"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/teamsync"
 )
 
 const defaultAddr = "127.0.0.1:7420"
@@ -167,7 +168,21 @@ func run(dbPath string, seedDemo bool) error {
 	if seedDemo {
 		apiRTK = nil
 	}
+	// Sincronização com o servidor do time: o modo demo não sincroniza
+	// (Deps.Team nil: as rotas /api/team* respondem 503).
+	var syncer *teamsync.Syncer
+	var apiTeam api.TeamSync
+	if !seedDemo {
+		syncer = &teamsync.Syncer{St: st, ConfigPath: teamsync.DefaultConfigPath(), Now: time.Now, Logf: log.Printf,
+			OnChange: func(kinds ...string) {
+				for _, k := range kinds {
+					hub.Publish(k)
+				}
+			}}
+		apiTeam = syncer
+	}
 	handler := api.New(st, api.Deps{
+		Team:        apiTeam,
 		Integration: integ,
 		Now:         time.Now,
 		ProcRoot:    proc.Root,
@@ -230,6 +245,14 @@ func run(dbPath string, seedDemo bool) error {
 			mon.Run(ctx, 30*time.Second, 5*time.Minute)
 		}()
 		defer func() { stop(); <-monDone }()
+	}
+	if syncer != nil {
+		teamDone := make(chan struct{})
+		go func() {
+			defer close(teamDone)
+			syncer.Run(ctx)
+		}()
+		defer func() { stop(); <-teamDone }()
 	}
 	go monitor.Sampler.Run(ctx, 5*time.Second)
 	go monitor.Meter.Run(ctx)

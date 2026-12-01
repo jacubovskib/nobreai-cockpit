@@ -1,6 +1,7 @@
 package gitinfo
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,5 +77,24 @@ func TestGitInfoTempRepo(t *testing.T) {
 	other := t.TempDir()
 	if g.Branch(other) != "" || g.Head(other) != "" || g.Clean(other) {
 		t.Fatal("diretório fora de repo deveria dar vazio / não limpo")
+	}
+}
+
+func TestRemoteURL_OriginPrimeiroERemoteQualquer(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git não instalado")
+	}
+	dir := t.TempDir()
+	run(t, dir, "init", "-q", "-b", "main")
+	if _, err := RemoteURL(dir); !errors.Is(err, ErrNoRemote) {
+		t.Fatalf("sem remote: %v", err)
+	}
+	run(t, dir, "remote", "add", "outro", "git@github.com:o/outro.git")
+	if u, err := RemoteURL(dir); err != nil || u != "git@github.com:o/outro.git" {
+		t.Fatalf("remote qualquer: %q %v", u, err)
+	}
+	run(t, dir, "remote", "add", "origin", "git@github.com:o/api.git")
+	if u, err := RemoteURL(dir); err != nil || u != "git@github.com:o/api.git" {
+		t.Fatalf("origin primeiro: %q %v", u, err)
 	}
 }

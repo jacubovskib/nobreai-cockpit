@@ -54,6 +54,9 @@ func ForCard(st *store.Store, git gitinfo.GitInfo, c domain.Card, exclude string
 		}
 	}
 	var fam Family
+	if tc, err := st.TeamCard(c.ID); err == nil {
+		fam.TeamKey = tc.TeamKey
+	}
 	if c.ParentID != nil {
 		if e, err := st.GetCardByID(*c.ParentID); err == nil {
 			fam.Epic = &e

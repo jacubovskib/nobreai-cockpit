@@ -90,7 +90,7 @@ func (s *server) continuePreview(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	c, err := s.st.GetCard(r.PathValue("key"))
+	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 	if err != nil {
 		writeStoreError(w, err, msgCardNotFound)
 		return
@@ -110,7 +110,7 @@ func (s *server) continueCard(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	s.continueKey(w, r.PathValue("key"), in)
+	s.continueKey(w, s.localKey(r.PathValue("key")), in)
 }
 
 // continueInput é o corpo do Continuar.
