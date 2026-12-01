@@ -694,3 +694,159 @@ func TestLogin_BloqueioNaoSeEstende(t *testing.T) {
 		t.Fatalf("aos 15 min deveria liberar: %v", err)
 	}
 }
+
+// Uma enxurrada de um IP só, com e-mails aleatórios, não chega ao bcrypt além
+// da rajada do balde e não impede o login de outro IP.
+func TestLogin_EnxurradaDeUmIPNaoBarraOutro(t *testing.T) {
+	e := novo(t)
+	var mu sync.Mutex
+	chamadas := 0
+	e.a.compare = func(hash, pw []byte) error {
+		if string(pw) == "errada" {
+			mu.Lock()
+			chamadas++
+			mu.Unlock()
+			return bcrypt.ErrMismatchedHashAndPassword
+		}
+		return bcrypt.CompareHashAndPassword(hash, pw)
+	}
+	const n, ipX = 50, "203.0.113.50"
+	res := make(chan error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _, err := e.a.Login("x"+strconv.Itoa(i)+"@x.com", "errada", ipX)
+			res <- err
+		}(i)
+	}
+	wg.Wait()
+	close(res)
+	many := 0
+	for err := range res {
+		switch {
+		case errors.Is(err, ErrTooMany):
+			many++
+		case !errors.Is(err, ErrInvalid):
+			t.Fatalf("erro inesperado: %v", err)
+		}
+	}
+	if chamadas > ipBurst || many != n-chamadas {
+		t.Fatalf("bcrypts do IP = %d (máx. %d), ErrTooMany = %d", chamadas, ipBurst, many)
+	}
+	if n := contaFalhas(t, e); n != chamadas {
+		t.Fatalf("barrado pelo limite por IP gravou: %d linhas para %d bcrypts", n, chamadas)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "198.51.100.7"); err != nil {
+		t.Fatalf("outro IP: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipX); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP da enxurrada, e-mail novo: %v", err)
+	}
+	// uma ficha nova a cada ipRefill
+	e.now = e.now.Add(ipRefill)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipX); err != nil {
+		t.Fatalf("depois de %v: %v", ipRefill, err)
+	}
+}
+
+// Login certo devolve a ficha: quem acerta a senha não esgota o balde.
+func TestLogin_AcertoDevolveFicha(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < 3*ipBurst; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); err != nil {
+			t.Fatalf("login %d: %v", i, err)
+		}
+	}
+}
+
+// O par (membro, IP) de um login certo pula o teto por e-mail; IP nunca visto
+// continua barrado pelo teto, e o limite de 5 do par continua valendo.
+func TestLogin_ParConhecidoPulaTeto(t *testing.T) {
+	e := novo(t)
+	const casa = "192.0.2.10"
+	e.entraDe(t, "ana@x.com", "senha-do-admin", casa)
+	e.esgotaTeto(t, "ana@x.com")
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "192.0.2.77"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP nunca visto: %v", err)
+	}
+	e.entraDe(t, "ana@x.com", "senha-do-admin", casa)
+	for i := 0; i < 5; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "errada", casa); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", casa); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("par conhecido com 5 falhas: %v", err)
+	}
+}
+
+// Usar um link de redefinição esquece os IPs conhecidos do membro.
+func TestLogin_ResetEsqueceParesConhecidos(t *testing.T) {
+	e := novo(t)
+	const casa = "192.0.2.10"
+	e.entraDe(t, "ana@x.com", "senha-do-admin", casa)
+	tok, err := e.a.CreatePasswordReset("ana@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.ResetPassword(tok, "senha-nova-da-ana"); err != nil {
+		t.Fatal(err)
+	}
+	e.esgotaTeto(t, "ana@x.com")
+	if _, _, err := e.a.Login("ana@x.com", "senha-nova-da-ana", casa); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP de antes do reset: %v", err)
+	}
+}
+
+// IPv6 conta por /64; IPv4 por endereço.
+func TestLogin_IPv6PorBloco64(t *testing.T) {
+	e := novo(t)
+	for i := 1; i <= 5; i++ {
+		ip := "2001:db8:1:2::" + strconv.Itoa(i)
+		if _, _, err := e.a.Login("ana@x.com", "errada", ip); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:1:2:ffff::99"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("mesmo /64: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:1:3::1"); err != nil {
+		t.Fatalf("outro /64: %v", err)
+	}
+}
+
+func TestChaveIP(t *testing.T) {
+	for in, quer := range map[string]string{
+		"198.51.100.1":         "198.51.100.1",
+		"::ffff:198.51.100.1":  "198.51.100.1",
+		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64",
+		"2001:db8:1:2:bbbb::9": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":      "2001:db8:1:3::/64",
+		"fe80::1%eth0":         "fe80::/64",
+		"não-é-ip":             "não-é-ip",
+	} {
+		if got := chaveIP(in); got != quer {
+			t.Errorf("chaveIP(%q) = %q, quer %q", in, got, quer)
+		}
+	}
+}
+
+func (e *env) entraDe(t *testing.T, email, pw, ip string) {
+	t.Helper()
+	if _, _, err := e.a.Login(email, pw, ip); err != nil {
+		t.Fatalf("login de %s: %v", ip, err)
+	}
+}
+
+// esgotaTeto gasta as 30 tentativas do e-mail vindas de 6 IPs de atacante.
+func (e *env) esgotaTeto(t *testing.T, email string) {
+	t.Helper()
+	for i := 0; i < maxFailuresAll; i++ {
+		ip := "203.0.113." + strconv.Itoa(100+i/maxFailuresIP)
+		if _, _, err := e.a.Login(email, "errada", ip); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("atacante %d: %v", i, err)
+		}
+	}
+}

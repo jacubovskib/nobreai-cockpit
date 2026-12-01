@@ -53,6 +53,18 @@ CREATE TABLE login_failures (
 CREATE INDEX idx_login_failures_email ON login_failures(email, ip, at);
 CREATE INDEX idx_login_failures_at ON login_failures(at);
 
+-- IPs de onde cada membro já entrou com a senha certa (IPv6 por /64). Daqui
+-- o login não esbarra no teto por e-mail. Só cresce com login certo; pares
+-- sem uso há 90 dias são podados, e remover o membro ou usar um link de
+-- redefinição apaga os dele.
+CREATE TABLE login_known_ips (
+  member_id INTEGER NOT NULL REFERENCES members(id),
+  ip        TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  PRIMARY KEY (member_id, ip)
+);
+CREATE INDEX idx_login_known_ips_seen ON login_known_ips(last_seen);
+
 -- Links de redefinição de senha (nobre-team reset-password): só o hash do
 -- token, uso único.
 CREATE TABLE password_resets (

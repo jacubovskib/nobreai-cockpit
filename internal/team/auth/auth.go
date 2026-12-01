@@ -68,6 +68,7 @@ type Auth struct {
 	compare func(hash, pw []byte) error // nil usa bcrypt; os testes trocam
 	semOnce sync.Once
 	sem     chan struct{}
+	porIP   baldes // limite por IP do cliente (limiteip.go)
 }
 
 // vaga ocupa uma vaga do semáforo de bcrypt; devolve a função que a libera.
@@ -275,31 +276,50 @@ func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) 
 }
 
 // Login confere e-mail e senha e abre uma sessão de 30 dias. ip é o IP do
-// cliente (veja api.ClientIP).
+// cliente (veja api.ClientIP); nos limites vale chaveIP (IPv6 por /64).
 //
-// Ordem: e-mail implausível → ErrInvalid sem gravar nada; depois o login ocupa
-// uma vaga do semáforo de bcrypt (sem vaga a tempo → ErrBusy, também sem
-// gravar), registra a tentativa e só então roda bcrypt. Assim as linhas de
-// login_failures crescem no máximo no ritmo do bcrypt. Com 5 tentativas do par
-// (e-mail, ip) ou 30 do e-mail na janela de 15 minutos recusa com ErrTooMany
-// sem rodar bcrypt e sem gravar (o bloqueio não se prolonga). O sucesso apaga as
-// tentativas do par.
+// Ordem, do mais barato ao mais caro, para que nada chegue ao bcrypt sem passar
+// pelos limites: e-mail implausível → ErrInvalid sem gravar nada; balde do IP
+// vazio → ErrTooMany (limiteip.go); par já bloqueado (consulta só de leitura)
+// → ErrTooMany. Só então o login ocupa uma vaga do semáforo de bcrypt (sem
+// vaga a tempo → ErrBusy, sem gravar), registra a tentativa (a decisão que
+// vale, em transação) e roda bcrypt. Assim as linhas de login_failures crescem
+// no máximo no ritmo do bcrypt. Com 5 tentativas do par (e-mail, ip) ou 30 do
+// e-mail na janela de 15 minutos recusa com ErrTooMany sem rodar bcrypt e sem
+// gravar (o bloqueio não se prolonga); o teto de 30 não vale para IP de onde o
+// membro já entrou (par conhecido). O sucesso apaga as tentativas do par e
+// devolve a ficha do balde.
 func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !emailPlausivel(email) {
 		return "", store.Member{}, ErrInvalid
+	}
+	ip = chaveIP(ip)
+	now := a.now()
+	if !a.porIP.tira(ip, now) {
+		return "", store.Member{}, ErrTooMany
+	}
+	since := now.Add(-failWindow)
+	bloq, err := a.St.LoginBlocked(email, ip, now, since, maxFailuresIP, maxFailuresAll)
+	if err != nil || bloq {
+		a.porIP.devolve(ip, now) // não rodou bcrypt
+		if err == nil {
+			err = ErrTooMany
+		}
+		return "", store.Member{}, err
 	}
 	libera, err := a.vaga()
 	if err != nil {
 		return "", store.Member{}, err
 	}
 	defer libera()
-	now := a.now()
+	now = a.now()
 	ok, err := a.St.RegisterLoginAttempt(email, ip, now, now.Add(-failWindow), maxFailuresIP, maxFailuresAll)
 	if err != nil {
 		return "", store.Member{}, err
 	}
 	if !ok {
+		a.porIP.devolve(ip, now)
 		return "", store.Member{}, ErrTooMany
 	}
 	m, err := a.St.MemberByEmail(email)
@@ -320,6 +340,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	if err := a.St.CompleteLogin(email, ip, hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
 		return "", store.Member{}, err
 	}
+	a.porIP.devolve(ip, now)
 	return tok, m, nil
 }
 

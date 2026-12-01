@@ -132,43 +132,74 @@ func (s *Store) DeleteSession(tokenHash string) error {
 	return err
 }
 
+// KnownIPTTL: um par (membro, IP) sem login certo há mais que isso deixa de
+// ser conhecido e é podado.
+const KnownIPTTL = 90 * 24 * time.Hour
+
+// loginBloqueado decide o limite de login em `at`, contando as tentativas
+// depois de `since`: o par (e-mail, ip) com `porIP` ou mais está bloqueado; o
+// e-mail com `porEmail` ou mais (somando todos os IPs) também, a menos que o
+// par seja conhecido (login certo desse IP nos últimos KnownIPTTL). Só lê.
+func loginBloqueado(q querier, email, ip string, at, since time.Time, porIP, porEmail int) (bool, error) {
+	desde := fmtTime(since)
+	var nIP, nEmail int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND ip = ? AND at > ?`,
+		email, ip, desde).Scan(&nIP); err != nil {
+		return false, err
+	}
+	if nIP >= porIP {
+		return true, nil
+	}
+	if err := q.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND at > ?`,
+		email, desde).Scan(&nEmail); err != nil {
+		return false, err
+	}
+	if nEmail < porEmail {
+		return false, nil
+	}
+	var conhecido int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM login_known_ips k JOIN members m ON m.id = k.member_id
+		WHERE m.email = ? AND m.removed_at IS NULL AND k.ip = ? AND k.last_seen > ?`,
+		email, ip, fmtTime(at.Add(-KnownIPTTL))).Scan(&conhecido); err != nil {
+		return false, err
+	}
+	return conhecido == 0, nil
+}
+
+// LoginBlocked diz, sem gravar nada, se a próxima tentativa do par seria
+// recusada (mesma regra de RegisterLoginAttempt). Serve para recusar antes de
+// ocupar uma vaga de bcrypt; a decisão que vale é a de RegisterLoginAttempt.
+func (s *Store) LoginBlocked(email, ip string, at, since time.Time, porIP, porEmail int) (bool, error) {
+	return loginBloqueado(s.DB, strings.ToLower(strings.TrimSpace(email)), ip, at, since, porIP, porEmail)
+}
+
 // RegisterLoginAttempt conta as tentativas depois de `since`: as do par
-// (e-mail, ip) e as do e-mail vindas de qualquer IP. Se o par já tem `porIP`
-// ou o e-mail já tem `porEmail`, recusa (false) sem gravar nada, para que
-// tentativas bloqueadas não prolonguem o bloqueio. Caso contrário apaga as
-// linhas fora da janela (at <= since) e grava esta tentativa (true). Tudo numa
-// só transação imediata: requisições concorrentes não furam o limite.
+// (e-mail, ip) e as do e-mail vindas de qualquer IP (o teto por e-mail não vale
+// para par conhecido, veja loginBloqueado). Se o limite já foi atingido,
+// recusa (false) sem gravar nada, para que tentativas bloqueadas não prolonguem
+// o bloqueio. Caso contrário apaga as linhas fora da janela (at <= since) e
+// grava esta tentativa (true). Tudo numa só transação imediata: requisições
+// concorrentes não furam o limite.
 func (s *Store) RegisterLoginAttempt(email, ip string, at, since time.Time, porIP, porEmail int) (bool, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	permitido := false
 	err := s.tx(func(tx *sql.Tx) error {
-		desde := fmtTime(since)
-		var nIP, nEmail int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND ip = ? AND at > ?`,
-			email, ip, desde).Scan(&nIP); err != nil {
+		bloq, err := loginBloqueado(tx, email, ip, at, since, porIP, porEmail)
+		if err != nil || bloq {
 			return err
-		}
-		if nIP >= porIP {
-			return nil
-		}
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM login_failures WHERE email = ? AND at > ?`,
-			email, desde).Scan(&nEmail); err != nil {
-			return err
-		}
-		if nEmail >= porEmail {
-			return nil
 		}
 		permitido = true
-		if _, err := tx.Exec(`DELETE FROM login_failures WHERE at <= ?`, desde); err != nil {
+		if _, err := tx.Exec(`DELETE FROM login_failures WHERE at <= ?`, fmtTime(since)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO login_failures(email, ip, at) VALUES (?,?,?)`, email, ip, fmtTime(at))
+		_, err = tx.Exec(`INSERT INTO login_failures(email, ip, at) VALUES (?,?,?)`, email, ip, fmtTime(at))
 		return err
 	})
 	return permitido, err
 }
 
-// CompleteLogin apaga as tentativas do par (e-mail, ip) e cria a sessão,
+// CompleteLogin apaga as tentativas do par (e-mail, ip), marca o par
+// (membro, ip) como conhecido (podando os vencidos) e cria a sessão,
 // atomicamente. As falhas de outros IPs ficam: o login do dono não zera o
 // contador de quem tenta adivinhar a senha de outro lugar.
 func (s *Store) CompleteLogin(email, ip, tokenHash string, memberID int64, at, expires time.Time) error {
@@ -177,8 +208,16 @@ func (s *Store) CompleteLogin(email, ip, tokenHash string, memberID int64, at, e
 		if _, err := tx.Exec(`DELETE FROM login_failures WHERE email = ? AND ip = ?`, email, ip); err != nil {
 			return err
 		}
+		ts := fmtTime(at)
+		if _, err := tx.Exec(`DELETE FROM login_known_ips WHERE last_seen <= ?`, fmtTime(at.Add(-KnownIPTTL))); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO login_known_ips(member_id, ip, last_seen) VALUES (?,?,?)
+			ON CONFLICT(member_id, ip) DO UPDATE SET last_seen = excluded.last_seen`, memberID, ip, ts); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`INSERT INTO login_sessions(token_hash, member_id, created_at, expires_at) VALUES (?,?,?,?)`,
-			tokenHash, memberID, fmtTime(at), fmtTime(expires))
+			tokenHash, memberID, ts, fmtTime(expires))
 		return mapErr(err)
 	})
 }
@@ -229,9 +268,9 @@ func (s *Store) PasswordResetByHash(tokenHash string) (PasswordReset, error) {
 }
 
 // ResetPassword consome o link, troca a senha, apaga todas as sessões do
-// membro e as tentativas de login do e-mail dele e abre a sessão nova, numa só
-// transação. Link inexistente → ErrNotFound; já usado, vencido em `at` ou de
-// membro removido → ErrConflict.
+// membro, as tentativas de login do e-mail dele e os IPs conhecidos dele e
+// abre a sessão nova, numa só transação. Link inexistente → ErrNotFound; já
+// usado, vencido em `at` ou de membro removido → ErrConflict.
 func (s *Store) ResetPassword(tokenHash, passwordHash, sessionHash string, at, sessionExpires time.Time) (Member, error) {
 	var id int64
 	err := s.tx(func(tx *sql.Tx) error {
@@ -262,6 +301,9 @@ func (s *Store) ResetPassword(tokenHash, passwordHash, sessionHash string, at, s
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM login_failures WHERE email = ?`, email); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM login_known_ips WHERE member_id = ?`, id); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`INSERT INTO login_sessions(token_hash, member_id, created_at, expires_at) VALUES (?,?,?,?)`,

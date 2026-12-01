@@ -252,3 +252,90 @@ func TestLimitesDeNome(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// enche o teto do e-mail com 30 tentativas de IPs de atacante.
+func encheTeto(t *testing.T, s *Store, email string, at time.Time) {
+	t.Helper()
+	since := at.Add(-15 * time.Minute)
+	for i := 0; i < 30; i++ {
+		ip := "10.9.0." + itoa(int64(i/5))
+		if ok, err := s.RegisterLoginAttempt(email, ip, at, since, 5, 30); !ok || err != nil {
+			t.Fatalf("tentativa %d: %v %v", i, ok, err)
+		}
+	}
+}
+
+func TestParConhecido_PulaTeto(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	if err := s.CompleteLogin("ana@x.com", "1.1.1.1", "sess", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE member_id = ? AND ip = '1.1.1.1'`, m.ID); n != 1 {
+		t.Fatalf("par conhecido não gravado: %d", n)
+	}
+	encheTeto(t, s, "ana@x.com", t0)
+	since := t0.Add(-15 * time.Minute)
+	if bloq, err := s.LoginBlocked("ana@x.com", "9.9.9.9", t0, since, 5, 30); !bloq || err != nil {
+		t.Fatalf("IP desconhecido: %v %v", bloq, err)
+	}
+	if bloq, err := s.LoginBlocked("ana@x.com", "1.1.1.1", t0, since, 5, 30); bloq || err != nil {
+		t.Fatalf("par conhecido: %v %v", bloq, err)
+	}
+	antes := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures`)
+	if ok, err := s.RegisterLoginAttempt("ana@x.com", "1.1.1.1", t0, since, 5, 30); !ok || err != nil {
+		t.Fatalf("par conhecido na transação: %v %v", ok, err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_failures`); n != antes+1 {
+		t.Fatalf("LoginBlocked gravou ou a tentativa não gravou: %d → %d", antes, n)
+	}
+	// par conhecido vencido (mais de 90 dias) volta a obedecer o teto
+	depois := t0.Add(KnownIPTTL + time.Minute)
+	encheTeto(t, s, "ana@x.com", depois)
+	if bloq, _ := s.LoginBlocked("ana@x.com", "1.1.1.1", depois, depois.Add(-15*time.Minute), 5, 30); !bloq {
+		t.Fatal("par conhecido vencido deveria obedecer o teto")
+	}
+}
+
+func TestParConhecido_PodaVencidos(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	s.CompleteLogin("ana@x.com", "1.1.1.1", "s1", m.ID, t0, t0.Add(time.Hour))
+	s.CompleteLogin("ana@x.com", "2.2.2.2", "s2", m.ID, t0.Add(time.Hour), t0.Add(2*time.Hour))
+	at := t0.Add(KnownIPTTL + 30*time.Minute)
+	s.CompleteLogin("ana@x.com", "3.3.3.3", "s3", m.ID, at, at.Add(time.Hour))
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE ip = '1.1.1.1'`); n != 0 {
+		t.Fatal("par vencido não foi podado")
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips`); n != 2 {
+		t.Fatalf("pares = %d, quero 2.2.2.2 e 3.3.3.3", n)
+	}
+	// novo login do mesmo par só atualiza a data
+	s.CompleteLogin("ana@x.com", "3.3.3.3", "s4", m.ID, at.Add(time.Minute), at.Add(time.Hour))
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE ip = '3.3.3.3' AND last_seen = ?`, fmtTime(at.Add(time.Minute))); n != 1 {
+		t.Fatal("last_seen não atualizado")
+	}
+}
+
+func TestParConhecido_RemoverEResetLimpam(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
+	s.CompleteLogin("ana@x.com", "1.1.1.1", "s1", m.ID, t0, t0.Add(time.Hour))
+	s.CompleteLogin("bia@x.com", "1.1.1.1", "s2", b.ID, t0, t0.Add(time.Hour))
+	if err := s.RemoveMember(b.ID, m.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE member_id = ?`, b.ID); n != 0 {
+		t.Fatalf("remover deixou %d pares", n)
+	}
+	if err := s.CreatePasswordReset("r1", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResetPassword("r1", "h2", "s3", t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM login_known_ips WHERE member_id = ?`, m.ID); n != 0 {
+		t.Fatalf("reset deixou %d pares", n)
+	}
+}
