@@ -552,14 +552,24 @@ pnpm -C web dev              # Vite em :5173, com proxy de /api para o daemon
 make test                    # go vet, go test e vitest
 make dist                    # empacota os binários de macOS e Linux em dist/
 make test-install            # testa o install.sh com binários falsos
+make test-release-notes      # testa a extração das notas do CHANGELOG.md
 ```
 
-Para publicar uma versão, crie e envie a tag. O CI roda os testes, empacota
-com `make dist` e publica a release com os pacotes e o `checksums.txt`:
+Para publicar uma versão:
+
+1. No `CHANGELOG.md`, troque `## Ainda não lançado` por `## v0.X.Y — AAAA-MM-DD`
+   e abra um `## Ainda não lançado` vazio acima. Confira o texto com
+   `sh scripts/release-notes.sh v0.X.Y`.
+2. Faça o commit no `main`, crie e envie a tag:
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
+
+O CI usa a seção da tag como notas da release (e falha se ela não existir),
+roda os testes, empacota com `make dist` e publica os pacotes e o
+`checksums.txt`. Durante o trabalho, anote as mudanças em **Ainda não
+lançado**; o começo do `CHANGELOG.md` explica os grupos.
 
 Estrutura:
 

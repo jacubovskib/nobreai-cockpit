@@ -2,8 +2,13 @@
 # binários de macOS e Linux (make dist) e cria o release no GitHub. Tag com "-"
 # (ex.: v0.2.0-rc1) vira prerelease.
 #
-# Fora de tag (push em feat/release ou execução manual) é um ensaio: testa e
-# empacota com VERSION=v0.0.0-ci, sem publicar nada.
+# O corpo da release é a seção da tag no CHANGELOG.md (scripts/release-notes.sh),
+# seguida das notas automáticas do GitHub. Tag sem seção no CHANGELOG falha
+# antes de testar e empacotar; prerelease sem seção usa "Ainda não lançado".
+#
+# Fora de tag (push em feat/release ou execução manual) é um ensaio: mostra a
+# seção "Ainda não lançado", testa e empacota com VERSION=v0.0.0-ci, sem
+# publicar nada.
 name: Release
 
 on:
@@ -23,6 +28,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: notas da versão
+        run: |
+          N="$RUNNER_TEMP/notas.md"
+          case "$GITHUB_REF" in
+          refs/tags/v*-*)
+            # prerelease: a própria seção ou, sem ela, "Ainda não lançado"
+            sh scripts/release-notes.sh "$GITHUB_REF_NAME" > "$N" ||
+              sh scripts/release-notes.sh unreleased > "$N" ;;
+          refs/tags/v*)
+            sh scripts/release-notes.sh "$GITHUB_REF_NAME" > "$N" ;;
+          *)
+            # ensaio: só mostra; "Ainda não lançado" pode estar vazio
+            sh scripts/release-notes.sh unreleased > "$N" || true ;;
+          esac
+          cat "$N"
 
       - uses: actions/setup-go@v5
         with:
@@ -57,7 +78,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -- --verify-tag --generate-notes
+          set -- --verify-tag --notes-file "$RUNNER_TEMP/notas.md" --generate-notes
           case "$GITHUB_REF_NAME" in
           *-*) set -- "$@" --prerelease ;;
           esac
