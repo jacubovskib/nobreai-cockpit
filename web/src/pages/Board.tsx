@@ -74,7 +74,8 @@ function BoardCard({ card, onMove, busy, tag }: { card: CardSummary; onMove: (ke
       aria-label={`${card.key} ${card.title}`}
     >
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px' }}>
-        <span className="mono" data-testid="card-key" style={{ ...nowrap, fontSize: 12, color: 'var(--text-2)' }}>{card.key}</span>
+        <span className="mono" data-testid="card-key" title={card.team_key ? card.key : undefined} style={{ ...nowrap, fontSize: 12, color: 'var(--text-2)' }}>{card.team_key ?? card.key}</span>
+        {card.team_key && <span className="badge" style={nowrap}>do time</span>}
         {card.type && card.type !== 'tarefa' && (
           <span style={{ ...nowrap, fontSize: 11.5, color: 'var(--text-2)' }}><span aria-hidden="true">{TYPE_ICON[card.type]}</span> {TYPE_LABEL[card.type]}</span>
         )}

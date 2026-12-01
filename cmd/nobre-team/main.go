@@ -78,8 +78,12 @@ func serve(ctx context.Context, args []string) error {
 	dbPath := fl.String("db", defaultDBPath(), "caminho do banco SQLite")
 	publicURL := fl.String("public-url", "", "URL pública do servidor, ex.: https://time.exemplo.com")
 	trustedProxy := fl.String("trusted-proxy", "", "IPs ou CIDRs (separados por vírgula) dos proxies reversos cujo X-Forwarded-For vale como IP do cliente")
+	staleAfter := fl.Duration("stale-after", 10*time.Minute, "tempo sem notícia do dispositivo para o card sincronizado aparecer como parado")
 	if err := fl.Parse(args); err != nil {
 		return err
+	}
+	if *staleAfter <= 0 {
+		return errors.New("--stale-after precisa ser maior que zero")
 	}
 	pub, err := cleanPublicURL(*publicURL)
 	if err != nil {
@@ -103,7 +107,7 @@ func serve(ctx context.Context, args []string) error {
 
 	// A API não tem stream (SSE/WebSocket), então todos os timeouts valem.
 	srv := &http.Server{
-		Addr: *addr, Handler: buildHandler(st, pub, trusted...),
+		Addr: *addr, Handler: buildHandler(st, pub, *staleAfter, trusted...),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
 	}
@@ -136,13 +140,13 @@ func serve(ctx context.Context, args []string) error {
 }
 
 // buildHandler monta a API e a web embutida; o cookie é Secure com URL https.
-func buildHandler(st *store.Store, pub string, trusted ...netip.Prefix) http.Handler {
+func buildHandler(st *store.Store, pub string, staleAfter time.Duration, trusted ...netip.Prefix) http.Handler {
 	var static fs.FS
 	if sub, err := fs.Sub(web.Dist, "dist"); err == nil {
 		static = sub
 	}
 	a := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://"))
-	return api.New(st, a, api.Deps{Now: time.Now, PublicURL: pub, Static: static, TrustedProxies: trusted})
+	return api.New(st, a, api.Deps{Now: time.Now, PublicURL: pub, Static: static, TrustedProxies: trusted, StaleAfter: staleAfter})
 }
 
 // checkServePublicURL recusa --public-url sem https fora do loopback: o cookie

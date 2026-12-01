@@ -30,3 +30,35 @@ export function SyncNotice() {
 }
 
 export const when = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+
+// Texto das ações que só chegam com a descida (plano 2b); o servidor responde 409 com o mesmo texto.
+export const SOON_2B = 'disponível quando a descida chegar (plano 2b)'
+
+// Dinheiro no formato pt-BR: "US$ 1,23".
+export const usd = (v: number) => `US$ ${v.toFixed(2).replace('.', ',')}`
+
+// Duração curta: "45s", "10min", "1h02min".
+export function duration(sec: number) {
+  if (sec < 60) return `${Math.max(0, Math.round(sec))}s`
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min}min`
+  return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}min`
+}
+
+// Destino depois do login: só caminhos do próprio site. Quem decide é o
+// parser de URL do navegador (ele ignora tab e quebra de linha, trata \ como
+// / e resolve . e ..), não uma conferência de prefixo.
+export function voltaPara(params: URLSearchParams) {
+  const v = params.get('volta') ?? ''
+  if (v === '') return '/'
+  try {
+    const u = new URL(v, location.origin)
+    if (u.origin !== location.origin) return '/'
+    // "/.//evil.com" resolve para o pathname "//evil.com": o resultado também
+    // tem de ser um caminho do próprio site quando lido de novo.
+    const out = u.pathname + u.search + u.hash
+    return !out.startsWith('//') && new URL(out, location.origin).origin === location.origin ? out : '/'
+  } catch {
+    return '/'
+  }
+}

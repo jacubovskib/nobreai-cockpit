@@ -203,7 +203,7 @@ func TestMemberReads(t *testing.T) {
 	if ps := jsonOf[[]store.Project](t, e.mem("GET", "/api/projects", nil)); len(ps) != 1 {
 		t.Fatalf("projects = %d", len(ps))
 	}
-	s := jsonOf[map[string]string](t, e.mem("GET", "/api/settings", nil))
+	s := jsonOf[map[string]any](t, e.mem("GET", "/api/settings", nil))
 	if s["key_prefix"] != "PRD" {
 		t.Fatalf("settings = %v", s)
 	}
@@ -448,7 +448,7 @@ func TestAdminResources(t *testing.T) {
 	if rr.Code != 200 {
 		t.Fatalf("settings: %d %s", rr.Code, rr.Body)
 	}
-	if s := jsonOf[map[string]string](t, e.adm("GET", "/api/settings", nil)); s["name"] != "Time X" || s["key_prefix"] != "ABC" {
+	if s := jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil)); s["name"] != "Time X" || s["key_prefix"] != "ABC" {
 		t.Fatalf("settings = %v", s)
 	}
 }

@@ -1,13 +1,31 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
-import { useMembers, useProjects } from '../queries'
+import { useMembers, useProjects, useSettings } from '../queries'
 import { COLUMNS, type Card, type Column } from '../types'
-import { SyncNotice, input, label } from '../ui'
+import { SyncNotice, input, label, usd } from '../ui'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-function BoardCard({ card, memberName, project }: { card: Card; memberName: string | null; project: string }) {
+// Minutos desde a última notícia do dev, se passou do limite do time; senão null.
+function staleMinutes(card: Card, staleAfterMin: number | undefined, now: number) {
+  if (card.column !== 'em_andamento' || !card.dev.last_seen || !staleAfterMin) return null
+  const min = Math.floor((now - new Date(card.dev.last_seen).getTime()) / 60000)
+  return min > staleAfterMin ? min : null
+}
+
+// Ao vivo só vale com a sincronização ativa e notícia recente do dispositivo:
+// sem notícia, o "ao vivo" do último retrato pode estar velho.
+function liveNow(card: Card, staleAfterMin: number | undefined, now: number) {
+  if (!card.live || !card.synced || !card.dev.last_seen) return false
+  if (!staleAfterMin) return true
+  return now - new Date(card.dev.last_seen).getTime() <= staleAfterMin * 60000
+}
+
+function BoardCard({ card, memberName, project, staleAfterMin, now }: {
+  card: Card; memberName: string | null; project: string; staleAfterMin?: number; now: number
+}) {
+  const stale = staleMinutes(card, staleAfterMin, now)
   const open = card.open_questions ?? 0
   const forProduct = card.open_questions_for_product ?? 0
   return (
@@ -26,6 +44,13 @@ function BoardCard({ card, memberName, project }: { card: Card; memberName: stri
         <span>{memberName ?? 'sem responsável'}</span>
         <span>{card.dev.last_seen ? `notícia do dev em ${new Date(card.dev.last_seen).toLocaleDateString('pt-BR')}` : 'sem notícia do dev'}</span>
       </div>
+      {stale != null && (
+        <span style={{ fontSize: 12, color: 'var(--warn)', fontWeight: 600 }}>
+          <span aria-hidden="true">⚠</span>{' '}<span>Em andamento · sem notícia há {stale} min</span>
+        </span>
+      )}
+      {liveNow(card, staleAfterMin, now) && <span style={{ fontSize: 12, color: 'var(--ok)' }}>● sessão ao vivo</span>}
+      {card.dev.cost_usd != null && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{usd(card.dev.cost_usd)}</span>}
       {open > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>
           <span>{plural(open, 'pergunta aberta', 'perguntas abertas')}</span>
@@ -48,6 +73,8 @@ export function Board() {
   const cancelados = params.get('cancelados') === '1'
   const projects = useProjects()
   const members = useMembers()
+  const settings = useSettings()
+  const now = Date.now()
 
   const qs = new URLSearchParams()
   if (projeto) qs.set('project', projeto)
@@ -106,7 +133,8 @@ export function Board() {
               </h2>
               {inCol.map((c) => (
                 <BoardCard key={c.key} card={c} memberName={memberName(c.assignee_id)}
-                  project={projeto ? '' : projectName(c.project_id)} />
+                  project={projeto ? '' : projectName(c.project_id)}
+                  staleAfterMin={settings.data?.stale_after_min} now={now} />
               ))}
               {inCol.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)', fontSize: 12.5 }}>Nenhum card.</p>}
             </section>

@@ -48,6 +48,9 @@ type Deps struct {
 	Integration IntegrationSource
 	// RTK é a integração com o RTK (compressor de saída de comandos); nil = rotas 503.
 	RTK *rtk.Tool
+	// Team é a sincronização com o servidor do time; nil (modo demo) = rotas
+	// /api/team* respondem 503.
+	Team TeamSync
 	// Home é a raiz do seletor de pastas (vazio = os.UserHomeDir()); existe para os testes.
 	Home string
 }
@@ -95,6 +98,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.terminalRoutes(mux)
 	s.planLimitsRoutes(mux)
 	s.fsRoutes(mux)
+	s.teamRoutes(mux)
 	mux.Handle("/", spaHandler(distFS()))
 	return localOnly(mux)
 }

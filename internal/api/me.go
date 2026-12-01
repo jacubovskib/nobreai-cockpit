@@ -570,7 +570,7 @@ func (s *server) meCardSet(w http.ResponseWriter, r *http.Request, sess domain.S
 		return
 	}
 	var c domain.Card
-	if key := normKey(in.Key); key != "" {
+	if key := s.localKey(in.Key); key != "" {
 		var err error
 		if c, err = s.st.GetCard(key); err != nil {
 			writeStoreError(w, err, "card "+key+" não encontrado")
@@ -641,6 +641,7 @@ func (s *server) meResume(w http.ResponseWriter, r *http.Request, sess domain.Se
 		writeError(w, http.StatusBadRequest, "chave do card obrigatória")
 		return
 	}
+	in.Key = s.localKey(in.Key)
 	if err := s.st.AttachSession(sess.ID, in.Key, in.Force); err != nil {
 		if errors.Is(err, store.ErrCardBusy) {
 			writeError(w, http.StatusConflict, busyMessage(in.Key))
@@ -1078,7 +1079,7 @@ func (s *server) meBlock(w http.ResponseWriter, r *http.Request, sess domain.Ses
 	if !readJSON(w, r, &in) {
 		return
 	}
-	key := normKey(in.Key)
+	key := s.localKey(in.Key)
 	if key != "" {
 		if key == normKey(c.Key) {
 			writeError(w, http.StatusBadRequest, "um card não pode bloquear a si mesmo")

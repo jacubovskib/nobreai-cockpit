@@ -16,6 +16,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
 // Deps são as dependências opcionais do handler.
@@ -26,6 +27,9 @@ type Deps struct {
 	// TrustedProxies: proxies reversos cujo X-Forwarded-For vale para achar o
 	// IP do cliente (--trusted-proxy). Vazio: só o RemoteAddr.
 	TrustedProxies []netip.Prefix
+	// StaleAfter: sem notícia do dispositivo por esse tempo, o card
+	// sincronizado aparece como parado (--stale-after). Zero vale 10 minutos.
+	StaleAfter time.Duration
 }
 
 const (
@@ -46,6 +50,9 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
+	if deps.StaleAfter <= 0 {
+		deps.StaleAfter = 10 * time.Minute
+	}
 	deps.PublicURL = strings.TrimRight(deps.PublicURL, "/")
 	s := &server{st: st, auth: a, deps: deps}
 	mux := http.NewServeMux()
@@ -53,6 +60,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	// Públicas.
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
+	mux.HandleFunc("POST /api/device/start", s.deviceStart)
+	mux.HandleFunc("POST /api/device/token", s.deviceToken)
 	mux.HandleFunc("GET /api/invites/{token}", s.inviteInfo)
 	mux.HandleFunc("POST /api/invites/{token}/accept", s.inviteAccept)
 	mux.HandleFunc("GET /api/resets/{token}", s.resetInfo)
@@ -74,6 +83,15 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.member(s.answer))
 	mux.HandleFunc("GET /api/cards/{key}/markdown", s.member(s.markdown))
 	mux.HandleFunc("POST /api/markdown/parse", s.member(s.parseMarkdown))
+	mux.HandleFunc("GET /api/device/code/{user_code}", s.member(s.deviceCodeInfo))
+	mux.HandleFunc("POST /api/device/approve", s.member(s.deviceApprove))
+
+	// Dispositivo (nobred): só Authorization: Bearer, nunca cookie.
+	mux.HandleFunc("GET /api/sync/v1/projects", s.device(s.syncProjects))
+	mux.HandleFunc("POST /api/sync/v1/heartbeat", s.device(s.syncHeartbeat))
+	mux.HandleFunc("PUT /api/sync/v1/cards/{local_id}", s.device(s.syncPush))
+	mux.HandleFunc("POST /api/sync/v1/unlink", s.device(s.syncUnlink))
+	mux.HandleFunc("POST /api/sync/v1/logout", s.device(s.syncLogout))
 
 	// Admin.
 	mux.HandleFunc("POST /api/invites", s.admin(s.invite))
@@ -81,6 +99,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/projects", s.admin(s.createProject))
 	mux.HandleFunc("PATCH /api/projects/{id}", s.admin(s.patchProject))
 	mux.HandleFunc("PUT /api/settings", s.admin(s.putSettings))
+	mux.HandleFunc("GET /api/devices", s.admin(s.listDevices))
+	mux.HandleFunc("POST /api/devices/{id}/revoke", s.admin(s.revokeDevice))
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "rota não encontrada")
@@ -139,6 +159,30 @@ func (s *server) admin(h ctxHandler) http.HandlerFunc {
 	})
 }
 
+type deviceHandler func(w http.ResponseWriter, r *http.Request, dev store.Device, me store.Member)
+
+// device exige Authorization: Bearer com o token de um dispositivo ativo; o
+// cookie de sessão não vale aqui. Grava a última notícia do dispositivo.
+func (s *server) device(h deviceHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if tok = strings.TrimSpace(tok); !ok || tok == "" {
+			writeError(w, http.StatusUnauthorized, msgDispositivo)
+			return
+		}
+		dev, me, err := s.st.DeviceByToken(hashToken(tok), s.deps.Now())
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusUnauthorized, msgDispositivo)
+			} else {
+				fail(w, err, "")
+			}
+			return
+		}
+		h(w, r, dev, me)
+	}
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -174,13 +218,31 @@ func fail(w http.ResponseWriter, err error, conflito string) {
 // decode lê o corpo JSON: exige application/json, limita a 1 MiB e recusa
 // campos desconhecidos. Responde o erro e devolve false se algo falhar.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSON(w, r, v, true, maxBody)
+}
+
+// decodeSync é o decode das rotas /api/sync/v1/: ignora campos desconhecidos,
+// para um nobred mais novo conversar com um servidor mais velho.
+func decodeSync(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSON(w, r, v, false, maxBody)
+}
+
+// decodeSnapshot é o decode do envio de card: como decodeSync, mas com o teto
+// do pior retrato dentro dos limites (syncproto.MaxSnapshotBytes).
+func decodeSnapshot(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSON(w, r, v, false, syncproto.MaxSnapshotBytes)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any, strict bool, limit int64) bool {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "o corpo deve ser application/json")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	dec.DisallowUnknownFields()
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	if strict {
+		dec.DisallowUnknownFields()
+	}
 	if err := dec.Decode(v); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {

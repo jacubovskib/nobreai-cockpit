@@ -63,4 +63,50 @@ describe('Board do time', () => {
     wrap(<Board />)
     expect(await screen.findByRole('note')).toHaveTextContent('a sincronização chega na próxima etapa')
   })
+  it('sem notícia há 40 min com ícone e texto', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-18T09:40:00Z') })
+    const stale = card({ key: 'PRD-3', column: 'em_andamento', dev: { ...card().dev, last_seen: '2026-11-18T09:00:00Z' } })
+    mockFetch(routes({ 'GET /api/cards': [stale], 'GET /api/settings': { name: 'T', key_prefix: 'PRD', stale_after_min: 30 } }))
+    wrap(<Board />)
+    const a = await screen.findByRole('article', { name: /PRD-3/ })
+    expect(await within(a).findByText('Em andamento · sem notícia há 40 min')).toBeInTheDocument()
+    expect(within(a).getByText('⚠')).toBeInTheDocument()
+    vi.useRealTimers()
+  })
+  it('notícia recente não mostra aviso', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-18T09:10:00Z') })
+    const fresh = card({ key: 'PRD-3', column: 'em_andamento', dev: { ...card().dev, last_seen: '2026-11-18T09:00:00Z' } })
+    mockFetch(routes({ 'GET /api/cards': [fresh], 'GET /api/settings': { name: 'T', key_prefix: 'PRD', stale_after_min: 30 } }))
+    wrap(<Board />)
+    const a = await screen.findByRole('article', { name: /PRD-3/ })
+    await within(a).findByText(/notícia do dev em/)
+    expect(a).not.toHaveTextContent('sem notícia há')
+    vi.useRealTimers()
+  })
+  it('sessão ao vivo', async () => {
+    const recente = { ...card().dev, last_seen: new Date().toISOString() }
+    mockFetch(routes({ 'GET /api/cards': [card({ key: 'PRD-4', column: 'em_andamento', live: true, synced: true, dev: recente })] }))
+    wrap(<Board />)
+    expect(await screen.findByText('● sessão ao vivo')).toBeInTheDocument()
+  })
+  it('sem sincronização ou sem notícia, não mostra ao vivo', async () => {
+    const recente = { ...card().dev, last_seen: new Date().toISOString() }
+    const antiga = { ...card().dev, last_seen: new Date(Date.now() - 60 * 60000).toISOString() }
+    mockFetch(routes({
+      'GET /api/settings': { team_name: 'T', key_prefix: 'PRD', stale_after_min: 10 },
+      'GET /api/cards': [
+        card({ id: 4, key: 'PRD-4', column: 'em_andamento', live: true, synced: false, dev: recente }),
+        card({ id: 5, key: 'PRD-5', column: 'em_andamento', live: true, synced: true, dev: antiga }),
+      ],
+    }))
+    wrap(<Board />)
+    await screen.findByRole('article', { name: /PRD-4/ })
+    await screen.findByText(/sem notícia há/)
+    expect(screen.queryByText('● sessão ao vivo')).not.toBeInTheDocument()
+  })
+  it('custo', async () => {
+    mockFetch(routes({ 'GET /api/cards': [card({ key: 'PRD-5', dev: { ...card().dev, cost_usd: 1.234 } })] }))
+    wrap(<Board />)
+    expect(await screen.findByText('US$ 1,23')).toBeInTheDocument()
+  })
 })

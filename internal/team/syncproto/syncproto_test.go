@@ -1,0 +1,51 @@
+package syncproto
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCheckServerURL(t *testing.T) {
+	for _, ok := range []string{"https://time.x.com", "http://127.0.0.1:7430", "http://localhost:7430", "http://[::1]:7430"} {
+		if err := CheckServerURL(ok); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, ruim := range []string{"http://time.x.com", "http://localhost.evil.com", "ftp://x", "ftp://localhost", "", "https://"} {
+		if err := CheckServerURL(ruim); err == nil {
+			t.Errorf("%q deveria ser recusada", ruim)
+		}
+	}
+}
+
+// O pior caso cabe no teto do corpo: todas as listas cheias e todo texto no
+// limite, com um caractere que o JSON escreve como < (6 bytes).
+func TestMaxSnapshotBytesCobreOPiorCaso(t *testing.T) {
+	txt := func(n int) string { return strings.Repeat("<", n) }
+	now := time.Now()
+	cost := 1.5
+	n := int64(1)
+	pf := func(n int) *ProductField { return &ProductField{Value: txt(n), At: now} }
+	s := Snapshot{ProjectID: 1, LocalKey: txt(20), TeamKey: txt(20),
+		Title: pf(MaxTitle), Goal: pf(MaxText), DoneWhen: pf(MaxText), Column: "fazendo",
+		Dev: Dev{WhereStopped: txt(MaxText), WhereStoppedAt: &now, HowToTest: txt(MaxText),
+			Branch: txt(MaxShort), PauseReason: txt(MaxShort), BlockedBy: txt(MaxShort), CostUSD: &cost}}
+	for range MaxListItems {
+		s.Dev.Decisions = append(s.Dev.Decisions, Decision{What: txt(MaxText), Why: txt(MaxText), At: now})
+		s.Dev.Files = append(s.Dev.Files, File{Path: txt(MaxPath), Lines: txt(MaxLines), Why: txt(MaxText)})
+		s.Dev.Todos = append(s.Dev.Todos, Todo{Text: txt(MaxText), Done: true})
+		s.Dev.Sessions = append(s.Dev.Sessions, Session{Agent: txt(MaxLabel), Model: txt(MaxLabel),
+			StartedAt: now, EndedAt: &now, DurationS: 1 << 40, Input: &n, Output: &n, CacheRead: &n, CacheWrite: &n, CostUSD: &cost})
+		s.Questions = append(s.Questions, Question{LocalID: 1 << 40, Text: txt(MaxQuestion), Answer: txt(MaxQuestion)})
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) > MaxSnapshotBytes {
+		t.Fatalf("pior caso = %d bytes, teto = %d", len(raw), MaxSnapshotBytes)
+	}
+	t.Logf("pior caso = %.1f MiB de %d MiB", float64(len(raw))/(1<<20), MaxSnapshotBytes>>20)
+}

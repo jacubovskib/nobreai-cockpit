@@ -4,8 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi, teamFetch } from '../api'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
 import { cardDetailQuery, useMembers } from '../queries'
-import { COLUMNS, LIMITS, type Card, type CardDetail, type Member, type Question } from '../types'
-import { ErrorLine, SyncNotice, btn, btnPrimary, input, label, panel, when } from '../ui'
+import { COLUMNS, LIMITS, type Card, type CardDetail, type DevSession, type Member, type Question } from '../types'
+import { ErrorLine, SOON_2B, SyncNotice, btn, btnPrimary, duration, input, label, panel, usd, when } from '../ui'
 
 type Names = Record<string, Member>
 const nameOf = (names: Names, id: number | null | undefined) => (id == null ? 'alguém' : names[String(id)]?.name ?? `membro ${id}`)
@@ -68,47 +68,88 @@ function Assignee({ card, names }: { card: Card; names: Names }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <label style={label} htmlFor="f-resp">Responsável</label>
-      <select id="f-resp" style={input} value={card.assignee_id ?? ''}
+      <select id="f-resp" style={input} value={card.assignee_id ?? ''} disabled={card.synced}
+        aria-describedby={card.synced ? 'f-resp-aviso' : undefined}
         onChange={(e) => change.mutate(e.target.value === '' ? null : Number(e.target.value))}>
         <option value="">sem responsável</option>
         {list.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>
+      {card.synced && <span id="f-resp-aviso" style={{ fontSize: 12, color: 'var(--text-2)' }}>{SOON_2B}</span>}
       <ErrorLine text={error} />
     </div>
   )
 }
 
-const asText = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v))
+const noteStyle = { margin: 0, fontSize: 13, color: 'var(--text-2)' } as const
 
-function DevList({ title, items }: { title: string; items: unknown[] }) {
-  if (items.length === 0) return null
+function DevGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
       <strong style={{ fontSize: 13 }}>{title}</strong>
-      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-        {items.map((it, i) => <li key={i} style={{ whiteSpace: 'pre-wrap' }}>{asText(it)}</li>)}
-      </ul>
+      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{children}</ul>
     </div>
   )
 }
 
+// Sessão: agente · modelo · início · duração, e tokens e custo só quando foram compartilhados.
+function sessionLine(s: DevSession) {
+  const tokens = s.input != null && s.output != null ? s.input + s.output + (s.cache_read ?? 0) + (s.cache_write ?? 0) : null
+  const parts = [`${s.agent} · ${s.model}`, when(s.started_at), duration(s.duration_s)]
+  if (s.cost_usd != null) {
+    if (tokens != null) parts.push(`${tokens} tokens`)
+    parts.push(usd(s.cost_usd))
+  }
+  return parts.join(' · ')
+}
+
 function DevSection({ card }: { card: Card }) {
   const d = card.dev
-  const has = d.last_seen || d.where_stopped || d.how_to_test || d.branch || d.cost_usd != null
+  const marks = [
+    d.pause_reason && `Pausa: ${d.pause_reason}`,
+    d.handoff_incomplete && 'Handoff incompleto',
+    d.blocked_by && `Bloqueado por: ${d.blocked_by}`,
+  ].filter(Boolean) as string[]
+  const has = d.last_seen || d.where_stopped || d.how_to_test || d.branch || d.cost_usd != null || marks.length
     || d.decisions.length || d.files.length || d.todos.length || d.sessions.length
   return (
     <section style={panel} aria-label="Do dev">
       <h2 style={{ fontSize: 15 }}>Do dev</h2>
       {!has && <p style={{ margin: 0, color: 'var(--text-2)' }}>ainda sem notícia do Cockpit do dev</p>}
+      {card.sync_stopped_at && <p style={{ margin: 0, color: 'var(--warn)' }}>⚠ sem sincronização desde {when(card.sync_stopped_at)}</p>}
       {d.last_seen && <p style={{ margin: 0 }}>Última notícia: {when(d.last_seen)}</p>}
+      {marks.length > 0 && (
+        <p style={{ margin: 0, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {marks.map((m) => <span key={m} className="badge">{m}</span>)}
+        </p>
+      )}
       {d.where_stopped && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Onde parei: {d.where_stopped}</p>}
       {d.how_to_test && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Como testar: {d.how_to_test}</p>}
       {d.branch && <p style={{ margin: 0 }}>Branch: <span className="mono">{d.branch}</span></p>}
-      {d.cost_usd != null && <p style={{ margin: 0 }}>Custo: US$ {d.cost_usd.toFixed(2)}</p>}
-      <DevList title="Decisões" items={d.decisions} />
-      <DevList title="Arquivos essenciais" items={d.files} />
-      <DevList title="Pendências" items={d.todos} />
-      <DevList title="Sessões" items={d.sessions} />
+      {d.cost_usd != null && <p style={{ margin: 0 }}>Custo: {usd(d.cost_usd)}</p>}
+      {d.decisions.length > 0 && (
+        <DevGroup title="Decisões">
+          {d.decisions.map((x, i) => <li key={i} style={{ whiteSpace: 'pre-wrap' }}>{x.what} — {x.why}</li>)}
+        </DevGroup>
+      )}
+      {d.files.length > 0 && (
+        <DevGroup title="Arquivos essenciais">
+          {d.files.map((f, i) => (
+            <li key={i} style={{ whiteSpace: 'pre-wrap' }}>
+              <span className="mono">{f.path}</span>{f.lines && ` (${f.lines})`} — {f.why}
+            </li>
+          ))}
+        </DevGroup>
+      )}
+      {d.todos.length > 0 && (
+        <DevGroup title="Pendências">
+          {d.todos.map((t, i) => <li key={i} style={{ listStyle: 'none', marginLeft: -18 }}>{t.done ? '☑' : '☐'} {t.text}</li>)}
+        </DevGroup>
+      )}
+      {d.sessions.length > 0 && (
+        <DevGroup title="Sessões">
+          {d.sessions.map((x, i) => <li key={i}>{sessionLine(x)}</li>)}
+        </DevGroup>
+      )}
     </section>
   )
 }
@@ -137,6 +178,8 @@ function QuestionItem({ q, cardKey, names }: { q: Question; cardKey: string; nam
             {nameOf(names, q.answered_by)} em {q.answered_at ? when(q.answered_at) : ''}
           </span>
         </span>
+      ) : q.from_device ? (
+        <span style={noteStyle}>{SOON_2B}</span>
       ) : open ? (
         <>
           <label style={label} htmlFor={`a-${q.id}`}>Resposta</label>
@@ -357,7 +400,12 @@ function Cancel({ card }: { card: Card }) {
   if (card.canceled_at) return null
   return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-      {!ask ? <button type="button" style={btn} onClick={() => setAsk(true)}>Cancelar card</button> : (
+      {!ask ? (
+        <>
+          <button type="button" style={btn} disabled={card.synced} aria-describedby={card.synced ? 'cancel-aviso' : undefined} onClick={() => setAsk(true)}>Cancelar card</button>
+          {card.synced && <span id="cancel-aviso" style={noteStyle}>{SOON_2B}</span>}
+        </>
+      ) : (
         <>
           <span>Cancelar este card?</span>
           <button type="button" style={btnPrimary} disabled={cancel.isPending} onClick={() => cancel.mutate()}>Confirmar cancelamento</button>

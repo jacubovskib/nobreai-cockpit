@@ -21,9 +21,10 @@ type Question struct {
 	AnsweredBy   *int64     `json:"answered_by"`
 	AnsweredAt   *time.Time `json:"answered_at"`
 	AnswerOrigin string     `json:"answer_origin"`
+	FromDevice   bool       `json:"from_device"` // veio da sincronização de um dispositivo
 }
 
-const questionCols = `id, card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, answer, answered_by, answered_at, answer_origin`
+const questionCols = `id, card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, answer, answered_by, answered_at, answer_origin, device_id IS NOT NULL`
 
 func scanQuestion(sc interface{ Scan(...any) error }) (Question, error) {
 	var q Question
@@ -31,7 +32,7 @@ func scanQuestion(sc interface{ Scan(...any) error }) (Question, error) {
 	var by sql.NullInt64
 	var at sql.NullString
 	if err := sc.Scan(&q.ID, &q.CardID, &q.AuthorID, &q.Text, &q.Origin, &q.AskedBySide, &q.AddressedTo,
-		&created, &q.Answer, &by, &at, &q.AnswerOrigin); err != nil {
+		&created, &q.Answer, &by, &at, &q.AnswerOrigin, &q.FromDevice); err != nil {
 		return Question{}, mapErr(err)
 	}
 	q.CreatedAt = parseTime(created)
@@ -91,6 +92,11 @@ func (s *Store) AnswerQuestion(id, by int64, answer, origin string, at time.Time
 		return err
 	})
 	return q, err
+}
+
+// Question devolve uma pergunta pelo id; inexistente → ErrNotFound.
+func (s *Store) Question(id int64) (Question, error) {
+	return scanQuestion(s.DB.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, id))
 }
 
 // Questions lista as perguntas do card em ordem de criação.

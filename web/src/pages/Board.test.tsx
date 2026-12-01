@@ -32,6 +32,14 @@ const routes = {
 }
 
 describe('Board por projeto', () => {
+  it('card do time mostra PRD-3 e o selo', async () => {
+    mock({ ...routes, '/api/cards': [card({ id: 9, key: 'NAC-35', title: 'Card do time', team_key: 'PRD-3' })] })
+    wrap(<Board />, '/board')
+    const key = await screen.findByTestId('card-key')
+    expect(key).toHaveTextContent('PRD-3')
+    expect(key).toHaveAttribute('title', 'NAC-35')
+    expect(screen.getByText('do time')).toBeInTheDocument()
+  })
   it('em Todos mostra os 3 cards com a etiqueta do projeto', async () => {
     mock(routes)
     wrap(<Board />, '/board')

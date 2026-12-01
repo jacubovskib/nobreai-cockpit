@@ -4,13 +4,16 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
 // Limites de texto, em caracteres (runes). Valem para todo escritor do store.
+// Os que também valem para o retrato do card vêm de syncproto (fonte única).
 const (
-	MaxTitle    = 200
-	MaxText     = 4000 // objetivo e critério de pronto
-	MaxQuestion = 2000 // pergunta e resposta
+	MaxTitle    = syncproto.MaxTitle
+	MaxText     = syncproto.MaxText     // objetivo e critério de pronto
+	MaxQuestion = syncproto.MaxQuestion // pergunta e resposta
 	MaxProjName = 120
 	MaxRepoURL  = 500
 	MaxName     = 120 // nome de membro e nome do time
@@ -71,4 +74,74 @@ func checkTeamName(v string) error {
 		return fmt.Errorf("%w: o nome do time não pode ser vazio", ErrInvalid)
 	}
 	return checkMax("nome do time", v, MaxName)
+}
+
+// MaxListItems é o teto de itens de cada lista de um retrato de card.
+const MaxListItems = syncproto.MaxListItems
+
+func checkList(campo string, n int) error {
+	if n > MaxListItems {
+		return fmt.Errorf("%w: %s: no máximo %d itens", ErrInvalid, campo, MaxListItems)
+	}
+	return nil
+}
+
+// checkDev confere os limites dos campos do dev de um retrato.
+func checkDev(d *syncproto.Dev) error {
+	for _, l := range []struct {
+		campo string
+		n     int
+	}{
+		{"decisões", len(d.Decisions)}, {"arquivos", len(d.Files)},
+		{"pendências", len(d.Todos)}, {"sessões", len(d.Sessions)},
+	} {
+		if err := checkList(l.campo, l.n); err != nil {
+			return err
+		}
+	}
+	for _, t := range []struct {
+		campo, v string
+		max      int
+	}{
+		{"onde parei", d.WhereStopped, MaxText}, {"como testar", d.HowToTest, MaxText},
+		{"branch", d.Branch, syncproto.MaxShort}, {"motivo da pausa", d.PauseReason, syncproto.MaxShort},
+		{"bloqueado por", d.BlockedBy, syncproto.MaxShort},
+	} {
+		if err := checkMax(t.campo, t.v, t.max); err != nil {
+			return err
+		}
+	}
+	for _, x := range d.Decisions {
+		if err := checkMax("decisão", x.What, MaxText); err != nil {
+			return err
+		}
+		if err := checkMax("motivo da decisão", x.Why, MaxText); err != nil {
+			return err
+		}
+	}
+	for _, x := range d.Files {
+		if err := checkMax("caminho do arquivo", x.Path, syncproto.MaxPath); err != nil {
+			return err
+		}
+		if err := checkMax("linhas do arquivo", x.Lines, syncproto.MaxLines); err != nil {
+			return err
+		}
+		if err := checkMax("motivo do arquivo", x.Why, MaxText); err != nil {
+			return err
+		}
+	}
+	for _, x := range d.Todos {
+		if err := checkMax("pendência", x.Text, MaxText); err != nil {
+			return err
+		}
+	}
+	for _, x := range d.Sessions {
+		if err := checkMax("agente", x.Agent, syncproto.MaxLabel); err != nil {
+			return err
+		}
+		if err := checkMax("modelo", x.Model, syncproto.MaxLabel); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -156,7 +156,7 @@ func TestSecureCookieComHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	h := buildHandler(st, "https://time.exemplo.com")
+	h := buildHandler(st, "https://time.exemplo.com", 10*time.Minute)
 	body, _ := json.Marshal(map[string]string{"name": "Ana", "password": "senha-bem-longa-1"})
 	req := httptest.NewRequest("POST", "/api/invites/"+tok+"/accept", bytes.NewReader(body))
 	req.Header.Set("X-Nobre-Team", "1")
@@ -362,5 +362,64 @@ func TestAvisoHTTPExposto(t *testing.T) {
 		if (got != "") != c.avisa {
 			t.Errorf("%s %s: aviso = %q", c.addr, c.pub, got)
 		}
+	}
+}
+
+func TestServe_StaleAfter(t *testing.T) {
+	addr := portaLivre(t)
+	db := filepath.Join(t.TempDir(), "team.db")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{"serve", "--addr", addr, "--db", db, "--public-url", "http://" + addr, "--stale-after", "25m"}, &bytes.Buffer{})
+	}()
+	// com a flag aceita o servidor sobe e encerra sem erro.
+	var err error
+	for i := 0; i < 300; i++ {
+		var resp *http.Response
+		resp, err = http.Get("http://" + addr + "/api/me")
+		if err == nil {
+			resp.Body.Close()
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+}
+
+func TestBuildHandler_StaleAfterPadrao(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "team.db")
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"invite", "--db", db, "--public-url", "https://t.x", "--email", "a@x.com", "--role", "admin"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	tok := strings.TrimPrefix(strings.TrimSpace(out.String()), "https://t.x/convite/")
+	st, err := openDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := buildHandler(st, "https://t.x", 10*time.Minute)
+	body, _ := json.Marshal(map[string]string{"name": "Ana", "password": "senha-bem-longa-1"})
+	req := httptest.NewRequest("POST", "/api/invites/"+tok+"/accept", bytes.NewReader(body))
+	req.Header.Set("X-Nobre-Team", "1")
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != 200 {
+		t.Fatalf("accept: %d %s", rr.Code, rr.Body)
+	}
+	req = httptest.NewRequest("GET", "/api/settings", nil)
+	req.AddCookie(rr.Result().Cookies()[0])
+	rr2 := httptest.NewRecorder()
+	h.ServeHTTP(rr2, req)
+	if !strings.Contains(rr2.Body.String(), `"stale_after_min":10`) {
+		t.Fatalf("settings = %s", rr2.Body)
 	}
 }

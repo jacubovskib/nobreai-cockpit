@@ -19,6 +19,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/proc"
+	"github.com/nobretech/nobreai-cockpit/internal/teamsync"
 	"github.com/nobretech/nobreai-cockpit/internal/workspaces"
 )
 
@@ -552,4 +553,82 @@ func (c *Client) Memories(ctx context.Context, term string) ([]SessionMemory, er
 	var out []SessionMemory
 	err := c.Do(ctx, "GET", "/api/me/memories?q="+url.QueryEscape(term), nil, &out)
 	return out, err
+}
+
+// TeamTimeout é o prazo das chamadas /api/team*: o nobred conversa com o
+// servidor do time (até 15 s) antes de responder.
+const TeamTimeout = 20 * time.Second
+
+// teamClient devolve uma cópia com o prazo maior das rotas do time.
+func (c *Client) teamClient() *Client {
+	cc := *c
+	cc.hc = &http.Client{Timeout: TeamTimeout}
+	return &cc
+}
+
+// TeamLink é um projeto ligado ao time, como o /api/team devolve.
+type TeamLink struct {
+	ProjectID       int64     `json:"project_id"`
+	TeamProjectID   int64     `json:"team_project_id"`
+	TeamProjectName string    `json:"team_project_name"`
+	RepoURL         string    `json:"repo_url"`
+	LinkedAt        time.Time `json:"linked_at"`
+}
+
+// TeamStatusResp é a resposta de GET /api/team.
+type TeamStatusResp struct {
+	Status    teamsync.Status `json:"status"`
+	Links     []TeamLink      `json:"links"`
+	ShareCost bool            `json:"share_cost"`
+}
+
+// TeamLinkPreview é a prévia de POST /api/team/link sem confirmação.
+type TeamLinkPreview struct {
+	ProjectName string `json:"project_name"`
+	TeamProject struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"team_project"`
+	OpenCards int `json:"open_cards"`
+}
+
+// TeamStatus lê o estado da sincronização com o time.
+func (c *Client) TeamStatus(ctx context.Context) (TeamStatusResp, error) {
+	var r TeamStatusResp
+	err := c.teamClient().Do(ctx, "GET", "/api/team", nil, &r)
+	return r, err
+}
+
+// TeamLogin inicia o login por código no servidor do time.
+func (c *Client) TeamLogin(ctx context.Context, url string) (teamsync.LoginState, error) {
+	var r teamsync.LoginState
+	err := c.teamClient().Do(ctx, "POST", "/api/team/login", map[string]string{"url": url}, &r)
+	return r, err
+}
+
+// TeamLogout desconecta do servidor do time.
+func (c *Client) TeamLogout(ctx context.Context) error {
+	return c.teamClient().Do(ctx, "POST", "/api/team/logout", nil, nil)
+}
+
+// TeamLinkPreview pede a prévia da ligação do projeto em path.
+func (c *Client) TeamLinkPreview(ctx context.Context, path string) (TeamLinkPreview, error) {
+	var r TeamLinkPreview
+	err := c.teamClient().Do(ctx, "POST", "/api/team/link", map[string]any{"path": path}, &r)
+	return r, err
+}
+
+// TeamLink confirma a ligação e devolve quantos cards entraram na fila.
+func (c *Client) TeamLink(ctx context.Context, path string, uploadOpen bool) (int, error) {
+	var r struct {
+		Queued int `json:"queued"`
+	}
+	err := c.teamClient().Do(ctx, "POST", "/api/team/link",
+		map[string]any{"path": path, "confirm": true, "upload_open": uploadOpen}, &r)
+	return r.Queued, err
+}
+
+// TeamUnlink desliga o projeto em path do time.
+func (c *Client) TeamUnlink(ctx context.Context, path string) error {
+	return c.teamClient().Do(ctx, "POST", "/api/team/unlink", map[string]string{"path": path}, nil)
 }

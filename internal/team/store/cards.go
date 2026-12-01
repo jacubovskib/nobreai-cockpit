@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
 // Field é um campo de produto: o último a escrever vence.
@@ -19,17 +20,12 @@ type Field struct {
 	Origin    string    `json:"origin"`
 }
 
-// DevFields são os campos do dev; ficam vazios até o plano de sincronização.
+// DevFields são os campos do dev, enviados pelo nobred do dispositivo dono;
+// ficam vazios num card que nenhum dispositivo sincronizou. LastSeen é a
+// última notícia do dispositivo dono.
 type DevFields struct {
-	WhereStopped string            `json:"where_stopped"`
-	HowToTest    string            `json:"how_to_test"`
-	Branch       string            `json:"branch"`
-	Decisions    []json.RawMessage `json:"decisions"`
-	Files        []json.RawMessage `json:"files"`
-	Todos        []json.RawMessage `json:"todos"`
-	Sessions     []json.RawMessage `json:"sessions"`
-	CostUSD      *float64          `json:"cost_usd"`
-	LastSeen     *time.Time        `json:"last_seen"`
+	syncproto.Dev
+	LastSeen *time.Time `json:"last_seen"`
 }
 
 // Card é um card do time.
@@ -49,6 +45,12 @@ type Card struct {
 	CreatedAt     time.Time     `json:"created_at"`
 	CanceledAt    *time.Time    `json:"canceled_at"`
 	Dev           DevFields     `json:"dev"`
+
+	// Sincronização: Synced = tem dispositivo dono e a sincronização não foi
+	// desligada; Live = sessão viva no último retrato.
+	Synced        bool       `json:"synced"`
+	Live          bool       `json:"live"`
+	SyncStoppedAt *time.Time `json:"sync_stopped_at"`
 
 	// Perguntas sem resposta; preenchidos por ListCards e por GET /api/cards/{key}.
 	OpenQuestions           int `json:"open_questions"`
@@ -91,28 +93,33 @@ const cardCols = `id, key, project_id,
  title, title_at, title_by, title_origin,
  goal, goal_at, goal_by, goal_origin,
  done_when, done_when_at, done_when_by, done_when_origin,
- assignee_id, assigned_by, assigned_at, col, created_by, created_origin, created_at, canceled_at, dev_json`
+ assignee_id, assigned_by, assigned_at, col, created_by, created_origin, created_at, canceled_at, dev_json,
+ (owner_device_id IS NOT NULL AND sync_stopped_at IS NULL), live, sync_stopped_at,
+ (SELECT last_seen_at FROM devices WHERE devices.id = cards.owner_device_id)`
 
 func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 	var c Card
 	var titleAt, goalAt, doneAt, createdAt, devJSON, col string
 	var assignee, assignedBy sql.NullInt64
-	var assignedAt, canceledAt sql.NullString
+	var assignedAt, canceledAt, stoppedAt, lastSeen sql.NullString
 	if err := sc.Scan(&c.ID, &c.Key, &c.ProjectID,
 		&c.Title.Value, &titleAt, &c.Title.UpdatedBy, &c.Title.Origin,
 		&c.Goal.Value, &goalAt, &c.Goal.UpdatedBy, &c.Goal.Origin,
 		&c.DoneWhen.Value, &doneAt, &c.DoneWhen.UpdatedBy, &c.DoneWhen.Origin,
-		&assignee, &assignedBy, &assignedAt, &col, &c.CreatedBy, &c.CreatedOrigin, &createdAt, &canceledAt, &devJSON); err != nil {
+		&assignee, &assignedBy, &assignedAt, &col, &c.CreatedBy, &c.CreatedOrigin, &createdAt, &canceledAt, &devJSON,
+		&c.Synced, &c.Live, &stoppedAt, &lastSeen); err != nil {
 		return Card{}, mapErr(err)
 	}
 	c.Title.UpdatedAt, c.Goal.UpdatedAt, c.DoneWhen.UpdatedAt = parseTime(titleAt), parseTime(goalAt), parseTime(doneAt)
 	c.AssigneeID, c.AssignedBy = ptrInt(assignee), ptrInt(assignedBy)
 	c.AssignedAt, c.CanceledAt = parseTimePtr(assignedAt), parseTimePtr(canceledAt)
+	c.SyncStoppedAt = parseTimePtr(stoppedAt)
 	c.Column = domain.Column(col)
 	c.CreatedAt = parseTime(createdAt)
 	if err := json.Unmarshal([]byte(devJSON), &c.Dev); err != nil {
 		return Card{}, fmt.Errorf("dev_json do card %s: %w", c.Key, err)
 	}
+	c.Dev.LastSeen = parseTimePtr(lastSeen)
 	c.Dev.fill()
 	return c, nil
 }
@@ -120,21 +127,34 @@ func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 // fill troca slices nulas por vazias, para serializar como [].
 func (d *DevFields) fill() {
 	if d.Decisions == nil {
-		d.Decisions = []json.RawMessage{}
+		d.Decisions = []syncproto.Decision{}
 	}
 	if d.Files == nil {
-		d.Files = []json.RawMessage{}
+		d.Files = []syncproto.File{}
 	}
 	if d.Todos == nil {
-		d.Todos = []json.RawMessage{}
+		d.Todos = []syncproto.Todo{}
 	}
 	if d.Sessions == nil {
-		d.Sessions = []json.RawMessage{}
+		d.Sessions = []syncproto.Session{}
 	}
 }
 
 func cardByKey(q querier, key string) (Card, error) {
 	return scanCard(q.QueryRow(`SELECT `+cardCols+` FROM cards WHERE key = ?`, key))
+}
+
+// allocKey aloca a próxima chave do time (prefixo e contador) na transação.
+func allocKey(tx querier) (string, error) {
+	var n int64
+	if err := tx.QueryRow(`UPDATE key_counter SET n = n + 1 WHERE id = 1 RETURNING n`).Scan(&n); err != nil {
+		return "", err
+	}
+	var prefix string
+	if err := tx.QueryRow(`SELECT key_prefix FROM settings WHERE id = 1`).Scan(&prefix); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s-%d", prefix, n), nil
 }
 
 // CreateCard cria o card em backlog e aloca a chave na mesma transação.
@@ -150,22 +170,17 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 		if err := checkAssignee(tx, in.AssigneeID); err != nil {
 			return err
 		}
-		var n int64
-		if err := tx.QueryRow(`UPDATE key_counter SET n = n + 1 WHERE id = 1 RETURNING n`).Scan(&n); err != nil {
+		key, err := allocKey(tx)
+		if err != nil {
 			return err
 		}
-		var prefix string
-		if err := tx.QueryRow(`SELECT key_prefix FROM settings WHERE id = 1`).Scan(&prefix); err != nil {
-			return err
-		}
-		key := fmt.Sprintf("%s-%d", prefix, n)
 		ts := fmtTime(at)
 		var assignedBy any
 		var assignedAt any
 		if in.AssigneeID != nil {
 			assignedBy, assignedAt = by, ts
 		}
-		_, err := tx.Exec(`INSERT INTO cards(key, project_id,
+		_, err = tx.Exec(`INSERT INTO cards(key, project_id,
  title, title_at, title_by, title_origin, goal, goal_at, goal_by, goal_origin,
  done_when, done_when_at, done_when_by, done_when_origin,
  assignee_id, assigned_by, assigned_at, created_by, created_origin, created_at)
@@ -367,7 +382,7 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
-		if _, err := tx.Exec(`UPDATE cards SET col = ? WHERE id = ?`, string(domain.Concluido), c.ID); err != nil {
+		if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(domain.Concluido), c.ID); err != nil {
 			return err
 		}
 		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Concluido), origin, at); err != nil {
@@ -402,7 +417,7 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE cards SET col = ? WHERE id = ?`, string(domain.Pausado), c.ID); err != nil {
+		if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(domain.Pausado), c.ID); err != nil {
 			return err
 		}
 		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Pausado), origin, at); err != nil {

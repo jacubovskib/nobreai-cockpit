@@ -11,6 +11,8 @@ import (
 // CardDetail é o documento de handoff completo de um card.
 type CardDetail struct {
 	domain.Card
+	// TeamKey é a chave do card no servidor do time (vazia = não subiu).
+	TeamKey string `json:"team_key,omitempty"`
 	// ProjectName é o nome exibido do projeto ("loja › web" num sub-projeto).
 	ProjectName string                 `json:"project_name"`
 	Content     domain.Content         `json:"content"`
@@ -35,6 +37,8 @@ type CardDetail struct {
 // CardSummary é o card como aparece no board.
 type CardSummary struct {
 	domain.Card
+	// TeamKey é a chave do card no servidor do time (vazia = não subiu).
+	TeamKey string `json:"team_key,omitempty"`
 	// Agent é o agente da sessão mais recente ("" se nunca houve sessão).
 	Agent        string `json:"agent"`
 	SessionCount int    `json:"session_count"`
@@ -76,6 +80,9 @@ func (s *server) cardDetail(c domain.Card) (CardDetail, error) {
 	c.Labels = nonNil(c.Labels)
 	d := CardDetail{Card: c}
 	var err error
+	if tc, terr := s.st.TeamCard(c.ID); terr == nil {
+		d.TeamKey = tc.TeamKey
+	}
 	if d.ProjectName, err = s.projectLabel(c.ProjectID); err != nil {
 		return d, err
 	}
@@ -128,9 +135,13 @@ func (s *server) cardDetail(c domain.Card) (CardDetail, error) {
 	d.ParentKey, d.ParentTitle = v.ParentKey, v.ParentTitle
 	d.Children, d.ChildrenTotals, d.TreeTotals = v.Progress, v.ChildrenTotals, v.TreeTotals
 	if c.Type == domain.TypeEpico {
+		teamKeys, err := s.st.TeamKeys()
+		if err != nil {
+			return d, err
+		}
 		d.ChildCards = make([]CardSummary, 0, len(v.Children))
 		for _, ch := range v.Children {
-			sum, err := s.cardSummary(ch, byCard)
+			sum, err := s.cardSummary(ch, byCard, teamKeys)
 			if err != nil {
 				return d, err
 			}
@@ -164,9 +175,9 @@ func owns(x domain.Session, cardID int64) bool { return x.CardID != nil && *x.Ca
 
 // cardSummary monta o card do board; byCard é o uso por card (para o card e,
 // num épico, as filhas).
-func (s *server) cardSummary(c domain.Card, byCard map[string]store.Total) (CardSummary, error) {
+func (s *server) cardSummary(c domain.Card, byCard map[string]store.Total, teamKeys map[int64]string) (CardSummary, error) {
 	c.Labels = nonNil(c.Labels)
-	sum := CardSummary{Card: c, Totals: byCard[c.Key]}
+	sum := CardSummary{Card: c, Totals: byCard[c.Key], TeamKey: teamKeys[c.ID]}
 	v, err := s.hierarchyView(c, byCard)
 	if err != nil {
 		return sum, err

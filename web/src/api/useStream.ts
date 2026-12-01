@@ -20,6 +20,7 @@ const KIND_KEYS: Record<string, string[]> = {
   // 'rtk': o hook pode ter saído do settings.json fora do Cockpit.
   integration: ['overview', 'config-log', 'agents', 'rtk'],
   config_log: ['config-log'],
+  team: ['team'],
 }
 
 export function invalidateForKind(qc: QueryClient, kind: string) {

@@ -125,16 +125,67 @@ describe('CardPage', () => {
     await userEvent.selectOptions(sel, '')
     await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ assignee_id: null }]))
   })
-  it('mostra decisões, arquivos, pendências e sessões do dev como texto', async () => {
-    const d = { ...card().dev, decisions: ['Usar OAuth'], files: ['<b>a.go</b>'], todos: ['Testar'], sessions: [{ id: 's1' }] }
-    mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ dev: d })) }))
+  it('mostra decisões, arquivos, pendências e sessões tipados, sem JSON cru', async () => {
+    const d = {
+      ...card().dev,
+      last_seen: '2026-11-18T09:00:00Z',
+      decisions: [{ what: 'Usar OAuth', why: 'já temos o provedor', at: '2026-11-18T08:00:00Z' }],
+      files: [{ path: 'internal/auth/login.go', lines: '10-40', why: 'ponto de entrada' }, { path: '<b>a.go</b>', lines: '', why: 'x' }],
+      todos: [{ text: 'Testar', done: false }, { text: 'Escrever', done: true }],
+      sessions: [{ agent: 'claude', model: 'opus', started_at: '2026-11-18T08:00:00Z', ended_at: null, duration_s: 3720, input: 1000, output: 500, cache_read: 0, cache_write: 0, cost_usd: 1.5 }],
+      pause_reason: 'esperando revisão', handoff_incomplete: true, blocked_by: 'PRD-9',
+    }
+    mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ dev: d, synced: true })) }))
     const { container } = wrap(ui, '/card/PRD-1')
-    expect(await screen.findByText('Usar OAuth')).toBeInTheDocument()
-    expect(screen.getByText('<b>a.go</b>')).toBeInTheDocument()
-    expect(screen.getByText('Testar')).toBeInTheDocument()
-    expect(screen.getByText('{"id":"s1"}')).toBeInTheDocument()
+    const sec = await screen.findByRole('region', { name: 'Do dev' })
+    expect(within(sec).getByText('Usar OAuth — já temos o provedor')).toBeInTheDocument()
+    expect(within(sec).getByText('internal/auth/login.go')).toBeInTheDocument()
+    expect(sec).toHaveTextContent('(10-40) — ponto de entrada')
+    expect(within(sec).getByText('<b>a.go</b>')).toBeInTheDocument()
+    expect(within(sec).getByText('☐ Testar')).toBeInTheDocument()
+    expect(within(sec).getByText('☑ Escrever')).toBeInTheDocument()
+    expect(sec).toHaveTextContent('claude · opus')
+    expect(sec).toHaveTextContent('1h02min')
+    expect(sec).toHaveTextContent('1500 tokens')
+    expect(sec).toHaveTextContent('US$ 1,50')
+    expect(sec).toHaveTextContent('Pausa: esperando revisão')
+    expect(sec).toHaveTextContent('Handoff incompleto')
+    expect(sec).toHaveTextContent('Bloqueado por: PRD-9')
+    expect(sec.textContent).not.toMatch(/[{}]|"/)
     expect(screen.queryByText('ainda sem notícia do Cockpit do dev')).toBeNull()
     expect(container.querySelector('b')).toBeNull()
+  })
+  it('sem custo mostra só a duração', async () => {
+    const d = { ...card().dev, sessions: [{ agent: 'claude', model: 'opus', started_at: '2026-11-18T08:00:00Z', ended_at: null, duration_s: 600, input: null, output: null, cache_read: null, cache_write: null, cost_usd: null }] }
+    mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ dev: d })) }))
+    wrap(ui, '/card/PRD-1')
+    const sec = await screen.findByRole('region', { name: 'Do dev' })
+    expect(sec).toHaveTextContent('10min')
+    expect(sec).not.toHaveTextContent('tokens')
+    expect(sec).not.toHaveTextContent('US$')
+  })
+  it('card com sync parada mostra desde quando', async () => {
+    mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ synced: true, sync_stopped_at: '2026-11-20T12:00:00Z' })) }))
+    wrap(ui, '/card/PRD-1')
+    expect(await screen.findByText(/sem sincronização desde/)).toBeInTheDocument()
+  })
+  it('card sincronizado desabilita cancelar e responsável', async () => {
+    mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ synced: true })) }))
+    wrap(ui, '/card/PRD-1')
+    const sel = await screen.findByLabelText('Responsável')
+    expect(sel).toBeDisabled()
+    const cancel = screen.getByRole('button', { name: 'Cancelar card' })
+    expect(cancel).toBeDisabled()
+    expect(cancel).toHaveAccessibleDescription('disponível quando a descida chegar (plano 2b)')
+    expect(sel).toHaveAccessibleDescription('disponível quando a descida chegar (plano 2b)')
+  })
+  it('pergunta do dispositivo sem resposta pela web', async () => {
+    mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ synced: true }), [q({ from_device: true })]) }))
+    wrap(ui, '/card/PRD-1')
+    const sec = await screen.findByRole('region', { name: 'Perguntas' })
+    expect(await within(sec).findByText('Qual provedor?')).toBeInTheDocument()
+    expect(within(sec).queryByRole('button', { name: 'Responder' })).toBeNull()
+    expect(within(sec).getByText('disponível quando a descida chegar (plano 2b)')).toBeInTheDocument()
   })
   it('mantém o rascunho quando o servidor muda e avisa', async () => {
     let n = 0

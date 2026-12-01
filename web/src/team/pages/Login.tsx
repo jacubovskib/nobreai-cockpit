@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, errText, teamApi } from '../api'
-import { ErrorLine, btnPrimary, input, label, panel } from '../ui'
+import { ErrorLine, btnPrimary, input, label, panel, voltaPara } from '../ui'
 
 export function Login() {
   const nav = useNavigate()
+  const [params] = useSearchParams()
   const qc = useQueryClient()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -19,7 +20,7 @@ export function Login() {
     try {
       await teamApi('/api/login', { method: 'POST', body: { email, password }, noRedirect: true })
       await qc.invalidateQueries({ queryKey: ['me'] })
-      nav('/')
+      nav(voltaPara(params))
     } catch (err) {
       setError(err instanceof ApiError && err.status === 401 ? 'e-mail ou senha incorretos' : errText(err))
     } finally {
