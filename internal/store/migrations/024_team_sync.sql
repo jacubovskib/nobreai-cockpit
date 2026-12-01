@@ -2,26 +2,32 @@
 -- time por card e fila de saída. Os gatilhos marcam o card como sujo (fila)
 -- a cada escrita que muda o que o servidor do time mostra.
 CREATE TABLE team_links (
-  project_id INTEGER PRIMARY KEY REFERENCES projects(id),
+  project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
   team_project_id INTEGER NOT NULL,
   team_project_name TEXT NOT NULL DEFAULT '',
   repo_url TEXT NOT NULL DEFAULT '',
   linked_at TEXT NOT NULL
 );
 
+-- title_at, goal_at e done_when_at: quando o campo mudou no local (mesmo
+-- formato de cards.updated_at). "O último a escrever vence" compara essas
+-- datas, não o updated_at do card, que anda com qualquer escrita.
 CREATE TABLE team_cards (
-  card_id INTEGER PRIMARY KEY REFERENCES cards(id),
+  card_id INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
   team_key TEXT NOT NULL DEFAULT '',
   sent_title TEXT,
   sent_goal TEXT,
   sent_done_when TEXT,
   pushed_at INTEGER, -- milissegundos Unix
-  error TEXT NOT NULL DEFAULT ''
+  error TEXT NOT NULL DEFAULT '',
+  title_at TEXT,
+  goal_at TEXT,
+  done_when_at TEXT
 );
 CREATE UNIQUE INDEX idx_team_cards_key ON team_cards(team_key) WHERE team_key <> '';
 
 CREATE TABLE team_outbox (
-  card_id INTEGER PRIMARY KEY REFERENCES cards(id),
+  card_id INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
   rev INTEGER NOT NULL DEFAULT 1,
   attempts INTEGER NOT NULL DEFAULT 0,
   next_try_ms INTEGER NOT NULL DEFAULT 0, -- milissegundos Unix, sem depender de formato de data
@@ -41,8 +47,20 @@ CREATE VIEW team_synced_cards AS
 CREATE TRIGGER team_card_novo AFTER INSERT ON cards
 WHEN EXISTS (SELECT 1 FROM projects p JOIN team_links l ON l.project_id = p.id OR l.project_id = p.parent_id WHERE p.id = NEW.project_id)
 BEGIN
-  INSERT OR IGNORE INTO team_cards(card_id) VALUES (NEW.id);
+  INSERT OR IGNORE INTO team_cards(card_id, title_at, goal_at, done_when_at)
+    VALUES (NEW.id, NEW.updated_at, NEW.updated_at, NEW.updated_at);
   INSERT OR IGNORE INTO team_outbox(card_id) VALUES (NEW.id);
+END;
+
+-- Data de cada campo de produto: muda só quando o próprio campo muda.
+CREATE TRIGGER team_campos_at AFTER UPDATE OF title, goal, done_when ON cards
+WHEN OLD.title IS NOT NEW.title OR OLD.goal IS NOT NEW.goal OR OLD.done_when IS NOT NEW.done_when
+BEGIN
+  UPDATE team_cards SET
+    title_at = CASE WHEN OLD.title IS NOT NEW.title THEN NEW.updated_at ELSE title_at END,
+    goal_at = CASE WHEN OLD.goal IS NOT NEW.goal THEN NEW.updated_at ELSE goal_at END,
+    done_when_at = CASE WHEN OLD.done_when IS NOT NEW.done_when THEN NEW.updated_at ELSE done_when_at END
+  WHERE card_id = NEW.id;
 END;
 
 -- Só suja quando muda um campo que sobe no retrato (syncproto.Snapshot). A

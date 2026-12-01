@@ -2,7 +2,9 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,6 +30,9 @@ type TeamCardState struct {
 	SentDoneWhen *string
 	PushedAt     *time.Time
 	Error        string
+	// Quando cada campo de produto mudou no local (nil: sem registro).
+	// Só os gatilhos e a ligação gravam; MarkPushed não mexe.
+	TitleAt, GoalAt, DoneWhenAt *time.Time
 }
 
 // OutboxItem é um card sujo à espera de envio; Rev sobe a cada escrita.
@@ -59,12 +64,13 @@ func (s *Store) LinkTeamProject(l TeamLink, uploadOpen bool) (int, error) {
 	}
 	queued := 0
 	if uploadOpen {
-		const open = `SELECT c.id FROM cards c JOIN projects p ON p.id = c.project_id
+		const open = ` FROM cards c JOIN projects p ON p.id = c.project_id
 			WHERE (p.id = ? OR p.parent_id = ?) AND c.col <> ?`
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO team_cards(card_id) `+open, l.ProjectID, l.ProjectID, string(domain.Concluido)); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO team_cards(card_id, title_at, goal_at, done_when_at)
+			SELECT c.id, c.updated_at, c.updated_at, c.updated_at`+open, l.ProjectID, l.ProjectID, string(domain.Concluido)); err != nil {
 			return 0, err
 		}
-		res, err := tx.Exec(`INSERT OR IGNORE INTO team_outbox(card_id) `+open, l.ProjectID, l.ProjectID, string(domain.Concluido))
+		res, err := tx.Exec(`INSERT OR IGNORE INTO team_outbox(card_id) SELECT c.id`+open, l.ProjectID, l.ProjectID, string(domain.Concluido))
 		if err != nil {
 			return 0, err
 		}
@@ -73,6 +79,12 @@ func (s *Store) LinkTeamProject(l TeamLink, uploadOpen bool) (int, error) {
 			return 0, err
 		}
 		queued = int(n)
+	}
+	// Ligar de novo cancela o aviso de desligamento ainda não entregue.
+	if err := editPendingUnlinks(tx, func(ids []int64) []int64 {
+		return slices.DeleteFunc(ids, func(id int64) bool { return id == l.TeamProjectID })
+	}); err != nil {
+		return 0, err
 	}
 	return queued, tx.Commit()
 }
@@ -178,9 +190,10 @@ func (s *Store) DueOutbox(now time.Time, minGap time.Duration, limit int) ([]Out
 func (s *Store) TeamCard(cardID int64) (TeamCardState, error) {
 	st := TeamCardState{CardID: cardID}
 	var at sql.NullInt64
-	err := s.DB.QueryRow(`SELECT team_key, sent_title, sent_goal, sent_done_when, pushed_at, error
-		FROM team_cards WHERE card_id = ?`, cardID).
-		Scan(&st.TeamKey, &st.SentTitle, &st.SentGoal, &st.SentDoneWhen, &at, &st.Error)
+	var titleAt, goalAt, doneAt sql.NullString
+	err := s.DB.QueryRow(`SELECT team_key, sent_title, sent_goal, sent_done_when, pushed_at, error,
+		title_at, goal_at, done_when_at FROM team_cards WHERE card_id = ?`, cardID).
+		Scan(&st.TeamKey, &st.SentTitle, &st.SentGoal, &st.SentDoneWhen, &at, &st.Error, &titleAt, &goalAt, &doneAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, ErrNotFound
 	}
@@ -190,6 +203,19 @@ func (s *Store) TeamCard(cardID int64) (TeamCardState, error) {
 	if at.Valid {
 		t := time.UnixMilli(at.Int64)
 		st.PushedAt = &t
+	}
+	for _, f := range []struct {
+		raw sql.NullString
+		dst **time.Time
+	}{{titleAt, &st.TitleAt}, {goalAt, &st.GoalAt}, {doneAt, &st.DoneWhenAt}} {
+		if !f.raw.Valid {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, f.raw.String)
+		if err != nil {
+			return st, err
+		}
+		*f.dst = &t
 	}
 	return st, nil
 }
@@ -282,4 +308,175 @@ func (s *Store) ResolveCardKey(key string) (string, error) {
 		return "", ErrNotFound
 	}
 	return local, err
+}
+
+// TeamRejected conta os cards sincronizados que o servidor do time recusou de
+// vez e devolve o motivo de um deles (o de maior id).
+func (s *Store) TeamRejected() (int, string, error) {
+	const rejected = ` FROM team_cards tc JOIN team_synced_cards v ON v.card_id = tc.card_id WHERE tc.error <> ''`
+	var n int
+	if err := s.DB.QueryRow(`SELECT count(*)` + rejected).Scan(&n); err != nil || n == 0 {
+		return 0, "", err
+	}
+	var msg string
+	err := s.DB.QueryRow(`SELECT tc.error` + rejected + ` ORDER BY tc.card_id DESC LIMIT 1`).Scan(&msg)
+	return n, msg, err
+}
+
+// EnqueueSyncedCards põe na fila todos os cards que sincronizam (ex.: mudou o
+// que sobe, como "compartilhar custo"). Devolve quantos.
+func (s *Store) EnqueueSyncedCards() (int, error) {
+	res, err := s.DB.Exec(enqueueSynced)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+// enqueueSynced põe na fila, do zero, todos os cards que sincronizam.
+const enqueueSynced = `INSERT INTO team_outbox(card_id) SELECT card_id FROM team_synced_cards WHERE true
+	ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1, attempts = 0, next_try_ms = 0, last_error = ''`
+
+// TeamClaim diz o que ClaimTeamSync fez com o estado local da sincronização.
+type TeamClaim string
+
+const (
+	ClaimMesmo       TeamClaim = ""            // mesmo servidor e dispositivo: nada
+	ClaimPrimeiro    TeamClaim = "primeiro"    // nenhum dono registrado: só registra
+	ClaimDispositivo TeamClaim = "dispositivo" // mesmo servidor, dispositivo novo
+	ClaimServidor    TeamClaim = "servidor"    // outro servidor: começa do zero
+)
+
+// kvTeamOwner guarda de quem é o estado local da sincronização: {url, device_id}.
+const kvTeamOwner = "team_sync_owner"
+
+// kvPendingUnlinks guarda os projetos do time cujo desligamento ainda não chegou ao servidor.
+const kvPendingUnlinks = "team_pending_unlinks"
+
+type teamOwner struct {
+	URL      string `json:"url"`
+	DeviceID int64  `json:"device_id"`
+}
+
+// ClaimTeamSync registra (url, dispositivo) como dono do estado local da
+// sincronização (team_links, team_cards, fila). Num dispositivo novo do mesmo
+// servidor, esquece o que foi enviado e põe todos os cards ligados na fila:
+// o servidor não conhece o par (dispositivo, id local) e precisa do retrato
+// inteiro, com o título. Noutro servidor, as chaves e ligações eram do antigo:
+// apaga tudo, inclusive os avisos de desligamento pendentes.
+func (s *Store) ClaimTeamSync(url string, deviceID int64) (TeamClaim, error) {
+	url = strings.TrimRight(strings.TrimSpace(url), "/")
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var cur teamOwner
+	ok, err := getKVTx(tx, kvTeamOwner, &cur)
+	if err != nil {
+		return "", err
+	}
+	claim := ClaimPrimeiro
+	switch {
+	case !ok:
+	case strings.TrimRight(cur.URL, "/") != url:
+		claim = ClaimServidor
+		for _, q := range []string{`DELETE FROM team_outbox`, `DELETE FROM team_cards`, `DELETE FROM team_links`,
+			`DELETE FROM settings WHERE key = '` + kvPendingUnlinks + `'`} {
+			if _, err := tx.Exec(q); err != nil {
+				return "", err
+			}
+		}
+	case cur.DeviceID != deviceID:
+		claim = ClaimDispositivo
+		if _, err := tx.Exec(`UPDATE team_cards SET sent_title = NULL, sent_goal = NULL, sent_done_when = NULL,
+			pushed_at = NULL, error = ''`); err != nil {
+			return "", err
+		}
+		if _, err := tx.Exec(enqueueSynced); err != nil {
+			return "", err
+		}
+	default:
+		return ClaimMesmo, nil
+	}
+	if err := putKVTx(tx, kvTeamOwner, teamOwner{URL: url, DeviceID: deviceID}); err != nil {
+		return "", err
+	}
+	return claim, tx.Commit()
+}
+
+// PendingUnlinks lista os projetos do time com desligamento ainda não avisado.
+func (s *Store) PendingUnlinks() ([]int64, error) {
+	var ids []int64
+	_, err := s.GetKV(kvPendingUnlinks, &ids)
+	return ids, err
+}
+
+// AddPendingUnlink guarda o aviso de desligamento para o worker reenviar.
+func (s *Store) AddPendingUnlink(teamProjectID int64) error {
+	return s.editPendingUnlinks(func(ids []int64) []int64 {
+		if slices.Contains(ids, teamProjectID) {
+			return ids
+		}
+		return append(ids, teamProjectID)
+	})
+}
+
+// RemovePendingUnlink tira o aviso da lista (o servidor confirmou ou recusou de vez).
+func (s *Store) RemovePendingUnlink(teamProjectID int64) error {
+	return s.editPendingUnlinks(func(ids []int64) []int64 {
+		return slices.DeleteFunc(ids, func(id int64) bool { return id == teamProjectID })
+	})
+}
+
+func (s *Store) editPendingUnlinks(f func([]int64) []int64) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := editPendingUnlinks(tx, f); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func editPendingUnlinks(tx *sql.Tx, f func([]int64) []int64) error {
+	var ids []int64
+	ok, err := getKVTx(tx, kvPendingUnlinks, &ids)
+	if err != nil {
+		return err
+	}
+	out := f(slices.Clone(ids))
+	if !ok && len(out) == 0 {
+		return nil
+	}
+	if len(out) == 0 {
+		_, err := tx.Exec(`DELETE FROM settings WHERE key = ?`, kvPendingUnlinks)
+		return err
+	}
+	return putKVTx(tx, kvPendingUnlinks, out)
+}
+
+func getKVTx(tx *sql.Tx, key string, v any) (bool, error) {
+	var raw string
+	err := tx.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(raw), v)
+}
+
+func putKVTx(tx *sql.Tx, key string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO settings(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, string(b))
+	return err
 }

@@ -476,3 +476,176 @@ func TestTeamTriggers_CampoQueNaoSobeNaoSuja(t *testing.T) {
 		t.Fatalf("MoveCard: rev = %d, quer 2", f.rev(t, id))
 	}
 }
+
+// Cada campo de produto tem a data da própria mudança: escrever outro campo
+// (onde parei, coluna) não mexe nela.
+func TestTeamCard_DataDeCadaCampo(t *testing.T) {
+	f := newTeamFixture(t)
+	c0, err := f.s.GetCardByID(f.cLinked.ID)
+	must(t, err)
+	st, err := f.s.TeamCard(c0.ID)
+	must(t, err)
+	if st.TitleAt == nil || st.GoalAt == nil || st.DoneWhenAt == nil || !st.TitleAt.Equal(c0.UpdatedAt) {
+		t.Fatalf("datas iniciais = %v %v %v (card %v)", st.TitleAt, st.GoalAt, st.DoneWhenAt, c0.UpdatedAt)
+	}
+	t0 := *st.TitleAt
+	time.Sleep(5 * time.Millisecond)
+	must(t, f.s.SetWhereStopped(c0.ID, "parei", time.Now()))
+	if st, _ = f.s.TeamCard(c0.ID); !st.TitleAt.Equal(t0) {
+		t.Fatalf("onde parei mexeu na data do título: %v -> %v", t0, st.TitleAt)
+	}
+	cur, err := f.s.GetCardByID(c0.ID)
+	must(t, err)
+	cur.Title = "novo"
+	must(t, f.s.UpdateCard(cur))
+	cur, _ = f.s.GetCardByID(c0.ID)
+	st, _ = f.s.TeamCard(c0.ID)
+	if !st.TitleAt.Equal(cur.UpdatedAt) || !st.GoalAt.Equal(t0) || !st.DoneWhenAt.Equal(t0) {
+		t.Fatalf("depois do título: título %v (card %v), objetivo %v, critério %v", st.TitleAt, cur.UpdatedAt, st.GoalAt, st.DoneWhenAt)
+	}
+}
+
+func TestLinkTeamProject_DataDosCamposDosCardsAbertos(t *testing.T) {
+	s := newTestStore(t)
+	p, err := s.CreateProject("p", "/w/p")
+	must(t, err)
+	c, err := s.CreateCard(domain.Card{Title: "t", ProjectID: p.ID})
+	must(t, err)
+	c, _ = s.GetCardByID(c.ID)
+	_, err = s.LinkTeamProject(TeamLink{ProjectID: p.ID, TeamProjectID: 1}, true)
+	must(t, err)
+	st, err := s.TeamCard(c.ID)
+	must(t, err)
+	if st.TitleAt == nil || !st.TitleAt.Equal(c.UpdatedAt) {
+		t.Fatalf("data do título = %v, quer %v", st.TitleAt, c.UpdatedAt)
+	}
+}
+
+// O estado da sincronização pertence a (url, dispositivo).
+func TestClaimTeamSync(t *testing.T) {
+	f := newTeamFixture(t)
+	title := "t"
+	must(t, f.s.MarkPushed(f.cLinked.ID, 0, "PRD-1", TeamCardState{SentTitle: &title, SentGoal: &title, SentDoneWhen: &title}, time.Now()))
+	must(t, f.s.DropFromOutbox(f.cSub.ID, "recusado"))
+	before, _ := f.s.TeamCard(f.cLinked.ID)
+
+	claim, err := f.s.ClaimTeamSync("https://time.x.com", 1)
+	must(t, err)
+	if claim != ClaimPrimeiro {
+		t.Fatalf("primeiro = %q", claim)
+	}
+	if st, _ := f.s.TeamCard(f.cLinked.ID); st.SentTitle == nil || st.TeamKey != "PRD-1" {
+		t.Fatalf("primeiro registro mexeu no estado: %+v", st)
+	}
+	// mesmo dono (com barra no fim): nada muda
+	if claim, err = f.s.ClaimTeamSync("https://time.x.com/", 1); err != nil || claim != ClaimMesmo {
+		t.Fatalf("mesmo dono = %q %v", claim, err)
+	}
+
+	// dispositivo novo no mesmo servidor: esquece o que foi enviado e põe todos na fila
+	must(t, f.s.AddPendingUnlink(9))
+	if claim, err = f.s.ClaimTeamSync("https://time.x.com", 2); err != nil || claim != ClaimDispositivo {
+		t.Fatalf("dispositivo novo = %q %v", claim, err)
+	}
+	st, _ := f.s.TeamCard(f.cLinked.ID)
+	if st.SentTitle != nil || st.SentGoal != nil || st.SentDoneWhen != nil || st.PushedAt != nil || st.TeamKey != "PRD-1" {
+		t.Fatalf("estado depois do dispositivo novo: %+v", st)
+	}
+	if st.TitleAt == nil || !st.TitleAt.Equal(*before.TitleAt) {
+		t.Fatalf("data do título mudou: %v -> %v", before.TitleAt, st.TitleAt)
+	}
+	if sub, _ := f.s.TeamCard(f.cSub.ID); sub.Error != "" {
+		t.Fatalf("recusa antiga ficou: %q", sub.Error)
+	}
+	if f.rev(t, f.cLinked.ID) == 0 || f.rev(t, f.cSub.ID) == 0 || f.rev(t, f.cUnlink.ID) != 0 {
+		t.Fatal("fila depois do dispositivo novo")
+	}
+	if ids, _ := f.s.PendingUnlinks(); len(ids) != 1 {
+		t.Fatalf("aviso pendente sumiu no mesmo servidor: %v", ids)
+	}
+
+	// outro servidor: começa do zero
+	if claim, err = f.s.ClaimTeamSync("https://outro.x.com", 2); err != nil || claim != ClaimServidor {
+		t.Fatalf("outro servidor = %q %v", claim, err)
+	}
+	var n int
+	must(t, f.s.DB.QueryRow(`SELECT (SELECT count(*) FROM team_links) + (SELECT count(*) FROM team_cards) + (SELECT count(*) FROM team_outbox)`).Scan(&n))
+	if n != 0 {
+		t.Fatalf("restos do servidor antigo: %d", n)
+	}
+	if ids, _ := f.s.PendingUnlinks(); len(ids) != 0 {
+		t.Fatalf("avisos pendentes do servidor antigo: %v", ids)
+	}
+}
+
+func TestPendingUnlinks(t *testing.T) {
+	f := newTeamFixture(t)
+	must(t, f.s.AddPendingUnlink(3))
+	must(t, f.s.AddPendingUnlink(3))
+	must(t, f.s.AddPendingUnlink(4))
+	if ids, err := f.s.PendingUnlinks(); err != nil || len(ids) != 2 || ids[0] != 3 || ids[1] != 4 {
+		t.Fatalf("pendentes = %v %v", ids, err)
+	}
+	must(t, f.s.RemovePendingUnlink(3))
+	// ligar de novo o projeto do time tira o aviso pendente dele
+	p, err := f.s.CreateProject("outro", "/w/outro")
+	must(t, err)
+	_, err = f.s.LinkTeamProject(TeamLink{ProjectID: p.ID, TeamProjectID: 4}, false)
+	must(t, err)
+	if ids, _ := f.s.PendingUnlinks(); len(ids) != 0 {
+		t.Fatalf("pendentes = %v", ids)
+	}
+}
+
+func TestEnqueueSyncedCards(t *testing.T) {
+	f := newTeamFixture(t)
+	must(t, f.s.SetWhereStopped(f.cLinked.ID, "x", time.Now()))
+	r0 := f.rev(t, f.cLinked.ID)
+	n, err := f.s.EnqueueSyncedCards()
+	must(t, err)
+	if n != 2 || f.rev(t, f.cLinked.ID) != r0+1 || f.rev(t, f.cSub.ID) != 1 || f.rev(t, f.cUnlink.ID) != 0 {
+		t.Fatalf("n=%d revs=%d %d %d", n, f.rev(t, f.cLinked.ID), f.rev(t, f.cSub.ID), f.rev(t, f.cUnlink.ID))
+	}
+}
+
+func TestTeamRejected(t *testing.T) {
+	f := newTeamFixture(t)
+	if n, msg, err := f.s.TeamRejected(); err != nil || n != 0 || msg != "" {
+		t.Fatalf("sem recusa: %d %q %v", n, msg, err)
+	}
+	must(t, f.s.DropFromOutbox(f.cLinked.ID, "título grande demais"))
+	must(t, f.s.DropFromOutbox(f.cSub.ID, "outro motivo"))
+	if n, msg, err := f.s.TeamRejected(); err != nil || n != 2 || msg == "" {
+		t.Fatalf("recusas: %d %q %v", n, msg, err)
+	}
+	// recusa de projeto desligado não conta
+	must(t, f.s.UnlinkTeamProject(f.linked))
+	if n, _, _ := f.s.TeamRejected(); n != 0 {
+		t.Fatalf("recusas depois de desligar = %d", n)
+	}
+}
+
+// Apagar um projeto ligado (sem cards) ou um card sincronizado não esbarra
+// nas tabelas da sincronização.
+func TestApagarProjetoLigadoECardSincronizado(t *testing.T) {
+	s := newTestStore(t)
+	p, err := s.CreateProject("p", "/w/p")
+	must(t, err)
+	_, err = s.LinkTeamProject(TeamLink{ProjectID: p.ID, TeamProjectID: 1}, false)
+	must(t, err)
+	q, err := s.CreateProject("q", "/w/q")
+	must(t, err)
+	_, err = s.LinkTeamProject(TeamLink{ProjectID: q.ID, TeamProjectID: 2}, false)
+	must(t, err)
+	c, err := s.CreateCard(domain.Card{Title: "t", ProjectID: q.ID})
+	must(t, err)
+	if _, err := s.DB.Exec(`DELETE FROM cards WHERE id = ?`, c.ID); err != nil {
+		t.Fatalf("apagar card sincronizado: %v", err)
+	}
+	if err := s.DeleteProject(p.ID); err != nil {
+		t.Fatalf("apagar projeto ligado: %v", err)
+	}
+	if l, _ := s.TeamLinkFor(p.ID); l != nil {
+		t.Fatal("ligação ficou")
+	}
+}
