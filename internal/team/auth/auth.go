@@ -68,7 +68,7 @@ type Auth struct {
 	compare func(hash, pw []byte) error // nil usa bcrypt; os testes trocam
 	semOnce sync.Once
 	sem     chan struct{}
-	porIP   baldes // limite por IP do cliente (limiteip.go)
+	porIP   limiteIP // limite por IP do cliente (limiteip.go)
 }
 
 // vaga ocupa uma vaga do semáforo de bcrypt; devolve a função que a libera.
@@ -280,7 +280,7 @@ func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) 
 //
 // Ordem, do mais barato ao mais caro, para que nada chegue ao bcrypt sem passar
 // pelos limites: e-mail implausível → ErrInvalid sem gravar nada; balde do IP
-// vazio → ErrTooMany (limiteip.go); par já bloqueado (consulta só de leitura)
+// (ou, no IPv6, do /48) vazio → ErrTooMany (limiteip.go); par já bloqueado (consulta só de leitura)
 // → ErrTooMany. Só então o login ocupa uma vaga do semáforo de bcrypt (sem
 // vaga a tempo → ErrBusy, sem gravar), registra a tentativa (a decisão que
 // vale, em transação) e roda bcrypt. Assim as linhas de login_failures crescem
@@ -294,13 +294,13 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	if !emailPlausivel(email) {
 		return "", store.Member{}, ErrInvalid
 	}
-	ip = chaveIP(ip)
+	chave := chaveIP(ip)
 	now := a.now()
 	if !a.porIP.tira(ip, now) {
 		return "", store.Member{}, ErrTooMany
 	}
 	since := now.Add(-failWindow)
-	bloq, err := a.St.LoginBlocked(email, ip, now, since, maxFailuresIP, maxFailuresAll)
+	bloq, err := a.St.LoginBlocked(email, chave, now, since, maxFailuresIP, maxFailuresAll)
 	if err != nil || bloq {
 		a.porIP.devolve(ip, now) // não rodou bcrypt
 		if err == nil {
@@ -314,7 +314,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	}
 	defer libera()
 	now = a.now()
-	ok, err := a.St.RegisterLoginAttempt(email, ip, now, now.Add(-failWindow), maxFailuresIP, maxFailuresAll)
+	ok, err := a.St.RegisterLoginAttempt(email, chave, now, now.Add(-failWindow), maxFailuresIP, maxFailuresAll)
 	if err != nil {
 		return "", store.Member{}, err
 	}
@@ -337,7 +337,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	if err != nil {
 		return "", store.Member{}, err
 	}
-	if err := a.St.CompleteLogin(email, ip, hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
+	if err := a.St.CompleteLogin(email, chave, hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
 		return "", store.Member{}, err
 	}
 	a.porIP.devolve(ip, now)

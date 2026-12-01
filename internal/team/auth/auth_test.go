@@ -751,6 +751,41 @@ func TestLogin_EnxurradaDeUmIPNaoBarraOutro(t *testing.T) {
 	}
 }
 
+// Uma enxurrada de muitos /64 dentro de um só /48 esbarra no balde do /48:
+// chega ao bcrypt no máximo a rajada dele, e outro /48 continua entrando.
+func TestLogin_EnxurradaDeUmBloco48NaoBarraOutro(t *testing.T) {
+	e := novo(t)
+	chamadas := 0
+	e.a.compare = func(hash, pw []byte) error {
+		if string(pw) == "errada" {
+			chamadas++
+			return bcrypt.ErrMismatchedHashAndPassword
+		}
+		return bcrypt.CompareHashAndPassword(hash, pw)
+	}
+	const n, rajada48 = 300, blocoBurst
+	many := 0
+	for i := 0; i < n; i++ {
+		ip := "2001:db8:7:" + strconv.FormatInt(int64(i), 16) + "::1" // um /64 por tentativa
+		_, _, err := e.a.Login("x"+strconv.Itoa(i)+"@x.com", "errada", ip)
+		switch {
+		case errors.Is(err, ErrTooMany):
+			many++
+		case !errors.Is(err, ErrInvalid):
+			t.Fatalf("erro inesperado: %v", err)
+		}
+	}
+	if chamadas > rajada48 || many != n-chamadas {
+		t.Fatalf("bcrypts do /48 = %d (máx. %d), ErrTooMany = %d", chamadas, rajada48, many)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:8::1"); err != nil {
+		t.Fatalf("outro /48: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:7:ffff::1"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("/64 novo no /48 da enxurrada: %v", err)
+	}
+}
+
 // Login certo devolve a ficha: quem acerta a senha não esgota o balde.
 func TestLogin_AcertoDevolveFicha(t *testing.T) {
 	e := novo(t)
@@ -854,13 +889,66 @@ func (e *env) esgotaTeto(t *testing.T, email string) {
 // Baldes parados há um minuto (cheios de novo) saem do mapa: a memória
 // acompanha só os IPs recentes.
 func TestBaldes_Poda(t *testing.T) {
-	var bs baldes
-	for i := 0; i < 50; i++ {
-		bs.tira("203.0.113."+strconv.Itoa(i), t0)
+	for _, r := range []regra{regraIP, regraBloco} {
+		var bs baldes
+		for i := 0; i < 50; i++ {
+			bs.tira(r, "203.0.113."+strconv.Itoa(i), t0)
+		}
+		bs.tira(r, "198.51.100.1", t0.Add(ipPruneEvery/2))
+		bs.tira(r, "198.51.100.2", t0.Add(time.Duration(r.rajada)*r.recarga))
+		if len(bs.m) != 2 {
+			t.Fatalf("%+v: chaves = %d, quero só as 2 recentes", r, len(bs.m))
+		}
 	}
-	bs.tira("198.51.100.1", t0.Add(ipPruneEvery/2))
-	bs.tira("198.51.100.2", t0.Add(ipBurst*ipRefill))
-	if len(bs.m) != 2 {
-		t.Fatalf("chaves = %d, quero só as 2 recentes", len(bs.m))
+}
+
+// Quem acerta a senha também não esgota o balde do /48.
+func TestLogin_AcertoDevolveFichaDoBloco48(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < 3*blocoBurst; i++ {
+		ip := "2001:db8:7:" + strconv.FormatInt(int64(i), 16) + "::1"
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ip); err != nil {
+			t.Fatalf("login %d: %v", i, err)
+		}
+	}
+}
+
+// Com o /48 vazio, a ficha tirada do /64 volta: um /64 não perde a vez por
+// causa dos vizinhos.
+func TestLimiteIP_BlocoVazioDevolveChave(t *testing.T) {
+	var l limiteIP
+	for i := 0; i < blocoBurst; i++ {
+		if !l.tira("2001:db8:7:"+strconv.FormatInt(int64(i), 16)+"::1", t0) {
+			t.Fatalf("tentativa %d barrada antes da rajada do /48", i)
+		}
+	}
+	const x = "2001:db8:7:ffff::1"
+	for i := 0; i < 2*ipBurst; i++ {
+		if l.tira(x, t0) {
+			t.Fatal("/48 vazio deixou passar")
+		}
+	}
+	if f := l.porChave.m[chaveIP(x)].fichas; f != ipBurst {
+		t.Fatalf("fichas do /64 = %v, quero %d", f, ipBurst)
+	}
+	// IPv4 não usa o balde do /48
+	if !l.tira("198.51.100.1", t0) || len(l.porBloco.m) != 1 {
+		t.Fatalf("IPv4 no balde do /48: %d chaves", len(l.porBloco.m))
+	}
+}
+
+func TestBlocoIP(t *testing.T) {
+	for in, quer := range map[string]string{
+		"198.51.100.1":         "",
+		"::ffff:198.51.100.1":  "",
+		"2001:db8:1:2:aaaa::1": "2001:db8:1::/48",
+		"2001:db8:1:ffff::9":   "2001:db8:1::/48",
+		"2001:db8:2::1":        "2001:db8:2::/48",
+		"fe80::1%eth0":         "fe80::/48",
+		"não-é-ip":             "",
+	} {
+		if got := blocoIP(in); got != quer {
+			t.Errorf("blocoIP(%q) = %q, quer %q", in, got, quer)
+		}
 	}
 }
