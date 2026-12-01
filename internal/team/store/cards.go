@@ -144,6 +144,19 @@ func cardByKey(q querier, key string) (Card, error) {
 	return scanCard(q.QueryRow(`SELECT `+cardCols+` FROM cards WHERE key = ?`, key))
 }
 
+// allocKey aloca a próxima chave do time (prefixo e contador) na transação.
+func allocKey(tx querier) (string, error) {
+	var n int64
+	if err := tx.QueryRow(`UPDATE key_counter SET n = n + 1 WHERE id = 1 RETURNING n`).Scan(&n); err != nil {
+		return "", err
+	}
+	var prefix string
+	if err := tx.QueryRow(`SELECT key_prefix FROM settings WHERE id = 1`).Scan(&prefix); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s-%d", prefix, n), nil
+}
+
 // CreateCard cria o card em backlog e aloca a chave na mesma transação.
 func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (Card, error) {
 	if strings.TrimSpace(in.Title) == "" {
@@ -157,22 +170,17 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 		if err := checkAssignee(tx, in.AssigneeID); err != nil {
 			return err
 		}
-		var n int64
-		if err := tx.QueryRow(`UPDATE key_counter SET n = n + 1 WHERE id = 1 RETURNING n`).Scan(&n); err != nil {
+		key, err := allocKey(tx)
+		if err != nil {
 			return err
 		}
-		var prefix string
-		if err := tx.QueryRow(`SELECT key_prefix FROM settings WHERE id = 1`).Scan(&prefix); err != nil {
-			return err
-		}
-		key := fmt.Sprintf("%s-%d", prefix, n)
 		ts := fmtTime(at)
 		var assignedBy any
 		var assignedAt any
 		if in.AssigneeID != nil {
 			assignedBy, assignedAt = by, ts
 		}
-		_, err := tx.Exec(`INSERT INTO cards(key, project_id,
+		_, err = tx.Exec(`INSERT INTO cards(key, project_id,
  title, title_at, title_by, title_origin, goal, goal_at, goal_by, goal_origin,
  done_when, done_when_at, done_when_by, done_when_origin,
  assignee_id, assigned_by, assigned_at, created_by, created_origin, created_at)

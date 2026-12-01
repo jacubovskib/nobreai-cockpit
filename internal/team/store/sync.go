@@ -154,15 +154,10 @@ func createFromSnapshot(tx *sql.Tx, dev Device, member Member, localID int64, sn
 	if snap.Title == nil || strings.TrimSpace(snap.Title.Value) == "" {
 		return Card{}, fmt.Errorf("%w: o primeiro envio precisa do título", ErrInvalid)
 	}
-	var n int64
-	if err := tx.QueryRow(`UPDATE key_counter SET n = n + 1 WHERE id = 1 RETURNING n`).Scan(&n); err != nil {
+	key, err := allocKey(tx)
+	if err != nil {
 		return Card{}, err
 	}
-	var prefix string
-	if err := tx.QueryRow(`SELECT key_prefix FROM settings WHERE id = 1`).Scan(&prefix); err != nil {
-		return Card{}, err
-	}
-	key := fmt.Sprintf("%s-%d", prefix, n)
 	ts := fmtTime(at)
 	// Campo ausente no primeiro envio nasce vazio, datado do envio.
 	val := func(f *syncproto.ProductField) (string, string) {
@@ -174,7 +169,7 @@ func createFromSnapshot(tx *sql.Tx, dev Device, member Member, localID int64, sn
 	title, titleAt := val(snap.Title)
 	goal, goalAt := val(snap.Goal)
 	done, doneAt := val(snap.DoneWhen)
-	_, err := tx.Exec(`INSERT INTO cards(key, project_id,
+	_, err = tx.Exec(`INSERT INTO cards(key, project_id,
  title, title_at, title_by, title_origin, goal, goal_at, goal_by, goal_origin,
  done_when, done_when_at, done_when_by, done_when_origin,
  col, created_by, created_origin, created_at, owner_device_id, local_card_id)

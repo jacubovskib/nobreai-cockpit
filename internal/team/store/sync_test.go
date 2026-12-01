@@ -13,17 +13,8 @@ import (
 // dispositivo cria um dispositivo aprovado para o membro.
 func dispositivo(t *testing.T, s *Store, m Member, n string) Device {
 	t.Helper()
-	dh := "dh-" + n
-	if err := s.StartDeviceCode(dh, "BCDF-GHJK", n, t0, t0.Add(10*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ApproveDeviceCode("BCDF-GHJK", m.ID, t0); err != nil {
-		t.Fatal(err)
-	}
-	d, _, err := s.ExchangeDeviceCode(dh, "tk-"+n, t0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// o user_code deriva do último caractere do token: um por dispositivo
+	d := aprovado(t, s, m, "tk-"+n)
 	return d
 }
 

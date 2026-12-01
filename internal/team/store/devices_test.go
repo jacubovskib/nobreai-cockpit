@@ -88,10 +88,15 @@ func TestDeviceCode_LimitePendentes(t *testing.T) {
 	}
 }
 
+// codigoDe devolve um user_code derivado do último caractere do hash (10 códigos).
+func codigoDe(hash string) string {
+	return "BCDF-GHJ" + string("KLMNPQRSTV"[hash[len(hash)-1]%10])
+}
+
 func aprovado(t *testing.T, s *Store, m Member, tokenHash string) Device {
 	t.Helper()
 	// código distinto por token (o último caractere do hash é um dígito)
-	uc, dh := "BCDF-GHJ"+string("KLMNPQRSTV"[tokenHash[len(tokenHash)-1]-'0']), "dh-"+tokenHash
+	uc, dh := codigoDe(tokenHash), "dh-"+tokenHash
 	if err := s.StartDeviceCode(dh, uc, "notebook", t0, t0.Add(10*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
