@@ -67,7 +67,7 @@ class FakeWs implements WsLike {
   drop() { this.readyState = 3; this.onclose?.({}) }
 }
 
-function setup(props: { readonly?: boolean } = {}) {
+function setup(props: Partial<React.ComponentProps<typeof TerminalView>> = {}) {
   const term = new FakeTerm()
   const socks: FakeWs[] = []
   const wsFactory = (url: string) => { const w = new FakeWs(url); socks.push(w); return w }
@@ -102,6 +102,64 @@ describe('TerminalView', () => {
     expect(fontToFit(13, 100, 100, 920, 680)).toBe(MIN_FONT) // PTY enorme: para no mínimo
     expect(fontToFit(13, 0, 0, 920, 680)).toBe(13) // contêiner ainda sem tamanho
     expect(fontToFit(13, 800, 600, 0, 0)).toBe(13) // terminal ainda sem tamanho
+  })
+
+  it('fontToFit aceita um teto de fonte maior que a base', () => {
+    expect(fontToFit(13, 2000, 1000, 1000, 500, 22)).toBe(22)
+    expect(fontToFit(13, 2000, 1000, 1000, 500)).toBe(13)
+    expect(fontToFit(13, 1300, 1000, 1000, 500, 22)).toBe(16)
+  })
+
+  it('com fitOnOpen manda o resize ao conectar, sem tecla', () => {
+    const { term, socks } = setup({ fitOnOpen: true })
+    act(() => socks[0].open())
+    expect(resizes(socks[0])).toEqual([{ type: 'resize', cols: term.cols, rows: term.rows }])
+    expect(term.fits).toBeGreaterThan(0)
+  })
+
+  it('fitOnOpen com readonly não manda resize ao conectar nem ao desmontar', () => {
+    const { socks, unmount } = setup({ fitOnOpen: true, readonly: true, restoreSize: { cols: 110, rows: 36 } })
+    act(() => socks[0].open())
+    unmount()
+    expect(resizes(socks[0])).toHaveLength(0)
+  })
+
+  it('restoreSize devolve o tamanho ao desmontar, antes do close', () => {
+    const { socks, unmount } = setup({ fitOnOpen: true, restoreSize: { cols: 110, rows: 36 } })
+    act(() => socks[0].open())
+    const order: string[] = []
+    const send = socks[0].send.bind(socks[0])
+    socks[0].send = (d) => { order.push('send'); send(d) }
+    const close = socks[0].close.bind(socks[0])
+    socks[0].close = () => { order.push('close'); close() }
+    unmount()
+    expect(order).toEqual(['send', 'close'])
+    expect(resizes(socks[0]).at(-1)).toEqual({ type: 'resize', cols: 110, rows: 36 })
+  })
+
+  it('restoreSize não manda nada com o socket fechado nem depois do exit', () => {
+    const a = setup({ fitOnOpen: true, restoreSize: { cols: 110, rows: 36 } })
+    act(() => a.socks[0].open())
+    const before = a.socks[0].sent.length
+    act(() => { a.socks[0].readyState = 3 })
+    a.unmount()
+    expect(a.socks[0].sent).toHaveLength(before)
+    const b = setup({ fitOnOpen: true, restoreSize: { cols: 110, rows: 36 } })
+    act(() => b.socks[0].open())
+    act(() => b.socks[0].msg(JSON.stringify({ type: 'exit', code: 0, reason: 'agent' })))
+    const sent = b.socks[0].sent.length
+    b.unmount()
+    expect(b.socks[0].sent).toHaveLength(sent)
+  })
+
+  it('maxFont deixa a fonte crescer seguindo o PTY', () => {
+    const { term, socks } = setup({ readonly: true, maxFont: 22 })
+    const h = host()
+    sizes(h, h.firstElementChild as HTMLElement, { w: 400, h: 200 }, term)
+    act(() => socks[0].open())
+    act(() => socks[0].msg(JSON.stringify({ type: 'info', id: 't1', cols: 50, rows: 10 })))
+    expect(term.fontSize).toBeGreaterThan(BASE_FONT)
+    expect(term.fontSize).toBe(22)
   })
 
   // A tela do xterm escala com a fonte (natural = medida na fonte base), como no xterm real.
