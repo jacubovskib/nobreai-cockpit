@@ -210,4 +210,25 @@ describe('CardPage', () => {
     expect(hist).toHaveTextContent('Objetivo')
     expect(container.querySelector('img')).toBeNull()
   })
+  it('histórico com nomes de coluna e cancelamento legíveis', async () => {
+    mockFetch(base({
+      'GET /api/cards/PRD-1': detail(card(), [], [
+        { id: 1, card_id: 1, member_id: 1, field: 'column', old: 'revisao', new: 'concluido', origin: 'web', at: '2026-11-18T12:00:00Z' },
+        { id: 2, card_id: 1, member_id: 2, field: 'canceled', old: '', new: 'true', origin: 'web', at: '2026-11-18T13:00:00Z' },
+        { id: 3, card_id: 1, member_id: 1, field: 'assignee_id', old: '2', new: '', origin: 'web', at: '2026-11-18T14:00:00Z' },
+      ]),
+    }))
+    wrap(ui, '/card/PRD-1')
+    const hist = await screen.findByRole('region', { name: 'Histórico' })
+    const items = within(hist).getAllByRole('listitem').map((li) => li.textContent)
+    expect(items[0]).toMatch(/^Ana mudou Responsável em .*: Beto → sem responsável$/)
+    expect(items[1]).toMatch(/^Beto cancelou o card em .* \(web\)$/)
+    expect(items[2]).toMatch(/^Ana mudou coluna em .*: Revisão → Concluído$/)
+    expect(hist).not.toHaveTextContent('true')
+  })
+  it('avisa que o Cockpit do dev ainda não recebe os cards', async () => {
+    mockFetch(base())
+    wrap(ui, '/card/PRD-1')
+    expect(await screen.findByRole('note')).toHaveTextContent('O Cockpit do dev ainda não recebe os cards: a sincronização chega na próxima etapa.')
+  })
 })

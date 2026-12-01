@@ -5,7 +5,7 @@ import { errText, teamApi } from '../api'
 import { ASSISTANT_PROMPT } from '../assistantPrompt'
 import { copyText } from '../clipboard'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
-import { useProjects } from '../queries'
+import { useMembers, useProjects } from '../queries'
 import { LIMITS, type Card } from '../types'
 import { ErrorLine, btn, btnPrimary, input, label, panel } from '../ui'
 
@@ -36,7 +36,9 @@ export function NewCard() {
   const nav = useNavigate()
   const qc = useQueryClient()
   const projects = useProjects()
+  const members = useMembers()
   const [chosen, setChosen] = useState('')
+  const [assignee, setAssignee] = useState('')
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
   const [doneWhen, setDoneWhen] = useState('')
@@ -46,7 +48,9 @@ export function NewCard() {
   const projectId = chosen !== '' ? chosen : list.length === 1 ? String(list[0].id) : ''
   const create = useMutation({
     mutationFn: () => teamApi<Card>('/api/cards', {
-      method: 'POST', body: { project_id: Number(projectId), title, goal, done_when: doneWhen },
+      method: 'POST',
+      // Responsável é opcional: sem escolha, o campo nem vai.
+      body: { project_id: Number(projectId), title, goal, done_when: doneWhen, ...(assignee !== '' && { assignee_id: Number(assignee) }) },
     }),
     onSuccess: (c) => { qc.invalidateQueries({ queryKey: ['cards'] }); nav(`/card/${c.key}`) },
     onError: (e) => setError(errText(e)),
@@ -75,6 +79,11 @@ export function NewCard() {
         <textarea id="n-objetivo" style={{ ...input, minHeight: 90 }} maxLength={LIMITS.long} value={goal} onChange={(e) => setGoal(e.target.value)} />
         <label style={label} htmlFor="n-pronto">Pronto quando</label>
         <textarea id="n-pronto" style={{ ...input, minHeight: 90 }} maxLength={LIMITS.long} value={doneWhen} onChange={(e) => setDoneWhen(e.target.value)} />
+        <label style={label} htmlFor="n-resp">Responsável (opcional)</label>
+        <select id="n-resp" style={input} value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+          <option value="">sem responsável</option>
+          {(members.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
         <ErrorLine text={error} />
         <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={!ready || create.isPending}
           onClick={() => { setError(''); create.mutate() }}>Criar</button>

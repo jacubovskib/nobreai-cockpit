@@ -58,4 +58,9 @@ describe('Board do time', () => {
     const urls = f.mock.calls.map((c) => c[0])
     expect(urls).toContain('/api/cards?project=2&assignee=2&canceled=1')
   })
+  it('avisa que o Cockpit do dev ainda não recebe os cards', async () => {
+    mockFetch(routes())
+    wrap(<Board />)
+    expect(await screen.findByRole('note')).toHaveTextContent('a sincronização chega na próxima etapa')
+  })
 })

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
 import { useMembers, useProjects } from '../queries'
 import { COLUMNS, type Card, type Column } from '../types'
-import { input, label } from '../ui'
+import { SyncNotice, input, label } from '../ui'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -93,6 +93,7 @@ export function Board() {
           Cancelados
         </label>
       </div>
+      <SyncNotice />
       {cards.isError && <p role="alert" style={{ color: 'var(--err)', margin: 0 }}>{errText(cards.error)}</p>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, alignItems: 'start' }}>
         {COLUMNS.map((col) => {

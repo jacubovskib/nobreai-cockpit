@@ -11,6 +11,8 @@ export function mockFetch(routes: Record<string, Handler | unknown>) {
     if (!(key in routes)) return new Response(JSON.stringify({ error: `sem rota ${key}` }), { status: 404 })
     const r = routes[key]
     const out = typeof r === 'function' ? (r as Handler)(init, url) : { body: r }
+    // 204/205/304 não podem ter corpo: o Response do Node recusa até string vazia.
+    if ([204, 205, 304].includes(out.status ?? 200)) return new Response(null, { status: out.status })
     if (out.text !== undefined) return new Response(out.text, { status: out.status ?? 200 })
     return new Response(JSON.stringify(out.body ?? null), { status: out.status ?? 200 })
   })

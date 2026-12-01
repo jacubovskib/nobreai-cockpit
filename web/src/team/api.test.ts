@@ -32,6 +32,13 @@ describe('teamFetch', () => {
     await teamFetch('/api/me')
     expect(assign).not.toHaveBeenCalled()
   })
+  it('em 401 na tela de redefinir senha não redireciona', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { pathname: '/redefinir/abc', assign })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })))
+    await teamFetch('/api/me')
+    expect(assign).not.toHaveBeenCalled()
+  })
   it('teamApi traduz {"error"} em ApiError', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('{"error":"título longo"}', { status: 400 })))
     await expect(teamApi('/api/x')).rejects.toMatchObject({ status: 400, message: 'título longo' })

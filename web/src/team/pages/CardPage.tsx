@@ -5,7 +5,7 @@ import { errText, teamApi, teamFetch } from '../api'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
 import { cardDetailQuery, useMembers } from '../queries'
 import { COLUMNS, LIMITS, type Card, type CardDetail, type Member, type Question } from '../types'
-import { ErrorLine, btn, btnPrimary, input, label, panel, when } from '../ui'
+import { ErrorLine, SyncNotice, btn, btnPrimary, input, label, panel, when } from '../ui'
 
 type Names = Record<string, Member>
 const nameOf = (names: Names, id: number | null | undefined) => (id == null ? 'alguém' : names[String(id)]?.name ?? `membro ${id}`)
@@ -312,12 +312,15 @@ function PasteOnCard({ card }: { card: Card }) {
   )
 }
 
-const FIELD_LABEL: Record<string, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando', assignee_id: 'Responsável' }
+const FIELD_LABEL: Record<string, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando', assignee_id: 'Responsável', column: 'coluna' }
+// Nomes das colunas no histórico (sem o "/ Handoff" do board).
+const COLUMN_NAME: Record<string, string> = { backlog: 'Backlog', em_andamento: 'Em andamento', pausado: 'Pausado', revisao: 'Revisão', concluido: 'Concluído' }
 const clip = (s: string) => (s.length > 80 ? `${s.slice(0, 80)}…` : s)
 
 function History({ detail }: { detail: CardDetail }) {
   const names = detail.members_by_id
   const val = (field: string, v: string) => {
+    if (field === 'column') return COLUMN_NAME[v] ?? v
     if (field !== 'assignee_id') return clip(v)
     return v === '' ? 'sem responsável' : nameOf(names, Number(v))
   }
@@ -328,8 +331,13 @@ function History({ detail }: { detail: CardDetail }) {
       <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
         {[...detail.changes].reverse().map((c) => (
           <li key={c.id} style={{ listStyle: 'none', fontSize: 13 }}>
-            <strong>{nameOf(names, c.member_id)}</strong> mudou {FIELD_LABEL[c.field] ?? c.field} em {when(c.at)} ({c.origin}):
-            {' '}<span style={{ color: 'var(--text-2)' }}>{val(c.field, c.old)} → {val(c.field, c.new)}</span>
+            <strong>{nameOf(names, c.member_id)}</strong>{' '}
+            {c.field === 'canceled' ? <>cancelou o card em {when(c.at)} ({c.origin})</> : (
+              <>
+                mudou {FIELD_LABEL[c.field] ?? c.field} em {when(c.at)} ({c.origin}):
+                {' '}<span style={{ color: 'var(--text-2)' }}>{val(c.field, c.old)} → {val(c.field, c.new)}</span>
+              </>
+            )}
           </li>
         ))}
       </ul>
@@ -377,6 +385,7 @@ export function CardPage() {
         <span className="badge">{col}</span>
         {card.canceled_at && <span className="badge">cancelado</span>}
       </div>
+      <SyncNotice />
       <section style={panel} aria-label="Do produto">
         <h2 style={{ fontSize: 15 }}>Do produto</h2>
         <ProductField id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} />

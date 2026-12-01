@@ -20,4 +20,13 @@ export function ErrorLine({ text }: { text: string }) {
   return text ? <p role="alert" style={{ margin: 0, color: 'var(--err)', fontSize: 13 }}>{text}</p> : null
 }
 
+// Aviso até a sincronização (plano 2): os cards ainda não chegam ao Cockpit do dev.
+export function SyncNotice() {
+  return (
+    <p role="note" style={{ margin: 0, fontSize: 12, color: 'var(--text-2)' }}>
+      O Cockpit do dev ainda não recebe os cards: a sincronização chega na próxima etapa.
+    </p>
+  )
+}
+
 export const when = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })

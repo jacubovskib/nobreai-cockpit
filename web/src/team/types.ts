@@ -59,7 +59,7 @@ export interface Card {
   created_at: string
   canceled_at: string | null
   dev: DevFields
-  // Só vêm na listagem (GET /api/cards).
+  // Perguntas sem resposta (listagem e detalhe do card).
   open_questions?: number
   open_questions_for_product?: number
 }

@@ -12,7 +12,7 @@ type Init = RequestInit & { noRedirect?: boolean }
 // Telas públicas não redirecionam para o login em 401.
 function isPublicPath() {
   const p = window.location.pathname
-  return p === '/login' || p.startsWith('/convite/')
+  return p === '/login' || p.startsWith('/convite/') || p.startsWith('/redefinir/')
 }
 
 // teamFetch sempre manda X-Nobre-Team e o cookie da sessão; em 401 vai para /login.

@@ -9,6 +9,7 @@ import { Board } from './pages/Board'
 import { CardPage } from './pages/CardPage'
 import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
+import { ResetPassword } from './pages/ResetPassword'
 import { btn } from './ui'
 
 function Shell() {
@@ -61,6 +62,7 @@ export function App() {
     <Routes>
       <Route path="/login" element={<LoginRoute />} />
       <Route path="/convite/:token" element={<AcceptInvite />} />
+      <Route path="/redefinir/:token" element={<ResetPassword />} />
       <Route element={<Shell />}>
         <Route path="/" element={<Board />} />
         <Route path="/card/:key" element={<CardPage />} />

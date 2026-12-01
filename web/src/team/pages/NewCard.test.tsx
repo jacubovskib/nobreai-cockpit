@@ -1,9 +1,9 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { NewCard } from './NewCard'
 import { ASSISTANT_PROMPT } from '../assistantPrompt'
-import { card, mockFetch, wrap } from '../testutil'
+import { ana, beto, card, mockFetch, wrap } from '../testutil'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -67,6 +67,22 @@ describe('NewCard', () => {
     expect(await screen.findByText('página do card')).toBeInTheDocument()
     expect(screen.getByTestId('loc')).toHaveTextContent('/card/PRD-9')
     expect(bodies(f, 'POST')).toEqual([{ project_id: 2, title: 'Meu card', goal: 'obj', done_when: '' }])
+  })
+  it('responsável opcional vai no corpo quando escolhido', async () => {
+    const f = mockFetch({
+      'GET /api/projects': [projs[0]],
+      'GET /api/members': [ana, beto],
+      'POST /api/cards': () => ({ status: 201, body: card({ key: 'PRD-3' }) }),
+    })
+    wrap(ui, '/novo')
+    const sel = await screen.findByLabelText('Responsável (opcional)')
+    await screen.findByRole('option', { name: 'Beto' })
+    expect(within(sel).getAllByRole('option').map((o) => o.textContent)).toEqual(['sem responsável', 'Ana', 'Beto'])
+    await userEvent.selectOptions(sel, '2')
+    await userEvent.type(screen.getByLabelText('Título'), 'Com dono')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar' }))
+    expect(await screen.findByText('página do card')).toBeInTheDocument()
+    expect(bodies(f, 'POST')).toEqual([{ project_id: 1, title: 'Com dono', goal: '', done_when: '', assignee_id: 2 }])
   })
   it('mostra o erro do servidor', async () => {
     mockFetch({ 'GET /api/projects': [projs[0]], 'POST /api/cards': () => ({ status: 400, body: { error: 'o título deve ter no máximo 200 caracteres' } }) })

@@ -51,6 +51,15 @@ describe('Admin', () => {
     await waitFor(() => expect(f.mock.calls.some((c) => c[0] === '/api/members/2' && (c[1] as RequestInit).method === 'DELETE')).toBe(true))
     expect(confirm).not.toHaveBeenCalled()
   })
+  it('remover membro atualiza membros e cards', async () => {
+    mockFetch(base({ 'DELETE /api/members/2': () => ({ status: 204, text: '' }) }))
+    const { qc } = wrap(<Admin />)
+    const inv = vi.spyOn(qc, 'invalidateQueries')
+    await userEvent.click(await screen.findByRole('button', { name: 'Remover Beto' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar remoção' }))
+    await waitFor(() => expect(inv).toHaveBeenCalledWith({ queryKey: ['cards'] }))
+    expect(inv).toHaveBeenCalledWith({ queryKey: ['members'] })
+  })
   it('remover o último admin mostra o erro', async () => {
     mockFetch(base({ 'DELETE /api/members/1': () => ({ status: 409, body: { error: 'não dá para remover o último administrador' } }) }))
     wrap(<Admin />)

@@ -25,7 +25,8 @@ function Members() {
   })
   const remove = useMutation({
     mutationFn: (id: number) => teamApi(`/api/members/${id}`, { method: 'DELETE' }),
-    onSuccess: () => { setRemoving(null); setRemoveError(''); qc.invalidateQueries({ queryKey: ['members'] }) },
+    // O membro removido deixa de ser responsável pelos cards: o board também muda.
+    onSuccess: () => { setRemoving(null); setRemoveError(''); qc.invalidateQueries({ queryKey: ['members'] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
     onError: (e) => setRemoveError(errText(e)),
   })
   const active = (members.data ?? []).filter((m: Member) => !m.removed_at)
