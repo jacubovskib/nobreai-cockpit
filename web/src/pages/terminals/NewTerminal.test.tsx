@@ -27,16 +27,17 @@ function stub(agents: unknown = AGENTS, post: Handler = () => json({ id: 'new1' 
 const posts = (f: ReturnType<typeof stub>) =>
   f.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'POST').map(([u, i]) => ({ url: u as string, body: JSON.parse(String((i as RequestInit).body)) }))
 
-function setup(o: { defaultProjectId?: number | null; projects?: Project[] } = {}) {
+function setup(o: { defaultProjectId?: number | null; projects?: Project[]; qc?: QueryClient } = {}) {
   const onCreated = vi.fn()
   const onClose = vi.fn()
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  const qc = o.qc ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const ui = (projects: Project[]) => (
     <QueryClientProvider client={qc}>
-      <NewTerminal projects={o.projects ?? PROJECTS} cards={CARDS} defaultProjectId={o.defaultProjectId === undefined ? null : o.defaultProjectId} onCreated={onCreated} onClose={onClose} />
-    </QueryClientProvider>,
+      <NewTerminal projects={projects} cards={CARDS} defaultProjectId={o.defaultProjectId === undefined ? null : o.defaultProjectId} onCreated={onCreated} onClose={onClose} />
+    </QueryClientProvider>
   )
-  return { onCreated, onClose }
+  const r = render(ui(o.projects ?? PROJECTS))
+  return { onCreated, onClose, unmount: r.unmount, setProjects: (p: Project[]) => r.rerender(ui(p)) }
 }
 const create = () => screen.getByRole('button', { name: 'Criar terminal' })
 const ready = async () => { await waitFor(() => expect(create()).toBeEnabled()) }
@@ -182,5 +183,161 @@ describe('NewTerminal', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
     expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('409 sem code de sessão viva mostra só a mensagem, sem "Forçar mesmo assim"', async () => {
+    stub(AGENTS, () => json({ error: 'conflito qualquer' }, 409))
+    setup()
+    await ready()
+    fireEvent.change(screen.getByLabelText('Card'), { target: { value: 'NAC-1' } })
+    fireEvent.click(create())
+    expect(await screen.findByRole('alert')).toHaveTextContent('conflito qualquer')
+    expect(screen.queryByRole('button', { name: 'Forçar mesmo assim' })).not.toBeInTheDocument()
+  })
+
+  it('409 de sessão viva sem card não oferece "Forçar mesmo assim"', async () => {
+    stub(AGENTS, () => json({ error: 'sessão viva', code: 'live_session' }, 409))
+    setup()
+    await ready()
+    fireEvent.click(create())
+    expect(await screen.findByRole('alert')).toHaveTextContent('sessão viva')
+    expect(screen.queryByRole('button', { name: 'Forçar mesmo assim' })).not.toBeInTheDocument()
+  })
+
+  it('o erro some ao mudar projeto, agente, card ou caminho', async () => {
+    stub([{ agent: 'claude', detection: { found: true } }, { agent: 'codex', detection: { found: true } }], () => json({ error: 'pasta inexistente' }, 400))
+    setup()
+    await ready()
+    const fail = async () => { fireEvent.click(create()); expect(await screen.findByRole('alert')).toHaveTextContent('pasta inexistente') }
+    await fail()
+    fireEvent.change(screen.getByLabelText('Card'), { target: { value: 'NAC-1' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await fail()
+    fireEvent.change(screen.getByLabelText('Agente'), { target: { value: 'codex' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    await fail()
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Caminho da pasta'), { target: { value: '/tmp/x' } })
+    await fail()
+    fireEvent.change(screen.getByLabelText('Caminho da pasta'), { target: { value: '/tmp/y' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('com a criação em andamento Esc, Cancelar e clique no fundo não fecham', async () => {
+    stub(AGENTS, () => new Promise<Response>(() => {}) as unknown as Response)
+    const { onClose } = setup()
+    await ready()
+    fireEvent.click(create())
+    await waitFor(() => expect(create()).toBeDisabled())
+    fireEvent.keyDown(window, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement!)
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('clique no fundo fecha; Esc já tratado (defaultPrevented) não fecha', async () => {
+    stub()
+    const { onClose } = setup()
+    await ready()
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    ev.preventDefault()
+    window.dispatchEvent(ev)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.mouseDown(screen.getByRole('dialog').parentElement!)
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('foco começa no Projeto, Tab fica preso no diálogo e o foco volta ao fechar', async () => {
+    stub()
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    const { unmount } = setup()
+    expect(screen.getByLabelText('Projeto')).toHaveFocus()
+    await ready()
+    const dialog = screen.getByRole('dialog')
+    const items = Array.from(dialog.querySelectorAll<HTMLElement>('button:not([disabled]), input, select, textarea, [tabindex]')).filter((e) => e.tabIndex >= 0)
+    const first = items[0]
+    const last = items[items.length - 1]
+    last.focus()
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(first).toHaveFocus()
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(last).toHaveFocus()
+    unmount()
+    expect(opener).toHaveFocus()
+    opener.remove()
+  })
+
+  it('Enter no caminho cria; dois envios seguidos fazem um POST só', async () => {
+    const f = stub()
+    const { onCreated } = setup()
+    await ready()
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
+    const path = screen.getByLabelText('Caminho da pasta')
+    fireEvent.change(path, { target: { value: '/tmp/x' } })
+    const form = path.closest('form')!
+    expect(form).not.toBeNull()
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('new1'))
+    expect(posts(f)).toHaveLength(1)
+  })
+
+  it('duplo clique em Criar terminal manda um POST só', async () => {
+    const f = stub()
+    const { onCreated } = setup({ defaultProjectId: 3 })
+    await ready()
+    fireEvent.click(create())
+    fireEvent.click(create())
+    await waitFor(() => expect(onCreated).toHaveBeenCalled())
+    expect(posts(f)).toHaveLength(1)
+  })
+
+  it('trocar de projeto limpa o card', async () => {
+    stub()
+    setup()
+    await ready()
+    fireEvent.change(screen.getByLabelText('Card'), { target: { value: 'NAC-1' } })
+    expect(screen.getByLabelText('Card')).toHaveValue('NAC-1')
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: '3' } })
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: '1' } })
+    expect(screen.getByLabelText('Card')).toHaveValue('')
+  })
+
+  it('projeto sem pasta: sem card avisa e desliga; com card cria pelo continue', async () => {
+    const f = stub(AGENTS, () => json({ terminal_id: 'tc' }))
+    const { onCreated } = setup({ projects: [proj(1, 'loja', ''), proj(2, 'web', '/w/loja/web', 1)] })
+    await waitFor(() => expect(screen.getByLabelText('Agente')).toHaveValue('claude'))
+    expect(screen.getByText('Este projeto não tem pasta definida. Use Outra pasta…')).toBeInTheDocument()
+    expect(create()).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Card'), { target: { value: 'NAC-1' } })
+    expect(screen.queryByText(/não tem pasta definida/)).toBeNull()
+    expect(create()).toBeEnabled()
+    fireEvent.click(create())
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('tc'))
+    expect(posts(f)[0].url).toBe('/api/cards/NAC-1/continue')
+  })
+
+  it('projetos que chegam depois de abrir viram o padrão enquanto o seletor não foi tocado', async () => {
+    stub()
+    const { setProjects } = setup({ projects: [], defaultProjectId: 3 })
+    expect(screen.getByLabelText('Projeto')).toHaveValue('outra')
+    setProjects(PROJECTS)
+    expect(screen.getByLabelText('Projeto')).toHaveValue('3')
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: '1' } })
+    setProjects([...PROJECTS, proj(4, 'nova', '/w/nova')])
+    expect(screen.getByLabelText('Projeto')).toHaveValue('1')
+    await ready()
+  })
+
+  it('GET /api/agents com erro avisa sem esperar as novas tentativas', async () => {
+    stub(500)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: 3, retryDelay: 60_000 } } })
+    setup({ qc })
+    expect(await screen.findByText('Nenhum agente instalado.')).toBeInTheDocument()
+    expect(create()).toBeDisabled()
+    qc.clear()
   })
 })
