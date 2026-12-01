@@ -85,8 +85,9 @@ function ProjectItem({ p }: { p: Project }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(p.name)
   const [repo, setRepo] = useState(p.repo_url)
-  // O erro vem do estado da mutação; fechar o formulário dá reset() nela, e um
-  // resultado que chega depois (sucesso ou erro) não reaparece ao reabrir.
+  // O erro vem do estado da mutação e fechar dá reset() nela. Com o PATCH
+  // pendente, Cancelar fica desabilitado: o reset() nunca descarta uma
+  // requisição em andamento, e não há como reabrir e salvar por cima.
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, string> = {}
@@ -115,7 +116,7 @@ function ProjectItem({ p }: { p: Project }) {
       <input id={`pr-${p.id}`} style={input} maxLength={500} value={repo} onChange={(e) => setRepo(e.target.value)} />
       <div style={row}>
         <button type="button" style={btnPrimary} disabled={!changed || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: close })}>Salvar projeto</button>
-        <button type="button" style={btn} onClick={close}>Cancelar</button>
+        <button type="button" style={btn} disabled={save.isPending} onClick={close}>Cancelar</button>
       </div>
       <ErrorLine text={save.isError ? errText(save.error) : ''} />
     </li>

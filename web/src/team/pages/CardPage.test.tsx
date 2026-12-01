@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { CardPage } from './CardPage'
-import { ana, beto, card, field, mockFetch, wrap } from '../testutil'
+import { ana, beto, card, field, gate, mockFetch, wrap } from '../testutil'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -99,6 +99,22 @@ describe('CardPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Responder' }))
     expect(screen.getByLabelText('Resposta')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+  it('com a resposta pendente, Enviar e Cancelar ficam desabilitados', async () => {
+    const g = gate()
+    const f = mockFetch(base({
+      'GET /api/cards/PRD-1': detail(card(), [q({})]),
+      'POST /api/questions/7/answer': async () => { await g.wait; return { body: { id: 7 } } },
+    }))
+    wrap(ui, '/card/PRD-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Responder' }))
+    await userEvent.type(screen.getByLabelText('Resposta'), 'primeira')
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar resposta' }))
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Enviar resposta' })).toBeDisabled()
+    g.release()
+    await waitFor(() => expect(screen.queryByLabelText('Resposta')).toBeNull())
+    expect(bodies(f, 'POST')).toEqual([{ answer: 'primeira' }])
   })
   it('voltar do cancelamento do card limpa o erro', async () => {
     mockFetch(base({ 'POST /api/cards/PRD-1/cancel': () => ({ status: 409, body: { error: 'não deu para cancelar' } }) }))

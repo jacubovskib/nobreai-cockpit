@@ -159,6 +159,7 @@ function QuestionItem({ q, cardKey, names }: { q: Question; cardKey: string; nam
   const [open, setOpen] = useState(false)
   const [answer, setAnswer] = useState('')
   // Erro no estado da mutação; Cancelar dá reset() e o formulário reabre limpo.
+  // Com a resposta pendente, Cancelar fica desabilitado (sem segunda resposta por cima).
   const send = useMutation({
     mutationFn: () => teamApi(`/api/questions/${q.id}/answer`, { method: 'POST', body: { answer } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['card', cardKey] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
@@ -187,7 +188,7 @@ function QuestionItem({ q, cardKey, names }: { q: Question; cardKey: string; nam
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" style={btnPrimary} disabled={send.isPending || answer.trim() === ''}
               onClick={() => send.mutate(undefined, { onSuccess: () => { close(); setAnswer('') } })}>Enviar resposta</button>
-            <button type="button" style={btn} onClick={close}>Cancelar</button>
+            <button type="button" style={btn} disabled={send.isPending} onClick={close}>Cancelar</button>
           </div>
           <ErrorLine text={send.isError ? errText(send.error) : ''} />
         </>
@@ -392,7 +393,7 @@ function History({ detail }: { detail: CardDetail }) {
 function Cancel({ card }: { card: Card }) {
   const qc = useQueryClient()
   const [ask, setAsk] = useState(false)
-  // Erro no estado da mutação; Voltar dá reset() e some com ele.
+  // Erro no estado da mutação; Voltar dá reset() e some com ele (desabilitado com o pedido pendente).
   const cancel = useMutation({
     mutationFn: () => teamApi(`/api/cards/${card.key}/cancel`, { method: 'POST' }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
@@ -410,7 +411,7 @@ function Cancel({ card }: { card: Card }) {
         <>
           <span>Cancelar este card?</span>
           <button type="button" style={btnPrimary} disabled={cancel.isPending} onClick={() => cancel.mutate(undefined, { onSuccess: back })}>Confirmar cancelamento</button>
-          <button type="button" style={btn} onClick={back}>Voltar</button>
+          <button type="button" style={btn} disabled={cancel.isPending} onClick={back}>Voltar</button>
         </>
       )}
       <ErrorLine text={cancel.isError ? errText(cancel.error) : ''} />

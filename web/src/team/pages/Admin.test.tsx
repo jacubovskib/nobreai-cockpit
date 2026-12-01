@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../App'
 import { Admin } from './Admin'
-import { ana, beto, mockFetch, wrap } from '../testutil'
+import { ana, beto, gate, mockFetch, wrap } from '../testutil'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -108,18 +108,9 @@ describe('Admin', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Salvar projeto' }))
     await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ name: 'api2' }]))
   })
-  it('erro do projeto que chega depois de cancelar não aparece ao reabrir', async () => {
-    let release!: () => void
-    const gate = new Promise<void>((r) => { release = r })
-    const f = mockFetch(base())
-    const inner = f.getMockImplementation()!
-    f.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === '/api/projects/1' && init?.method === 'PATCH') {
-        await gate
-        return new Response(JSON.stringify({ error: 'nome recusado' }), { status: 400 })
-      }
-      return inner(url, init)
-    })
+  it('com o PATCH pendente, Salvar e Cancelar ficam desabilitados; o erro some ao fechar', async () => {
+    const g = gate()
+    const f = mockFetch(base({ 'PATCH /api/projects/1': async () => { await g.wait; return { status: 400, body: { error: 'nome recusado' } } } }))
     wrap(<Admin />)
     const p = await screen.findByRole('region', { name: 'Projetos' })
     await userEvent.click(await within(p).findByRole('button', { name: 'Editar api' }))
@@ -127,10 +118,13 @@ describe('Admin', () => {
     await userEvent.clear(n)
     await userEvent.type(n, 'api2')
     await userEvent.click(within(p).getByRole('button', { name: 'Salvar projeto' }))
+    // Pendente: não dá para fechar, reabrir e mandar outro PATCH por cima.
+    expect(within(p).getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+    expect(within(p).getByRole('button', { name: 'Salvar projeto' })).toBeDisabled()
+    g.release()
+    expect(await within(p).findByRole('alert')).toHaveTextContent('nome recusado')
+    expect(bodies(f, 'PATCH')).toHaveLength(1)
     await userEvent.click(within(p).getByRole('button', { name: 'Cancelar' }))
-    // Deixa a resposta 400 chegar com o formulário já fechado.
-    release()
-    await new Promise((r) => setTimeout(r, 20))
     await userEvent.click(within(p).getByRole('button', { name: 'Editar api' }))
     expect(within(p).getByLabelText('Nome do projeto')).toHaveValue('api')
     expect(within(p).queryByRole('alert')).toBeNull()
