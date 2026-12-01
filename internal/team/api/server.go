@@ -16,6 +16,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
 // Deps são as dependências opcionais do handler.
@@ -217,22 +218,28 @@ func fail(w http.ResponseWriter, err error, conflito string) {
 // decode lê o corpo JSON: exige application/json, limita a 1 MiB e recusa
 // campos desconhecidos. Responde o erro e devolve false se algo falhar.
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	return decodeJSON(w, r, v, true)
+	return decodeJSON(w, r, v, true, maxBody)
 }
 
 // decodeSync é o decode das rotas /api/sync/v1/: ignora campos desconhecidos,
 // para um nobred mais novo conversar com um servidor mais velho.
 func decodeSync(w http.ResponseWriter, r *http.Request, v any) bool {
-	return decodeJSON(w, r, v, false)
+	return decodeJSON(w, r, v, false, maxBody)
 }
 
-func decodeJSON(w http.ResponseWriter, r *http.Request, v any, strict bool) bool {
+// decodeSnapshot é o decode do envio de card: como decodeSync, mas com o teto
+// do pior retrato dentro dos limites (syncproto.MaxSnapshotBytes).
+func decodeSnapshot(w http.ResponseWriter, r *http.Request, v any) bool {
+	return decodeJSON(w, r, v, false, syncproto.MaxSnapshotBytes)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any, strict bool, limit int64) bool {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
 		writeError(w, http.StatusUnsupportedMediaType, "o corpo deve ser application/json")
 		return false
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	if strict {
 		dec.DisallowUnknownFields()
 	}

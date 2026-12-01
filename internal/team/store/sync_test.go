@@ -363,3 +363,188 @@ func TestApplySnapshot_DevGravado(t *testing.T) {
 		t.Fatalf("dev = %+v", c.Dev)
 	}
 }
+
+func contaCards(t *testing.T, s *Store) int {
+	t.Helper()
+	var n int
+	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM cards`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Login de novo (dispositivo novo do mesmo membro, o antigo revogado): o
+// retrato traz a chave conhecida e o dispositivo novo assume o card.
+func TestApplySnapshot_DispositivoNovoAssumeCard(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d1 := dispositivo(t, s, m, "a")
+	snap := retrato(p, domain.Backlog)
+	snap.Questions = []syncproto.Question{{LocalID: 1, Text: "Qual tela?"}}
+	c, err := s.ApplySnapshot(d1, m, 7, snap, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeDevice(d1.ID, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	d2 := dispositivo(t, s, m, "b")
+	at := t0.Add(time.Hour)
+	snap2 := retrato(p, domain.EmAndamento)
+	snap2.Title, snap2.Goal, snap2.DoneWhen = campo("Login", t0), nil, nil
+	snap2.TeamKey = c.Key
+	snap2.Questions = []syncproto.Question{{LocalID: 1, Text: "Qual tela?", Answer: "A de login"}}
+	got, err := s.ApplySnapshot(d2, m, 7, snap2, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Key != c.Key || got.ID != c.ID || !got.Synced || got.Column != domain.EmAndamento || contaCards(t, s) != 1 {
+		t.Fatalf("card = %+v (cards=%d)", got, contaCards(t, s))
+	}
+	var owner, local int64
+	s.DB.QueryRow(`SELECT owner_device_id, local_card_id FROM cards WHERE id = ?`, c.ID).Scan(&owner, &local)
+	if owner != d2.ID || local != 7 {
+		t.Fatalf("dono = %d/%d", owner, local)
+	}
+	var nq int
+	var ans string
+	s.DB.QueryRow(`SELECT COUNT(*), MAX(answer) FROM questions WHERE card_id = ?`, c.ID).Scan(&nq, &ans)
+	if nq != 1 || ans != "A de login" {
+		t.Fatalf("perguntas = %d %q", nq, ans)
+	}
+	// os envios seguintes acham o card pelo par novo
+	snap2.TeamKey = ""
+	snap2.Title = campo("Login 2", at)
+	if got, err = s.ApplySnapshot(d2, m, 7, snap2, at); err != nil || got.Title.Value != "Login 2" || contaCards(t, s) != 1 {
+		t.Fatalf("depois = %+v %v", got.Title, err)
+	}
+}
+
+func TestApplySnapshot_ChaveDeOutroDispositivoRecusada(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d1 := dispositivo(t, s, m, "a")
+	c, err := s.ApplySnapshot(d1, m, 7, retrato(p, domain.Backlog), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outro, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
+	dOutro := dispositivo(t, s, outro, "c")
+	cOutro, err := s.ApplySnapshot(dOutro, outro, 7, retrato(p, domain.Backlog), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeDevice(dOutro.ID, t0); err != nil {
+		t.Fatal(err)
+	}
+	d2 := dispositivo(t, s, m, "b")
+	for nome, key := range map[string]string{
+		"dono ainda ativo": c.Key, "outro membro": cOutro.Key, "chave desconhecida": "PRD-99",
+	} {
+		snap := retrato(p, domain.Backlog)
+		snap.TeamKey = key
+		_, err := s.ApplySnapshot(d2, m, 7, snap, t0.Add(time.Hour))
+		if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s: err = %v", nome, err)
+		}
+	}
+	if n := contaCards(t, s); n != 2 {
+		t.Fatalf("cards = %d (duplicou)", n)
+	}
+	var n int
+	s.DB.QueryRow(`SELECT n FROM key_counter`).Scan(&n)
+	if n != 2 {
+		t.Fatalf("contador = %d", n)
+	}
+}
+
+// Relógio adiantado no dispositivo não ganha sempre: a data vale no máximo agora.
+func TestApplySnapshot_DataDoFuturoViraAgora(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	snap := retrato(p, domain.Backlog)
+	snap.Title = campo("Login", t0.Add(24*time.Hour))
+	c, err := s.ApplySnapshot(d, m, 7, snap, t0)
+	if err != nil || !c.Title.UpdatedAt.Equal(t0) {
+		t.Fatalf("data do título = %v %v", c.Title.UpdatedAt, err)
+	}
+	web, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
+	if _, _, err := s.PatchCard(c.Key, CardPatch{Title: ptr("Do PM")}, web.ID, "web", t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	snap.Title = campo("Do futuro", t0.Add(48*time.Hour))
+	got, err := s.ApplySnapshot(d, m, 7, snap, t0.Add(30*time.Minute))
+	if err != nil || got.Title.Value != "Do PM" {
+		t.Fatalf("futuro venceu: %+v %v", got.Title, err)
+	}
+}
+
+// Card criado pelo dev já nasce com ele de responsável: o PM pode reatribuir.
+func TestApplySnapshot_CardDoDevNasceComResponsavel(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	at := t0.Add(time.Hour)
+	c, err := s.ApplySnapshot(d, m, 7, retrato(p, domain.Backlog), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.AssigneeID == nil || *c.AssigneeID != m.ID || c.AssignedBy == nil || *c.AssignedBy != m.ID || c.AssignedAt == nil || !c.AssignedAt.Equal(at) {
+		t.Fatalf("responsável = %v %v %v", c.AssigneeID, c.AssignedBy, c.AssignedAt)
+	}
+}
+
+// Revogar, remover o membro ou o próprio logout param a sincronização dos
+// cards do dispositivo: deixam de aparecer sincronizados e ao vivo.
+func TestFimDoDispositivo_ParaSincronizacao(t *testing.T) {
+	for _, caso := range []string{"revogar", "remover membro"} {
+		t.Run(caso, func(t *testing.T) {
+			s := novo(t)
+			admin, p := base(t, s)
+			m, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
+			d := dispositivo(t, s, m, "a")
+			snap := retrato(p, domain.EmAndamento)
+			snap.Live = true
+			c, err := s.ApplySnapshot(d, m, 7, snap, t0)
+			if err != nil || !c.Live {
+				t.Fatalf("card = %+v %v", c, err)
+			}
+			at := t0.Add(time.Hour)
+			if caso == "revogar" {
+				err = s.RevokeDevice(d.ID, at)
+			} else {
+				err = s.RemoveMember(m.ID, admin.ID, "web", at)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, _ := s.Card(c.Key)
+			if got.Synced || got.Live || got.SyncStoppedAt == nil || !got.SyncStoppedAt.Equal(at) {
+				t.Fatalf("card = synced %v live %v parado %v", got.Synced, got.Live, got.SyncStoppedAt)
+			}
+			// revogar de novo não mexe na data
+			if err := s.RevokeDevice(d.ID, at.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ = s.Card(c.Key); !got.SyncStoppedAt.Equal(at) {
+				t.Fatalf("data mudou: %v", got.SyncStoppedAt)
+			}
+		})
+	}
+}
+
+func TestStopSync_DesligaAoVivo(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	snap := retrato(p, domain.EmAndamento)
+	snap.Live = true
+	c, _ := s.ApplySnapshot(d, m, 7, snap, t0)
+	if err := s.StopSync(d.ID, p.ID, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Card(c.Key); got.Live {
+		t.Fatal("continua ao vivo")
+	}
+}

@@ -13,6 +13,24 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 )
 
+// Limites do retrato, em caracteres (runes). O servidor do time recusa o que
+// passar daqui e o nobred corta antes de enviar: a fonte é uma só.
+const (
+	MaxTitle     = 200  // título (uma linha só)
+	MaxText      = 4000 // objetivo, critério de pronto, onde parei, como testar, decisão, pendência
+	MaxQuestion  = 2000 // pergunta e resposta
+	MaxShort     = 200  // branch, motivo da pausa, bloqueado por
+	MaxPath      = 500  // caminho de arquivo essencial
+	MaxLines     = 120  // linhas de arquivo essencial
+	MaxLabel     = 120  // agente e modelo da sessão
+	MaxListItems = 200  // itens de cada lista (decisões, arquivos, pendências, sessões, perguntas)
+)
+
+// MaxSnapshotBytes é o teto do corpo de um envio de card. Cobre o pior caso:
+// todas as listas cheias e todo texto no limite, com cada caractere virando 6
+// bytes no JSON (\u003c, \u0001). Ver TestMaxSnapshotBytesCobreOPiorCaso.
+const MaxSnapshotBytes = 32 << 20
+
 // ProductField é um campo de produto com a data da última edição local.
 type ProductField struct {
 	Value string    `json:"value"`
@@ -78,10 +96,13 @@ type Dev struct {
 }
 
 // Snapshot é o retrato de um card local. Title, Goal e DoneWhen nil = não
-// mudaram no local desde o último envio.
+// mudaram no local desde o último envio. TeamKey é a chave do time que o
+// nobred já conhece para o card (vazia no primeiro envio): com ela, um
+// dispositivo novo do mesmo membro assume o card em vez de criar outro.
 type Snapshot struct {
 	ProjectID int64         `json:"project_id"`
 	LocalKey  string        `json:"local_key"`
+	TeamKey   string        `json:"team_key,omitempty"`
 	Title     *ProductField `json:"title,omitempty"`
 	Goal      *ProductField `json:"goal,omitempty"`
 	DoneWhen  *ProductField `json:"done_when,omitempty"`

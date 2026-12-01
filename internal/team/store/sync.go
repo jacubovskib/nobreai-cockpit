@@ -26,9 +26,11 @@ func validColumn(c domain.Column) bool {
 
 // ApplySnapshot aplica o retrato de um card do dispositivo, tudo numa
 // transação. O par (dispositivo, localID) identifica o card: o primeiro envio
-// cria com a chave do time; os seguintes atualizam.
+// cria com a chave do time; os seguintes atualizam. Par desconhecido com
+// TeamKey: o dispositivo assume o card se o dono atual é um dispositivo
+// revogado do mesmo membro (login de novo); senão ErrConflict, sem duplicar.
 //   - título, objetivo e critério de pronto: só valem se `At` for depois da
-//     data atual do campo (o último a escrever vence);
+//     data atual do campo (o último a escrever vence); `At` no futuro vale `at`;
 //   - coluna: o servidor só mantém a dele (aprovar ou devolver) enquanto o
 //     retrato ainda traz a coluna de onde ele moveu;
 //   - campos do dev e `live`: o retrato manda;
@@ -48,6 +50,7 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 	if err := checkDev(&snap.Dev); err != nil {
 		return Card{}, err
 	}
+	snap.Title, snap.Goal, snap.DoneWhen = notAfter(snap.Title, at), notAfter(snap.Goal, at), notAfter(snap.DoneWhen, at)
 	if err := checkList("perguntas", len(snap.Questions)); err != nil {
 		return Card{}, err
 	}
@@ -81,6 +84,12 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		found := err == nil
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
+		}
+		if !found && snap.TeamKey != "" {
+			if cur, err = adoptCard(tx, dev, member, localID, snap.TeamKey); err != nil {
+				return err
+			}
+			found = true
 		}
 		if !found {
 			cur, err = createFromSnapshot(tx, dev, member, localID, snap, at)
@@ -134,6 +143,47 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 	return out, nil
 }
 
+// notAfter devolve uma cópia do campo com a data limitada a at: um relógio
+// adiantado no dispositivo não pode vencer toda edição futura.
+func notAfter(f *syncproto.ProductField, at time.Time) *syncproto.ProductField {
+	if f == nil {
+		return nil
+	}
+	c := *f
+	if c.At.After(at) {
+		c.At = at
+	}
+	return &c
+}
+
+// adoptCard passa para o dispositivo o card de chave key, desde que o dono
+// atual seja um dispositivo revogado do mesmo membro. As perguntas do card
+// vindas do dispositivo antigo passam junto (o id local delas não muda).
+func adoptCard(tx *sql.Tx, dev Device, member Member, localID int64, key string) (Card, error) {
+	var id int64
+	var owner, ownerMember sql.NullInt64
+	var revoked sql.NullString
+	err := tx.QueryRow(`SELECT c.id, c.owner_device_id, d.member_id, d.revoked_at
+ FROM cards c LEFT JOIN devices d ON d.id = c.owner_device_id WHERE c.key = ?`, key).
+		Scan(&id, &owner, &ownerMember, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Card{}, fmt.Errorf("%w: o card %s não existe no servidor do time", ErrConflict, key)
+	}
+	if err != nil {
+		return Card{}, err
+	}
+	if !owner.Valid || ownerMember.Int64 != member.ID || !revoked.Valid {
+		return Card{}, fmt.Errorf("%w: o card %s pertence a outro dispositivo", ErrConflict, key)
+	}
+	if _, err := tx.Exec(`UPDATE cards SET owner_device_id = ?, local_card_id = ? WHERE id = ?`, dev.ID, localID, id); err != nil {
+		return Card{}, mapErr(err)
+	}
+	if _, err := tx.Exec(`UPDATE questions SET device_id = ? WHERE card_id = ? AND device_id = ?`, dev.ID, id, owner.Int64); err != nil {
+		return Card{}, mapErr(err)
+	}
+	return scanCard(tx.QueryRow(`SELECT `+cardCols+` FROM cards WHERE id = ?`, id))
+}
+
 func fieldValue(f *syncproto.ProductField) *string {
 	if f == nil {
 		return nil
@@ -149,7 +199,8 @@ func orEmpty[T any](v []T) []T {
 }
 
 // createFromSnapshot cria o card no servidor com a chave do contador do time
-// (o mesmo caminho de CreateCard).
+// (o mesmo caminho de CreateCard). O dev dono do dispositivo nasce como
+// responsável, para o PM poder reatribuir depois.
 func createFromSnapshot(tx *sql.Tx, dev Device, member Member, localID int64, snap syncproto.Snapshot, at time.Time) (Card, error) {
 	if snap.Title == nil || strings.TrimSpace(snap.Title.Value) == "" {
 		return Card{}, fmt.Errorf("%w: o primeiro envio precisa do título", ErrInvalid)
@@ -172,10 +223,12 @@ func createFromSnapshot(tx *sql.Tx, dev Device, member Member, localID int64, sn
 	_, err = tx.Exec(`INSERT INTO cards(key, project_id,
  title, title_at, title_by, title_origin, goal, goal_at, goal_by, goal_origin,
  done_when, done_when_at, done_when_by, done_when_origin,
+ assignee_id, assigned_by, assigned_at,
  col, created_by, created_origin, created_at, owner_device_id, local_card_id)
- VALUES (?,?, ?,?,?,?, ?,?,?,?, ?,?,?,?, ?,?,?,?,?,?)`,
+ VALUES (?,?, ?,?,?,?, ?,?,?,?, ?,?,?,?, ?,?,?, ?,?,?,?,?,?)`,
 		key, snap.ProjectID,
 		title, titleAt, member.ID, originSync, goal, goalAt, member.ID, originSync, done, doneAt, member.ID, originSync,
+		member.ID, member.ID, ts,
 		string(snap.Column), member.ID, originSync, ts, dev.ID, localID)
 	if err != nil {
 		return Card{}, mapErr(err)
@@ -243,10 +296,19 @@ func upsertDeviceQuestion(tx *sql.Tx, dev Device, member Member, cardID int64, q
 	return nil
 }
 
-// StopSync marca como desligados os cards do dispositivo no projeto. O card
-// volta a sincronizar no próximo retrato.
+// StopSync marca como desligados (e não mais ao vivo) os cards do dispositivo
+// no projeto. O card volta a sincronizar no próximo retrato.
 func (s *Store) StopSync(deviceID, projectID int64, at time.Time) error {
-	_, err := s.DB.Exec(`UPDATE cards SET sync_stopped_at = ? WHERE owner_device_id = ? AND project_id = ?`,
+	_, err := s.DB.Exec(`UPDATE cards SET sync_stopped_at = ?, live = 0 WHERE owner_device_id = ? AND project_id = ?`,
 		fmtTime(at), deviceID, projectID)
+	return err
+}
+
+// stopDeviceCards para a sincronização dos cards dos dispositivos que casam
+// com where (revogados agora): sem dono ativo, o card deixa de travar a web.
+// Já parado mantém a data.
+func stopDeviceCards(tx *sql.Tx, where string, at time.Time, args ...any) error {
+	_, err := tx.Exec(`UPDATE cards SET sync_stopped_at = COALESCE(sync_stopped_at, ?), live = 0
+ WHERE owner_device_id IN (SELECT id FROM devices WHERE `+where+`)`, append([]any{fmtTime(at)}, args...)...)
 	return err
 }

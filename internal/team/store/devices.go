@@ -215,14 +215,17 @@ func (s *Store) ListDevices() ([]Device, error) {
 	return out, rows.Err()
 }
 
-// RevokeDevice revoga o dispositivo; revogar de novo não muda a data. Inexistente → ErrNotFound.
+// RevokeDevice revoga o dispositivo e para a sincronização dos cards dele;
+// revogar de novo não muda as datas. Inexistente → ErrNotFound.
 func (s *Store) RevokeDevice(id int64, at time.Time) error {
-	res, err := s.DB.Exec(`UPDATE devices SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`, fmtTime(at), id)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.tx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE devices SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?`, fmtTime(at), id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return stopDeviceCards(tx, `id = ?`, at, id)
+	})
 }

@@ -1,8 +1,10 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
@@ -33,12 +35,17 @@ func (s *server) syncPush(w http.ResponseWriter, r *http.Request, dev store.Devi
 		return
 	}
 	var snap syncproto.Snapshot
-	if !decodeSync(w, r, &snap) {
+	if !decodeSnapshot(w, r, &snap) {
 		return
 	}
 	c, err := s.st.ApplySnapshot(dev, me, localID, snap, s.deps.Now())
 	if err != nil {
-		fail(w, err, "")
+		// O 409 leva o motivo (ex.: o card pertence a outro dispositivo).
+		msg := ""
+		if errors.Is(err, store.ErrConflict) {
+			msg = strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": ")
+		}
+		fail(w, err, msg)
 		return
 	}
 	writeJSON(w, http.StatusOK, syncproto.PushResult{Key: c.Key})

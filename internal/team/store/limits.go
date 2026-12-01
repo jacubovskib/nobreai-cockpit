@@ -9,10 +9,11 @@ import (
 )
 
 // Limites de texto, em caracteres (runes). Valem para todo escritor do store.
+// Os que também valem para o retrato do card vêm de syncproto (fonte única).
 const (
-	MaxTitle    = 200
-	MaxText     = 4000 // objetivo e critério de pronto
-	MaxQuestion = 2000 // pergunta e resposta
+	MaxTitle    = syncproto.MaxTitle
+	MaxText     = syncproto.MaxText     // objetivo e critério de pronto
+	MaxQuestion = syncproto.MaxQuestion // pergunta e resposta
 	MaxProjName = 120
 	MaxRepoURL  = 500
 	MaxName     = 120 // nome de membro e nome do time
@@ -76,7 +77,7 @@ func checkTeamName(v string) error {
 }
 
 // MaxListItems é o teto de itens de cada lista de um retrato de card.
-const MaxListItems = 200
+const MaxListItems = syncproto.MaxListItems
 
 func checkList(campo string, n int) error {
 	if n > MaxListItems {
@@ -103,8 +104,8 @@ func checkDev(d *syncproto.Dev) error {
 		max      int
 	}{
 		{"onde parei", d.WhereStopped, MaxText}, {"como testar", d.HowToTest, MaxText},
-		{"branch", d.Branch, MaxTitle}, {"motivo da pausa", d.PauseReason, MaxTitle},
-		{"bloqueado por", d.BlockedBy, MaxTitle},
+		{"branch", d.Branch, syncproto.MaxShort}, {"motivo da pausa", d.PauseReason, syncproto.MaxShort},
+		{"bloqueado por", d.BlockedBy, syncproto.MaxShort},
 	} {
 		if err := checkMax(t.campo, t.v, t.max); err != nil {
 			return err
@@ -119,10 +120,10 @@ func checkDev(d *syncproto.Dev) error {
 		}
 	}
 	for _, x := range d.Files {
-		if err := checkMax("caminho do arquivo", x.Path, MaxRepoURL); err != nil {
+		if err := checkMax("caminho do arquivo", x.Path, syncproto.MaxPath); err != nil {
 			return err
 		}
-		if err := checkMax("linhas do arquivo", x.Lines, MaxName); err != nil {
+		if err := checkMax("linhas do arquivo", x.Lines, syncproto.MaxLines); err != nil {
 			return err
 		}
 		if err := checkMax("motivo do arquivo", x.Why, MaxText); err != nil {
@@ -135,10 +136,10 @@ func checkDev(d *syncproto.Dev) error {
 		}
 	}
 	for _, x := range d.Sessions {
-		if err := checkMax("agente", x.Agent, MaxName); err != nil {
+		if err := checkMax("agente", x.Agent, syncproto.MaxLabel); err != nil {
 			return err
 		}
-		if err := checkMax("modelo", x.Model, MaxName); err != nil {
+		if err := checkMax("modelo", x.Model, syncproto.MaxLabel); err != nil {
 			return err
 		}
 	}

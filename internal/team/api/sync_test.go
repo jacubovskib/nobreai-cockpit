@@ -202,3 +202,70 @@ func TestSettings_StaleAfterMin(t *testing.T) {
 		t.Fatalf("settings = %v", m)
 	}
 }
+
+// Sem dispositivo dono ativo (revogado, membro removido, logout), o card deixa
+// de travar: o PM troca o responsável e cancela.
+func TestCardSemDispositivoAtivo_DestravaResponsavelECancelar(t *testing.T) {
+	for _, caso := range []string{"revogar", "remover membro", "logout"} {
+		t.Run(caso, func(t *testing.T) {
+			e := novoEnv(t)
+			tk := e.pareia("nb")
+			if rr := e.bearer("PUT", "/api/sync/v1/cards/7", tk.Token, retrato(e.proj.ID)); rr.Code != 200 {
+				t.Fatalf("push: %d %s", rr.Code, rr.Body)
+			}
+			var rr *httptest.ResponseRecorder
+			switch caso {
+			case "revogar":
+				rr = e.adm("POST", "/api/devices/"+itoa(tk.DeviceID)+"/revoke", nil)
+			case "remover membro":
+				rr = e.adm("DELETE", "/api/members/"+itoa(e.membro.ID), nil)
+			default:
+				rr = e.bearer("POST", "/api/sync/v1/logout", tk.Token, nil)
+			}
+			if rr.Code/100 != 2 {
+				t.Fatalf("%s: %d %s", caso, rr.Code, rr.Body)
+			}
+			got := jsonOf[struct{ Card store.Card }](t, e.adm("GET", "/api/cards/PRD-1", nil)).Card
+			if got.Synced || got.Live {
+				t.Fatalf("card synced=%v live=%v", got.Synced, got.Live)
+			}
+			if rr := e.adm("PATCH", "/api/cards/PRD-1", map[string]any{"assignee_id": e.admin.ID}); rr.Code != 200 {
+				t.Fatalf("trocar responsável = %d %s", rr.Code, rr.Body)
+			}
+			if rr := e.adm("POST", "/api/cards/PRD-1/cancel", nil); rr.Code != 200 {
+				t.Fatalf("cancelar = %d %s", rr.Code, rr.Body)
+			}
+		})
+	}
+}
+
+// Chave conhecida de um card de outro dispositivo ativo: 409 com o motivo, sem duplicar.
+func TestSync_ChaveDeOutroDispositivo409(t *testing.T) {
+	e := novoEnv(t)
+	tk1 := e.pareia("nb1")
+	if rr := e.bearer("PUT", "/api/sync/v1/cards/7", tk1.Token, retrato(e.proj.ID)); rr.Code != 200 {
+		t.Fatalf("push: %d %s", rr.Code, rr.Body)
+	}
+	tk2 := e.pareia("nb2")
+	s := retrato(e.proj.ID)
+	s.TeamKey = "PRD-1"
+	wantErr(t, e.bearer("PUT", "/api/sync/v1/cards/7", tk2.Token, s), 409, "o card PRD-1 pertence a outro dispositivo")
+}
+
+// Um retrato grande (mas dentro dos limites) passa do 1 MiB das outras rotas.
+func TestSync_RetratoGrandeCabe(t *testing.T) {
+	e := novoEnv(t)
+	tk := e.pareia("nb")
+	s := retrato(e.proj.ID)
+	at := time.Date(2026, 11, 19, 9, 0, 0, 0, time.UTC)
+	for range syncproto.MaxListItems {
+		s.Dev.Decisions = append(s.Dev.Decisions, syncproto.Decision{
+			What: strings.Repeat("<", syncproto.MaxText), Why: strings.Repeat("x", syncproto.MaxText), At: at})
+	}
+	if rr := e.bearer("PUT", "/api/sync/v1/cards/7", tk.Token, s); rr.Code != 200 {
+		t.Fatalf("push grande: %d %.200s", rr.Code, rr.Body)
+	}
+	// as outras rotas continuam com 1 MiB
+	big := `{"user_code":"` + strings.Repeat("B", 2<<20) + `"}`
+	wantErr(t, e.mem("POST", "/api/device/approve", big), 413, "corpo grande demais")
+}
