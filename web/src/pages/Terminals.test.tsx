@@ -759,7 +759,7 @@ describe('Terminais em grade', () => {
       const btn = await screen.findByRole('button', { name: 'Novo terminal' })
       btn.focus() // o navegador foca o botão clicado
       fireEvent.click(btn)
-      expect(screen.getByLabelText('Projeto')).toHaveFocus()
+      expect(screen.getByLabelText('Título')).toHaveFocus()
       fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
       expect(screen.queryByRole('dialog', { name: 'Novo terminal' })).toBeNull()
       expect(btn).toHaveFocus()

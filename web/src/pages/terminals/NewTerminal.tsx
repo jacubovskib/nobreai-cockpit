@@ -49,6 +49,9 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   const [picked, setPicked] = useState('')
   const [cardKey, setCardKey] = useState('')
   const [path, setPath] = useState('')
+  const [title, setTitle] = useState('')
+  // Último título aplicado pelo card: só ele (ou vazio) é trocado ao mudar o card.
+  const [suggested, setSuggested] = useState('')
   const agent = installed.some((a) => a.agent === picked) ? picked : installed[0]?.agent ?? ''
 
   const other = project === OTHER
@@ -64,10 +67,17 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   // envios no mesmo instante virariam dois terminais.
   const sending = useRef(false)
   const start = useMutation({
-    mutationFn: (force: boolean) => createTerminal({ agent, dir, cardKey: card, force }),
+    mutationFn: (force: boolean) => createTerminal({ agent, dir, cardKey: card, title, force }),
     onSuccess: (id) => onCreated(id),
     onSettled: () => { sending.current = false },
   })
+  // Card efetivo mudou (trocou o card ou o projeto): o título acompanha se
+  // ainda for vazio ou a sugestão anterior.
+  const retitle = (key: string) => {
+    const next = cards.find((c) => c.key === key)?.title ?? ''
+    if (title === '' || title === suggested) setTitle(next)
+    setSuggested(next)
+  }
   const busy = () => sending.current || start.isPending
   const submit = (force: boolean) => {
     if (busy() || !valid) return
@@ -98,12 +108,12 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
     return () => window.removeEventListener('keydown', h)
   }, [])
 
-  // Foco: entra no Projeto e, ao fechar, volta para onde estava (o botão
+  // Foco: entra no Título e, ao fechar, volta para onde estava (o botão
   // "Novo terminal"), como no TerminalPanel.
-  const projectRef = useRef<HTMLSelectElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
   const before = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement)
   useEffect(() => {
-    projectRef.current?.focus()
+    titleRef.current?.focus()
     return () => {
       const el = before.current
       if (el instanceof HTMLElement && el.isConnected) el.focus()
@@ -136,8 +146,12 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
       >
         <h2 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Novo terminal</h2>
         <label style={field}>
+          Título
+          <input ref={titleRef} style={control} value={title} maxLength={80} onChange={(e) => { setTitle(e.target.value); edited() }} />
+        </label>
+        <label style={field}>
           Projeto
-          <select ref={projectRef} style={control} value={project} onChange={(e) => { setChosen(e.target.value); setCardKey(''); edited() }}>
+          <select style={control} value={project} onChange={(e) => { setChosen(e.target.value); setCardKey(''); retitle(''); edited() }}>
             {projects.map((p) => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
             <option value={OTHER}>Outra pasta…</option>
           </select>
@@ -162,7 +176,7 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
         {!other && (
           <label style={field}>
             Card
-            <select style={control} value={card} onChange={(e) => { setCardKey(e.target.value); edited() }}>
+            <select style={control} value={card} onChange={(e) => { setCardKey(e.target.value); retitle(e.target.value); edited() }}>
               <option value="">Nenhum</option>
               {options.map((c) => <option key={c.key} value={c.key}>{c.key} · {c.title}</option>)}
             </select>
