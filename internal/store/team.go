@@ -11,11 +11,11 @@ import (
 
 // TeamLink liga um projeto local a um projeto do servidor do time.
 type TeamLink struct {
-	ProjectID       int64
-	TeamProjectID   int64
-	TeamProjectName string
-	RepoURL         string
-	LinkedAt        time.Time
+	ProjectID       int64     `json:"project_id"`
+	TeamProjectID   int64     `json:"team_project_id"`
+	TeamProjectName string    `json:"team_project_name"`
+	RepoURL         string    `json:"repo_url"`
+	LinkedAt        time.Time `json:"linked_at"`
 }
 
 // TeamCardState é o que se sabe do card no servidor do time: a chave dele e o

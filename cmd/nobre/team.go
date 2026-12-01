@@ -12,6 +12,8 @@ import (
 var (
 	teamPollEvery = 2 * time.Second
 	teamPollMax   = 10 * time.Minute
+	// teamPollMaxFails são as falhas seguidas de /api/team que abortam a espera.
+	teamPollMaxFails = 5
 )
 
 // team trata `nobre team login|logout|link|unlink|status`. Só fala com o
@@ -58,12 +60,18 @@ func (c *cli) teamLogin(args []string) error {
 		_ = c.opener(st.VerifyURL) // sem navegador, o usuário abre o link impresso
 	}
 	deadline := time.Now().Add(teamPollMax)
+	fails := 0
 	for {
 		time.Sleep(teamPollEvery)
 		r, err := cl.TeamStatus(ctx())
 		if err != nil {
-			return err
+			// Falha passageira não derruba a espera; só se persistir.
+			if fails++; fails >= teamPollMaxFails || !time.Now().Before(deadline) {
+				return err
+			}
+			continue
 		}
+		fails = 0
 		if l := r.Status.Login; l != nil {
 			switch l.State {
 			case "vencido":
@@ -107,15 +115,18 @@ func askYN(c *cli, br *bufio.Reader, q string, def bool) bool {
 	return false
 }
 
-// teamPath resolve o [path] do comando: o informado ou o diretório atual.
+// teamPath resolve o [path] do comando como `project add`: absoluto contra o
+// diretório atual e, num worktree ligado, o mesmo lugar no checkout principal.
 func (c *cli) teamPath(pos []string) (string, error) {
 	if len(pos) > 1 {
 		return "", usagef("uso: informe no máximo um caminho")
 	}
+	arg := ""
 	if len(pos) == 1 {
-		return pos[0], nil
+		arg = pos[0]
 	}
-	return c.cwd()
+	path, _, err := c.projectPath(arg)
+	return path, err
 }
 
 func (c *cli) teamLink(args []string) error {

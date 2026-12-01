@@ -568,11 +568,11 @@ func (c *Client) teamClient() *Client {
 
 // TeamLink é um projeto ligado ao time, como o /api/team devolve.
 type TeamLink struct {
-	ProjectID       int64
-	TeamProjectID   int64
-	TeamProjectName string
-	RepoURL         string
-	LinkedAt        time.Time
+	ProjectID       int64     `json:"project_id"`
+	TeamProjectID   int64     `json:"team_project_id"`
+	TeamProjectName string    `json:"team_project_name"`
+	RepoURL         string    `json:"repo_url"`
+	LinkedAt        time.Time `json:"linked_at"`
 }
 
 // TeamStatusResp é a resposta de GET /api/team.

@@ -156,7 +156,7 @@ func TestTeamStatus_Formata(t *testing.T) {
 	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"status":{"connected":true,"url":"https://time.example","member":{"name":"Ana","email":"ana@x.com"},
 			"last_contact":"2026-12-01T10:30:00Z","pending":2,"failing":1},
-			"links":[{"TeamProjectName":"Produto API"},{"TeamProjectName":"Web"}],"share_cost":true}`))
+			"links":[{"team_project_name":"Produto API"},{"team_project_name":"Web"}],"share_cost":true}`))
 	})
 	r := runTeam(t, addr, "", nil, "team", "status")
 	if r.code != 0 {
@@ -210,5 +210,47 @@ func TestHelp_TemTeam(t *testing.T) {
 		if !strings.Contains(r.stdout, s) {
 			t.Errorf("usage sem %q", s)
 		}
+	}
+}
+
+func TestTeamPath_RelativoViraAbsoluto(t *testing.T) {
+	var paths []string
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]any
+		json.NewDecoder(r.Body).Decode(&in)
+		paths = append(paths, in["path"].(string))
+		if r.URL.Path == "/api/team/unlink" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Write([]byte(`{"project_name":"api","team_project":{"id":4,"name":"P"},"open_cards":0}`))
+	})
+	if r := runTeam(t, addr, "n\n", nil, "team", "link", "."); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if r := runTeam(t, addr, "", nil, "team", "unlink", "sub"); r.code != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if len(paths) != 2 || paths[0] != "/w/api" || paths[1] != "/w/api/sub" {
+		t.Fatalf("paths = %v", paths)
+	}
+}
+
+func TestTeamLogin_ToleraErroPassageiro(t *testing.T) {
+	var polls atomic.Int32
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" {
+			w.Write([]byte(teamLoginJSON))
+			return
+		}
+		if polls.Add(1) < 3 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Write([]byte(`{"status":{"connected":true,"url":"https://t","member":{"name":"Ana"},"login":{"state":"ok"}},"links":[]}`))
+	})
+	r := runTeam(t, addr, "", nil, "team", "login", "https://t")
+	if r.code != 0 || !strings.Contains(r.stdout, "Conectado como Ana") {
+		t.Fatalf("%+v", r)
 	}
 }
