@@ -232,29 +232,36 @@ function ReviewActions({ card }: { card: Card }) {
   const [returning, setReturning] = useState(false)
   const [approving, setApproving] = useState(false)
   const [reason, setReason] = useState('')
-  const [error, setError] = useState('')
-  const done = () => { setError(''); setReturning(false); setApproving(false); setReason(''); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) }
-  const approve = useMutation({ mutationFn: () => teamApi(`/api/cards/${card.key}/approve`, { method: 'POST' }), onSuccess: done, onError: (e) => setError(errText(e)) })
+  const [error, setError] = useState('') // só a validação local do motivo
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) }
+  const approve = useMutation({ mutationFn: () => teamApi(`/api/cards/${card.key}/approve`, { method: 'POST' }), onSuccess: refresh })
   const giveBack = useMutation({
     mutationFn: () => teamApi(`/api/cards/${card.key}/return`, { method: 'POST', body: { question: reason } }),
-    onSuccess: done, onError: (e) => setError(errText(e)),
+    onSuccess: refresh,
   })
+  // Erro do servidor vem das mutações; abrir ou fechar uma ação dá reset() nelas.
+  // Com um pedido pendente, nada troca nem fecha (busy).
+  const busy = approve.isPending || giveBack.isPending
+  const show = (a: boolean, r: boolean) => { approve.reset(); giveBack.reset(); setError(''); setApproving(a); setReturning(r) }
+  const done = () => { show(false, false); setReason('') }
   function submitReturn() {
     if (reason.trim() === '') { setError('explique por que está devolvendo'); return }
-    giveBack.mutate()
+    setError('')
+    giveBack.mutate(undefined, { onSuccess: done })
   }
+  const serverError = approve.isError ? errText(approve.error) : giveBack.isError ? errText(giveBack.error) : ''
   return (
     <section style={panel} aria-label="Revisão">
       <h2 style={{ fontSize: 15 }}>Revisão</h2>
       <div style={{ display: 'flex', gap: 8 }}>
-        {!approving && <button type="button" style={btnPrimary} onClick={() => { setApproving(true); setReturning(false) }}>Aprovar</button>}
-        {!returning && !approving && <button type="button" style={btn} onClick={() => setReturning(true)}>Devolver</button>}
+        {!approving && <button type="button" style={btnPrimary} disabled={busy} onClick={() => show(true, false)}>Aprovar</button>}
+        {!returning && !approving && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
       </div>
       {approving && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <span>Aprovar e mover para Concluído?</span>
-          <button type="button" style={btnPrimary} disabled={approve.isPending} onClick={() => approve.mutate()}>Confirmar</button>
-          <button type="button" style={btn} onClick={() => { setApproving(false); setError('') }}>Cancelar</button>
+          <button type="button" style={btnPrimary} disabled={approve.isPending} onClick={() => approve.mutate(undefined, { onSuccess: done })}>Confirmar</button>
+          <button type="button" style={btn} disabled={busy} onClick={() => show(false, false)}>Cancelar</button>
         </div>
       )}
       {returning && (
@@ -263,11 +270,11 @@ function ReviewActions({ card }: { card: Card }) {
           <textarea id="motivo" style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={reason} onChange={(e) => setReason(e.target.value)} />
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" style={btnPrimary} disabled={giveBack.isPending} onClick={submitReturn}>Enviar devolução</button>
-            <button type="button" style={btn} onClick={() => { setReturning(false); setError('') }}>Cancelar</button>
+            <button type="button" style={btn} disabled={busy} onClick={() => show(false, false)}>Cancelar</button>
           </div>
         </>
       )}
-      <ErrorLine text={error} />
+      <ErrorLine text={error || serverError} />
     </section>
   )
 }
@@ -318,25 +325,26 @@ function CopyMarkdown({ cardKey }: { cardKey: string }) {
 function PasteOnCard({ card }: { card: Card }) {
   const qc = useQueryClient()
   const [preview, setPreview] = useState<Partial<Parsed> | null>(null)
-  const [error, setError] = useState('')
   const cur = { title: card.title.value, goal: card.goal.value, done_when: card.done_when.value }
   const save = useMutation({
     mutationFn: (body: Partial<Parsed>) => teamApi(`/api/cards/${card.key}`, { method: 'PATCH', body }),
-    onSuccess: () => { setPreview(null); setError(''); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
-    onError: (e) => setError(errText(e)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
   })
+  // Erro da mutação; Descartar e nova prévia dão reset(). Salvando, Descartar e
+  // a colagem ficam desabilitados.
+  const discard = () => { save.reset(); setPreview(null) }
   function onParsed(p: Parsed) {
     // Campo vazio no markdown colado não apaga o do card.
     const diff: Partial<Parsed> = {}
     for (const k of ['title', 'goal', 'done_when'] as const) if (p[k] !== '' && p[k] !== cur[k]) diff[k] = p[k]
-    setError('')
+    save.reset()
     setPreview(diff)
   }
   const names: Record<keyof Parsed, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando' }
   const keys = preview ? (Object.keys(preview) as (keyof Parsed)[]) : []
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <PasteMarkdown onParsed={onParsed} />
+      <PasteMarkdown onParsed={onParsed} disabled={save.isPending} />
       {preview && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
           {keys.length === 0 && <span style={{ color: 'var(--text-2)' }}>Nada mudou em relação ao card.</span>}
@@ -347,10 +355,10 @@ function PasteOnCard({ card }: { card: Card }) {
             </div>
           ))}
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={btnPrimary} disabled={keys.length === 0 || save.isPending} onClick={() => save.mutate(preview)}>Salvar campos colados</button>
-            <button type="button" style={btn} onClick={() => { setPreview(null); setError('') }}>Descartar</button>
+            <button type="button" style={btnPrimary} disabled={keys.length === 0 || save.isPending} onClick={() => save.mutate(preview, { onSuccess: discard })}>Salvar campos colados</button>
+            <button type="button" style={btn} disabled={save.isPending} onClick={discard}>Descartar</button>
           </div>
-          <ErrorLine text={error} />
+          <ErrorLine text={save.isError ? errText(save.error) : ''} />
         </div>
       )}
     </div>

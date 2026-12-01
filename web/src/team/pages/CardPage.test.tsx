@@ -64,6 +64,30 @@ describe('CardPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Salvar campos colados' }))
     await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ goal: 'Novo objetivo' }]))
   })
+  it('com os campos colados salvando, Descartar e Colar markdown ficam desabilitados; o erro some ao descartar', async () => {
+    const g = gate()
+    mockFetch(base({
+      'POST /api/markdown/parse': { title: 'Login social', goal: 'Novo objetivo', done_when: '' },
+      'PATCH /api/cards/PRD-1': async () => { await g.wait; return { status: 400, body: { error: 'objetivo recusado' } } },
+    }))
+    wrap(ui, '/card/PRD-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Colar markdown' }))
+    await userEvent.type(screen.getByLabelText('Markdown colado'), '# x')
+    await userEvent.click(screen.getByRole('button', { name: 'Preencher' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Salvar campos colados' }))
+    expect(screen.getByRole('button', { name: 'Descartar' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Colar markdown' })).toBeDisabled()
+    g.release()
+    expect(await screen.findByRole('alert')).toHaveTextContent('objetivo recusado')
+    await userEvent.click(screen.getByRole('button', { name: 'Descartar' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    // Nova colagem: a prévia volta sem o erro antigo.
+    await userEvent.click(screen.getByRole('button', { name: 'Colar markdown' }))
+    await userEvent.type(screen.getByLabelText('Markdown colado'), '# x')
+    await userEvent.click(screen.getByRole('button', { name: 'Preencher' }))
+    expect(await screen.findByRole('button', { name: 'Salvar campos colados' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
   it('seção do dev é somente leitura e vazia', async () => {
     mockFetch(base())
     wrap(ui, '/card/PRD-1')
@@ -154,6 +178,27 @@ describe('CardPage', () => {
     await userEvent.type(screen.getByLabelText('Motivo'), 'falta teste')
     await userEvent.click(screen.getByRole('button', { name: 'Enviar devolução' }))
     await waitFor(() => expect(bodies(f, 'POST')).toEqual([{ question: 'falta teste' }]))
+  })
+  it('com a devolução pendente, Cancelar e Aprovar ficam desabilitados; o erro some ao cancelar', async () => {
+    const rev = card({ column: 'revisao' })
+    const g = gate()
+    mockFetch(base({
+      'GET /api/cards/PRD-1': detail(rev),
+      'POST /api/cards/PRD-1/return': async () => { await g.wait; return { status: 409, body: { error: 'devolução recusada' } } },
+    }))
+    wrap(ui, '/card/PRD-1')
+    const sec = await screen.findByRole('region', { name: 'Revisão' })
+    await userEvent.click(within(sec).getByRole('button', { name: 'Devolver' }))
+    await userEvent.type(within(sec).getByLabelText('Motivo'), 'falta teste')
+    await userEvent.click(within(sec).getByRole('button', { name: 'Enviar devolução' }))
+    expect(within(sec).getByRole('button', { name: 'Cancelar' })).toBeDisabled()
+    expect(within(sec).getByRole('button', { name: 'Aprovar' })).toBeDisabled()
+    g.release()
+    expect(await within(sec).findByRole('alert')).toHaveTextContent('devolução recusada')
+    await userEvent.click(within(sec).getByRole('button', { name: 'Cancelar' }))
+    expect(within(sec).queryByRole('alert')).toBeNull()
+    await userEvent.click(within(sec).getByRole('button', { name: 'Aprovar' }))
+    expect(within(sec).queryByRole('alert')).toBeNull()
   })
   it('aprovar só envia depois de Confirmar', async () => {
     const rev = card({ column: 'revisao' })

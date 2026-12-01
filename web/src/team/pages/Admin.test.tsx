@@ -66,6 +66,25 @@ describe('Admin', () => {
     await waitFor(() => expect(f.mock.calls.some((c) => c[0] === '/api/members/2' && (c[1] as RequestInit).method === 'DELETE')).toBe(true))
     expect(confirm).not.toHaveBeenCalled()
   })
+  it('com a remoção pendente, Voltar e os outros Remover ficam desabilitados; o erro não passa para outro membro', async () => {
+    const carla = { ...beto, id: 3, email: 'carla@x.com', name: 'Carla' }
+    const g = gate()
+    mockFetch(base({
+      'GET /api/members': [ana, beto, carla],
+      'DELETE /api/members/2': async () => { await g.wait; return { status: 409, body: { error: 'Beto não pôde sair' } } },
+    }))
+    wrap(<Admin />)
+    const m = await screen.findByRole('region', { name: 'Membros' })
+    await userEvent.click(await within(m).findByRole('button', { name: 'Remover Beto' }))
+    await userEvent.click(within(m).getByRole('button', { name: 'Confirmar remoção' }))
+    expect(within(m).getByRole('button', { name: 'Voltar' })).toBeDisabled()
+    expect(within(m).getByRole('button', { name: 'Remover Carla' })).toBeDisabled()
+    g.release()
+    expect(await within(m).findByRole('alert')).toHaveTextContent('Beto não pôde sair')
+    await userEvent.click(within(m).getByRole('button', { name: 'Remover Carla' }))
+    expect(within(m).getByText('Remover Carla?')).toBeInTheDocument()
+    expect(within(m).queryByRole('alert')).toBeNull()
+  })
   it('remover membro atualiza membros e cards', async () => {
     mockFetch(base({ 'DELETE /api/members/2': () => ({ status: 204, text: '' }) }))
     const { qc } = wrap(<Admin />)
@@ -164,6 +183,26 @@ describe('Admin', () => {
     mockFetch({ 'GET /api/me': beto })
     wrap(<App />, '/time')
     expect(await screen.findByRole('alert')).toHaveTextContent('Só administradores')
+  })
+  it('com a revogação pendente, Voltar e os outros Revogar ficam desabilitados; o erro não passa para outro dispositivo', async () => {
+    const d1 = { id: 5, member_id: 2, member_name: 'Beto', name: 'notebook-beto', created_at: '2026-11-18T10:00:00Z', last_seen_at: null, revoked_at: null }
+    const d2 = { ...d1, id: 7, name: 'desktop-beto' }
+    const g = gate()
+    mockFetch(base({
+      'GET /api/devices': [d1, d2],
+      'POST /api/devices/5/revoke': async () => { await g.wait; return { status: 409, body: { error: 'não deu para revogar' } } },
+    }))
+    wrap(<Admin />)
+    const sec = await screen.findByRole('region', { name: 'Dispositivos' })
+    await userEvent.click(await within(sec).findByRole('button', { name: 'Revogar notebook-beto' }))
+    await userEvent.click(within(sec).getByRole('button', { name: 'Confirmar revogação' }))
+    expect(within(sec).getByRole('button', { name: 'Voltar' })).toBeDisabled()
+    expect(within(sec).getByRole('button', { name: 'Revogar desktop-beto' })).toBeDisabled()
+    g.release()
+    expect(await within(sec).findByRole('alert')).toHaveTextContent('não deu para revogar')
+    await userEvent.click(within(sec).getByRole('button', { name: 'Revogar desktop-beto' }))
+    expect(within(sec).getByText('Revogar desktop-beto?')).toBeInTheDocument()
+    expect(within(sec).queryByRole('alert')).toBeNull()
   })
   it('lista e revoga dispositivo', async () => {
     const dev = { id: 5, member_id: 2, member_name: 'Beto', name: 'notebook-beto', created_at: '2026-11-18T10:00:00Z', last_seen_at: '2026-11-19T10:00:00Z', revoked_at: null }
