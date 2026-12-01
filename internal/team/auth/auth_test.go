@@ -368,6 +368,42 @@ func TestLogin_OcupadoNaoGrava(t *testing.T) {
 	}
 }
 
+// Sem vaga não rodou bcrypt: as fichas do /64 e do /48 voltam, e quem
+// esbarra no 503 não acaba barrado por 429.
+func TestLogin_OcupadoDevolveFichas(t *testing.T) {
+	e := novo(t)
+	e.a.MaxConcurrent = 1
+	e.a.BusyTimeout = time.Millisecond
+	entrou, solta := make(chan struct{}), make(chan struct{})
+	e.a.compare = func(hash, pw []byte) error {
+		if string(pw) == "segura" {
+			close(entrou)
+			<-solta
+			return bcrypt.ErrMismatchedHashAndPassword
+		}
+		return bcrypt.CompareHashAndPassword(hash, pw)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := e.a.Login("ana@x.com", "segura", ipA)
+		done <- err
+	}()
+	<-entrou
+	const ip = "2001:db8:9:1::1"
+	for i := 0; i < 2*blocoBurst; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ip); !errors.Is(err, ErrBusy) {
+			t.Fatalf("tentativa %d sem vaga: %v", i, err)
+		}
+	}
+	close(solta)
+	if err := <-done; !errors.Is(err, ErrInvalid) {
+		t.Fatalf("login que segurava a vaga: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ip); err != nil {
+		t.Fatalf("depois de liberar: %v", err)
+	}
+}
+
 func TestLogin_BloqueioPorIP(t *testing.T) {
 	e := novo(t)
 	for i := 0; i < 5; i++ {

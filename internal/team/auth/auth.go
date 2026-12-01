@@ -280,10 +280,11 @@ func (a *Auth) AcceptInvite(token, name, password string) (store.Member, error) 
 //
 // Ordem, do mais barato ao mais caro, para que nada chegue ao bcrypt sem passar
 // pelos limites: e-mail implausível → ErrInvalid sem gravar nada; balde do IP
-// (ou, no IPv6, do /48) vazio → ErrTooMany (limiteip.go); par já bloqueado (consulta só de leitura)
-// → ErrTooMany. Só então o login ocupa uma vaga do semáforo de bcrypt (sem
-// vaga a tempo → ErrBusy, sem gravar), registra a tentativa (a decisão que
-// vale, em transação) e roda bcrypt. Assim as linhas de login_failures crescem
+// (ou, no IPv6, do /48) vazio → ErrTooMany (limiteip.go); par já bloqueado
+// (consulta só de leitura) → ErrTooMany. Só então o login ocupa uma vaga do
+// semáforo de bcrypt (sem vaga a tempo → ErrBusy, sem gravar), registra a
+// tentativa (a decisão que vale, em transação) e roda bcrypt. Toda recusa sem
+// bcrypt devolve as fichas. Assim as linhas de login_failures crescem
 // no máximo no ritmo do bcrypt. Com 5 tentativas do par (e-mail, ip) ou 30 do
 // e-mail na janela de 15 minutos recusa com ErrTooMany sem rodar bcrypt e sem
 // gravar (o bloqueio não se prolonga); o teto de 30 não vale para IP de onde o
@@ -310,6 +311,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	}
 	libera, err := a.vaga()
 	if err != nil {
+		a.porIP.devolve(ip, now) // não rodou bcrypt
 		return "", store.Member{}, err
 	}
 	defer libera()
