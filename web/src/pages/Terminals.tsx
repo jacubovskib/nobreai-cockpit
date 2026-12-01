@@ -8,6 +8,7 @@ import { agentInfo } from '../ui/agents'
 import { GridTile } from './terminals/GridTile'
 import { Palette } from './terminals/Palette'
 import { PlanStrip } from './terminals/PlanStrip'
+import { TerminalPanel } from './terminals/TerminalPanel'
 import { ctxLimit, tileMeter } from './terminals/contextLevel'
 import {
   FULL_H, chips, move, place, reconcile, sizeOf, step, tabs, toggleFull, visible,
@@ -92,6 +93,7 @@ function useMaxCols(): Cols {
 // Ações dos tiles, todas por id. O objeto é criado uma vez só.
 interface TileActions {
   focus(id: string): void
+  open(id: string): void // abre o painel grande do terminal
   wake(id: string): void
   step(id: string, dir: 1 | -1): void
   full(id: string): void
@@ -127,13 +129,14 @@ const TileSlot = memo(function TileSlot({ t, span, h, actions, ...rest }: SlotPr
   const onDragStart = useCallback(() => actions.dragStart(id), [actions, id])
   const onDragOverTile = useCallback((after: boolean) => actions.dragOver(id, after), [actions, id])
   const onDropTile = useCallback((after: boolean) => actions.drop(id, after), [actions, id])
+  const onOpen = useCallback(() => actions.open(id), [actions, id])
   const onRestarted = useCallback((tid: string) => actions.restarted(tid), [actions])
   return (
     <GridTile
       {...rest} t={t} size={size}
       onFocus={onFocus} onWake={onWake} onStep={onStep} onToggleFull={onToggleFull} onResize={onResize}
       onDragStart={onDragStart} onDragOverTile={onDragOverTile} onDropTile={onDropTile} onDragEnd={actions.dragEnd}
-      onRestarted={onRestarted}
+      onOpen={onOpen} onRestarted={onRestarted}
     />
   )
 })
@@ -180,6 +183,9 @@ export function Terminals() {
   const [scrollTo, setScrollTo] = useState<string | null>(null)
   // Terminal do agente novo de um "Limpar e continuar": ganha o foco quando chega na lista.
   const [pendingFocus, setPendingFocus] = useState<string | null>(null)
+  // Terminal aberto no painel grande; pendingOpen espera o id chegar na lista.
+  const [open, setOpen] = useState<string | null>(null)
+  const [pendingOpen, setPendingOpen] = useState<string | null>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const onScreen = useOnScreen(gridRef)
   const pageHidden = usePageHidden()
@@ -188,6 +194,7 @@ export function Terminals() {
 
   const actions = useMemo<TileActions>(() => ({
     focus(id) { lastUsed.current[id] = Date.now(); setFocused(id) },
+    open(id) { lastUsed.current[id] = Date.now(); setFocused(id); setOpen(id) },
     wake(id) { woken.current.add(id); lastUsed.current[id] = Date.now(); setFocused(id) },
     step(id, dir) { dispatch({ type: 'step', id, dir }) },
     full(id) { dispatch({ type: 'full', id }) },
@@ -249,7 +256,8 @@ export function Terminals() {
     woken: woken.current,
     focused,
     lastUsed: lastUsed.current,
-    pageHidden,
+    // Com o painel aberto nenhum tile fica ligado (mesmo caminho da aba escondida).
+    pageHidden: pageHidden || open !== null,
   })
 
   // Vivos e ligados do último render aplicado: a recarga seguinte compara com eles.
@@ -295,6 +303,16 @@ export function Terminals() {
     setScrollTo(pendingFocus)
     setPendingFocus(null)
   }, [pendingFocus, data, actions])
+  // Abre o painel quando o terminal pedido chega na lista.
+  useEffect(() => {
+    if (!pendingOpen || !data?.some((t) => t.id === pendingOpen)) return
+    actions.open(pendingOpen)
+    setPendingOpen(null)
+  }, [pendingOpen, data, actions])
+  // Terminal que some da lista fecha o painel; antes da lista carregar não vale.
+  useEffect(() => {
+    if (open !== null && data && !data.some((t) => t.id === open)) setOpen(null)
+  }, [open, data])
   // Sem dependências: rola assim que o tile aparecer na grade.
   useEffect(() => {
     if (!scrollTo) return
@@ -321,6 +339,11 @@ export function Terminals() {
   const targetPlaced = target ? placedById.get(target.id) : undefined
   const targetPid = targetPlaced ? targetPlaced.subId ?? targetPlaced.rootId : null
   const targetCard = target ? meters.get(target.id)?.cardKey ?? '' : ''
+
+  const openT = open === null ? undefined : list.find((t) => t.id === open)
+  const openPlaced = openT ? placedById.get(openT.id) : undefined
+  const openPid = openPlaced ? openPlaced.subId ?? openPlaced.rootId : null
+  const closePanel = useCallback(() => setOpen(null), [])
 
   const current = list.find((t) => t.id === selected)
 
@@ -416,6 +439,19 @@ export function Terminals() {
           )
         })}
       </div>
+      {openT && (
+        <TerminalPanel
+          key={openT.id}
+          t={openT}
+          project={openPid === null ? null : projectById.get(openPid) ?? null}
+          projects={projects}
+          cardKey={meters.get(openT.id)?.cardKey ?? ''}
+          ctxPct={meters.get(openT.id)?.ctxPct ?? null}
+          ctxLimit={limit}
+          escCloses={!palette}
+          onClose={closePanel}
+        />
+      )}
       {palette && (
         <Palette
           targetId={target ? target.id : null}
