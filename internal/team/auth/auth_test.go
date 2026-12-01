@@ -820,6 +820,11 @@ func TestLogin_EnxurradaDeUmBloco48NaoBarraOutro(t *testing.T) {
 	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:7:ffff::1"); !errors.Is(err, ErrTooMany) {
 		t.Fatalf("/64 novo no /48 da enxurrada: %v", err)
 	}
+	// uma ficha nova no /48 a cada blocoRefill
+	e.now = e.now.Add(blocoRefill)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:7:ffff::1"); err != nil {
+		t.Fatalf("depois de %v: %v", blocoRefill, err)
+	}
 }
 
 // Login certo devolve a ficha: quem acerta a senha não esgota o balde.

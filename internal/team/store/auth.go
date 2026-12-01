@@ -136,14 +136,15 @@ func (s *Store) DeleteSession(tokenHash string) error {
 	return err
 }
 
-// KnownIPTTL: um par (membro, IP) sem login certo há mais que isso deixa de
-// ser conhecido e é podado.
+// KnownIPTTL: um par (membro, IP) sem login certo, aceite de convite ou
+// redefinição de senha há mais que isso deixa de ser conhecido e é podado.
 const KnownIPTTL = 90 * 24 * time.Hour
 
 // loginBloqueado decide o limite de login em `at`, contando as tentativas
 // depois de `since`: o par (e-mail, ip) com `porIP` ou mais está bloqueado; o
 // e-mail com `porEmail` ou mais (somando todos os IPs) também, a menos que o
-// par seja conhecido (login certo desse IP nos últimos KnownIPTTL). Só lê.
+// par seja conhecido (login certo, convite ou reset desse IP nos últimos
+// KnownIPTTL). Só lê.
 func loginBloqueado(q querier, email, ip string, at, since time.Time, porIP, porEmail int) (bool, error) {
 	desde := fmtTime(since)
 	var nIP, nEmail int
