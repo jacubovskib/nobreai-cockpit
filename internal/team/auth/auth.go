@@ -69,6 +69,23 @@ type Auth struct {
 	semOnce sync.Once
 	sem     chan struct{}
 	porIP   limiteIP // limite por IP do cliente (limiteip.go)
+
+	// Limite por IP do início do login de dispositivo, no mesmo esquema de
+	// baldes do login, mas com as regras de regraInicioDispositivo.
+	porIPDispositivo limiteIP
+}
+
+// Início do login de dispositivo: 10 pedidos por IP a cada 10 min (uma ficha
+// por minuto); no IPv6, 40 por /48 (uma a cada 15 s).
+var (
+	regraInicioDispositivo      = regra{10, time.Minute}
+	regraInicioDispositivoBloco = regra{40, 15 * time.Second}
+)
+
+// PermiteInicioDispositivo gasta uma ficha do limite por IP do início do login
+// de dispositivo; false se o IP estourou (ip como vem de api.ClientIP).
+func (a *Auth) PermiteInicioDispositivo(ip string) bool {
+	return a.porIPDispositivo.tiraCom(regraInicioDispositivo, regraInicioDispositivoBloco, ip, a.now())
 }
 
 // vaga ocupa uma vaga do semáforo de bcrypt; devolve a função que a libera.

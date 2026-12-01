@@ -150,3 +150,53 @@ func isLoopbackHost(host string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// NormalizeServerURL dá a forma única da URL do servidor do time, para dizer se
+// duas URLs são o mesmo servidor: esquema e host em minúsculas, sem a porta
+// padrão (80 em http, 443 em https), localhost como 127.0.0.1 (só em http),
+// sem barra final, sem query e sem fragmento. Recusa o que CheckServerURL
+// recusa e URL com usuário ou senha.
+func NormalizeServerURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if err := CheckServerURL(raw); err != nil {
+		return "", err
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if u.User != nil {
+		return "", errors.New("tire usuário e senha da URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" && scheme == "http" {
+		// Só em http: em https o host fica como está, para a verificação TLS
+		// bater com um certificado emitido para localhost.
+		host = "127.0.0.1"
+	}
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	hostport := host
+	switch {
+	case port != "":
+		hostport = net.JoinHostPort(host, port)
+	case strings.Contains(host, ":"):
+		hostport = "[" + host + "]" // IPv6
+	}
+	out := url.URL{Scheme: scheme, Host: hostport, Path: strings.TrimRight(u.Path, "/"),
+		RawPath: strings.TrimRight(u.RawPath, "/")}
+	return out.String(), nil
+}
+
+// ServerKey é a chave para comparar servidores: a URL normalizada ou, se ela
+// não normaliza (ex.: gravada por versão antiga), o texto sem espaços nem
+// barra final.
+func ServerKey(raw string) string {
+	if u, err := NormalizeServerURL(raw); err == nil {
+		return u
+	}
+	return strings.TrimRight(strings.TrimSpace(raw), "/")
+}

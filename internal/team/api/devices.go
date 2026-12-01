@@ -18,6 +18,7 @@ const (
 	msgDispositivo   = "dispositivo revogado ou desconhecido"
 	msgCodigoInvalid = "código vencido ou inválido"
 	msgTokenGone     = "código vencido ou já usado"
+	msgMuitosPedidos = "muitos pedidos; tente de novo em alguns minutos"
 	msgCodigosCheios = "muitos códigos pendentes; tente de novo em alguns minutos"
 
 	codeTTL      = 10 * time.Minute
@@ -69,6 +70,10 @@ func (s *server) deviceStart(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if !s.auth.PermiteInicioDispositivo(ClientIP(r, s.deps.TrustedProxies)) {
+		writeError(w, http.StatusTooManyRequests, msgMuitosPedidos)
 		return
 	}
 	deviceCode, err := randomToken()

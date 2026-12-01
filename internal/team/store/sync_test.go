@@ -548,3 +548,90 @@ func TestStopSync_DesligaAoVivo(t *testing.T) {
 		t.Fatal("continua ao vivo")
 	}
 }
+
+// reatribui passa o card ao responsável novo (nil: sem responsável), como o PM.
+func reatribui(t *testing.T, s *Store, key string, novo *int64, by int64, at time.Time) {
+	t.Helper()
+	if _, _, err := s.PatchCard(key, CardPatch{AssigneeID: &novo}, by, "web", at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdoptCard_RecusaReatribuidoOuCancelado(t *testing.T) {
+	msg := func(key string) string {
+		return "o card " + key + " foi reatribuído ou cancelado no servidor do time"
+	}
+	preparar := func(t *testing.T) (*Store, Member, Project, Card, Member) {
+		s := novo(t)
+		m, p := base(t, s)
+		outro, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
+		d1 := dispositivo(t, s, m, "a")
+		c, err := s.ApplySnapshot(d1, m, 7, retrato(p, domain.Backlog), t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RevokeDevice(d1.ID, t0.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		return s, m, p, c, outro
+	}
+	t.Run("reatribuido", func(t *testing.T) {
+		s, m, p, c, outro := preparar(t)
+		reatribui(t, s, c.Key, &outro.ID, m.ID, t0.Add(2*time.Minute))
+		d2 := dispositivo(t, s, m, "b")
+		snap := retrato(p, domain.Backlog)
+		snap.TeamKey = c.Key
+		_, err := s.ApplySnapshot(d2, m, 7, snap, t0.Add(time.Hour))
+		if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), msg(c.Key)) {
+			t.Fatalf("err = %v", err)
+		}
+		got, _ := s.Card(c.Key)
+		if got.AssigneeID == nil || *got.AssigneeID != outro.ID {
+			t.Fatalf("responsável = %v", got.AssigneeID)
+		}
+	})
+	t.Run("cancelado", func(t *testing.T) {
+		s, m, p, c, _ := preparar(t)
+		if _, err := s.Cancel(c.Key, m.ID, "web", t0.Add(2*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		d2 := dispositivo(t, s, m, "b")
+		snap := retrato(p, domain.Backlog)
+		snap.TeamKey = c.Key
+		_, err := s.ApplySnapshot(d2, m, 7, snap, t0.Add(time.Hour))
+		if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), msg(c.Key)) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("sem responsavel", func(t *testing.T) {
+		s, m, p, c, _ := preparar(t)
+		reatribui(t, s, c.Key, nil, m.ID, t0.Add(2*time.Minute))
+		d2 := dispositivo(t, s, m, "b")
+		snap := retrato(p, domain.Backlog)
+		snap.TeamKey = c.Key
+		got, err := s.ApplySnapshot(d2, m, 7, snap, t0.Add(time.Hour))
+		if err != nil || got.ID != c.ID || !got.Synced {
+			t.Fatalf("card = %+v %v", got, err)
+		}
+	})
+}
+
+func TestApplySnapshot_RelinkDepoisDeReatribuirRecusa(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	outro, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
+	d := dispositivo(t, s, m, "a")
+	c, _ := s.ApplySnapshot(d, m, 7, retrato(p, domain.Backlog), t0)
+	if err := s.StopSync(d.ID, p.ID, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	reatribui(t, s, c.Key, &outro.ID, m.ID, t0.Add(2*time.Hour))
+	_, err := s.ApplySnapshot(d, m, 7, retrato(p, domain.Backlog), t0.Add(3*time.Hour))
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "o card "+c.Key+" foi reatribuído ou cancelado no servidor do time") {
+		t.Fatalf("err = %v", err)
+	}
+	got, _ := s.Card(c.Key)
+	if got.Synced || got.AssigneeID == nil || *got.AssigneeID != outro.ID {
+		t.Fatalf("card = %+v", got)
+	}
+}

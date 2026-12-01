@@ -583,8 +583,15 @@ func TestPendingUnlinks(t *testing.T) {
 	must(t, f.s.AddPendingUnlink(3))
 	must(t, f.s.AddPendingUnlink(3))
 	must(t, f.s.AddPendingUnlink(4))
-	if ids, err := f.s.PendingUnlinks(); err != nil || len(ids) != 2 || ids[0] != 3 || ids[1] != 4 {
+	if ids, err := f.s.PendingUnlinks(); err != nil || len(ids) != 2 || ids[0].TeamProjectID != 3 || ids[1].TeamProjectID != 4 {
 		t.Fatalf("pendentes = %v %v", ids, err)
+	}
+	// falha: guarda tentativas e próxima tentativa; guardar de novo não zera
+	next := time.UnixMilli(1_700_000_000_000)
+	must(t, f.s.DelayPendingUnlink(3, 2, next))
+	must(t, f.s.AddPendingUnlink(3))
+	if ids, _ := f.s.PendingUnlinks(); ids[0] != (PendingUnlink{TeamProjectID: 3, Attempts: 2, NextTryMs: next.UnixMilli()}) || ids[1].Attempts != 0 {
+		t.Fatalf("depois da falha = %+v", ids)
 	}
 	must(t, f.s.RemovePendingUnlink(3))
 	// ligar de novo o projeto do time tira o aviso pendente dele
@@ -594,6 +601,81 @@ func TestPendingUnlinks(t *testing.T) {
 	must(t, err)
 	if ids, _ := f.s.PendingUnlinks(); len(ids) != 0 {
 		t.Fatalf("pendentes = %v", ids)
+	}
+}
+
+// A lista antiga (só os números) continua legível e editável.
+func TestPendingUnlinks_LeFormatoAntigo(t *testing.T) {
+	f := newTeamFixture(t)
+	_, err := f.s.DB.Exec(`INSERT INTO settings(key, value) VALUES ('team_pending_unlinks', '[3,4,5]')`)
+	must(t, err)
+	ids, err := f.s.PendingUnlinks()
+	if err != nil || len(ids) != 3 || ids[0] != (PendingUnlink{TeamProjectID: 3}) || ids[2].TeamProjectID != 5 {
+		t.Fatalf("pendentes = %+v %v", ids, err)
+	}
+	must(t, f.s.DelayPendingUnlink(4, 1, time.UnixMilli(5000)))
+	// ligar de novo também lê o formato misto
+	p, err := f.s.CreateProject("outro", "/w/outro")
+	must(t, err)
+	_, err = f.s.LinkTeamProject(TeamLink{ProjectID: p.ID, TeamProjectID: 5}, false)
+	must(t, err)
+	ids, err = f.s.PendingUnlinks()
+	if err != nil || len(ids) != 2 || ids[0] != (PendingUnlink{TeamProjectID: 3}) ||
+		ids[1] != (PendingUnlink{TeamProjectID: 4, Attempts: 1, NextTryMs: 5000}) {
+		t.Fatalf("depois = %+v %v", ids, err)
+	}
+}
+
+// Dono http://localhost:7430 e login novo em http://127.0.0.1:7430/: é o
+// mesmo servidor, nada é apagado.
+func TestClaimTeamSync_URLEquivalenteNaoApaga(t *testing.T) {
+	f := newTeamFixture(t)
+	title := "t"
+	must(t, f.s.MarkPushed(f.cLinked.ID, 0, "PRD-1", TeamCardState{SentTitle: &title, SentGoal: &title, SentDoneWhen: &title}, time.Now()))
+	must(t, f.s.AddPendingUnlink(9))
+	_, err := f.s.ClaimTeamSync("http://localhost:7430", 1)
+	must(t, err)
+	if claim, err := f.s.ClaimTeamSync("http://127.0.0.1:7430/", 1); err != nil || claim != ClaimMesmo {
+		t.Fatalf("mesmo dispositivo = %q %v", claim, err)
+	}
+	if st, _ := f.s.TeamCard(f.cLinked.ID); st.SentTitle == nil || st.TeamKey != "PRD-1" {
+		t.Fatalf("estado mexido: %+v", st)
+	}
+	// outro dispositivo no mesmo servidor: só o caminho de dispositivo novo
+	if claim, err := f.s.ClaimTeamSync("HTTP://LOCALHOST:7430/", 2); err != nil || claim != ClaimDispositivo {
+		t.Fatalf("outro dispositivo = %q %v", claim, err)
+	}
+	st, _ := f.s.TeamCard(f.cLinked.ID)
+	if st.SentTitle != nil || st.TeamKey != "PRD-1" {
+		t.Fatalf("estado depois do dispositivo novo: %+v", st)
+	}
+	if l, _ := f.s.TeamLinkFor(f.linked); l == nil {
+		t.Fatal("ligação apagada")
+	}
+	if ids, _ := f.s.PendingUnlinks(); len(ids) != 1 {
+		t.Fatalf("aviso pendente sumiu: %v", ids)
+	}
+}
+
+// Cards recusados voltam para a fila, sem a recusa; os que não sincronizam ficam.
+func TestRequeueTeamRejected(t *testing.T) {
+	f := newTeamFixture(t)
+	must(t, f.s.DropFromOutbox(f.cLinked.ID, "o card PRD-1 pertence a outro dispositivo"))
+	n, err := f.s.RequeueTeamRejected()
+	if err != nil || n != 1 {
+		t.Fatalf("n = %d %v", n, err)
+	}
+	if st, _ := f.s.TeamCard(f.cLinked.ID); st.Error != "" {
+		t.Fatalf("recusa ficou: %q", st.Error)
+	}
+	if f.rev(t, f.cLinked.ID) == 0 || f.rev(t, f.cSub.ID) != 0 {
+		t.Fatal("fila errada")
+	}
+	if n, _, _ := f.s.TeamRejected(); n != 0 {
+		t.Fatalf("recusados = %d", n)
+	}
+	if n, err := f.s.RequeueTeamRejected(); err != nil || n != 0 {
+		t.Fatalf("sem recusa: %d %v", n, err)
 	}
 }
 

@@ -17,6 +17,11 @@ import (
 //
 // Cada login que chega ao bcrypt gasta uma ficha de cada balde; o login certo
 // as devolve, então quem tem a senha não é limitado pelos baldes.
+//
+// O início do login de dispositivo (POST /api/device/start) usa o mesmo
+// esquema em baldes próprios (Auth.porIPDispositivo, via tiraCom): rajada de
+// 10 por chave com uma ficha por minuto (10 a cada 10 min) e, no IPv6, 40 por
+// /48 com uma ficha a cada 15 s. Esses não devolvem fichas.
 const (
 	ipBurst     = 10
 	ipRefill    = 6 * time.Second
@@ -121,12 +126,17 @@ type limiteIP struct {
 // tira gasta uma ficha do balde da chave e, no IPv6, uma do /48; se o /48
 // está vazio, devolve a da chave. ip é o IP do cliente como veio.
 func (l *limiteIP) tira(ip string, now time.Time) bool {
+	return l.tiraCom(regraIP, regraBloco, ip, now)
+}
+
+// tiraCom é tira com regras próprias (rc por chave, rb por /48).
+func (l *limiteIP) tiraCom(rc, rb regra, ip string, now time.Time) bool {
 	chave, bloco := chaveIP(ip), blocoIP(ip)
-	if !l.porChave.tira(regraIP, chave, now) {
+	if !l.porChave.tira(rc, chave, now) {
 		return false
 	}
-	if bloco != "" && !l.porBloco.tira(regraBloco, bloco, now) {
-		l.porChave.devolve(regraIP, chave, now)
+	if bloco != "" && !l.porBloco.tira(rb, bloco, now) {
+		l.porChave.devolve(rc, chave, now)
 		return false
 	}
 	return true

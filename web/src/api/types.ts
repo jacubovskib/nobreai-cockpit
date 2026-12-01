@@ -222,6 +222,8 @@ export interface TeamStatus {
   // Cards recusados de vez pelo servidor do time e o motivo de um deles.
   rejected?: number
   rejected_reason?: string
+  // Algum logout ainda não chegou ao servidor do time (o nobred tenta de novo).
+  pending_logout?: boolean
   login: { user_code: string; verify_url: string; state: string; expires_at: string } | null
 }
 export interface TeamLink { project_id: number; team_project_id: number; team_project_name: string; repo_url: string; linked_at: string }

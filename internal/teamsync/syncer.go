@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strings"
+	"slices"
 	"sync"
 	"time"
 
@@ -42,6 +42,8 @@ type Status struct {
 	Rejected       int         `json:"rejected"`
 	RejectedReason string      `json:"rejected_reason"`
 	Login          *LoginState `json:"login"`
+	// PendingLogout: algum logout ainda não chegou ao servidor do time.
+	PendingLogout bool `json:"pending_logout"`
 }
 
 // LoginState é o login por código em andamento.
@@ -71,9 +73,18 @@ type Syncer struct {
 	lastContact  time.Time
 	lastError    string
 	login        *loginRun
+	// Espera de cada logout pendente, pelo token; só em memória (ao reiniciar,
+	// o nobred tenta logo).
+	logoutTries map[string]retry
 
 	kickOnce sync.Once
 	kickCh   chan struct{}
+}
+
+// retry é a espera crescente de um reenvio.
+type retry struct {
+	attempts int
+	next     time.Time
 }
 
 func (s *Syncer) now() time.Time {
@@ -152,13 +163,33 @@ func copyCfg(c *Config) *Config {
 		return nil
 	}
 	v := *c
+	v.PendingLogouts = slices.Clone(c.PendingLogouts)
 	return &v
 }
 
-// usable devolve a configuração quando o dispositivo não foi revogado.
+// editConfigLocked relê o team.json, aplica f e grava; sem login e sem logout
+// pendente, apaga o arquivo. Chamar com s.mu travado: toda escrita do arquivo
+// passa por aqui, sempre a partir do conteúdo atual.
+func (s *Syncer) editConfigLocked(f func(*Config)) error {
+	c, err := LoadConfig(s.ConfigPath)
+	if err != nil {
+		s.logf("team.json: %v", err)
+	}
+	if c == nil {
+		c = &Config{}
+	}
+	f(c)
+	s.cfgLoaded = false // relê o arquivo novo na próxima consulta
+	if !c.loggedIn() && len(c.PendingLogouts) == 0 {
+		return RemoveConfig(s.ConfigPath)
+	}
+	return SaveConfig(s.ConfigPath, *c)
+}
+
+// usable devolve a configuração quando há login e o dispositivo não foi revogado.
 func (s *Syncer) usable() *Config {
 	c := s.config()
-	if c == nil {
+	if !c.loggedIn() {
 		return nil
 	}
 	s.mu.Lock()
@@ -180,7 +211,7 @@ type owner struct {
 // claimLocked registra o login atual como dono do estado local (ver
 // store.ClaimTeamSync). Chamar com s.mu travado; devolve se algo mudou.
 func (s *Syncer) claimLocked(cfg *Config) (bool, error) {
-	o := owner{strings.TrimRight(cfg.URL, "/"), cfg.DeviceID}
+	o := owner{syncproto.ServerKey(cfg.URL), cfg.DeviceID}
 	if s.owner == o {
 		return false, nil
 	}
@@ -212,9 +243,11 @@ func (s *Syncer) ensureOwner(cfg *Config) bool {
 	return true
 }
 
-// tick é uma volta do worker.
+// tick é uma volta do worker. Os logouts pendentes vão antes de tudo, mesmo
+// sem login atual: confirmar um deles pode liberar cards recusados.
 func (s *Syncer) tick(ctx context.Context) {
 	s.pollLogin(ctx)
+	s.sendPendingLogouts(ctx)
 	cfg := s.usable()
 	if cfg == nil || !s.ensureOwner(cfg) {
 		return
@@ -282,28 +315,113 @@ func backoff(attempts int) time.Duration {
 	return min(backoffBase<<(attempts-1), backoffMax)
 }
 
+// sendPendingLogouts reenvia os logouts que não chegaram ao servidor, cada um
+// com o próprio token e a própria espera. 2xx ou 401 (já revogado) confirmam:
+// a entrada sai e os cards recusados voltam para a fila, porque a recusa
+// "pertence a outro dispositivo" pode ter deixado de valer. Outro 4xx tira a
+// entrada; rede fora, 5xx, 408 e 429 esperam a próxima vez.
+func (s *Syncer) sendPendingLogouts(ctx context.Context) {
+	cfg := s.config()
+	if cfg == nil || len(cfg.PendingLogouts) == 0 {
+		return
+	}
+	now := s.now()
+	for _, p := range cfg.PendingLogouts {
+		if ctx.Err() != nil {
+			return
+		}
+		s.mu.Lock()
+		r := s.logoutTries[p.Token]
+		s.mu.Unlock()
+		if now.Before(r.next) {
+			continue
+		}
+		lctx, cancel := context.WithTimeout(ctx, logoutTimeout)
+		err := (&Client{URL: p.URL, Token: p.Token, HC: s.HC}).Logout(lctx)
+		cancel()
+		if err != nil && retryable(err) {
+			r.attempts++
+			r.next = now.Add(backoff(r.attempts))
+			s.mu.Lock()
+			s.setLogoutTry(p.Token, r)
+			s.mu.Unlock()
+			s.logf("time: avisar o logout pendente: %v", err) // nunca o token
+			continue
+		}
+		var he *HTTPError
+		confirmed := err == nil || (errors.As(err, &he) && he.Status == http.StatusUnauthorized)
+		if !confirmed {
+			s.logf("time: logout pendente recusado: %s", errText(err))
+		}
+		s.mu.Lock()
+		delete(s.logoutTries, p.Token)
+		e := s.editConfigLocked(func(c *Config) {
+			c.PendingLogouts = slices.DeleteFunc(c.PendingLogouts, func(q PendingLogout) bool { return q.Token == p.Token })
+		})
+		s.mu.Unlock()
+		if e != nil {
+			s.logf("time: tirar o logout pendente: %v", e)
+			continue
+		}
+		s.changed("team")
+		if !confirmed {
+			continue
+		}
+		if n, e := s.St.RequeueTeamRejected(); e != nil {
+			s.logf("time: devolver os cards recusados à fila: %v", e)
+		} else if n > 0 {
+			s.logf("time: logout confirmado; %d cards recusados voltam para a fila", n)
+			s.changed("cards")
+		}
+	}
+}
+
+// setLogoutTry guarda a espera do logout pendente. Chamar com s.mu travado.
+func (s *Syncer) setLogoutTry(token string, r retry) {
+	if s.logoutTries == nil {
+		s.logoutTries = map[string]retry{}
+	}
+	s.logoutTries[token] = r
+}
+
 // sendPendingUnlinks reenvia os avisos de desligamento que não chegaram ao
-// servidor. Confirmado (2xx) ou recusado de vez (4xx), sai da lista. Devolve
-// false quando a volta deve parar (rede fora, 401, 5xx).
+// servidor, pulando os que ainda esperam. Confirmado (2xx) ou recusado de vez
+// (4xx), sai da lista. Rede fora, 5xx, 408 e 429 aumentam as tentativas e a
+// espera, sem travar a fila de cards. Devolve false só quando a volta deve
+// parar (401 ou erro local).
 func (s *Syncer) sendPendingUnlinks(ctx context.Context, cl *Client, cfg *Config) bool {
-	ids, err := s.St.PendingUnlinks()
+	ps, err := s.St.PendingUnlinks()
 	if err != nil {
 		s.logf("time: ler os desligamentos pendentes: %v", err)
 		return false
 	}
-	for _, id := range ids {
-		err := cl.Unlink(ctx, id)
-		var he *HTTPError
-		if err != nil && !(errors.As(err, &he) && he.Final()) {
-			s.fail(cfg, err)
+	now := s.now()
+	for _, p := range ps {
+		if ctx.Err() != nil {
 			return false
 		}
-		if err != nil {
-			s.logf("time: aviso de desligamento do projeto %d recusado: %s", id, errText(err))
-		} else {
-			s.ok()
+		if p.NextTryMs > now.UnixMilli() {
+			continue
 		}
-		if err := s.St.RemovePendingUnlink(id); err != nil {
+		err := cl.Unlink(ctx, p.TeamProjectID)
+		var he *HTTPError
+		switch {
+		case err == nil:
+			s.ok()
+		case errors.As(err, &he) && he.Status == http.StatusUnauthorized:
+			s.fail(cfg, err)
+			return false
+		case retryable(err):
+			s.fail(cfg, err)
+			attempts := p.Attempts + 1
+			if e := s.St.DelayPendingUnlink(p.TeamProjectID, attempts, now.Add(backoff(attempts))); e != nil {
+				s.logf("time: gravar a falha do desligamento pendente: %v", e)
+			}
+			continue
+		default:
+			s.logf("time: aviso de desligamento do projeto %d recusado: %s", p.TeamProjectID, errText(err))
+		}
+		if err := s.St.RemovePendingUnlink(p.TeamProjectID); err != nil {
 			s.logf("time: tirar o desligamento pendente: %v", err)
 			return false
 		}
@@ -406,7 +524,8 @@ func (s *Syncer) Status() Status {
 	cfg := s.config()
 	var st Status
 	s.mu.Lock()
-	if cfg != nil {
+	st.PendingLogout = cfg != nil && len(cfg.PendingLogouts) > 0
+	if cfg.loggedIn() {
 		st.URL = cfg.URL
 		m := cfg.Member
 		st.Member = &m
@@ -433,22 +552,53 @@ func (s *Syncer) Status() Status {
 	return st
 }
 
-// Logout avisa o servidor (falha de rede não impede) e apaga o team.json.
+// Logout avisa o servidor e tira o login do team.json. Se o aviso não chega
+// (rede fora, 5xx, 408, 429), o token fica em pending_logouts e o worker
+// reenvia; sem nada pendente, o arquivo é apagado. Sem login ativo, descarta
+// os logouts pendentes: é a saída quando o servidor antigo sumiu de vez.
 func (s *Syncer) Logout(ctx context.Context) error {
-	if cfg := s.config(); cfg != nil {
+	s.mu.Lock()
+	s.login = nil // um login por código em andamento não grava mais nada
+	s.mu.Unlock()
+	var pend *PendingLogout
+	cfg := s.config()
+	discard := !cfg.loggedIn()
+	if !discard {
 		lctx, cancel := context.WithTimeout(ctx, logoutTimeout)
-		if err := s.client(cfg).Logout(lctx); err != nil {
-			s.logf("time: avisar o logout: %s", errText(err))
-		}
+		err := s.client(cfg).Logout(lctx)
 		cancel()
-	}
-	if err := RemoveConfig(s.ConfigPath); err != nil {
-		return err
+		if err != nil {
+			s.logf("time: avisar o logout: %v", err) // nunca o token
+			if retryable(err) {
+				pend = &PendingLogout{URL: cfg.URL, Token: cfg.Token}
+			}
+		}
 	}
 	s.mu.Lock()
-	s.cfg, s.cfgInfo, s.cfgLoaded = nil, nil, false
-	s.revokedToken, s.lastError, s.lastContact, s.login = "", "", time.Time{}, nil
+	err := s.editConfigLocked(func(c *Config) {
+		c.URL, c.Token, c.DeviceID, c.Member = "", "", 0, Member{}
+		if discard {
+			c.PendingLogouts = nil
+		}
+		if pend != nil && !slices.ContainsFunc(c.PendingLogouts, func(q PendingLogout) bool { return q.Token == pend.Token }) {
+			c.PendingLogouts = append(c.PendingLogouts, *pend)
+		}
+	})
+	if err == nil {
+		if discard {
+			s.logoutTries = nil
+		}
+		if pend != nil {
+			// A tentativa de agora conta como a primeira falha.
+			s.setLogoutTry(pend.Token, retry{attempts: 1, next: s.now().Add(backoff(1))})
+		}
+		s.cfg, s.cfgInfo, s.cfgLoaded = nil, nil, false
+		s.revokedToken, s.lastError, s.lastContact = "", "", time.Time{}
+	}
 	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	s.changed("team")
 	return nil
 }
@@ -482,8 +632,7 @@ func (s *Syncer) Unlink(ctx context.Context, teamProjectID int64) error {
 		return errors.New(msgSemLogin)
 	}
 	err := s.withClient(func(c *Client) error { return c.Unlink(ctx, teamProjectID) })
-	var he *HTTPError
-	if err == nil || (errors.As(err, &he) && (he.Final() || he.Status == http.StatusUnauthorized)) {
+	if err == nil || !retryable(err) {
 		return err
 	}
 	if e := s.St.AddPendingUnlink(teamProjectID); e != nil {

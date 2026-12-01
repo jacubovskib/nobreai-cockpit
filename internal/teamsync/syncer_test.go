@@ -36,6 +36,7 @@ type teamEnv struct {
 	down   atomic.Bool // derruba a conexão (servidor fora do ar)
 	mu     sync.Mutex
 	hits   map[string]int
+	forced map[string]int // rota → status forçado (servidor com defeito numa rota)
 }
 
 func newTeamEnv(t *testing.T) *teamEnv {
@@ -47,7 +48,7 @@ func newTeamEnv(t *testing.T) *teamEnv {
 	t.Cleanup(func() { st.Close() })
 	hash, err := auth.HashPassword("senha-segura-1")
 	must(t, err)
-	e := &teamEnv{t: t, st: st, hits: map[string]int{}}
+	e := &teamEnv{t: t, st: st, hits: map[string]int{}, forced: map[string]int{}}
 	if e.member, err = st.CreateMember("m@x.com", "Beto", "membro", hash, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -66,11 +67,29 @@ func newTeamEnv(t *testing.T) *teamEnv {
 		}
 		e.mu.Lock()
 		e.hits[r.Method+" "+r.URL.Path]++
+		code := e.forced[r.Method+" "+r.URL.Path]
 		e.mu.Unlock()
+		if code != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(code)
+			w.Write([]byte(`{"error":"falha forçada"}`))
+			return
+		}
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(e.srv.Close)
 	return e
+}
+
+// force faz a rota responder com o status code (0 volta ao normal).
+func (e *teamEnv) force(route string, code int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if code == 0 {
+		delete(e.forced, route)
+		return
+	}
+	e.forced[route] = code
 }
 
 func (e *teamEnv) hit(k string) int {
@@ -341,19 +360,6 @@ func TestSyncer_MinGapEntreEnviosDoCard(t *testing.T) {
 	e.tick()
 	if p, _, _ := e.local.OutboxStats(); p != 0 {
 		t.Fatalf("não subiu depois de 10 s: fila = %d", p)
-	}
-}
-
-func TestSyncer_LogoutApagaConfigMesmoComServidorFora(t *testing.T) {
-	e := newSyncEnv(t)
-	e.login()
-	e.down.Store(true)
-	must(t, e.sy.Logout(context.Background()))
-	if c, _ := LoadConfig(e.cfgPath); c != nil {
-		t.Fatal("team.json continua")
-	}
-	if e.sy.Status().Connected {
-		t.Fatal("ainda conectado")
 	}
 }
 
@@ -653,7 +659,7 @@ func TestSyncer_DesligarSemRedeReenviaOAviso(t *testing.T) {
 	if err := e.sy.Unlink(context.Background(), e.teamEnv.proj.ID); err == nil {
 		t.Fatal("sem rede deveria falhar")
 	}
-	if ids, _ := e.local.PendingUnlinks(); len(ids) != 1 || ids[0] != e.teamEnv.proj.ID {
+	if ids, _ := e.local.PendingUnlinks(); len(ids) != 1 || ids[0].TeamProjectID != e.teamEnv.proj.ID {
 		t.Fatalf("pendentes = %v", ids)
 	}
 	e.clock.Add(time.Minute)

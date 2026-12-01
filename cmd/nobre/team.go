@@ -31,6 +31,9 @@ func (c *cli) team(args []string) error {
 			return err
 		}
 		fmt.Fprintln(c.out, "Desconectado.")
+		if r, err := c.client().TeamStatus(ctx()); err == nil && r.Status.PendingLogout {
+			fmt.Fprintln(c.out, "o servidor do time ainda não confirmou; o Cockpit tenta de novo sozinho.")
+		}
 		return nil
 	case "link":
 		return c.teamLink(rest)
@@ -186,6 +189,7 @@ func (c *cli) teamStatus() error {
 	s := r.Status
 	if s.URL == "" {
 		fmt.Fprintln(c.out, "Sem servidor do time. Rode nobre team login <url>.")
+		c.teamPendingLogout(s.PendingLogout)
 		return nil
 	}
 	fmt.Fprintf(c.out, "Servidor: %s\n", s.URL)
@@ -206,6 +210,7 @@ func (c *cli) teamStatus() error {
 	if s.LastError != "" {
 		fmt.Fprintf(c.out, "Último erro: %s\n", s.LastError)
 	}
+	c.teamPendingLogout(s.PendingLogout)
 	fmt.Fprintf(c.out, "Fila: %d pendentes, %d com erro\n", s.Pending, s.Failing)
 	if s.Rejected > 0 {
 		cards := "cards recusados"
@@ -223,4 +228,11 @@ func (c *cli) teamStatus() error {
 		fmt.Fprintf(c.out, "  %s\n", l.TeamProjectName)
 	}
 	return nil
+}
+
+// teamPendingLogout avisa do logout que ainda não chegou ao servidor do time.
+func (c *cli) teamPendingLogout(pending bool) {
+	if pending {
+		fmt.Fprintln(c.out, "Aviso: logout ainda não chegou ao servidor do time; tentando de novo")
+	}
 }

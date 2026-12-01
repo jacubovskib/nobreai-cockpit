@@ -271,3 +271,40 @@ func TestTeamStatus_MostraRecusados(t *testing.T) {
 		t.Fatalf("sem recusa mostrou: %q", r.stdout)
 	}
 }
+
+func TestTeamStatus_MostraLogoutPendente(t *testing.T) {
+	const aviso = "logout ainda não chegou ao servidor do time; tentando de novo"
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"status":{"connected":false,"url":"","pending_logout":true},"links":[],"share_cost":true}`))
+	})
+	if r := runTeam(t, addr, "", nil, "team", "status"); r.code != 0 || !strings.Contains(r.stdout, aviso) {
+		t.Fatalf("falta o aviso em %+v", r)
+	}
+	addr = fake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"status":{"connected":true,"url":"https://time.example","pending_logout":true},"links":[],"share_cost":true}`))
+	})
+	if r := runTeam(t, addr, "", nil, "team", "status"); !strings.Contains(r.stdout, aviso) || !strings.Contains(r.stdout, "conectado") {
+		t.Fatalf("falta o aviso com login em %+v", r)
+	}
+	addr = fake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"status":{"connected":true,"url":"https://time.example"},"links":[],"share_cost":true}`))
+	})
+	if r := runTeam(t, addr, "", nil, "team", "status"); strings.Contains(r.stdout, "logout") {
+		t.Fatalf("sem pendência mostrou: %q", r.stdout)
+	}
+}
+
+func TestTeamLogout_Pendente(t *testing.T) {
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/team" {
+			w.Write([]byte(`{"status":{"connected":false,"url":"","pending_logout":true},"links":[],"share_cost":true}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	r := runTeam(t, addr, "", nil, "team", "logout")
+	want := "Desconectado.\no servidor do time ainda não confirmou; o Cockpit tenta de novo sozinho.\n"
+	if r.code != 0 || r.stdout != want {
+		t.Fatalf("%+v", r)
+	}
+}
