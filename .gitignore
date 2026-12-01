@@ -3,6 +3,7 @@ web/dist/*
 !web/dist/.gitkeep
 /nobre
 /nobred
+/nobre-team
 *.tsbuildinfo
 
 # Notas locais de agentes

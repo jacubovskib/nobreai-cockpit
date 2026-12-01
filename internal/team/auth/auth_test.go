@@ -1,0 +1,866 @@
+package auth
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/nobretech/nobreai-cockpit/internal/team/store"
+)
+
+var custoPadrao = bcryptCost
+
+// TestMain baixa o custo do bcrypt para os testes não levarem minutos com -race.
+func TestMain(m *testing.M) {
+	bcryptCost = bcrypt.MinCost
+	os.Exit(m.Run())
+}
+
+func TestCustoPadrao(t *testing.T) {
+	if custoPadrao != 12 {
+		t.Fatalf("custo padrão = %d, quer 12", custoPadrao)
+	}
+}
+
+// ipA é o IP de cliente padrão dos testes.
+const ipA = "198.51.100.1"
+
+var t0 = time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
+
+type env struct {
+	a     *Auth
+	now   time.Time
+	admin store.Member
+}
+
+func novo(t *testing.T) *env {
+	t.Helper()
+	s, err := store.Open(filepath.Join(t.TempDir(), "team.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	e := &env{now: t0}
+	e.a = &Auth{St: s, Now: func() time.Time { return e.now }}
+	h, err := HashPassword("senha-do-admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.admin, err = s.CreateMember("Ana@X.com", "Ana", "admin", h, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func (e *env) convida(t *testing.T, email, role string) string {
+	t.Helper()
+	tok, err := e.a.Invite(email, role, e.admin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func (e *env) aceita(t *testing.T, email, name, pw string) store.Member {
+	t.Helper()
+	m, err := e.a.AcceptInvite(e.convida(t, email, "membro"), name, pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func (e *env) entra(t *testing.T, email, pw string) string {
+	t.Helper()
+	tok, _, err := e.a.Login(email, pw, ipA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok
+}
+
+func reqCom(tok string) *http.Request {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: CookieName, Value: tok})
+	return r
+}
+
+func TestHashPassword_Curta(t *testing.T) {
+	_, err := HashPassword("123456789")
+	if err == nil || err.Error() != "a senha precisa de ao menos 10 caracteres" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLogin(t *testing.T) {
+	e := novo(t)
+	tok, m, err := e.a.Login("ana@x.com", "senha-do-admin", ipA)
+	if err != nil || tok == "" || m.ID != e.admin.ID {
+		t.Fatalf("login: %v %v", tok, err)
+	}
+	if got, ok := e.a.Member(reqCom(tok)); !ok || got.ID != m.ID {
+		t.Fatal("sessão não reconhecida")
+	}
+	// e-mail comparado sem diferenciar maiúsculas
+	if _, _, err := e.a.Login("  ANA@x.com ", "senha-do-admin", ipA); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "errada", ipA); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("errada: %v", err)
+	}
+	// sucesso zera as falhas: mais 4 erradas ainda não bloqueiam
+	for i := 0; i < 3; i++ {
+		e.a.Login("ana@x.com", "errada", ipA)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); err != nil {
+		t.Fatalf("4 falhas não bloqueiam: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "errada", ipA); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("6ª: %v", err)
+	}
+	e.now = e.now.Add(16 * time.Minute)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); err != nil {
+		t.Fatalf("depois de 15 min: %v", err)
+	}
+}
+
+func TestLogin_EmailDesconhecido(t *testing.T) {
+	e := novo(t)
+	_, _, err := e.a.Login("ninguem@x.com", "qualquer-coisa-longa", ipA)
+	if !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+	for i := 0; i < 4; i++ {
+		e.a.Login("ninguem@x.com", "x", ipA)
+	}
+	if _, _, err := e.a.Login("ninguem@x.com", "x", ipA); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("falhas de e-mail desconhecido também contam: %v", err)
+	}
+}
+
+func TestLogin_Removido(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "bia@x.com", "membro")
+	m, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.St.RemoveMember(m.ID, e.admin.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.Login("bia@x.com", "senha-da-bia-123", ipA); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("removido: %v", err)
+	}
+}
+
+func TestInvite_Aceitar(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "Bia@X.com", "membro")
+	email, role, err := e.a.InviteInfo(tok)
+	if err != nil || email != "bia@x.com" || role != "membro" {
+		t.Fatalf("info: %q %q %v", email, role, err)
+	}
+	m, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123")
+	if err != nil || m.Email != "bia@x.com" || m.Role != "membro" || m.Name != "Bia" {
+		t.Fatalf("aceitar: %+v %v", m, err)
+	}
+	if _, _, err := e.a.Login("bia@x.com", "senha-da-bia-123", ipA); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.InviteInfo(tok); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("info de convite usado: %v", err)
+	}
+}
+
+func TestInvite_Rejections(t *testing.T) {
+	e := novo(t)
+	tok := e.convida(t, "bia@x.com", "membro")
+	if _, err := e.a.AcceptInvite(tok, "Bia", "curta"); err == nil {
+		t.Fatal("senha curta aceita")
+	}
+	if _, err := e.a.AcceptInvite(tok, "", "senha-da-bia-123"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("nome vazio: %v", err)
+	}
+	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.AcceptInvite(tok, "Bia", "senha-da-bia-123"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("segunda vez: %v", err)
+	}
+	if _, err := e.a.AcceptInvite("token-que-nao-existe", "X", "senha-longa-123"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("token desconhecido: %v", err)
+	}
+	// expirado depois de 7 dias
+	tok2 := e.convida(t, "caio@x.com", "membro")
+	e.now = e.now.Add(7*24*time.Hour + time.Second)
+	if _, err := e.a.AcceptInvite(tok2, "Caio", "senha-do-caio-1"); !errors.Is(err, ErrExpired) {
+		t.Fatalf("expirado: %v", err)
+	}
+	if _, _, err := e.a.InviteInfo(tok2); !errors.Is(err, ErrExpired) {
+		t.Fatalf("info expirado: %v", err)
+	}
+	// e-mail já membro
+	if _, err := e.a.Invite("ANA@x.com", "membro", e.admin.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("e-mail já membro: %v", err)
+	}
+	if _, err := e.a.Invite("novo@x.com", "chefe", e.admin.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("papel inválido: %v", err)
+	}
+	if _, err := e.a.Invite("sem-arroba", "membro", e.admin.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("e-mail inválido: %v", err)
+	}
+}
+
+func TestInvite_ReativaRemovido(t *testing.T) {
+	e := novo(t)
+	m := e.aceita(t, "bia@x.com", "Bia", "senha-da-bia-123")
+	// convite pendente para Dud emitido antes da remoção dele (direto no store:
+	// a API recusa convite para e-mail ativo)
+	d := e.aceita(t, "dud@x.com", "Dud", "senha-do-dud-123")
+	const pendente = "tok-pendente"
+	if err := e.a.St.CreateInvite("dud@x.com", "membro", hashToken(pendente), e.admin.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.St.RemoveMember(m.ID, e.admin.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.a.St.RemoveMember(d.ID, e.admin.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	// o convite antigo foi anulado na remoção: não reativa ninguém
+	if _, err := e.a.AcceptInvite(pendente, "Dud", "senha-do-dud-123"); !errors.Is(err, ErrExpired) {
+		t.Fatalf("convite de antes da remoção: %v", err)
+	}
+	// convite novo para o e-mail removido reativa o mesmo membro
+	tok, err := e.a.Invite("BIA@x.com", "admin", e.admin.ID)
+	if err != nil {
+		t.Fatalf("convite p/ removido: %v", err)
+	}
+	r, err := e.a.AcceptInvite(tok, "Bia Souza", "outra-senha-da-bia")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ID != m.ID || r.RemovedAt != nil || r.Name != "Bia Souza" || r.Role != "admin" {
+		t.Fatalf("reativada = %+v", r)
+	}
+	if _, _, err := e.a.Login("bia@x.com", "senha-da-bia-123", ipA); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("senha antiga: %v", err)
+	}
+	if _, _, err := e.a.Login("bia@x.com", "outra-senha-da-bia", ipA); err != nil {
+		t.Fatalf("senha nova: %v", err)
+	}
+	// ativa de novo: não pode ser convidada
+	if _, err := e.a.Invite("bia@x.com", "membro", e.admin.ID); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("convite p/ ativa: %v", err)
+	}
+}
+
+func contaFalhas(t *testing.T, e *env) int {
+	t.Helper()
+	var n int
+	if err := e.a.St.DB.QueryRow(`SELECT COUNT(*) FROM login_failures`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestLogin_EmailImplausivelNaoGrava(t *testing.T) {
+	e := novo(t)
+	for _, email := range []string{
+		strings.Repeat("a", 1<<20) + "@x.com",
+		strings.Repeat("a", 250) + "@x.com", // 256 > 254
+		"sem-arroba",
+		"ana @x.com",
+		"ana@x.com\tx",
+	} {
+		if _, _, err := e.a.Login(email, "qualquer-senha", ipA); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%.30q: %v", email, err)
+		}
+	}
+	if n := contaFalhas(t, e); n != 0 {
+		t.Fatalf("e-mail implausível gravou %d linhas", n)
+	}
+	// 254 caracteres ainda é tentativa normal (gravada)
+	e.a.Login(strings.Repeat("a", 248)+"@x.com", "x", ipA)
+	if n := contaFalhas(t, e); n != 1 {
+		t.Fatalf("linhas = %d", n)
+	}
+}
+
+func TestLogin_SemaforoLimitaBcrypt(t *testing.T) {
+	e := novo(t)
+	e.a.MaxConcurrent = 2
+	e.a.BusyTimeout = 10 * time.Second
+	var mu sync.Mutex
+	ativos, maximo := 0, 0
+	e.a.compare = func(hash, pw []byte) error {
+		mu.Lock()
+		ativos++
+		if ativos > maximo {
+			maximo = ativos
+		}
+		mu.Unlock()
+		time.Sleep(30 * time.Millisecond)
+		mu.Lock()
+		ativos--
+		mu.Unlock()
+		return bcrypt.ErrMismatchedHashAndPassword
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			// e-mails existentes e desconhecidos: os dois caminhos passam pelo semáforo
+			email := "ana@x.com"
+			if i%2 == 1 {
+				email = "ninguem@x.com"
+			}
+			e.a.Login(email, "errada", "203.0.113."+strconv.Itoa(i))
+		}(i)
+	}
+	wg.Wait()
+	if maximo != 2 {
+		t.Fatalf("bcrypts simultâneos = %d, quero 2", maximo)
+	}
+}
+
+func TestLogin_OcupadoNaoGrava(t *testing.T) {
+	e := novo(t)
+	e.a.MaxConcurrent = 1
+	e.a.BusyTimeout = 50 * time.Millisecond
+	entrou, solta := make(chan struct{}), make(chan struct{})
+	e.a.compare = func(hash, pw []byte) error {
+		close(entrou)
+		<-solta
+		return bcrypt.ErrMismatchedHashAndPassword
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := e.a.Login("ana@x.com", "errada", ipA)
+		done <- err
+	}()
+	<-entrou
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "203.0.113.9"); !errors.Is(err, ErrBusy) {
+		t.Fatalf("sem vaga: %v", err)
+	}
+	if n := contaFalhas(t, e); n != 1 {
+		t.Fatalf("login recusado por falta de vaga gravou: %d linhas", n)
+	}
+	close(solta)
+	if err := <-done; !errors.Is(err, ErrInvalid) {
+		t.Fatalf("primeiro login: %v", err)
+	}
+}
+
+func TestLogin_BloqueioPorIP(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < 5; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "errada", "203.0.113.1"); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "203.0.113.1"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("mesmo IP: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "203.0.113.2"); err != nil {
+		t.Fatalf("outro IP com a senha certa: %v", err)
+	}
+	// o sucesso de B não zera as falhas de A
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "203.0.113.1"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("A continua bloqueado: %v", err)
+	}
+}
+
+func TestLogin_TetoPorEmail(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < 30; i++ {
+		ip := "203.0.113." + strconv.Itoa(i/5)
+		if _, _, err := e.a.Login("ana@x.com", "errada", ip); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "192.0.2.77"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("teto de 30: %v", err)
+	}
+	e.now = e.now.Add(15 * time.Minute)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "192.0.2.77"); err != nil {
+		t.Fatalf("depois da janela: %v", err)
+	}
+}
+
+func TestPasswordReset(t *testing.T) {
+	e := novo(t)
+	if _, err := e.a.CreatePasswordReset("ninguem@x.com"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("e-mail desconhecido: %v", err)
+	}
+	b := e.aceita(t, "bia@x.com", "Bia", "senha-da-bia-123")
+	if err := e.a.St.RemoveMember(b.ID, e.admin.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.a.CreatePasswordReset("bia@x.com"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("removido: %v", err)
+	}
+	velha := e.entra(t, "ana@x.com", "senha-do-admin")
+	tok, err := e.a.CreatePasswordReset(" ANA@x.com ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := e.a.ResetInfo(tok); err != nil || m.ID != e.admin.ID {
+		t.Fatalf("info: %+v %v", m, err)
+	}
+	if _, _, err := e.a.ResetPassword(tok, "curta"); !errors.Is(err, ErrWeakPassword) || err.Error() != "a senha precisa de ao menos 10 caracteres" {
+		t.Fatalf("senha fraca: %v", err)
+	}
+	sess, m, err := e.a.ResetPassword(tok, "senha-nova-da-ana")
+	if err != nil || m.ID != e.admin.ID {
+		t.Fatalf("reset: %v", err)
+	}
+	if got, ok := e.a.Member(reqCom(sess)); !ok || got.ID != e.admin.ID {
+		t.Fatal("o reset deveria logar")
+	}
+	if _, ok := e.a.Member(reqCom(velha)); ok {
+		t.Fatal("sessão antiga continua valendo")
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("senha antiga: %v", err)
+	}
+	e.entra(t, "ana@x.com", "senha-nova-da-ana")
+	if _, _, err := e.a.ResetPassword(tok, "mais-uma-senha-1"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("segundo uso: %v", err)
+	}
+	if _, err := e.a.ResetInfo(tok); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("info de link usado: %v", err)
+	}
+	// vence em 24 h
+	tok2, _ := e.a.CreatePasswordReset("ana@x.com")
+	e.now = e.now.Add(24 * time.Hour)
+	if _, err := e.a.ResetInfo(tok2); !errors.Is(err, ErrExpired) {
+		t.Fatalf("vencido: %v", err)
+	}
+	if _, _, err := e.a.ResetPassword(tok2, "senha-depois-de-vencer"); !errors.Is(err, ErrExpired) {
+		t.Fatalf("reset vencido: %v", err)
+	}
+}
+
+func TestRemoveMember_KillsSessions(t *testing.T) {
+	e := novo(t)
+	m := e.aceita(t, "bia@x.com", "Bia", "senha-da-bia-123")
+	st := e.entra(t, "bia@x.com", "senha-da-bia-123")
+	if _, ok := e.a.Member(reqCom(st)); !ok {
+		t.Fatal("deveria estar logada")
+	}
+	if err := e.a.St.RemoveMember(m.ID, e.admin.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.a.Member(reqCom(st)); ok {
+		t.Fatal("membro removido ainda autenticado")
+	}
+}
+
+func TestMember_RemovidoMesmoComLinhaDeSessao(t *testing.T) {
+	e := novo(t)
+	m := e.aceita(t, "bia@x.com", "Bia", "senha-da-bia-123")
+	st := e.entra(t, "bia@x.com", "senha-da-bia-123")
+	// remove direto no banco, sem apagar a sessão
+	if _, err := e.a.St.DB.Exec(`UPDATE members SET removed_at = ? WHERE id = ?`, "2026-11-19T10:00:00.000000000Z", m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.a.Member(reqCom(st)); ok {
+		t.Fatal("sessão de removido aceita")
+	}
+}
+
+func TestSessao_Expira(t *testing.T) {
+	e := novo(t)
+	st := e.entra(t, "ana@x.com", "senha-do-admin")
+	e.now = e.now.Add(29 * 24 * time.Hour)
+	if _, ok := e.a.Member(reqCom(st)); !ok {
+		t.Fatal("aos 29 dias ainda vale")
+	}
+	e.now = e.now.Add(2 * 24 * time.Hour)
+	if _, ok := e.a.Member(reqCom(st)); ok {
+		t.Fatal("aos 31 dias deveria ter expirado")
+	}
+	var n int
+	if err := e.a.St.DB.QueryRow(`SELECT COUNT(*) FROM login_sessions`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("sessão expirada não foi apagada: %d", n)
+	}
+}
+
+func TestLogout(t *testing.T) {
+	e := novo(t)
+	st := e.entra(t, "ana@x.com", "senha-do-admin")
+	if err := e.a.Logout(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := e.a.Member(reqCom(st)); ok {
+		t.Fatal("logout não encerrou a sessão")
+	}
+	if _, ok := e.a.Member(httptest.NewRequest("GET", "/", nil)); ok {
+		t.Fatal("sem cookie deveria ser false")
+	}
+}
+
+func TestCookie(t *testing.T) {
+	e := novo(t)
+	// padrão: Secure=false
+	w := httptest.NewRecorder()
+	e.a.SetCookie(w, "abc")
+	if c := w.Result().Cookies()[0]; c.Secure {
+		t.Fatal("Secure deveria ser falso por padrão")
+	}
+	e.a.Secure = true
+	w = httptest.NewRecorder()
+	e.a.SetCookie(w, "abc")
+	c := w.Result().Cookies()[0]
+	if c.Name != CookieName || c.Value != "abc" || !c.HttpOnly || !c.Secure ||
+		c.SameSite != http.SameSiteLaxMode || c.MaxAge != 30*24*3600 || c.Path != "/" {
+		t.Fatalf("cookie: %+v", c)
+	}
+	if want := t0.Add(30 * 24 * time.Hour); !c.Expires.Equal(want) {
+		t.Fatalf("Expires = %v, quer %v", c.Expires, want)
+	}
+	w = httptest.NewRecorder()
+	e.a.ClearCookie(w)
+	c = w.Result().Cookies()[0]
+	if c.MaxAge >= 0 || c.Value != "" || c.Path != "/" || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("limpar: %+v", c)
+	}
+}
+
+func TestTokensHashed(t *testing.T) {
+	e := novo(t)
+	inv := e.convida(t, "bia@x.com", "membro")
+	sess := e.entra(t, "ana@x.com", "senha-do-admin")
+	reset, err := e.a.CreatePasswordReset("ana@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inv) < 43 {
+		t.Fatalf("token curto: %d", len(inv))
+	}
+	// varre toda coluna TEXT de toda tabela atrás do token em claro
+	tabs, err := e.a.St.DB.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nomes []string
+	for tabs.Next() {
+		var n string
+		if err := tabs.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		nomes = append(nomes, n)
+	}
+	if err := tabs.Err(); err != nil {
+		t.Fatal(err)
+	}
+	tabs.Close()
+	for _, tb := range nomes {
+		cols, err := e.a.St.DB.Query(`SELECT name FROM pragma_table_info('` + tb + `') WHERE type = 'TEXT'`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cs []string
+		for cols.Next() {
+			var c string
+			if err := cols.Scan(&c); err != nil {
+				t.Fatal(err)
+			}
+			cs = append(cs, c)
+		}
+		if err := cols.Err(); err != nil {
+			t.Fatal(err)
+		}
+		cols.Close()
+		for _, c := range cs {
+			for _, tok := range []string{inv, sess, reset} {
+				var n int
+				q := `SELECT COUNT(*) FROM ` + tb + ` WHERE instr(` + c + `, ?) > 0`
+				if err := e.a.St.DB.QueryRow(q, tok).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				if n != 0 {
+					t.Fatalf("token em claro em %s.%s", tb, c)
+				}
+			}
+		}
+	}
+	// e o que está nas colunas de token é sha256 hex
+	for _, q := range []string{`SELECT token_hash FROM invites`, `SELECT token_hash FROM login_sessions`, `SELECT token_hash FROM password_resets`} {
+		rows, err := e.a.St.DB.Query(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				t.Fatal(err)
+			}
+			if len(v) != 64 {
+				t.Fatalf("esperava sha256 hex: %q", v)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		rows.Close()
+	}
+}
+
+func TestLogin_Concorrente(t *testing.T) {
+	e := novo(t)
+	const n = 10
+	res := make(chan error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, err := e.a.Login("ana@x.com", "errada", ipA)
+			res <- err
+		}()
+	}
+	wg.Wait()
+	close(res)
+	inv, many := 0, 0
+	for err := range res {
+		switch {
+		case errors.Is(err, ErrInvalid):
+			inv++
+		case errors.Is(err, ErrTooMany):
+			many++
+		default:
+			t.Fatalf("erro inesperado: %v", err)
+		}
+	}
+	if inv > 5 || inv+many != n {
+		t.Fatalf("ErrInvalid=%d ErrTooMany=%d", inv, many)
+	}
+}
+
+func TestHashPassword_Longa(t *testing.T) {
+	_, err := HashPassword(strings.Repeat("a", 73))
+	if err == nil || err.Error() != "a senha pode ter no máximo 72 bytes" {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := HashPassword(strings.Repeat("a", 72)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNewAuth(t *testing.T) {
+	e := novo(t)
+	a := NewAuth(e.a.St, nil, true)
+	if a.St == nil || !a.Secure || a.now().IsZero() {
+		t.Fatal("NewAuth mal montado")
+	}
+}
+
+func TestLogin_BloqueioNaoSeEstende(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < 5; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "errada", ipA); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	for _, min := range []int{1, 5, 10, 14} {
+		e.now = t0.Add(time.Duration(min) * time.Minute)
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); !errors.Is(err, ErrTooMany) {
+			t.Fatalf("aos %d min: %v", min, err)
+		}
+	}
+	e.now = t0.Add(15 * time.Minute)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); err != nil {
+		t.Fatalf("aos 15 min deveria liberar: %v", err)
+	}
+}
+
+// Uma enxurrada de um IP só, com e-mails aleatórios, não chega ao bcrypt além
+// da rajada do balde e não impede o login de outro IP.
+func TestLogin_EnxurradaDeUmIPNaoBarraOutro(t *testing.T) {
+	e := novo(t)
+	var mu sync.Mutex
+	chamadas := 0
+	e.a.compare = func(hash, pw []byte) error {
+		if string(pw) == "errada" {
+			mu.Lock()
+			chamadas++
+			mu.Unlock()
+			return bcrypt.ErrMismatchedHashAndPassword
+		}
+		return bcrypt.CompareHashAndPassword(hash, pw)
+	}
+	const n, ipX = 50, "203.0.113.50"
+	res := make(chan error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, _, err := e.a.Login("x"+strconv.Itoa(i)+"@x.com", "errada", ipX)
+			res <- err
+		}(i)
+	}
+	wg.Wait()
+	close(res)
+	many := 0
+	for err := range res {
+		switch {
+		case errors.Is(err, ErrTooMany):
+			many++
+		case !errors.Is(err, ErrInvalid):
+			t.Fatalf("erro inesperado: %v", err)
+		}
+	}
+	if chamadas > ipBurst || many != n-chamadas {
+		t.Fatalf("bcrypts do IP = %d (máx. %d), ErrTooMany = %d", chamadas, ipBurst, many)
+	}
+	if n := contaFalhas(t, e); n != chamadas {
+		t.Fatalf("barrado pelo limite por IP gravou: %d linhas para %d bcrypts", n, chamadas)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "198.51.100.7"); err != nil {
+		t.Fatalf("outro IP: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipX); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP da enxurrada, e-mail novo: %v", err)
+	}
+	// uma ficha nova a cada ipRefill
+	e.now = e.now.Add(ipRefill)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipX); err != nil {
+		t.Fatalf("depois de %v: %v", ipRefill, err)
+	}
+}
+
+// Login certo devolve a ficha: quem acerta a senha não esgota o balde.
+func TestLogin_AcertoDevolveFicha(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < 3*ipBurst; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipA); err != nil {
+			t.Fatalf("login %d: %v", i, err)
+		}
+	}
+}
+
+// O par (membro, IP) de um login certo pula o teto por e-mail; IP nunca visto
+// continua barrado pelo teto, e o limite de 5 do par continua valendo.
+func TestLogin_ParConhecidoPulaTeto(t *testing.T) {
+	e := novo(t)
+	const casa = "192.0.2.10"
+	e.entraDe(t, "ana@x.com", "senha-do-admin", casa)
+	e.esgotaTeto(t, "ana@x.com")
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "192.0.2.77"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP nunca visto: %v", err)
+	}
+	e.entraDe(t, "ana@x.com", "senha-do-admin", casa)
+	for i := 0; i < 5; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "errada", casa); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", casa); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("par conhecido com 5 falhas: %v", err)
+	}
+}
+
+// Usar um link de redefinição esquece os IPs conhecidos do membro.
+func TestLogin_ResetEsqueceParesConhecidos(t *testing.T) {
+	e := novo(t)
+	const casa = "192.0.2.10"
+	e.entraDe(t, "ana@x.com", "senha-do-admin", casa)
+	tok, err := e.a.CreatePasswordReset("ana@x.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.a.ResetPassword(tok, "senha-nova-da-ana"); err != nil {
+		t.Fatal(err)
+	}
+	e.esgotaTeto(t, "ana@x.com")
+	if _, _, err := e.a.Login("ana@x.com", "senha-nova-da-ana", casa); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP de antes do reset: %v", err)
+	}
+}
+
+// IPv6 conta por /64; IPv4 por endereço.
+func TestLogin_IPv6PorBloco64(t *testing.T) {
+	e := novo(t)
+	for i := 1; i <= 5; i++ {
+		ip := "2001:db8:1:2::" + strconv.Itoa(i)
+		if _, _, err := e.a.Login("ana@x.com", "errada", ip); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("errada %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:1:2:ffff::99"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("mesmo /64: %v", err)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "2001:db8:1:3::1"); err != nil {
+		t.Fatalf("outro /64: %v", err)
+	}
+}
+
+func TestChaveIP(t *testing.T) {
+	for in, quer := range map[string]string{
+		"198.51.100.1":         "198.51.100.1",
+		"::ffff:198.51.100.1":  "198.51.100.1",
+		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64",
+		"2001:db8:1:2:bbbb::9": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":      "2001:db8:1:3::/64",
+		"fe80::1%eth0":         "fe80::/64",
+		"não-é-ip":             "não-é-ip",
+	} {
+		if got := chaveIP(in); got != quer {
+			t.Errorf("chaveIP(%q) = %q, quer %q", in, got, quer)
+		}
+	}
+}
+
+func (e *env) entraDe(t *testing.T, email, pw, ip string) {
+	t.Helper()
+	if _, _, err := e.a.Login(email, pw, ip); err != nil {
+		t.Fatalf("login de %s: %v", ip, err)
+	}
+}
+
+// esgotaTeto gasta as 30 tentativas do e-mail vindas de 6 IPs de atacante.
+func (e *env) esgotaTeto(t *testing.T, email string) {
+	t.Helper()
+	for i := 0; i < maxFailuresAll; i++ {
+		ip := "203.0.113." + strconv.Itoa(100+i/maxFailuresIP)
+		if _, _, err := e.a.Login(email, "errada", ip); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("atacante %d: %v", i, err)
+		}
+	}
+}
+
+// Baldes parados há um minuto (cheios de novo) saem do mapa: a memória
+// acompanha só os IPs recentes.
+func TestBaldes_Poda(t *testing.T) {
+	var bs baldes
+	for i := 0; i < 50; i++ {
+		bs.tira("203.0.113."+strconv.Itoa(i), t0)
+	}
+	bs.tira("198.51.100.1", t0.Add(ipPruneEvery/2))
+	bs.tira("198.51.100.2", t0.Add(ipBurst*ipRefill))
+	if len(bs.m) != 2 {
+		t.Fatalf("chaves = %d, quero só as 2 recentes", len(bs.m))
+	}
+}

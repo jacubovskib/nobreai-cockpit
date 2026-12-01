@@ -1,0 +1,74 @@
+package store
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+// Limites de texto, em caracteres (runes). Valem para todo escritor do store.
+const (
+	MaxTitle    = 200
+	MaxText     = 4000 // objetivo e critério de pronto
+	MaxQuestion = 2000 // pergunta e resposta
+	MaxProjName = 120
+	MaxRepoURL  = 500
+	MaxName     = 120 // nome de membro e nome do time
+)
+
+func checkMax(campo, v string, max int) error {
+	if utf8.RuneCountInString(v) > max {
+		return fmt.Errorf("%w: %s: no máximo %d caracteres", ErrInvalid, campo, max)
+	}
+	return nil
+}
+
+func checkTitle(v string) error {
+	if strings.ContainsAny(v, "\r\n") {
+		return fmt.Errorf("%w: o título deve ter uma linha só", ErrInvalid)
+	}
+	return checkMax("título", v, MaxTitle)
+}
+
+// checkCardText confere os campos de produto presentes (nil = ausente).
+func checkCardText(title, goal, done *string) error {
+	if title != nil {
+		if err := checkTitle(*title); err != nil {
+			return err
+		}
+	}
+	if goal != nil {
+		if err := checkMax("objetivo", *goal, MaxText); err != nil {
+			return err
+		}
+	}
+	if done != nil {
+		return checkMax("critério de pronto", *done, MaxText)
+	}
+	return nil
+}
+
+func checkProject(name, repoURL string) error {
+	if err := checkMax("nome do projeto", name, MaxProjName); err != nil {
+		return err
+	}
+	return checkMax("URL do repositório", repoURL, MaxRepoURL)
+}
+
+// checkMemberName exige nome não vazio, de uma linha e até MaxName caracteres.
+func checkMemberName(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return fmt.Errorf("%w: o nome não pode ser vazio", ErrInvalid)
+	}
+	if strings.ContainsAny(v, "\r\n") {
+		return fmt.Errorf("%w: o nome deve ter uma linha só", ErrInvalid)
+	}
+	return checkMax("nome", v, MaxName)
+}
+
+func checkTeamName(v string) error {
+	if strings.TrimSpace(v) == "" {
+		return fmt.Errorf("%w: o nome do time não pode ser vazio", ErrInvalid)
+	}
+	return checkMax("nome do time", v, MaxName)
+}

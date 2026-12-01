@@ -34,7 +34,7 @@ SVC_LOGS       = journalctl --user -u nobred -f
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help check web build install setup setup-dry-run update restart status logs demo dev test test-install dist clean uninstall uninstall-dry-run
+.PHONY: help check web build build-team install setup setup-dry-run update restart status logs demo dev test test-install dist clean uninstall uninstall-dry-run
 
 help: ## mostra esta ajuda
 	@echo "NobreAI Cockpit"
@@ -75,9 +75,12 @@ check: ## confere as dependências (go, node, pnpm, systemd ou launchd, claude o
 web: ## compila a interface web (web/dist, embutida no nobred)
 	pnpm -C web install && pnpm -C web build
 
-build: web ## compila ./nobre e ./nobred (com a interface embutida)
+build: web build-team ## compila ./nobre, ./nobred e ./nobre-team (com a interface embutida)
 	go build -ldflags "$(GO_LDFLAGS)" -o nobre ./cmd/nobre
 	go build -ldflags "$(GO_LDFLAGS)" -o nobred ./cmd/nobred
+
+build-team: web ## compila só o servidor do time (./nobre-team)
+	go build -ldflags "$(GO_LDFLAGS)" -o nobre-team ./cmd/nobre-team
 
 install: build ## instala nobre e nobred em BINDIR (não reinicia o daemon)
 	install -d "$(BINDIR)"
@@ -159,5 +162,5 @@ dist: web ## empacota nobre e nobred para macOS e Linux em dist/ (VERSION=v0.1.0
 
 clean: ## apaga os binários, os pacotes e o build da interface
 	rm -rf dist
-	rm -f nobre nobred
+	rm -f nobre nobred nobre-team
 	find web/dist -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
