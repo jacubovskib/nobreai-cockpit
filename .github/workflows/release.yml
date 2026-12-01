@@ -6,15 +6,14 @@
 # seguida das notas automáticas do GitHub. Tag sem seção no CHANGELOG falha
 # antes de testar e empacotar; prerelease sem seção usa "Ainda não lançado".
 #
-# Fora de tag (push em feat/release ou execução manual) é um ensaio: mostra a
-# seção "Ainda não lançado", testa e empacota com VERSION=v0.0.0-ci, sem
-# publicar nada.
+# Fora de tag (execução manual, workflow_dispatch) é um ensaio: mostra a seção
+# "Ainda não lançado", testa e empacota com VERSION=v0.0.0-ci, sem publicar
+# nada.
 name: Release
 
 on:
   push:
     tags: ["v*"]
-    branches: ["feat/release"]
   workflow_dispatch:
 
 permissions:

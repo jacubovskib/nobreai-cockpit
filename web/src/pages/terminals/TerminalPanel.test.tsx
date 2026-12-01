@@ -438,6 +438,162 @@ describe('TerminalPanel', () => {
       expect(screen.queryByText(/terminal não encontrado/)).toBeNull()
     })
 
+    it('fechar outra aba não tira o foco da confirmação aberta de uma terceira', async () => {
+      let reply!: (r: Response) => void
+      vi.stubGlobal('fetch', vi.fn((_u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Promise<Response>((res) => { reply = res })
+        : Promise.resolve(new Response('[]', { status: 200 })))))
+      const tabs = [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED })), tab(term({ id: 't3', card_key: 'NAC-9' }))]
+      const { props } = setup({ tabs, active: 't1' })
+      // t2 (encerrado) fecha direto e fica esperando; o × do t3 (vivo) abre a confirmação.
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-9' }))
+      const yes = screen.getByRole('button', { name: 'Sim, fechar' })
+      yes.focus()
+      await act(async () => { reply(new Response(null, { status: 204 })) })
+      expect(props.onClosed).toHaveBeenCalledWith('t2')
+      expect(yes).toHaveFocus()
+    })
+
+    it('fechar outra aba com o foco no corpo não mexe no foco', async () => {
+      const { props } = setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
+      const bar = screen.getByLabelText('Enviar ao agente Claude Code')
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      bar.focus()
+      await waitFor(() => expect(props.onClosed).toHaveBeenCalledWith('t2'))
+      expect(bar).toHaveFocus()
+    })
+
+    it('aba que some da lista (404) com o foco no × dela devolve o foco à aba ativa', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (_u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })
+        : new Response('[]', { status: 200 }))))
+      const { props, rerenderWith } = setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
+      const x = screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' })
+      x.focus()
+      fireEvent.click(x)
+      await waitFor(() => expect(props.onCloseFailed).toHaveBeenCalledWith('t2'))
+      // A lista recarregada já não tem o t2.
+      rerenderWith({ tabs: [tab(term())], active: 't1' })
+      expect(x).not.toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: /NAC-7/ })).toHaveFocus()
+    })
+
+    it('aba que some da lista (404) com o foco na confirmação dela devolve o foco à aba ativa', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (_u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Response(JSON.stringify({ error: 'terminal não encontrado' }), { status: 404 })
+        : new Response('[]', { status: 200 }))))
+      const { props, rerenderWith } = setup({ tabs: TWO(), active: 't1' })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      const yes = screen.getByRole('button', { name: 'Sim, fechar' })
+      yes.focus()
+      fireEvent.click(yes)
+      await waitFor(() => expect(props.onCloseFailed).toHaveBeenCalledWith('t2'))
+      rerenderWith({ tabs: [tab(term())], active: 't1' })
+      expect(yes).not.toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: /NAC-7/ })).toHaveFocus()
+    })
+
+    it('aba que some da lista não tira o foco de quem não estava nela', () => {
+      const { rerenderWith } = setup({ tabs: TWO(), active: 't1' })
+      const bar = screen.getByLabelText('Enviar ao agente Claude Code')
+      bar.focus()
+      rerenderWith({ tabs: [tab(term())], active: 't1' })
+      expect(bar).toHaveFocus()
+    })
+
+    it('fechar com sucesso tira a linha de erro antiga de outra aba', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (u: string, i?: RequestInit) => (i?.method === 'DELETE' && u.includes('/t2')
+        ? new Response(JSON.stringify({ error: 'daemon fora' }), { status: 502 })
+        : new Response(i?.method === 'DELETE' ? null : '[]', { status: i?.method === 'DELETE' ? 204 : 200 }))))
+      const tabs = [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED })), tab(term({ id: 't3', card_key: 'NAC-9', ...ENDED }))]
+      const { props } = setup({ tabs, active: 't1' })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      expect(await screen.findByText(/daemon fora/)).toBeInTheDocument()
+      // A ação seguinte (fechar o t3) dá certo: o erro do t2 não fica para trás.
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-9' }))
+      await waitFor(() => expect(props.onClosed).toHaveBeenCalledWith('t3'))
+      expect(screen.queryByText(/daemon fora/)).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+
+    it('sucesso de outro DELETE não apaga o erro de uma falha que chegou durante ele', async () => {
+      const replies: Record<string, (r: Response) => void> = {}
+      vi.stubGlobal('fetch', vi.fn((u: string, i?: RequestInit) => (i?.method === 'DELETE'
+        ? new Promise<Response>((res) => { replies[u.includes('/t2') ? 't2' : 't3'] = res })
+        : Promise.resolve(new Response('[]', { status: 200 })))))
+      const tabs = [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED })), tab(term({ id: 't3', card_key: 'NAC-9', ...ENDED }))]
+      const { props } = setup({ tabs, active: 't1' })
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-8' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-9' }))
+      await act(async () => { replies.t2(new Response(JSON.stringify({ error: 'daemon fora' }), { status: 502 })) })
+      expect(screen.getByText(/daemon fora/)).toBeInTheDocument()
+      await act(async () => { replies.t3(new Response(null, { status: 204 })) })
+      expect(props.onClosed).toHaveBeenCalledWith('t3')
+      expect(screen.queryByText(/daemon fora/)).toBeInTheDocument()
+    })
+
+    describe('rolagem da faixa', () => {
+      // Layout falso: cada aba tem 100 px, a faixa mostra 250 px.
+      const props = ['offsetLeft', 'offsetWidth', 'clientWidth', 'scrollLeft'] as const
+      const saved = new Map<string, PropertyDescriptor | undefined>()
+      const scrolls = new WeakMap<Element, number>()
+      const scrollIntoView = vi.fn()
+      let origSIV: typeof Element.prototype.scrollIntoView
+      const tabOf = (el: Element) => (el.hasAttribute('data-tab-id') ? Array.from(el.parentElement!.children).indexOf(el) : -1)
+      beforeEach(() => {
+        for (const k of props) saved.set(k, Object.getOwnPropertyDescriptor(HTMLElement.prototype, k))
+        Object.defineProperty(HTMLElement.prototype, 'offsetLeft', { configurable: true, get() { const i = tabOf(this); return i < 0 ? 0 : i * 100 } })
+        Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return tabOf(this) < 0 ? 0 : 100 } })
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.getAttribute('role') === 'tablist' ? 250 : 0 } })
+        Object.defineProperty(HTMLElement.prototype, 'scrollLeft', { configurable: true, get() { return scrolls.get(this) ?? 0 }, set(v: number) { scrolls.set(this, v) } })
+        origSIV = Element.prototype.scrollIntoView
+        scrollIntoView.mockReset()
+        Element.prototype.scrollIntoView = scrollIntoView
+        return () => {
+          for (const k of props) {
+            const d = saved.get(k)
+            if (d) Object.defineProperty(HTMLElement.prototype, k, d)
+            else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[k]
+          }
+          Element.prototype.scrollIntoView = origSIV
+        }
+      })
+      const five = () => [1, 2, 3, 4, 5].map((n) => tab(term({ id: `t${n}`, card_key: `NAC-${n}` })))
+      const stripEl = () => screen.getByRole('tablist', { name: 'Terminais' })
+
+      it('a aba ativa entra na vista ao abrir e ao trocar, rolando só o necessário e só a faixa', () => {
+        const { rerenderWith } = setup({ tabs: five(), active: 't4' })
+        // t4 vai de 300 a 400: a faixa rola até a borda direita dela (com o ×).
+        expect(stripEl().scrollLeft).toBe(150)
+        expect(screen.getByRole('tab', { name: /NAC-4/ }).parentElement).toContainElement(screen.getByRole('button', { name: 'Fechar terminal Claude Code · NAC-4' }))
+        rerenderWith({ tabs: five(), active: 't1' })
+        expect(stripEl().scrollLeft).toBe(0)
+        // t2 (100 a 200) já está na vista: nada muda.
+        rerenderWith({ tabs: five(), active: 't2' })
+        expect(stripEl().scrollLeft).toBe(0)
+        expect(scrollIntoView).not.toHaveBeenCalled()
+      })
+
+      it('fechar abas depois da ativa não traz a faixa de volta', () => {
+        const { rerenderWith } = setup({ tabs: five(), active: 't1' })
+        // O usuário rola até o fim para fechar as abas distantes.
+        stripEl().scrollLeft = 250
+        rerenderWith({ tabs: five().filter((x) => x.t.id !== 't5'), active: 't1' })
+        expect(stripEl().scrollLeft).toBe(250)
+        rerenderWith({ tabs: five().filter((x) => x.t.id !== 't5' && x.t.id !== 't4'), active: 't1' })
+        expect(stripEl().scrollLeft).toBe(250)
+      })
+
+      it('aba que sai antes da ativa e a tira da vista faz a faixa rolar até ela', () => {
+        const { rerenderWith } = setup({ tabs: five(), active: 't5' })
+        stripEl().scrollLeft = 0
+        // Sem o t1, a t5 passa a 300–400, fora dos 0–250 visíveis.
+        rerenderWith({ tabs: five().filter((x) => x.t.id !== 't1'), active: 't5' })
+        expect(stripEl().scrollLeft).toBe(150)
+      })
+    })
+
     it('aba encerrada aparece em cinza com o estado', () => {
       setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', ...ENDED }))], active: 't1' })
       const ended = screen.getByRole('tab', { name: /NAC-8/ })
