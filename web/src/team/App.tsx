@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { teamFetch } from './api'
 import { useMe } from './queries'
@@ -7,10 +7,11 @@ import { Admin } from './pages/Admin'
 import { AcceptInvite } from './pages/AcceptInvite'
 import { Board } from './pages/Board'
 import { CardPage } from './pages/CardPage'
+import { Device } from './pages/Device'
 import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
 import { ResetPassword } from './pages/ResetPassword'
-import { btn } from './ui'
+import { btn, voltaPara } from './ui'
 
 function Shell() {
   const me = useMe()
@@ -51,7 +52,8 @@ function Shell() {
 // Quem já está logado e abre /login vai para o board.
 function LoginRoute() {
   const me = useMe(true)
-  if (me.data) return <Navigate to="/" replace />
+  const [params] = useSearchParams()
+  if (me.data) return <Navigate to={voltaPara(params)} replace />
   return <Login />
 }
 
@@ -66,6 +68,7 @@ export function App() {
       <Route element={<Shell />}>
         <Route path="/" element={<Board />} />
         <Route path="/card/:key" element={<CardPage />} />
+        <Route path="/dispositivo" element={<Device />} />
         <Route path="/novo" element={<NewCard />} />
         <Route path="/time" element={<Admin />} />
         <Route path="*" element={<Soon text="Página não encontrada." />} />

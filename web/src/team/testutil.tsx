@@ -39,10 +39,11 @@ export const field = (value: string) => ({ value, updated_at: '2026-11-18T10:00:
 export const ana = { id: 1, email: 'ana@x.com', name: 'Ana', role: 'admin', created_at: '2026-11-01T00:00:00Z', removed_at: null }
 export const beto = { id: 2, email: 'beto@x.com', name: 'Beto', role: 'membro', created_at: '2026-11-01T00:00:00Z', removed_at: null }
 export const dev = {
-  where_stopped: '', how_to_test: '', branch: '', decisions: [], files: [], todos: [], sessions: [], cost_usd: null, last_seen: null,
+  where_stopped: '', where_stopped_at: null, how_to_test: '', branch: '', pause_reason: '', blocked_by: '', handoff_incomplete: false,
+  decisions: [], files: [], todos: [], sessions: [], cost_usd: null, last_seen: null,
 }
 export const card = (o: object = {}) => ({
   id: 1, key: 'PRD-1', project_id: 1, title: field('Login social'), goal: field('Entrar com Google'), done_when: field('Fluxo testado'),
   assignee_id: null, assigned_by: null, assigned_at: null, column: 'backlog', created_by: 1, created_at: '2026-11-18T10:00:00Z',
-  canceled_at: null, dev, ...o,
+  canceled_at: null, dev, synced: false, live: false, sync_stopped_at: null, ...o,
 })

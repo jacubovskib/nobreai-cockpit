@@ -18,6 +18,13 @@ describe('teamFetch', () => {
     await teamFetch('/api/me')
     expect(assign).toHaveBeenCalledWith('/login')
   })
+  it('em 401 em /dispositivo volta para a página depois do login', async () => {
+    const assign = vi.fn()
+    vi.stubGlobal('location', { pathname: '/dispositivo', search: '?codigo=AB-12', assign })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 401 })))
+    await teamFetch('/api/me')
+    expect(assign).toHaveBeenCalledWith('/login?volta=%2Fdispositivo%3Fcodigo%3DAB-12')
+  })
   it('em 401 na tela de login não redireciona', async () => {
     const assign = vi.fn()
     vi.stubGlobal('location', { pathname: '/login', assign })

@@ -32,4 +32,16 @@ describe('Login', () => {
     const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1]
     expect(JSON.parse(init.body as string)).toEqual({ email: 'ana@x.com', password: 'segredo123' })
   })
+  it('com ?volta= navega de volta para a página', async () => {
+    mockFetch({ 'POST /api/login': { id: 1 } })
+    wrap(<Login />, '/login?volta=%2Fdispositivo%3Fcodigo%3DAB-12')
+    await enter()
+    await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('/dispositivo?codigo=AB-12'))
+  })
+  it('?volta= para outro site é ignorado', async () => {
+    mockFetch({ 'POST /api/login': { id: 1 } })
+    wrap(<Login />, '/login?volta=%2F%2Fevil.com')
+    await enter()
+    await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/))
+  })
 })

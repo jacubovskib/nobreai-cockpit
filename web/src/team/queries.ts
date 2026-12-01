@@ -12,3 +12,7 @@ export const cardDetailQuery = (key: string) => ({
   queryKey: cardDetailKey(key),
   queryFn: () => teamApi<CardDetail>(`/api/cards/${encodeURIComponent(key)}`),
 })
+
+// Configurações do time; stale_after_min vale para o aviso "sem notícia" do board.
+export interface TeamSettings { name: string; key_prefix: string; stale_after_min?: number }
+export const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () => teamApi<TeamSettings>('/api/settings'), retry: false })

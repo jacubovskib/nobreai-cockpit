@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
 import { copyText } from '../clipboard'
 import { useMe, useMembers, useProjects } from '../queries'
-import type { Member, Project } from '../types'
-import { ErrorLine, btn, btnPrimary, input, label, panel } from '../ui'
+import type { Device, Member, Project } from '../types'
+import { ErrorLine, btn, btnPrimary, input, label, panel, when } from '../ui'
 
 const row = { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } as const
 
@@ -147,6 +147,48 @@ function Projects() {
   )
 }
 
+// Dispositivos ligados ao servidor do time; revogar corta o acesso do Cockpit daquele membro.
+function Devices() {
+  const qc = useQueryClient()
+  const devices = useQuery({ queryKey: ['devices'], queryFn: () => teamApi<Device[]>('/api/devices') })
+  const [revoking, setRevoking] = useState<number | null>(null)
+  const [error, setError] = useState('')
+  const revoke = useMutation({
+    mutationFn: (id: number) => teamApi(`/api/devices/${id}/revoke`, { method: 'POST' }),
+    onSuccess: () => { setRevoking(null); setError(''); qc.invalidateQueries({ queryKey: ['devices'] }) },
+    onError: (e) => setError(errText(e)),
+  })
+  const list = devices.data ?? []
+  return (
+    <section style={panel} aria-label="Dispositivos">
+      <h2 style={{ fontSize: 15 }}>Dispositivos</h2>
+      {devices.isError && <ErrorLine text={errText(devices.error)} />}
+      {devices.isSuccess && list.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum dispositivo ligado.</p>}
+      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {list.map((d) => (
+          <li key={d.id} style={{ ...row, listStyle: 'none' }}>
+            <span>{d.member_name}</span>
+            <strong>{d.name}</strong>
+            <span style={{ color: 'var(--text-2)' }}>ligado em {when(d.created_at)}</span>
+            <span style={{ color: 'var(--text-2)' }}>{d.last_seen_at ? `última notícia em ${when(d.last_seen_at)}` : 'sem notícia ainda'}</span>
+            <span className="badge">{d.revoked_at ? 'revogado' : 'ativo'}</span>
+            {!d.revoked_at && (revoking === d.id ? (
+              <>
+                <span>Revogar {d.name}?</span>
+                <button type="button" style={btnPrimary} disabled={revoke.isPending} onClick={() => revoke.mutate(d.id)}>Confirmar revogação</button>
+                <button type="button" style={btn} onClick={() => { setRevoking(null); setError('') }}>Voltar</button>
+              </>
+            ) : (
+              <button type="button" style={btn} aria-label={`Revogar ${d.name}`} onClick={() => { setRevoking(d.id); setError('') }}>Revogar</button>
+            ))}
+          </li>
+        ))}
+      </ul>
+      <ErrorLine text={error} />
+    </section>
+  )
+}
+
 function SettingsForm({ initial }: { initial: { name: string; key_prefix: string } }) {
   const qc = useQueryClient()
   const [name, setName] = useState(initial.name)
@@ -191,6 +233,7 @@ export function Admin() {
       <Settings />
       <Members />
       <Projects />
+      <Devices />
     </div>
   )
 }

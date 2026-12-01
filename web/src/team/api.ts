@@ -15,13 +15,19 @@ function isPublicPath() {
   return p === '/login' || p.startsWith('/convite/') || p.startsWith('/redefinir/')
 }
 
+// A aprovação de dispositivo volta à página (com o código) depois do login.
+function loginUrl() {
+  const { pathname, search } = window.location
+  return pathname === '/dispositivo' ? `/login?volta=${encodeURIComponent(pathname + (search ?? ''))}` : '/login'
+}
+
 // teamFetch sempre manda X-Nobre-Team e o cookie da sessão; em 401 vai para /login.
 export async function teamFetch(path: string, init: Init = {}): Promise<Response> {
   const { noRedirect, ...rest } = init
   const headers = new Headers(rest.headers)
   headers.set('X-Nobre-Team', '1')
   const res = await fetch(path, { ...rest, headers, credentials: 'same-origin' })
-  if (res.status === 401 && !noRedirect && !isPublicPath()) window.location.assign('/login')
+  if (res.status === 401 && !noRedirect && !isPublicPath()) window.location.assign(loginUrl())
   return res
 }
 

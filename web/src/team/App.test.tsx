@@ -28,4 +28,10 @@ describe('App', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível sair')
     expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/)
   })
+  it('/dispositivo exige login e logado abre a aprovação', async () => {
+    mockFetch({ 'GET /api/me': ana, 'GET /api/device/code/AB-12': { name: 'notebook-ana' } })
+    wrap(<App />, '/dispositivo?codigo=AB-12')
+    expect(await screen.findByText('notebook-ana')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ligar' })).toBeInTheDocument()
+  })
 })

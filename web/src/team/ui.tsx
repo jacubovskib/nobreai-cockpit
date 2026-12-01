@@ -30,3 +30,23 @@ export function SyncNotice() {
 }
 
 export const when = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+
+// Texto das ações que só chegam com a descida (plano 2b); o servidor responde 409 com o mesmo texto.
+export const SOON_2B = 'disponível quando a descida chegar (plano 2b)'
+
+// Dinheiro no formato pt-BR: "US$ 1,23".
+export const usd = (v: number) => `US$ ${v.toFixed(2).replace('.', ',')}`
+
+// Duração curta: "45s", "10min", "1h02min".
+export function duration(sec: number) {
+  if (sec < 60) return `${Math.max(0, Math.round(sec))}s`
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min}min`
+  return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}min`
+}
+
+// Destino depois do login: só caminhos do próprio site (nada de //outro-site).
+export function voltaPara(params: URLSearchParams) {
+  const v = params.get('volta') ?? ''
+  return v.startsWith('/') && !v.startsWith('//') && !v.startsWith('/\\') ? v : '/'
+}

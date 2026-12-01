@@ -9,7 +9,7 @@ afterEach(() => vi.unstubAllGlobals())
 const proj = { id: 1, name: 'api', repo_url: 'github.com/o/api', created_at: '' }
 const base = (extra: Record<string, unknown> = {}) => ({
   'GET /api/me': ana, 'GET /api/members': [ana, beto], 'GET /api/projects': [proj],
-  'GET /api/settings': { name: 'Time X', key_prefix: 'PRD' }, ...extra,
+  'GET /api/settings': { name: 'Time X', key_prefix: 'PRD' }, 'GET /api/devices': [], ...extra,
 })
 const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
   f.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method).map((c) => JSON.parse((c[1] as RequestInit).body as string))
@@ -117,5 +117,26 @@ describe('Admin', () => {
     mockFetch({ 'GET /api/me': beto })
     wrap(<App />, '/time')
     expect(await screen.findByRole('alert')).toHaveTextContent('Só administradores')
+  })
+  it('lista e revoga dispositivo', async () => {
+    const dev = { id: 5, member_id: 2, member_name: 'Beto', name: 'notebook-beto', created_at: '2026-11-18T10:00:00Z', last_seen_at: '2026-11-19T10:00:00Z', revoked_at: null }
+    const old = { ...dev, id: 6, name: 'antigo', revoked_at: '2026-11-20T10:00:00Z' }
+    let n = 0
+    const f = mockFetch(base({
+      'GET /api/devices': () => ({ body: n++ === 0 ? [dev, old] : [{ ...dev, revoked_at: '2026-11-21T10:00:00Z' }, old] }),
+      'POST /api/devices/5/revoke': () => ({ status: 204 }),
+    }))
+    wrap(<Admin />)
+    const sec = await screen.findByRole('region', { name: 'Dispositivos' })
+    expect(await within(sec).findByText('notebook-beto')).toBeInTheDocument()
+    expect(within(sec).getAllByText('Beto')).toHaveLength(2)
+    expect(within(sec).getByText('ativo')).toBeInTheDocument()
+    expect(within(sec).getByText('revogado')).toBeInTheDocument()
+    expect(within(sec).getAllByRole('button', { name: /Revogar/ })).toHaveLength(1)
+    await userEvent.click(within(sec).getByRole('button', { name: 'Revogar notebook-beto' }))
+    expect(within(sec).getByText('Revogar notebook-beto?')).toBeInTheDocument()
+    await userEvent.click(within(sec).getByRole('button', { name: 'Confirmar revogação' }))
+    await waitFor(() => expect(f.mock.calls.some((c) => c[0] === '/api/devices/5/revoke' && (c[1] as RequestInit).method === 'POST')).toBe(true))
+    await waitFor(() => expect(within(sec).getAllByText('revogado')).toHaveLength(2))
   })
 })

@@ -32,16 +32,48 @@ export interface Field {
   origin: string
 }
 
+// Itens do retrato do dev (internal/team/syncproto); custo e tokens nulos = não compartilhado.
+export interface DevDecision { what: string; why: string; at: string }
+export interface DevFile { path: string; lines: string; why: string }
+export interface DevTodo { text: string; done: boolean }
+export interface DevSession {
+  agent: string
+  model: string
+  started_at: string
+  ended_at: string | null
+  duration_s: number
+  input: number | null
+  output: number | null
+  cache_read: number | null
+  cache_write: number | null
+  cost_usd: number | null
+}
+
 export interface DevFields {
   where_stopped: string
+  where_stopped_at: string | null
   how_to_test: string
   branch: string
-  decisions: unknown[]
-  files: unknown[]
-  todos: unknown[]
-  sessions: unknown[]
+  pause_reason: string
+  blocked_by: string
+  handoff_incomplete: boolean
+  decisions: DevDecision[]
+  files: DevFile[]
+  todos: DevTodo[]
+  sessions: DevSession[]
   cost_usd: number | null
   last_seen: string | null
+}
+
+// Dispositivo (Cockpit local de um membro) ligado ao servidor do time.
+export interface Device {
+  id: number
+  member_id: number
+  member_name: string
+  name: string
+  created_at: string
+  last_seen_at: string | null
+  revoked_at: string | null
 }
 
 export interface Card {
@@ -59,6 +91,10 @@ export interface Card {
   created_at: string
   canceled_at: string | null
   dev: DevFields
+  // Sincronização com o Cockpit do dev (plano 2a).
+  synced?: boolean
+  live?: boolean
+  sync_stopped_at?: string | null
   // Perguntas sem resposta (listagem e detalhe do card).
   open_questions?: number
   open_questions_for_product?: number
@@ -77,6 +113,7 @@ export interface Question {
   answered_by: number | null
   answered_at: string | null
   answer_origin: string
+  from_device?: boolean
 }
 
 export interface Change {
