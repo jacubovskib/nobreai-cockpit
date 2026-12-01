@@ -76,6 +76,14 @@ func TestNormalizeServerURL(t *testing.T) {
 	if got, _ := NormalizeServerURL("http://localhost:7430/"); got != "http://127.0.0.1:7430" {
 		t.Errorf("localhost = %q", got)
 	}
+	// em https, localhost fica localhost (o certificado é para esse nome)
+	httpsLocal, err := NormalizeServerURL("https://LOCALHOST:7430/")
+	if err != nil || httpsLocal != "https://localhost:7430" {
+		t.Errorf("https localhost = %q %v", httpsLocal, err)
+	}
+	if ip, _ := NormalizeServerURL("https://127.0.0.1:7430"); ip == httpsLocal {
+		t.Errorf("https localhost e 127.0.0.1 não deveriam ser iguais: %q", ip)
+	}
 	if got, _ := NormalizeServerURL("https://time.x:8443"); got != "https://time.x:8443" {
 		t.Errorf("porta não padrão = %q", got)
 	}

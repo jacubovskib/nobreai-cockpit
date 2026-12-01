@@ -153,8 +153,8 @@ func isLoopbackHost(host string) bool {
 
 // NormalizeServerURL dá a forma única da URL do servidor do time, para dizer se
 // duas URLs são o mesmo servidor: esquema e host em minúsculas, sem a porta
-// padrão (80 em http, 443 em https), localhost como 127.0.0.1, sem barra final,
-// sem query e sem fragmento. Recusa o que CheckServerURL recusa.
+// padrão (80 em http, 443 em https), localhost como 127.0.0.1 (só em http),
+// sem barra final, sem query e sem fragmento. Recusa o que CheckServerURL recusa.
 func NormalizeServerURL(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
 	if err := CheckServerURL(raw); err != nil {
@@ -166,7 +166,9 @@ func NormalizeServerURL(raw string) (string, error) {
 	}
 	scheme := strings.ToLower(u.Scheme)
 	host := strings.ToLower(u.Hostname())
-	if host == "localhost" {
+	if host == "localhost" && scheme == "http" {
+		// Só em http: em https o host fica como está, para a verificação TLS
+		// bater com um certificado emitido para localhost.
 		host = "127.0.0.1"
 	}
 	port := u.Port()
