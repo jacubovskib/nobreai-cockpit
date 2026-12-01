@@ -850,3 +850,17 @@ func (e *env) esgotaTeto(t *testing.T, email string) {
 		}
 	}
 }
+
+// Baldes parados há um minuto (cheios de novo) saem do mapa: a memória
+// acompanha só os IPs recentes.
+func TestBaldes_Poda(t *testing.T) {
+	var bs baldes
+	for i := 0; i < 50; i++ {
+		bs.tira("203.0.113."+strconv.Itoa(i), t0)
+	}
+	bs.tira("198.51.100.1", t0.Add(ipPruneEvery/2))
+	bs.tira("198.51.100.2", t0.Add(ipBurst*ipRefill))
+	if len(bs.m) != 2 {
+		t.Fatalf("chaves = %d, quero só as 2 recentes", len(bs.m))
+	}
+}
