@@ -107,6 +107,9 @@ describe('Admin', () => {
     await userEvent.type(n, 'api2')
     await userEvent.click(screen.getByRole('button', { name: 'Salvar projeto' }))
     await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ name: 'api2' }]))
+    // Salvou: o formulário fecha (o GET devolve o mesmo projeto, então o item não remonta).
+    await waitFor(() => expect(screen.queryByLabelText('Nome do projeto')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Editar api' })).toBeInTheDocument()
   })
   it('com o PATCH pendente, Salvar e Cancelar ficam desabilitados; o erro some ao fechar', async () => {
     const g = gate()

@@ -116,6 +116,16 @@ describe('CardPage', () => {
     await waitFor(() => expect(screen.queryByLabelText('Resposta')).toBeNull())
     expect(bodies(f, 'POST')).toEqual([{ answer: 'primeira' }])
   })
+  it('cancelar o card com sucesso fecha a confirmação', async () => {
+    // O GET segue devolvendo o card ativo: quem fecha a confirmação é o sucesso do POST.
+    const f = mockFetch(base({ 'POST /api/cards/PRD-1/cancel': () => ({ status: 204 }) }))
+    wrap(ui, '/card/PRD-1')
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar card' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar cancelamento' }))
+    await waitFor(() => expect(screen.queryByText('Cancelar este card?')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Cancelar card' })).toBeInTheDocument()
+    expect(f.mock.calls.some((c) => c[0] === '/api/cards/PRD-1/cancel')).toBe(true)
+  })
   it('voltar do cancelamento do card limpa o erro', async () => {
     mockFetch(base({ 'POST /api/cards/PRD-1/cancel': () => ({ status: 409, body: { error: 'não deu para cancelar' } }) }))
     wrap(ui, '/card/PRD-1')
