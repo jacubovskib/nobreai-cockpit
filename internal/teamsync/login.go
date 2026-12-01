@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
@@ -24,6 +25,9 @@ type loginRun struct {
 // aprovar no navegador. O nome do dispositivo é o hostname. A URL é gravada
 // normalizada (ver syncproto.NormalizeServerURL).
 func (s *Syncer) StartLogin(ctx context.Context, raw string) (LoginState, error) {
+	// De propósito, a conexão usa a mesma URL normalizada da comparação do
+	// dono (http://localhost vira 127.0.0.1; só em http, isto é, em testes
+	// locais): o que é gravado e comparado é o que de fato foi usado.
 	url, err := syncproto.NormalizeServerURL(raw)
 	if err != nil {
 		return LoginState{}, err
@@ -103,9 +107,15 @@ func (s *Syncer) pollLogin(ctx context.Context) {
 			s.mu.Unlock()
 			return
 		}
-		// O login novo preserva os logouts pendentes do arquivo.
+		// O login novo preserva os logouts pendentes do arquivo. Um login
+		// anterior sem logout vira logout pendente: o dispositivo antigo segue
+		// ativo no servidor e recusaria os cards para o novo.
 		if err := s.editConfigLocked(func(c *Config) {
 			cfg.PendingLogouts = c.PendingLogouts
+			if c.loggedIn() && c.Token != cfg.Token && !slices.ContainsFunc(cfg.PendingLogouts,
+				func(q PendingLogout) bool { return q.Token == c.Token }) {
+				cfg.PendingLogouts = append(cfg.PendingLogouts, PendingLogout{URL: c.URL, Token: c.Token})
+			}
 			*c = cfg
 		}); err != nil {
 			s.mu.Unlock()
@@ -115,6 +125,14 @@ func (s *Syncer) pollLogin(ctx context.Context) {
 		}
 		s.cfgLoaded = false // relê o arquivo novo na próxima consulta
 		s.revokedToken, s.lastError = "", ""
+		// O login acabou de falar com o servidor: os logouts pendentes dele
+		// saem já nesta volta, sem esperar a espera de uma queda longa.
+		key := syncproto.ServerKey(url)
+		for _, p := range cfg.PendingLogouts {
+			if syncproto.ServerKey(p.URL) == key {
+				delete(s.logoutTries, p.Token)
+			}
+		}
 		// Ainda travado: nenhuma rota usa o login novo com o estado do antigo.
 		// Se falhar, o worker tenta de novo antes do próximo envio.
 		changed, err := s.claimLocked(&cfg)

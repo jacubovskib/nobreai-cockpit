@@ -394,7 +394,7 @@ type teamOwner struct {
 // inteiro, com o título. Noutro servidor, as chaves e ligações eram do antigo:
 // apaga tudo, inclusive os avisos de desligamento pendentes.
 func (s *Store) ClaimTeamSync(url string, deviceID int64) (TeamClaim, error) {
-	url = normServerURL(url)
+	url = syncproto.ServerKey(url)
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return "", err
@@ -408,7 +408,7 @@ func (s *Store) ClaimTeamSync(url string, deviceID int64) (TeamClaim, error) {
 	claim := ClaimPrimeiro
 	switch {
 	case !ok:
-	case normServerURL(cur.URL) != url:
+	case syncproto.ServerKey(cur.URL) != url:
 		claim = ClaimServidor
 		for _, q := range []string{`DELETE FROM team_outbox`, `DELETE FROM team_cards`, `DELETE FROM team_links`,
 			`DELETE FROM settings WHERE key = '` + kvPendingUnlinks + `'`} {
@@ -432,16 +432,6 @@ func (s *Store) ClaimTeamSync(url string, deviceID int64) (TeamClaim, error) {
 		return "", err
 	}
 	return claim, tx.Commit()
-}
-
-// normServerURL é a forma usada para comparar o servidor do dono: a URL
-// normalizada (https://Time.X:443/ = https://time.x; localhost = 127.0.0.1)
-// ou, se ela não normaliza, o texto sem espaços nem barra final, como antes.
-func normServerURL(raw string) string {
-	if u, err := syncproto.NormalizeServerURL(raw); err == nil {
-		return u
-	}
-	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
 // PendingUnlink é um aviso de desligamento que ainda não chegou ao servidor

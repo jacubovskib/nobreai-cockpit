@@ -293,3 +293,18 @@ func TestTeamStatus_MostraLogoutPendente(t *testing.T) {
 		t.Fatalf("sem pendência mostrou: %q", r.stdout)
 	}
 }
+
+func TestTeamLogout_Pendente(t *testing.T) {
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/team" {
+			w.Write([]byte(`{"status":{"connected":false,"url":"","pending_logout":true},"links":[],"share_cost":true}`))
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	r := runTeam(t, addr, "", nil, "team", "logout")
+	want := "Desconectado.\no servidor do time ainda não confirmou; o Cockpit tenta de novo sozinho.\n"
+	if r.code != 0 || r.stdout != want {
+		t.Fatalf("%+v", r)
+	}
+}

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -212,7 +211,7 @@ type owner struct {
 // claimLocked registra o login atual como dono do estado local (ver
 // store.ClaimTeamSync). Chamar com s.mu travado; devolve se algo mudou.
 func (s *Syncer) claimLocked(cfg *Config) (bool, error) {
-	o := owner{normURL(cfg.URL), cfg.DeviceID}
+	o := owner{syncproto.ServerKey(cfg.URL), cfg.DeviceID}
 	if s.owner == o {
 		return false, nil
 	}
@@ -226,14 +225,6 @@ func (s *Syncer) claimLocked(cfg *Config) (bool, error) {
 		return true, nil
 	}
 	return false, nil
-}
-
-// normURL é a URL normalizada do servidor ou, se não normaliza, o texto sem barra final.
-func normURL(raw string) string {
-	if u, err := syncproto.NormalizeServerURL(raw); err == nil {
-		return u
-	}
-	return strings.TrimRight(strings.TrimSpace(raw), "/")
 }
 
 // ensureOwner confere o dono do estado local antes de qualquer envio: um
@@ -345,7 +336,9 @@ func (s *Syncer) sendPendingLogouts(ctx context.Context) {
 		if now.Before(r.next) {
 			continue
 		}
-		err := (&Client{URL: p.URL, Token: p.Token, HC: s.HC}).Logout(ctx)
+		lctx, cancel := context.WithTimeout(ctx, logoutTimeout)
+		err := (&Client{URL: p.URL, Token: p.Token, HC: s.HC}).Logout(lctx)
+		cancel()
 		if err != nil && retryable(err) {
 			r.attempts++
 			r.next = now.Add(backoff(r.attempts))
@@ -561,13 +554,16 @@ func (s *Syncer) Status() Status {
 
 // Logout avisa o servidor e tira o login do team.json. Se o aviso não chega
 // (rede fora, 5xx, 408, 429), o token fica em pending_logouts e o worker
-// reenvia; sem nada pendente, o arquivo é apagado.
+// reenvia; sem nada pendente, o arquivo é apagado. Sem login ativo, descarta
+// os logouts pendentes: é a saída quando o servidor antigo sumiu de vez.
 func (s *Syncer) Logout(ctx context.Context) error {
 	s.mu.Lock()
 	s.login = nil // um login por código em andamento não grava mais nada
 	s.mu.Unlock()
 	var pend *PendingLogout
-	if cfg := s.config(); cfg.loggedIn() {
+	cfg := s.config()
+	discard := !cfg.loggedIn()
+	if !discard {
 		lctx, cancel := context.WithTimeout(ctx, logoutTimeout)
 		err := s.client(cfg).Logout(lctx)
 		cancel()
@@ -581,11 +577,17 @@ func (s *Syncer) Logout(ctx context.Context) error {
 	s.mu.Lock()
 	err := s.editConfigLocked(func(c *Config) {
 		c.URL, c.Token, c.DeviceID, c.Member = "", "", 0, Member{}
+		if discard {
+			c.PendingLogouts = nil
+		}
 		if pend != nil && !slices.ContainsFunc(c.PendingLogouts, func(q PendingLogout) bool { return q.Token == pend.Token }) {
 			c.PendingLogouts = append(c.PendingLogouts, *pend)
 		}
 	})
 	if err == nil {
+		if discard {
+			s.logoutTries = nil
+		}
 		if pend != nil {
 			// A tentativa de agora conta como a primeira falha.
 			s.setLogoutTry(pend.Token, retry{attempts: 1, next: s.now().Add(backoff(1))})

@@ -91,5 +91,23 @@ func TestNormalizeServerURL(t *testing.T) {
 		if _, err := NormalizeServerURL(ruim); err == nil {
 			t.Errorf("%q deveria ser recusada", ruim)
 		}
+	} // usuário e senha na URL: recusa
+	for _, u := range []string{"https://user:pw@time.x", "https://user@time.x"} {
+		if _, err := NormalizeServerURL(u); err == nil || err.Error() != "tire usuário e senha da URL" {
+			t.Errorf("%q: erro = %v", u, err)
+		}
+	}
+}
+
+func TestServerKey(t *testing.T) {
+	if ServerKey("http://localhost:7430/") != ServerKey("http://127.0.0.1:7430") {
+		t.Error("localhost e 127.0.0.1 em http deveriam ser o mesmo servidor")
+	}
+	if ServerKey("HTTPS://Time.X:443/") != "https://time.x" {
+		t.Errorf("https = %q", ServerKey("HTTPS://Time.X:443/"))
+	}
+	// o que não normaliza volta sem espaços nem barra final
+	if got := ServerKey(" http://time.x/ "); got != "http://time.x" {
+		t.Errorf("sem normalizar = %q", got)
 	}
 }

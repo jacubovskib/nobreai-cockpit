@@ -31,6 +31,9 @@ func (c *cli) team(args []string) error {
 			return err
 		}
 		fmt.Fprintln(c.out, "Desconectado.")
+		if r, err := c.client().TeamStatus(ctx()); err == nil && r.Status.PendingLogout {
+			fmt.Fprintln(c.out, "o servidor do time ainda não confirmou; o Cockpit tenta de novo sozinho.")
+		}
 		return nil
 	case "link":
 		return c.teamLink(rest)

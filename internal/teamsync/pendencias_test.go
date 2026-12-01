@@ -189,3 +189,123 @@ func TestLogin_GravaURLNormalizada(t *testing.T) {
 		t.Fatalf("config = %+v %v, quer %s", cfg, err, e.srv.URL)
 	}
 }
+
+// Queda longa: a espera do logout pendente chega ao teto de 10 min. O login
+// novo prova que o servidor voltou: o logout sai na mesma volta e o card é
+// assumido pelo dispositivo novo, sem esperar a espera acabar.
+func TestSyncer_LogoutPendenteDepoisDeQuedaLongaSaiNoLogin(t *testing.T) {
+	e := newSyncEnv(t)
+	e.loginWeb()
+	c := e.card("Login")
+	e.tick()
+	k1, _ := e.local.TeamKeys()
+	old, _ := LoadConfig(e.cfgPath)
+	e.force(rotaLogout, 503)
+	must(t, e.sy.Logout(context.Background()))
+	for range 12 {
+		e.clock.Add(5 * time.Minute)
+		e.tick()
+	}
+	e.force(rotaLogout, 0)
+	e.loginWeb()
+	if !e.revoked(old.DeviceID) {
+		t.Fatal("o dispositivo antigo não foi revogado na volta do login")
+	}
+	tc, _ := e.local.TeamCard(c.ID)
+	if s, _ := e.st.Card(k1[c.ID]); tc.Error != "" || !s.Synced {
+		t.Fatalf("card não assumido na volta do login: erro=%q synced=%v", tc.Error, s.Synced)
+	}
+	if s := e.sy.Status(); s.PendingLogout || s.Rejected != 0 {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+// Login de novo sem logout: o token antigo vira logout pendente, o dispositivo
+// antigo é revogado e o novo assume os cards, sem recusa.
+func TestSyncer_LoginDeNovoSemLogoutRevogaOAntigo(t *testing.T) {
+	e := newSyncEnv(t)
+	e.loginWeb()
+	c := e.card("Login")
+	e.tick()
+	k1, _ := e.local.TeamKeys()
+	old, _ := LoadConfig(e.cfgPath)
+	e.loginWeb()
+	cur, _ := LoadConfig(e.cfgPath)
+	if cur == nil || cur.Token == old.Token || len(cur.PendingLogouts) != 0 {
+		t.Fatalf("team.json = %+v", cur)
+	}
+	if !e.revoked(old.DeviceID) || e.revoked(cur.DeviceID) {
+		t.Fatalf("revogados: antigo=%v novo=%v", e.revoked(old.DeviceID), e.revoked(cur.DeviceID))
+	}
+	tc, _ := e.local.TeamCard(c.ID)
+	if s, _ := e.st.Card(k1[c.ID]); tc.Error != "" || !s.Synced || len(e.serverCards()) != 1 {
+		t.Fatalf("erro=%q synced=%v servidor=%d", tc.Error, s.Synced, len(e.serverCards()))
+	}
+	if s := e.sy.Status(); s.Rejected != 0 || s.PendingLogout {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+// Logout sem login ativo descarta os logouts pendentes (saída quando o
+// servidor antigo sumiu de vez) e apaga o team.json.
+func TestSyncer_LogoutSemLoginDescartaPendentes(t *testing.T) {
+	e := newSyncEnv(t)
+	e.loginWeb()
+	e.down.Store(true)
+	must(t, e.sy.Logout(context.Background()))
+	if !e.sy.Status().PendingLogout {
+		t.Fatal("logout não ficou pendente")
+	}
+	must(t, e.sy.Logout(context.Background()))
+	if c, err := LoadConfig(e.cfgPath); c != nil || err != nil {
+		t.Fatalf("team.json continua: %+v %v", c, err)
+	}
+	if s := e.sy.Status(); s.PendingLogout {
+		t.Fatalf("status = %+v", s)
+	}
+}
+
+// pendingWithRejected deixa um logout pendente (503) e um card recusado.
+func (e *syncEnv) pendingWithRejected() int64 {
+	e.t.Helper()
+	e.loginWeb()
+	c := e.card("Login")
+	e.tick()
+	must(e.t, e.local.DropFromOutbox(c.ID, "o card PRD-1 pertence a outro dispositivo"))
+	e.force(rotaLogout, 503)
+	must(e.t, e.sy.Logout(context.Background()))
+	return c.ID
+}
+
+// 401 no logout pendente: o dispositivo já está revogado. Confirma, tira a
+// entrada e devolve os recusados à fila.
+func TestSyncer_LogoutPendente401Confirma(t *testing.T) {
+	e := newSyncEnv(t)
+	id := e.pendingWithRejected()
+	e.force(rotaLogout, 401)
+	e.clock.Add(5 * time.Second)
+	e.tick()
+	if c, _ := LoadConfig(e.cfgPath); c != nil {
+		t.Fatalf("team.json continua: %+v", c)
+	}
+	tc, _ := e.local.TeamCard(id)
+	if _, _, _, ok := e.outbox(id); tc.Error != "" || !ok {
+		t.Fatalf("recusado não voltou à fila: erro=%q na fila=%v", tc.Error, ok)
+	}
+}
+
+// Outro 4xx final: a entrada sai, mas os recusados ficam como estão.
+func TestSyncer_LogoutPendente4xxFinalSaiSemDevolver(t *testing.T) {
+	e := newSyncEnv(t)
+	id := e.pendingWithRejected()
+	e.force(rotaLogout, 403)
+	e.clock.Add(5 * time.Second)
+	e.tick()
+	if c, _ := LoadConfig(e.cfgPath); c != nil {
+		t.Fatalf("team.json continua: %+v", c)
+	}
+	tc, _ := e.local.TeamCard(id)
+	if _, _, _, ok := e.outbox(id); tc.Error == "" || ok {
+		t.Fatalf("recusado voltou: erro=%q na fila=%v", tc.Error, ok)
+	}
+}
