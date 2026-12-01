@@ -69,6 +69,7 @@ type Auth struct {
 	semOnce sync.Once
 	sem     chan struct{}
 	porIP   limiteIP // limite por IP do cliente (limiteip.go)
+	global  baldes   // limite de todas as origens, chave chaveGlobal (limiteip.go)
 
 	// Limite por IP do início do login de dispositivo, no mesmo esquema de
 	// baldes do login, mas com as regras de regraInicioDispositivo.
@@ -299,16 +300,18 @@ func (a *Auth) AcceptInvite(token, name, password, ip string) (store.Member, err
 //
 // Ordem, do mais barato ao mais caro, para que nada chegue ao bcrypt sem passar
 // pelos limites: e-mail implausível → ErrInvalid sem gravar nada; balde do IP
-// (ou, no IPv6, do /48) vazio → ErrTooMany (limiteip.go); par já bloqueado
-// (consulta só de leitura) → ErrTooMany. Só então o login ocupa uma vaga do
-// semáforo de bcrypt (sem vaga a tempo → ErrBusy, sem gravar), registra a
+// (ou, no IPv6, do /48) vazio → ErrTooMany (limiteip.go); balde global vazio
+// e par (e-mail, ip) não conhecido → ErrTooMany (o par conhecido passa sem
+// ficha global); par já bloqueado (consulta só de leitura) → ErrTooMany. Só
+// então o login ocupa uma vaga do semáforo de bcrypt (sem vaga a tempo →
+// ErrBusy, sem gravar), registra a
 // tentativa (a decisão que vale, em transação) e roda bcrypt. Toda recusa sem
 // bcrypt devolve as fichas. Assim as linhas de login_failures crescem
 // no máximo no ritmo do bcrypt. Com 5 tentativas do par (e-mail, ip) ou 30 do
 // e-mail na janela de 15 minutos recusa com ErrTooMany sem rodar bcrypt e sem
 // gravar (o bloqueio não se prolonga); o teto de 30 não vale para IP de onde o
 // membro já entrou (par conhecido). O sucesso apaga as tentativas do par e
-// devolve a ficha do balde.
+// devolve as fichas dos baldes.
 func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	if !emailPlausivel(email) {
@@ -319,10 +322,29 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	if !a.porIP.tira(ip, now) {
 		return "", store.Member{}, ErrTooMany
 	}
+	// global diz se este login gastou ficha global (o par conhecido com o
+	// global vazio passa sem gastar); devolve repõe só o que foi gasto.
+	global := a.global.tira(regraGlobal, chaveGlobal, now)
+	devolve := func(now time.Time) {
+		a.porIP.devolve(ip, now)
+		if global {
+			a.global.devolve(regraGlobal, chaveGlobal, now)
+		}
+	}
+	if !global {
+		conhecido, err := a.St.LoginKnownIP(email, chave, now)
+		if err != nil || !conhecido {
+			devolve(now) // não rodou bcrypt
+			if err == nil {
+				err = ErrTooMany
+			}
+			return "", store.Member{}, err
+		}
+	}
 	since := now.Add(-failWindow)
 	bloq, err := a.St.LoginBlocked(email, chave, now, since, maxFailuresIP, maxFailuresAll)
 	if err != nil || bloq {
-		a.porIP.devolve(ip, now) // não rodou bcrypt
+		devolve(now) // não rodou bcrypt
 		if err == nil {
 			err = ErrTooMany
 		}
@@ -330,7 +352,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	}
 	libera, err := a.vaga()
 	if err != nil {
-		a.porIP.devolve(ip, now) // não rodou bcrypt
+		devolve(now) // não rodou bcrypt
 		return "", store.Member{}, err
 	}
 	defer libera()
@@ -340,7 +362,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 		return "", store.Member{}, err
 	}
 	if !ok {
-		a.porIP.devolve(ip, now)
+		devolve(now)
 		return "", store.Member{}, ErrTooMany
 	}
 	m, err := a.St.MemberByEmail(email)
@@ -361,7 +383,7 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	if err := a.St.CompleteLogin(email, chave, hashToken(tok), m.ID, now, now.Add(sessionTTL)); err != nil {
 		return "", store.Member{}, err
 	}
-	a.porIP.devolve(ip, now)
+	devolve(now)
 	return tok, m, nil
 }
 

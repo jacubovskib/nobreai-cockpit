@@ -15,6 +15,11 @@ import (
 //     minuto). Quem tem um /48 tem 65.536 /64; sem esse balde passaria ~10.900
 //     tentativas/s e tomaria as 4 vagas de bcrypt de todo mundo.
 //
+// Acima deles há um balde global, de todas as origens (regraGlobal: rajada de
+// 100, uma ficha por segundo): quem tem um /32 IPv6 usa muitos /48 e passaria
+// pelos baldes por IP. Com o global vazio só entra o par (e-mail, IP)
+// conhecido (login certo, convite ou redefinição desse IP), sem gastar ficha.
+//
 // Cada login que chega ao bcrypt gasta uma ficha de cada balde; o login certo
 // as devolve, então quem tem a senha não é limitado pelos baldes.
 //
@@ -27,6 +32,14 @@ const (
 	ipRefill    = 6 * time.Second
 	blocoBurst  = 40
 	blocoRefill = 1500 * time.Millisecond
+
+	// Limite global, somando todas as origens: rajada de 100, uma ficha por
+	// segundo (60 por minuto). Quem tem um /32 IPv6 tem 65.536 /48 e passaria
+	// pelos baldes por IP; 1 bcrypt/s é pouco perto das 4 vagas (custo 12,
+	// ~16/s), então as vagas sobram para quem entra de IP conhecido. A rajada
+	// passa da do /48 (40) para um bloco sozinho não esvaziar o global.
+	globalBurst  = 100
+	globalRefill = time.Second
 
 	// Poda: a cada minuto saem os baldes cheios (parados há rajada*recarga),
 	// que equivalem a balde novo. Com ipMaxKeys chaves mesmo depois da poda, o
@@ -42,9 +55,13 @@ type regra struct {
 }
 
 var (
-	regraIP    = regra{ipBurst, ipRefill}
-	regraBloco = regra{blocoBurst, blocoRefill}
+	regraIP     = regra{ipBurst, ipRefill}
+	regraBloco  = regra{blocoBurst, blocoRefill}
+	regraGlobal = regra{globalBurst, globalRefill}
 )
+
+// chaveGlobal é a chave única do balde global (Auth.global).
+const chaveGlobal = "*"
 
 type balde struct {
 	fichas float64

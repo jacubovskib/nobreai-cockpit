@@ -1082,3 +1082,157 @@ func TestLogin_ParConhecidoIPv6PorBloco64(t *testing.T) {
 		t.Fatalf("outro /64 do mesmo /48: %v", err)
 	}
 }
+
+// ipDoBloco48 devolve um IPv6 num /48 próprio para cada i (um /32 inteiro dá
+// 65.536 desses).
+func ipDoBloco48(i int) string {
+	return "2001:db8:" + strconv.FormatInt(int64(i), 16) + "::1"
+}
+
+// ipv4N devolve um IPv4 distinto para cada i (até 65.536).
+func ipv4N(i int) string {
+	return "10.9." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256)
+}
+
+// Uma enxurrada de muitos /48 (um /32 inteiro) passa pelos baldes por IP, mas
+// esbarra no limite global: chega ao bcrypt no máximo a rajada global, IP
+// nunca visto fica barrado e, a cada globalRefill, entra mais um.
+func TestLogin_EnxurradaDeMuitosBlocos48EsbarraNoGlobal(t *testing.T) {
+	e := novo(t)
+	chamadas := 0
+	e.a.compare = func(hash, pw []byte) error {
+		if string(pw) == "errada" {
+			chamadas++
+			return bcrypt.ErrMismatchedHashAndPassword
+		}
+		return bcrypt.CompareHashAndPassword(hash, pw)
+	}
+	const n = 3 * globalBurst
+	many := 0
+	for i := 0; i < n; i++ {
+		_, _, err := e.a.Login("x"+strconv.Itoa(i)+"@x.com", "errada", ipDoBloco48(i))
+		switch {
+		case errors.Is(err, ErrTooMany):
+			many++
+		case !errors.Is(err, ErrInvalid):
+			t.Fatalf("erro inesperado: %v", err)
+		}
+	}
+	if chamadas > globalBurst || many != n-chamadas {
+		t.Fatalf("bcrypts = %d (máx. %d), ErrTooMany = %d", chamadas, globalBurst, many)
+	}
+	if n := contaFalhas(t, e); n != chamadas {
+		t.Fatalf("barrado pelo limite global gravou: %d linhas para %d bcrypts", n, chamadas)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "198.51.100.7"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP nunca visto com o global vazio: %v", err)
+	}
+	e.now = e.now.Add(globalRefill)
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "198.51.100.7"); err != nil {
+		t.Fatalf("depois de %v: %v", globalRefill, err)
+	}
+}
+
+// Com o limite global vazio, o par conhecido (login certo antes, ou convite)
+// continua entrando, sem gastar ficha global; o mesmo membro de IP nunca
+// visto fica barrado.
+func TestLogin_GlobalVazioDeixaParConhecido(t *testing.T) {
+	e := novo(t)
+	const casa = "2001:db8:ffff:1::1"
+	e.entraDe(t, "ana@x.com", "senha-do-admin", casa)
+	bia := e.aceita(t, "bia@x.com", "Bia", "senha-da-bia-123") // aceite grava ipA
+	esgotaGlobal(t, e)
+	for i := 0; i < 3; i++ {
+		e.entraDe(t, "ana@x.com", "senha-do-admin", "2001:db8:ffff:1::99") // mesmo /64
+		e.entraDe(t, bia.Email, "senha-da-bia-123", ipA)
+	}
+	if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", "192.0.2.77"); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("IP nunca visto: %v", err)
+	}
+	// par conhecido não abre a porta para outro e-mail do mesmo IP
+	if _, _, err := e.a.Login("ninguem@x.com", "errada", ipA); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("outro e-mail do IP conhecido: %v", err)
+	}
+}
+
+// Recusa pelo limite global não roda bcrypt: a ficha do IP volta.
+func TestLogin_GlobalVazioDevolveFichaDoIP(t *testing.T) {
+	e := novo(t)
+	esgotaGlobal(t, e)
+	const ip = "2001:db8:eeee:1::1"
+	for i := 0; i < 2*ipBurst; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ip); !errors.Is(err, ErrTooMany) {
+			t.Fatalf("tentativa %d: %v", i, err)
+		}
+	}
+	if f := e.a.porIP.porChave.m[chaveIP(ip)].fichas; f != ipBurst {
+		t.Fatalf("fichas do /64 = %v, quero %d", f, ipBurst)
+	}
+	if f := e.a.porIP.porBloco.m[blocoIP(ip)].fichas; f != blocoBurst {
+		t.Fatalf("fichas do /48 = %v, quero %d", f, blocoBurst)
+	}
+}
+
+// Login certo devolve a ficha global: muitos membros entrando de IPs novos
+// não esgotam o limite.
+func TestLogin_AcertoDevolveFichaGlobal(t *testing.T) {
+	e := novo(t)
+	for i := 0; i < 3*globalBurst; i++ {
+		e.entraDe(t, "ana@x.com", "senha-do-admin", ipv4N(i))
+	}
+}
+
+// Recusas antes do bcrypt (par bloqueado, sem vaga no semáforo) devolvem a
+// ficha global.
+func TestLogin_RecusaSemBcryptDevolveFichaGlobal(t *testing.T) {
+	e := novo(t)
+	e.a.MaxConcurrent = 1 // antes do primeiro login: o semáforo nasce nele
+	e.a.BusyTimeout = time.Millisecond
+	e.esgotaTeto(t, "ana@x.com")
+	for i := 0; i < 2*globalBurst; i++ {
+		if _, _, err := e.a.Login("ana@x.com", "senha-do-admin", ipv4N(i)); !errors.Is(err, ErrTooMany) {
+			t.Fatalf("bloqueada %d: %v", i, err)
+		}
+	}
+	entrou, solta := make(chan struct{}), make(chan struct{})
+	e.a.compare = func(hash, pw []byte) error {
+		if string(pw) == "segura" {
+			close(entrou)
+			<-solta
+			return bcrypt.ErrMismatchedHashAndPassword
+		}
+		return bcrypt.CompareHashAndPassword(hash, pw)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := e.a.Login("bia@x.com", "segura", "192.0.2.1")
+		done <- err
+	}()
+	<-entrou
+	for i := 0; i < 2*globalBurst; i++ {
+		if _, _, err := e.a.Login("bia@x.com", "errada", ipv4N(1000+i)); !errors.Is(err, ErrBusy) {
+			t.Fatalf("sem vaga %d: %v", i, err)
+		}
+	}
+	close(solta)
+	if err := <-done; !errors.Is(err, ErrInvalid) {
+		t.Fatalf("login que segurava a vaga: %v", err)
+	}
+	// 30 bcrypts do teto + 1 do que segurava a vaga: o global ainda tem fichas
+	if _, _, err := e.a.Login("ninguem@x.com", "errada", "192.0.2.200"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("IP novo depois das recusas: %v", err)
+	}
+}
+
+// esgotaGlobal gasta as fichas globais com senhas erradas de /48 distintos.
+func esgotaGlobal(t *testing.T, e *env) {
+	t.Helper()
+	for i := 0; i < globalBurst; i++ {
+		if _, _, err := e.a.Login("x"+strconv.Itoa(i)+"@x.com", "errada", ipDoBloco48(i)); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("atacante %d: %v", i, err)
+		}
+	}
+	if _, _, err := e.a.Login("x@x.com", "errada", ipDoBloco48(globalBurst)); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("global deveria estar vazio: %v", err)
+	}
+}
