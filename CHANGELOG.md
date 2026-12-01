@@ -20,14 +20,17 @@ Como escrever:
 
 ### Novidades
 
-- **Terminais em abas no painel.** O painel de terminais ganha uma faixa de
-  abas. O × fecha o terminal depois de pedir confirmação com o nome dele, e
-  o Novo terminal já pede o título. (NAC-79)
+- **Terminais em abas no painel.** O painel aberto ganha uma aba por
+  terminal da grade, e clicar numa aba troca o terminal grande. O × encerra
+  o agente e tira o terminal da grade e do painel, depois de pedir
+  confirmação com o nome dele. O Novo terminal pede um título, que aparece
+  na aba, no cabeçalho do painel e no tile. (NAC-79)
 
 ### Experimental
 
-- **Servidor do time (`nobre-team`).** Um binário novo para o time: login com
-  convites e sessões, board, página do card, novo card colando markdown e
+- **Servidor do time (`nobre-team`).** Um binário novo para o time, que por
+  enquanto é compilado a partir do código (`make build-team`) e não vem nos
+  pacotes da release. Tem login com convites e sessões, board, página do card, novo card colando markdown e
   administração de membros e dispositivos. Tem limite de tentativas de login
   por IP (IPv6 agrupado por /64 e /48) e recuperação de conta. (NAC-35)
 - **Sincronização com o servidor do time.** `nobre team login`, `link`,
@@ -35,13 +38,15 @@ Como escrever:
   projetos ligados. Há também a tela Configuração › Time e a chave do time
   nos cards. Ainda falta o teste de ponta a ponta. (NAC-35)
 
-## v0.2.0 — 2026-12-01
+## v0.2.0 — 2026-11-30
 
 ### Novidades
 
-- **Terminais em grade.** Os terminais da plataforma ficam lado a lado, com
-  abas, e dá para arrastar e redimensionar. O desenho usa WebGL e a saída
-  vem agrupada. (NAC-63)
+- **Terminais em grade.** A tela Terminais deixa de ser uma tabela e vira
+  uma grade de 1 a 3 colunas. Tem abas por projeto, chips por subprojeto e
+  os modos Simples e Detalhado, e dá para arrastar e redimensionar cada
+  terminal. O desenho usa WebGL, para seguir leve com vários agentes
+  escrevendo ao mesmo tempo. (NAC-63)
 - **Medidores no terminal.** Cada terminal mostra quanto do contexto já foi
   usado, e o topo da tela mostra o uso do plano. O botão **Limpar e
   continuar** pede confirmação e abre um agente novo no mesmo card, a partir
@@ -49,12 +54,16 @@ Como escrever:
 - **Barra de entrada, prompts salvos e paleta.** O terminal ganha uma barra
   de entrada, `#` chama um prompt salvo e Ctrl+K abre a paleta de comandos.
   (NAC-63)
-- **Painel grande e Novo terminal.** Um terminal pode ocupar o painel inteiro,
-  a coluna de peças fica ao lado e o botão Novo terminal abre um terminal
-  num clique. (NAC-63)
+- **Painel do terminal e Novo terminal.** Qualquer terminal da grade abre
+  num painel que sobe de baixo, com o terminal grande e a coluna de peças ao
+  lado. O botão Novo terminal cria um terminal pela própria página, com ou
+  sem card. (NAC-63)
 - **Tipos e hierarquia de cards.** Um card pode ser épico, história, tarefa
-  ou bug, e pode ficar dentro de outro (`nobre card set --type … --epic …`).
-  (NAC-55)
+  ou bug, e as filhas de um épico podem estar em projetos diferentes. A
+  coluna do épico é calculada pelas filhas, e ele mostra o progresso e o
+  custo somado. O card ganha prioridade, labels e story points, e o board
+  ganha filtros por épico, por tipo e "Esperando você". O agente classifica
+  com `nobre card set --type … --epic …`. (NAC-55)
 - **Nome NobreAI OS e board enxuto.** O nome aparece na barra lateral e no
   título da aba. O board ganha uma faixa com o que espera por você, uma ação
   por coluna, busca, e o mover de coluna vai para o menu ⋯. (NAC-61)
@@ -75,7 +84,8 @@ Como escrever:
 
 ## v0.1.0 — 2026-11-25
 
-Primeira versão publicada com binários prontos para macOS e Linux.
+Primeira versão publicada com binários prontos para macOS e Linux. Este
+resumo foi montado depois, a partir do histórico, e lista o principal.
 
 ### Novidades
 
@@ -95,5 +105,12 @@ Primeira versão publicada com binários prontos para macOS e Linux.
 - **Memórias do agente** guardadas no Cockpit. (NAC-38)
 - **Sessão filha**, para dois processos na mesma conversa. (NAC-39)
 - **Integrações** com o Kiro e o RTK. (NAC-42, NAC-34)
-- **Saúde da integração**, com aviso às sessões abertas. Também
-  `nobre setup --remover` e `make uninstall`. (NAC-6)
+- **Saúde da integração**, com aviso às sessões abertas. (NAC-6)
+- **Configurações em vigor** e motivo da pausa do card. (NAC-4)
+- `nobre setup --remover` e `make uninstall` para desinstalar.
+
+### Correções
+
+- O daemon pega o PATH do shell de login na hora de usar, e não só ao
+  iniciar. (NAC-16)
+- O aviso de plano mostra só as edições do card atual. (NAC-50)
