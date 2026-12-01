@@ -105,6 +105,7 @@ interface TileActions {
   drop(id: string, after: boolean): void
   dragEnd(): void
   restarted(terminalId: string): void // "Limpar e continuar" abriu o agente novo neste terminal
+  closed(id: string): void // × fechou o terminal: atualiza a lista
 }
 
 interface SlotProps {
@@ -133,12 +134,13 @@ const TileSlot = memo(function TileSlot({ t, span, h, actions, ...rest }: SlotPr
   const onDropTile = useCallback((after: boolean) => actions.drop(id, after), [actions, id])
   const onOpen = useCallback(() => actions.open(id), [actions, id])
   const onRestarted = useCallback((tid: string) => actions.restarted(tid), [actions])
+  const onClosed = useCallback(() => actions.closed(id), [actions, id])
   return (
     <GridTile
       {...rest} t={t} size={size}
       onFocus={onFocus} onWake={onWake} onStep={onStep} onToggleFull={onToggleFull} onResize={onResize}
       onDragStart={onDragStart} onDragOverTile={onDragOverTile} onDropTile={onDropTile} onDragEnd={actions.dragEnd}
-      onOpen={onOpen} onRestarted={onRestarted}
+      onOpen={onOpen} onRestarted={onRestarted} onClosed={onClosed}
     />
   )
 })
@@ -218,6 +220,7 @@ export function Terminals() {
     },
     dragEnd() { dragging.current = null; setMark(null) },
     restarted(terminalId) { setPendingFocus(terminalId) },
+    closed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
   }), [])
 
   // Mais novo primeiro, como a tabela de antes; terminal novo entra no início.

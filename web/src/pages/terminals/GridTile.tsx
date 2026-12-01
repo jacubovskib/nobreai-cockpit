@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { isLive, type TerminalInfo } from '../../api/terminals'
+import { customTitle, isLive, type TerminalInfo } from '../../api/terminals'
 import type { Project } from '../../api/types'
 import { useWithProject } from '../../app/project'
 import { ProjectTag } from '../../ui/ProjectTag'
@@ -14,6 +14,7 @@ import { CtxChip, CtxStrip, CtxWarning } from './TileContext'
 import { RestartPanel, overlay } from './TileRestart'
 import { TileInput } from './TileInput'
 import { dropDraft } from './inputDrafts'
+import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
 
 export interface GridTileProps {
   t: TerminalInfo; project: Project | null; projects: Project[]
@@ -34,6 +35,7 @@ export interface GridTileProps {
   whereStopped?: string; whereStoppedAt?: string | null   // "Onde parei" do card da sessão casada
   onOpen?(): void          // abre o terminal no painel grande
   onRestarted?(terminalId: string): void                  // o agente novo abriu no terminal terminalId
+  onClosed?(): void        // o DELETE deu certo: o terminal saiu da lista
 }
 
 const btn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 28, minHeight: 28, padding: '0 8px', borderRadius: 6, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)', font: 'inherit', cursor: 'pointer' }
@@ -53,7 +55,6 @@ function GridTileView(p: GridTileProps) {
   const [status, setStatus] = useState<Status>('conectando')
   const [endedHere, setEndedHere] = useState(false)
   const [menu, setMenu] = useState(false)
-  const [confirming, setConfirming] = useState(false)
   const [hint, setHint] = useState('')
   // Sessão em que o painel abriu: depois de aberto ele não depende mais de canRestart
   // nem do sessionId atual (um /clear troca a sessão do tile).
@@ -61,6 +62,8 @@ function GridTileView(p: GridTileProps) {
   const [cleared, setCleared] = useState(false)
 
   const ended = !isLive(t) || endedHere
+  const close = useCloseTerminal({ id: t.id, live: !ended, onClosed: () => p.onClosed?.() })
+  const title = customTitle(t)
   const agent = agentInfo(t.agent)
   const card = p.cardKey ?? t.card_key
   const limit = p.ctxLimit ?? CTX_DEFAULT_LIMIT
@@ -73,9 +76,9 @@ function GridTileView(p: GridTileProps) {
   // Em pausa o terminal é desmontado: ao ligar de novo abre assistindo.
   useEffect(() => {
     if (live) return
-    setRo(true); setStatus('conectando'); setMenu(false); setConfirming(false)
+    setRo(true); setStatus('conectando'); setMenu(false); close.cancel()
   }, [live])
-  useEffect(() => { if (!live || ended) { setMenu(false); setConfirming(false) } }, [live, ended])
+  useEffect(() => { if (!live || ended) { setMenu(false); close.cancel() } }, [live, ended])
   // Encerrado, o rascunho da barra não tem mais para onde ir.
   useEffect(() => { if (ended) dropDraft(t.id) }, [ended, t.id])
 
@@ -138,7 +141,7 @@ function GridTileView(p: GridTileProps) {
     <section
       ref={root}
       data-tile={t.id}
-      aria-label={`Terminal ${agent.name}${card ? ` do card ${card}` : ''}`}
+      aria-label={`${title ? `${title} — ` : ''}Terminal ${agent.name}${card ? ` do card ${card}` : ''}`}
       onClick={p.onFocus}
       onFocus={p.onFocus}
       onDragOver={(e) => { e.preventDefault(); p.onDragOverTile(isAfter(e.clientX)) }}
@@ -163,6 +166,7 @@ function GridTileView(p: GridTileProps) {
         style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: 13 }}
       >
         <span aria-hidden="true" title="Arrastar para reordenar" style={{ cursor: 'grab', color: 'var(--text-2)' }}>⠿</span>
+        {title && <span style={{ fontWeight: 700 }}>{title}</span>}
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
           <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agent.color} /></svg>
           {agent.name}
@@ -206,9 +210,9 @@ function GridTileView(p: GridTileProps) {
               {canRestart
                 ? <button type="button" role="menuitem" style={menuItem} onClick={openRestart}>Limpar e continuar</button>
                 : p.sessionId && <button type="button" role="menuitem" style={menuItem} disabled>Limpar e continuar (precisa de um card)</button>}
-              <button type="button" role="menuitem" style={{ ...menuItem, color: 'var(--err)' }} onClick={() => { setMenu(false); setConfirming(true) }}>Encerrar agente</button>
             </div>
           )}
+          <button type="button" style={btn} aria-label="Fechar terminal" disabled={close.busy} onClick={close.request}>×</button>
         </span>
       </header>
       {showCtx && canRestart && !restartBusy && ctxLevel(pct, limit) !== 'ok' && (
@@ -217,13 +221,7 @@ function GridTileView(p: GridTileProps) {
       {showCtx && !simple && (
         <CtxStrip pct={pct} tokens={p.ctxTokens ?? 0} windowTokens={p.ctxWindow ?? 0} pctOnly={p.ctxPctOnly ?? false} limit={limit} onClear={canRestart && !restartBusy ? openRestart : undefined} />
       )}
-      {confirming && live && !ended && (
-        <span role="group" aria-label="Confirmar encerramento" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '6px 8px', borderBottom: '1px solid var(--border)' }}>
-          <span style={{ fontSize: 13 }}>Encerrar o agente e o terminal?</span>
-          <button type="button" style={btnDanger} onClick={() => { setConfirming(false); term.current?.kill() }}>Sim, encerrar</button>
-          <button type="button" style={btn} onClick={() => setConfirming(false)}>Cancelar</button>
-        </span>
-      )}
+      <CloseConfirm s={close} />
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', position: 'relative' }}>
         {live ? (
           <div data-interactive={ro ? undefined : '1'} style={{ flex: 1, minWidth: 0, padding: 4 }}>
@@ -260,7 +258,7 @@ function GridTileView(p: GridTileProps) {
           <div style={overlay}>
             <div role="status">Contexto limpo. O agente novo abriu em outro terminal.</div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {live && !ended && <button type="button" style={btnDanger} onClick={() => setConfirming(true)}>Encerrar este terminal</button>}
+              {live && !ended && <button type="button" style={btnDanger} onClick={close.request}>Encerrar este terminal</button>}
               <button type="button" style={btn} onClick={() => setCleared(false)}>Fechar</button>
             </div>
           </div>
