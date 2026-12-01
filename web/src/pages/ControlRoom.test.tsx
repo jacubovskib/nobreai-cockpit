@@ -5,13 +5,13 @@ import { ControlRoom } from './ControlRoom'
 import { CardsList } from './CardsList'
 import { Board } from './Board'
 import type { Overview, CardSummary } from '../api/types'
-import { CurrencyContext } from '../ui/money'
+import { CurrencyContext } from '../ui/currency'
 
 const total = { key: '', agent: '', day: '', sessions: 0, input: 0, output: 0, cache_write: 0, cache_read: 0, cost_usd: 0, unpriced: false }
 const overview: Overview = {
   active: [],
   today: {
-    active_agents: 0, cards_in_progress: 1, cards_without_live_session: 1, cost_usd: 1.5, cost_unpriced: false,
+    active_agents: 0, cards_in_progress: 1, cards_without_live_session: 1, cost_usd: 1.5, cost_unpriced: false, credits: 0,
     daily_limit_usd: 33, tokens_input: 1000, tokens_output: 500, tokens_cache_write: 0, tokens_cache_read: 0, per_agent: [],
   },
   alerts: [{ kind: 'stale', card_key: 'NAC-38', agent: 'claude', text: 'NAC-38 está em “Em andamento” sem sessão viva há 12 min.' }],
@@ -128,6 +128,18 @@ describe('ControlRoom', () => {
     expect(screen.getByText('+ sem preço')).toBeInTheDocument()
   })
 
+  it('gasto de hoje por agente mostra os créditos ao lado, sem somar', async () => {
+    const per_agent = [
+      { agent: 'claude', spent_usd: 5, daily_usd: 10, pct: 50, warn_pct: 80, action: 'warn', unpriced: false, credits: 0 },
+      { agent: 'kiro', spent_usd: 0, daily_usd: 0, pct: 0, warn_pct: 0, action: '', unpriced: false, credits: 12.5 },
+    ]
+    mock({ '/api/overview': { ...overview, today: { ...overview.today, per_agent } }, '/api/settings': {} })
+    wrap(<ControlRoom />)
+    const kiro = (await screen.findByTitle('Kiro: sem limite diário'))
+    expect(kiro).toHaveTextContent('US$ 0,00 · 12,50 créditos / sem limite')
+    expect(screen.getByTitle(/^Claude Code:/)).not.toHaveTextContent(/créditos/)
+  })
+
   it('sessão sem card encerrada aparece marcada e permite criar card', async () => {
     const ended = { ...noCard, id: 's2', ended_at: new Date(Date.now() - 3600_000).toISOString() }
     mock({ '/api/overview': { ...overview, alerts: [], no_card: [ended] }, '/api/settings': {} })
@@ -155,7 +167,7 @@ describe('ControlRoom', () => {
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Webhook' } })
     await screen.findByRole('option', { name: 'portal-api' })
     fireEvent.click(screen.getByRole('button', { name: 'Criar tarefa' }))
-    await waitFor(() => expect(calls(fn, 'POST', '/api/cards')).toEqual([{ title: 'Webhook', goal: '', project_id: 3 }]))
+    await waitFor(() => expect(calls(fn, 'POST', '/api/cards')).toEqual([{ title: 'Webhook', goal: '', project_id: 3, type: 'tarefa' }]))
   })
 
   it('Nova tarefa sem projeto orienta a cadastrar', async () => {
@@ -170,17 +182,19 @@ describe('Board', () => {
   const mk = (key: string, column: string, agent: string, extra = {}) => ({ ...card(key, 't-' + key), column, agent, ...extra })
   const cards = [mk('NAC-1', 'backlog', 'claude'), mk('NAC-2', 'backlog', 'codex')]
 
-  it('select "Mover para" envia PATCH column', async () => {
+  it('botão ⋯ "Mover" abre as colunas e envia PATCH column', async () => {
     const fn = mock({ '/api/cards': cards, 'PATCH /api/cards/NAC-1': {} })
     wrap(<Board />)
-    fireEvent.change(await screen.findByLabelText('Mover NAC-1 para'), { target: { value: 'revisao' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Mover NAC-1' }))
+    fireEvent.click(within(screen.getByRole('group', { name: 'Mover NAC-1 para' })).getByRole('button', { name: 'Revisão' }))
     await waitFor(() => expect(calls(fn, 'PATCH', '/api/cards/NAC-1')).toEqual([{ column: 'revisao' }]))
   })
 
   it('falha no PATCH mostra o erro do servidor e mantém a coluna', async () => {
     mock({ '/api/cards': cards, 'PATCH /api/cards/NAC-1': { status: 409, body: { error: 'movimento recusado' } } })
     wrap(<Board />)
-    fireEvent.change(await screen.findByLabelText('Mover NAC-1 para'), { target: { value: 'concluido' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Mover NAC-1' }))
+    fireEvent.click(within(screen.getByRole('group', { name: 'Mover NAC-1 para' })).getByRole('button', { name: 'Concluído' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('movimento recusado')
     const backlog = screen.getByRole('region', { name: 'Backlog' })
     expect(within(backlog).getByText('t-NAC-1')).toBeInTheDocument()
@@ -212,7 +226,7 @@ describe('Board', () => {
   })
 
   it('custo respeita BRL da configuração', async () => {
-    mock({ '/api/cards': [mk('NAC-5', 'backlog', 'claude', { totals: { ...total, cost_usd: 2 } })] })
+    mock({ '/api/cards': [mk('NAC-5', 'pausado', 'claude', { session_count: 1, totals: { ...total, cost_usd: 2 } })] })
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={qc}><MemoryRouter>

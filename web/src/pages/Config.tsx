@@ -11,7 +11,6 @@ import { RtkCard } from './config/RtkCard'
 import { ConfigLog } from './config/ConfigLog'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
 
-const AGENT_IDS = ['claude', 'codex', 'kiro']
 const RULES: [string, string][] = [
   ['goal', 'Objetivo e “pronto quando” preenchidos'],
   ['where_stopped', '“Onde parei” atualizado recentemente'],
@@ -22,7 +21,7 @@ const RULES: [string, string][] = [
 ]
 const NAV = [
   ['agentes', 'Agentes e setup'], ['limites', 'Limites de custo'], ['cards', 'Criação de cards'],
-  ['handoff', 'Pronto para handoff'], ['projetos', 'Projetos'], ['precos', 'Preços e moeda'], ['historico', 'Histórico'],
+  ['handoff', 'Pronto para handoff'], ['contexto', 'Monitor de contexto'], ['projetos', 'Projetos'], ['precos', 'Preços e moeda'], ['historico', 'Histórico'],
 ]
 
 const th: CSSProperties = { padding: '8px 12px', fontWeight: 500 }
@@ -102,7 +101,7 @@ function AgentCard({ info }: { info: AgentDetection }) {
     onSuccess: refresh,
   })
   const d = info.detection
-  const installable = info.agent === 'claude'
+  const { installable, status_line: hasStatusLine } = info
   const slIntegrated = d.checks.find((c) => c.key === 'statusline')?.ok === true
   return (
     <article aria-label={agentInfo(info.agent).name} style={{ ...panel, background: 'var(--bg)', padding: 14 }}>
@@ -129,15 +128,19 @@ function AgentCard({ info }: { info: AgentDetection }) {
           </button>
           <InstallResult rep={install.data} />
           <ErrorLine error={install.error} />
-          <p style={{ ...muted, margin: 0, fontSize: 12 }}>
-            Status line: o Cockpit entra no comando da sua status line para ler os limites do plano; a saída continua a mesma.
-          </p>
-          <button type="button" style={btn} disabled={statusLine.isPending}
-            onClick={() => statusLine.mutate(slIntegrated ? 'uninstall' : 'install')}>
-            {statusLine.isPending ? 'Aplicando…' : slIntegrated ? 'Remover integração' : 'Integrar status line'}
-          </button>
-          <InstallResult rep={statusLine.data} />
-          <ErrorLine error={statusLine.error} />
+          {hasStatusLine && (
+            <>
+              <p style={{ ...muted, margin: 0, fontSize: 12 }}>
+                Status line: o Cockpit entra no comando da sua status line para ler os limites do plano; a saída continua a mesma.
+              </p>
+              <button type="button" style={btn} disabled={statusLine.isPending}
+                onClick={() => statusLine.mutate(slIntegrated ? 'uninstall' : 'install')}>
+                {statusLine.isPending ? 'Aplicando…' : slIntegrated ? 'Remover integração' : 'Integrar status line'}
+              </button>
+              <InstallResult rep={statusLine.data} />
+              <ErrorLine error={statusLine.error} />
+            </>
+          )}
         </div>
       )}
     </article>
@@ -170,7 +173,7 @@ function Agents({ settings }: { settings?: Settings }) {
     <Section
       id="agentes"
       title="Agentes detectados"
-      hint="Instala os hooks e a skill do Claude Code neste computador; a status line só é integrada quando você pedir. Codex e Kiro chegam depois."
+      hint="Instala os hooks e a skill dos agentes neste computador; a status line, quando o agente tem uma, só é integrada quando você pedir."
       action={<button type="button" style={btn} disabled={agents.isFetching} onClick={() => agents.refetch()}>Escanear de novo</button>}
     >
       {agents.isError && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>Não foi possível detectar os agentes.</p>}
@@ -190,7 +193,7 @@ const limitDraft = (l?: Limit): LimitDraft => ({
   daily: showNum(l?.daily_usd ?? 0), card: showNum(l?.card_usd ?? 0), warn: String(l?.warn_pct ?? 80), action: l?.action ?? 'warn',
 })
 
-function Limits({ limits }: { limits: Limit[] }) {
+function Limits({ limits, agents: AGENT_IDS }: { limits: Limit[]; agents: string[] }) {
   const qc = useQueryClient()
   const [rows, setRows] = useState<Record<string, LimitDraft>>(() => Object.fromEntries(AGENT_IDS.map((a) => [a, limitDraft(limits.find((l) => l.agent === a))])))
   const save = useMutation({
@@ -257,6 +260,7 @@ function CardCreation({ settings }: { settings: Settings }) {
   const [creates, setCreates] = useState(settings.agent_creates_cards !== false)
   const [inject, setInject] = useState(settings.inject_paused_cards !== false)
   const [mem, setMem] = useState(String(settings.memory_budget_tokens ?? 1500))
+  const [patterns, setPatterns] = useState((settings.plan_patterns ?? []).join('\n'))
   const [bad, setBad] = useState<Error | null>(null)
   const submit = () => {
     const v = parseNum(n)
@@ -264,7 +268,7 @@ function CardCreation({ settings }: { settings: Settings }) {
     const m = parseNum(mem)
     if (!(Number.isInteger(m) && m >= 0 && m <= 2000)) return setBad(new Error('O limite das memórias deve ficar entre 0 e 2000 tokens.'))
     setBad(null)
-    save.mutate({ reminder_edit_threshold: on ? v : 0, agent_creates_cards: creates, inject_paused_cards: inject, memory_budget_tokens: m })
+    save.mutate({ reminder_edit_threshold: on ? v : 0, agent_creates_cards: creates, inject_paused_cards: inject, memory_budget_tokens: m, plan_patterns: patterns.split('\n').map((l) => l.trim()).filter(Boolean) })
   }
   return (
     <Section id="cards" title="Criação de cards" hint="Toda sessão é registrada, com tokens e custo. Um card só nasce quando o trabalho precisa de histórico.">
@@ -293,6 +297,11 @@ function CardCreation({ settings }: { settings: Settings }) {
         <input style={small} inputMode="numeric" value={mem} onChange={(e) => setMem(e.target.value)} />
         <span style={muted}>0 desliga; máximo 2000</span>
       </label>
+      <div style={field}>
+        <label htmlFor="plan-patterns">Arquivos de plano</label>
+        <textarea id="plan-patterns" aria-describedby="plan-patterns-hint" style={{ ...small, width: '100%', minHeight: 72, padding: 8, fontFamily: 'var(--mono, monospace)' }} value={patterns} onChange={(e) => setPatterns(e.target.value)} />
+        <span id="plan-patterns-hint" style={muted}>Um padrão por linha, relativo ao projeto. Vazio desliga a cobrança de plano.</span>
+      </div>
       <SaveRow pending={save.isPending} saved={save.isSuccess} error={bad ?? save.error} onSave={submit} notified={save.data?.notified_sessions} />
     </Section>
   )
@@ -569,6 +578,103 @@ function PriceRow({ model, price, unpriced }: { model: string; price?: Price; un
   )
 }
 
+// ---- Monitor de contexto ----
+// Mesmas regras do servidor (validateContextSettings).
+function ContextMonitor({ settings }: { settings: Settings }) {
+  const save = useSaveSettings(settings)
+  const [bands, setBands] = useState<string[]>(() => (settings.context_warn_pcts ?? [60, 80]).map(String))
+  const [big, setBig] = useState(String(settings.big_output_tokens ?? 15000))
+  const [max, setMax] = useState(String(settings.big_output_max ?? 3))
+  const [warn, setWarn] = useState(settings.agent_context_warnings ?? true)
+  const [bad, setBad] = useState<Error | null>(null)
+  const submit = () => {
+    const pcts = bands.map(parseNum)
+    const bg = parseNum(big)
+    const mx = parseNum(max)
+    const ok = (n: number) => Number.isInteger(n)
+    if (!pcts.every((n, i) => ok(n) && n >= 1 && n <= 99 && (i === 0 || n > pcts[i - 1]))) return setBad(new Error('As faixas devem ficar entre 1 e 99, em ordem crescente.'))
+    if (!ok(bg) || bg < 1000) return setBad(new Error('A saída grande deve ter pelo menos 1000 tokens.'))
+    if (!ok(mx) || mx < 0 || mx > 20) return setBad(new Error('O máximo de avisos deve ficar entre 0 e 20.'))
+    setBad(null)
+    save.mutate({ context_warn_pcts: pcts, big_output_tokens: bg, big_output_max: mx, agent_context_warnings: warn })
+  }
+  return (
+    <Section id="contexto" title="Monitor de contexto" hint="Avisos ao agente quando o contexto da sessão enche ou uma saída de ferramenta fica grande. Nada aqui chama modelo.">
+      <label style={check}>
+        <input type="checkbox" checked={warn} onChange={(e) => setWarn(e.target.checked)} />
+        <span>Avisar o agente</span>
+      </label>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {bands.length === 0 && <p style={{ ...muted, margin: 0 }}>Sem avisos de faixa: o agente só é avisado de saídas grandes.</p>}
+        {bands.map((v, i) => (
+          <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+            <label style={field}>Faixa {i + 1} (% da janela)
+              <input style={small} inputMode="numeric" value={v} onChange={(e) => setBands((b) => b.map((x, j) => (j === i ? e.target.value : x)))} />
+            </label>
+            <button type="button" style={btn} aria-label={`Remover faixa ${i + 1}`} onClick={() => setBands((b) => b.filter((_, j) => j !== i))}>Remover</button>
+          </div>
+        ))}
+        <div><button type="button" style={btn} onClick={() => setBands((b) => [...b, ''])}>Adicionar faixa</button></div>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-end' }}>
+        <label style={field}>Saída grande (tokens)
+          <input style={small} inputMode="numeric" value={big} onChange={(e) => setBig(e.target.value)} />
+        </label>
+        <label style={field}>Máximo de avisos de saída por sessão
+          <input style={small} inputMode="numeric" value={max} onChange={(e) => setMax(e.target.value)} />
+        </label>
+      </div>
+      <SaveRow pending={save.isPending} saved={save.isSuccess} error={bad ?? save.error} label="Salvar" onSave={submit} />
+    </Section>
+  )
+}
+
+interface WindowRow { model: string; tokens: string }
+
+// Janela de contexto por modelo: o que não está na tabela usa 200 mil (e [1m] no nome, 1 milhão).
+function ModelWindows({ settings }: { settings: Settings }) {
+  const save = useSaveSettings(settings)
+  const [rows, setRows] = useState<WindowRow[]>(() =>
+    Object.entries(settings.model_windows ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([model, n]) => ({ model, tokens: String(n) })),
+  )
+  const [bad, setBad] = useState<Error | null>(null)
+  const edit = (i: number, patch: Partial<WindowRow>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+  const submit = () => {
+    const map: Record<string, number> = {}
+    for (const r of rows) {
+      const m = r.model.trim()
+      const n = parseNum(r.tokens)
+      if (m === '') return setBad(new Error('Informe o nome do modelo em todas as linhas.'))
+      if (m in map) return setBad(new Error(`O modelo ${m} aparece mais de uma vez.`))
+      if (!Number.isInteger(n) || n < 1000) return setBad(new Error(`A janela de ${m} deve ser de pelo menos 1000 tokens.`))
+      map[m] = n
+    }
+    setBad(null)
+    save.mutate({ model_windows: map })
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <h3 style={h2}>Janela de contexto por modelo</h3>
+      <p style={{ ...muted, margin: 0 }}>Tamanho da janela em tokens. Modelo fora da tabela usa 200.000 (ou 1.000.000 com [1m] no nome) e aparece como “janela estimada”.</p>
+      {rows.map((r, i) => (
+        <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+          <label style={field}>Modelo
+            <input style={{ ...input, fontFamily: 'var(--mono)' }} value={r.model} onChange={(e) => edit(i, { model: e.target.value })} />
+          </label>
+          <label style={field}>Janela (tokens)
+            <input style={small} inputMode="numeric" value={r.tokens} onChange={(e) => edit(i, { tokens: e.target.value })} />
+          </label>
+          <button type="button" style={btn} aria-label={`Remover janela de ${r.model || 'modelo novo'}`} onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>Remover</button>
+        </div>
+      ))}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button type="button" style={btn} onClick={() => setRows((x) => [...x, { model: '', tokens: '200000' }])}>Adicionar janela</button>
+      </div>
+      <SaveRow pending={save.isPending} saved={save.isSuccess} error={bad ?? save.error} label="Salvar janelas" onSave={submit} />
+    </div>
+  )
+}
+
 function Prices({ settings }: { settings: Settings }) {
   const save = useSaveSettings(settings)
   const prices = usePrices().data ?? []
@@ -632,6 +738,7 @@ function Prices({ settings }: { settings: Settings }) {
         </label>
         <button type="submit" style={btn} disabled={newModel.trim() === ''}>Adicionar à tabela</button>
       </form>
+      <ModelWindows settings={settings} />
     </Section>
   )
 }
@@ -639,6 +746,7 @@ function Prices({ settings }: { settings: Settings }) {
 export function Config() {
   const settings = useSettings()
   const limits = useLimits()
+  const agentList = useAgents()
   const projects = useProjects()
   const failed = settings.isError || limits.isError || projects.isError
   return (
@@ -657,9 +765,10 @@ export function Config() {
       {failed && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>Não foi possível carregar as configurações.</p>}
       {!failed && (settings.isPending || limits.isPending || projects.isPending) && <p className="placeholder">Carregando…</p>}
       <Agents settings={settings.data} />
-      {limits.data && <Limits limits={limits.data} />}
+      {limits.data && agentList.data && <Limits limits={limits.data} agents={agentList.data.filter((a) => !a.spends_credits).map((a) => a.agent)} />}
       {settings.data && <CardCreation settings={settings.data} />}
       {settings.data && <Handoff settings={settings.data} />}
+      {settings.data && <ContextMonitor settings={settings.data} />}
       {projects.data && <Projects projects={projects.data} />}
       {settings.data && <Prices settings={settings.data} />}
       <ConfigLog />

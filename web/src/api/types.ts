@@ -5,6 +5,9 @@ export type Column = 'backlog' | 'em_andamento' | 'pausado' | 'revisao' | 'concl
 
 export type Signal = '' | 'parado' | 'aguardando_revisao' | 'aguardando_voce' | 'bloqueado' | 'pronto_para_retomar'
 
+export type CardType = 'epico' | 'historia' | 'tarefa' | 'bug'
+export type Priority = 'mais_alta' | 'alta' | 'media' | 'baixa' | 'mais_baixa'
+
 export interface Health { ok: boolean; version: string }
 
 export interface Project { id: number; name: string; path: string; capture: boolean; base_branch: string; parent_id: number | null; kind: 'repo' | 'group' }
@@ -28,6 +31,11 @@ export interface Card {
   blocked_by: string
   project_id: number
   column: Column
+  type: CardType
+  parent_id: number | null
+  priority: Priority
+  points: number | null
+  labels: string[]
   created_at: string
   updated_at: string
 }
@@ -75,11 +83,16 @@ export interface EssentialFile { id: number; card_id: number; path: string; line
 export interface Todo { id: number; card_id: number; text: string; done: boolean; session_id: string }
 export interface Question { id: number; card_id: number; text: string; answer: string; session_id: string }
 
+export type TaskStatus = 'a_fazer' | 'em_andamento' | 'em_revisao' | 'concluida'
+export interface PlanTask { n: number; title: string; status: TaskStatus; session_id: string; updated_at: string }
+export interface Plan { path: string; tasks: PlanTask[] }
+
 export interface Content {
   decisions: Decision[]
   files: EssentialFile[]
   todos: Todo[]
   questions: Question[]
+  plan: Plan | null
 }
 
 export interface Prompt {
@@ -129,6 +142,48 @@ export interface Settings {
   agent_creates_cards: boolean
   inject_paused_cards: boolean
   memory_budget_tokens: number
+  context_warn_pcts: number[]
+  big_output_tokens: number
+  big_output_max: number
+  agent_context_warnings: boolean
+  model_windows: Record<string, number>
+  plan_patterns: string[]
+}
+
+// GET /api/sessions/{id}/context
+export interface ContextLive {
+  tokens: number
+  model: string
+  window_tokens: number
+  window_estimated: boolean
+  pct: number
+  // pct_only: o agente informa só a % (sem tokens nem janela).
+  pct_only?: boolean
+  growth_per_turn: number
+  turns_to_limit: number
+  at_limit: boolean
+  turns_since_compact: number
+  compactions: number
+  cache_hit_pct: number
+  recent_rewrite: { tokens: number; at: string } | null
+  ttl: string
+  idle_sec: number
+  idle_over_ttl: boolean
+  top_outputs: { tool: string; key: string; tokens: number; at: string }[]
+}
+
+// GET /api/context/live (item)
+export interface LiveContextSummary {
+  id: string
+  card_key: string
+  card_title: string
+  tokens: number
+  window_tokens: number
+  pct: number
+  over80: boolean
+  pct_only?: boolean
+  rewrite: boolean
+  idle_over_ttl: boolean
 }
 
 export interface ReadinessItem { rule: string; label: string; ok: boolean }
@@ -144,10 +199,13 @@ export interface Total {
   cache_write: number
   cache_read: number
   cost_usd: number
+  // credits: gasto em créditos (Kiro); nunca somado ao cost_usd.
+  credits: number
   unpriced: boolean
 }
 
-export interface SessionWithUsage extends Session { usage: Total; unpriced: boolean }
+// effective_project_id: o projeto do card da sessão; sem card, o da própria sessão.
+export interface SessionWithUsage extends Session { usage: Total; unpriced: boolean; effective_project_id: number | null }
 
 export interface TouchedFile { path: string; kind: 'editado' | 'lido' | string; count: number; last_at: string }
 
@@ -166,6 +224,17 @@ export interface CardSummary extends Card {
   // aguardando_voce, bloqueado e pronto_para_retomar vêm do card pausado.
   signal: Signal
   signal_since: string | null
+  plan: Plan | null
+  // Hierarquia: parent_key vazio sem pai; children só em épico (total e concluídas);
+  // tree_totals = o épico mais as filhas.
+  parent_key: string
+  parent_title: string
+  children: { total: number; done: number } | null
+  children_totals: Total | null
+  tree_totals: Total | null
+  // waiting_on_you: o card espera uma ação sua; waiting_reason diz qual.
+  waiting_on_you: boolean
+  waiting_reason: string
 }
 
 // GET /api/cards/{key}
@@ -178,10 +247,18 @@ export interface CardDetail extends Card {
   totals: Total
   live: Session | null
   touched_files: TouchedFile[]
+  parent_key: string
+  parent_title: string
+  children: { total: number; done: number } | null
+  children_totals: Total | null
+  tree_totals: Total | null
+  // child_cards: filhas do épico; [] para épico sem filhas, null para os demais.
+  child_cards: CardSummary[] | null
 }
 
 // Sessão não encerrada; com pid_dead_at o processo já sumiu (não é viva).
 export interface ActiveSession extends Session {
+  effective_project_id: number | null
   card: Card | null
   last_activity: string
   session_usage: Total
@@ -197,6 +274,8 @@ export interface AgentSpend {
   warn_pct: number
   action: 'pause' | 'warn' | ''
   unpriced: boolean
+  // credits: gasto de hoje em créditos, ao lado do US$ (nunca somado).
+  credits: number
 }
 
 export interface TodayTotals {
@@ -205,6 +284,7 @@ export interface TodayTotals {
   cards_without_live_session: number
   cost_usd: number
   cost_unpriced: boolean
+  credits: number
   daily_limit_usd: number
   tokens_input: number
   tokens_output: number
@@ -243,7 +323,7 @@ export interface Overview {
 export type StreamKind = 'cards' | 'sessions' | 'config' | 'usage' | 'prompts' | string
 
 export interface AgentCheck { key: string; label: string; detail: string; ok: boolean }
-export interface AgentDetection { agent: string; detection: { found: boolean; path: string; version: string; checks: AgentCheck[] } }
+export interface AgentDetection { agent: string; installable: boolean; status_line: boolean; spends_credits: boolean; detection: { found: boolean; path: string; version: string; checks: AgentCheck[] } }
 export interface InstallReport { changed: string[]; backup: string; messages: string[] }
 
 // GET /api/worktrees
@@ -379,10 +459,10 @@ export interface FsScan {
 export interface BatchResult { project: Project; children: Project[]; moved: { sessions: number; cards: number } }
 
 export interface ContextKey { tool: string; key: string; count: number; tokens: number; in_tokens: number; avg_tokens: number; weight: number }
-export interface ContextSession { session_id: string; card_key: string; card_title: string; started_at: string; peak_context: number; compactions: number; weight: number }
+export interface ContextSession { session_id: string; card_key: string; card_title: string; started_at: string; peak_context: number; peak_pct: number; compactions: number; weight: number }
 export interface ContextProject { project_id: number; weight: number; top_tool: string; top_key: string }
 export interface ContextTop { keys: ContextKey[] | null; sessions: ContextSession[] | null; projects: ContextProject[] | null; context_total: number; weight_total: number }
-export interface ContextTurnPoint { turn: number; at: string; tokens: number; after_compact: boolean }
+export interface ContextTurnPoint { turn: number; at: string; tokens: number; after_compact: boolean; pct?: number; pct_only?: boolean }
 export interface ContextOutput { tool: string; key: string; tokens: number; in_tokens: number; rereads: number; weight: number; at: string; subagent: boolean }
 export interface ContextDetail { turns: ContextTurnPoint[] | null; top: ContextOutput[] | null }
 

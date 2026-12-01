@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ErrorLine } from './card/shared'
 import { useOverview, useProjects, useSettings } from '../api/queries'
 import { forCard, isLive, useTerminals, type TerminalInfo } from '../api/terminals'
+import { terminalOfSession } from './terminals/sessionMatch'
 import { get, patch, post } from '../api/client'
 import type { ActiveSession, AgentSpend, Alert, Card, DomainEvent, InstallReport, SessionWithUsage, Total } from '../api/types'
 import { useWithProject } from '../app/project'
@@ -11,13 +12,14 @@ import { ProjectTag } from '../ui/ProjectTag'
 import type { Project } from '../api/types'
 import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
-import { Money } from '../ui/Money'
-import { formatMoney, useCurrency, type CurrencyPref } from '../ui/money'
+import { Credits, Money } from '../ui/Money'
+import { formatMoney, useCurrency, type CurrencyPref } from '../ui/currency'
 import { Tokens, formatTokens } from '../ui/Tokens'
 import { WorktreeTag } from '../ui/WorktreeTag'
-import { minutesSince } from './board'
+import { minutesSince } from './boardModel'
 import { NewTask } from './NewTask'
 import { PlanLimits } from './PlanLimits'
+import { ControlRoomContext } from './context/ContextSessions'
 
 const panel: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 12, padding: 18, borderRadius: 12, background: 'var(--surface)', border: '1px solid var(--border)' }
 const btn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', minHeight: 40, padding: '0 14px', borderRadius: 8, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)', font: 'inherit', cursor: 'pointer', textDecoration: 'none' }
@@ -143,7 +145,7 @@ function ActiveCard({ s, terminalId, projects }: { s: ActiveSession; terminalId?
           </span>
         )}
       </div>
-      <ProjectTag project={projects.find((p) => p.id === s.project_id) ?? null} projects={projects} />
+      <ProjectTag project={projects.find((p) => p.id === (s.effective_project_id ?? s.project_id)) ?? null} projects={projects} />
       <WorktreeTag path={s.worktree} linked={s.worktree_linked} branch={s.branch} />
       {s.card ? (
         <Link to={withP(`/cards/${s.card.key}`)} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 8, textDecoration: 'none', color: 'var(--text)' }}>
@@ -161,8 +163,8 @@ function ActiveCard({ s, terminalId, projects }: { s: ActiveSession; terminalId?
       )}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 24px', fontSize: 13, color: 'var(--text-2)' }}>
         <span>Sessão <strong style={{ color: 'var(--text)', fontWeight: 500 }}><Tokens n={totalTokens(s.session_usage)} /></strong> tokens</span>
-        <span>Custo da sessão <strong style={{ color: 'var(--text)', fontWeight: 500 }}><Money usd={s.session_usage.cost_usd} unpriced={s.session_usage.unpriced} /></strong></span>
-        {s.card && <span>Card acumulado <strong style={{ color: 'var(--text)', fontWeight: 500 }}><Money usd={s.card_totals.cost_usd} unpriced={s.card_totals.unpriced} /></strong></span>}
+        <span>Custo da sessão <strong style={{ color: 'var(--text)', fontWeight: 500 }}><Money usd={s.session_usage.cost_usd} unpriced={s.session_usage.unpriced} /><Credits credits={s.session_usage.credits} /></strong></span>
+        {s.card && <span>Card acumulado <strong style={{ color: 'var(--text)', fontWeight: 500 }}><Money usd={s.card_totals.cost_usd} unpriced={s.card_totals.unpriced} /><Credits credits={s.card_totals.credits} /></strong></span>}
         {s.readiness && <span>Handoff <strong style={{ color: 'var(--text)', fontWeight: 500 }}>{s.readiness.met} de {s.readiness.total} itens</strong></span>}
       </div>
     </article>
@@ -210,9 +212,9 @@ function NoCardRow({ s, projects }: { s: SessionWithUsage; projects: Project[] }
           `${minutesSince(s.started_at)} min`
         )}{' '}
         ·{' '}
-        <Money usd={s.usage.cost_usd} unpriced={s.usage.unpriced} />
+        <Money usd={s.usage.cost_usd} unpriced={s.usage.unpriced} /><Credits credits={s.usage.credits} />
       </span>
-      <ProjectTag project={projects.find((p) => p.id === s.project_id) ?? null} projects={projects} />
+      <ProjectTag project={projects.find((p) => p.id === (s.effective_project_id ?? s.project_id)) ?? null} projects={projects} />
       {open ? (
         <form
           onSubmit={(e) => { e.preventDefault(); if (createdKey || title.trim()) create.mutate() }}
@@ -264,7 +266,8 @@ function AgentLimit({ l, cur }: { l: AgentSpend; cur: CurrencyPref }) {
         <AgentSwatch agent={l.agent} />
         <span>
           <strong style={{ fontWeight: 600 }}><Money usd={l.spent_usd} unpriced={l.unpriced && l.spent_usd === 0} {...cur} /></strong>
-          {mixed && <span style={{ color: 'var(--warn)' }}> + sem preço</span>}{' '}
+          {mixed && <span style={{ color: 'var(--warn)' }}> + sem preço</span>}
+          <Credits credits={l.credits} />{' '}
           <span style={{ color: 'var(--text-2)' }}>
             / {limited ? <Money usd={l.daily_usd} {...cur} /> : 'sem limite'}
             {limited && ` · ${l.pct}%${warn ? ' · aviso' : ''}`}
@@ -289,7 +292,7 @@ function eventText(e: DomainEvent): string {
 // agente); sem pid igual, um terminal vivo do card que não seja de outra sessão.
 function terminalFor(s: ActiveSession, terminals: TerminalInfo[] | undefined, sessionPids: Set<number>): string | undefined {
   const live = (terminals ?? []).filter(isLive)
-  const own = s.pid ? live.find((t) => t.pid === s.pid) : undefined
+  const own = terminalOfSession(s, live)
   if (own) return own.id
   if (!s.card) return undefined
   return forCard(live, s.card.key).find((t) => !sessionPids.has(t.pid))?.id
@@ -359,7 +362,7 @@ export function ControlRoom() {
         />
         <Metric
           label="Custo hoje"
-          value={<Money usd={today.cost_usd} unpriced={today.cost_unpriced && today.cost_usd === 0} {...cur} />}
+          value={<><Money usd={today.cost_usd} unpriced={today.cost_unpriced && today.cost_usd === 0} {...cur} /><Credits credits={today.credits} /></>}
           sub={<>de <Money usd={today.daily_limit_usd} {...cur} /> somando os limites diários{today.cost_unpriced ? ' · há uso sem preço' : ''}</>}
         />
         <Metric
@@ -392,6 +395,7 @@ export function ControlRoom() {
           <h2 id="ativos-t" style={h2}>Agentes rodando agora</h2>
           {active.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum agente rodando agora.</p>}
           {active.map((s) => <ActiveCard key={s.id} s={s} projects={projects} terminalId={s.pid_dead_at ? undefined : terminalFor(s, terminals, sessionPids)} />)}
+          <ControlRoomContext />
         </section>
 
         <div style={{ flex: '2 1 340px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>

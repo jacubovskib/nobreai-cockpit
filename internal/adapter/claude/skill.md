@@ -28,7 +28,7 @@ Se o usuário não quiser o repositório no board, ele desliga a captura do proj
 
 ## Pasta não cadastrada
 
-Quando o contexto trouxer a frase "NobreAI Cockpit: esta pasta não está cadastrada no board", a sessão está numa pasta que não é git e tem repositórios dentro. Pergunte ao usuário se quer cadastrá-la como grupo; só rode `nobre project add <pasta>` (a pasta que a frase indica) se ele aceitar. Depois, liste ao usuário os sub-projetos sugeridos que o comando imprimir, sem cadastrá-los. Se ele recusar, siga com o pedido sem comandos `nobre`.
+Quando o contexto trouxer a frase "NobreAI Cockpit: esta pasta não está cadastrada no board", a sessão está numa pasta que não é git e tem repositórios dentro. Pergunte ao usuário se quer cadastrá-la como grupo; só rode `nobre project add <pasta>` (a pasta que a frase indica) se ele aceitar. O comando cadastra o grupo e liga a ele os repositórios que achar dentro da pasta; diga ao usuário quais entraram. Se ele recusar, siga com o pedido sem comandos `nobre`.
 
 ## Quando criar um card
 
@@ -47,6 +47,8 @@ Quando o contexto trouxer a frase "NobreAI Cockpit: esta pasta não está cadast
 - `nobre decide "PKCE em vez de segredo no cliente" --why "o app é público"`: registra uma decisão.
 - `nobre file auth/oauth.go --why "fluxo do callback" --lines L12-96`: marca um arquivo essencial (`--lines` é opcional).
 - `nobre todo add "cobrir o erro de state inválido"`: adiciona uma pendência; `nobre todo done 3` conclui a pendência 3.
+- `nobre plan docs/plan-oauth.md --task "callback" --task "refresh token"`: liga o plano ao card e registra as tarefas em ordem; rode de novo quando o plano mudar (as tarefas de mesmo título mantêm o estado).
+- `nobre task 2 andamento`: muda o estado da tarefa 2 (`a-fazer`, `andamento`, `revisao`, `concluida`).
 - `nobre ask "Usar cookie ou localStorage para o token?"`: registra uma pergunta que precisa do usuário.
 - `nobre answer 4 "cookie httpOnly"`: responde a pergunta 4 do card (os ids aparecem em `nobre ask`, `nobre status` e no pacote de retomada como `- [4] <texto>`).
 - `nobre block NAC-4 --why "precisa do merge do NAC-4"`: marca que este card só continua depois do NAC-4 (o board mostra "bloqueado por NAC-4"); `nobre block --clear` remove.
@@ -56,7 +58,8 @@ Quando o contexto trouxer a frase "NobreAI Cockpit: esta pasta não está cadast
 - `nobre done`: marca o card como pronto para revisão. Recusa se "Como testar" estiver vazio ou mais antigo que a última edição de arquivo, ou se houver pergunta sem resposta. `nobre done --force` ignora essas recusas; use só depois de registrar o motivo com `nobre note`.
 - `nobre card add "Migrar sessões" --goal "..." --done-when "..." --branch feat/sessoes --where "parei na migration 3" --column pausado`: cria um card sem ligar esta sessão (`--column` aceita `backlog` ou `pausado`).
 - `nobre project scan`: levantamento só de leitura do projeto (inclui os sub-projetos sugeridos; `--nao-sugerir rel,rel` recusa); `nobre project base main`: define o branch base (`nobre project base <branch> [path]`).
-- `nobre project add <pasta>`: numa pasta que não é git e tem repositórios dentro, cadastra um grupo com pasta e lista os repositórios como sub-projetos sugeridos. Pergunte ao usuário antes de cadastrar a pasta; depois, mostre a lista e só cadastre um deles (`nobre project add <repo> --pai <id do grupo>`) se ele pedir.
+- `nobre project add <pasta>`: numa pasta que não é git e tem repositórios dentro, cadastra um grupo com pasta e liga a ele os repositórios que achar (`--sem-filhos` cadastra só o grupo). Pergunte ao usuário antes de cadastrar a pasta.
+- Numa pasta com vários repositórios, rode `nobre start` e `nobre card add` dentro do repositório do trabalho: o card nasce no projeto da pasta onde o comando rodou. Um repositório de um grupo cadastrado que ainda não é projeto é ligado ao grupo sozinho nessa hora (`nobre project add <repo>` dentro do grupo faz o mesmo, sem `--pai`).
 - `nobre status`: mostra o card, "Onde parei" e o que falta para o handoff.
 
 ## Memórias
@@ -68,9 +71,17 @@ Quando o início da sessão trouxer o bloco de memórias do Cockpit ("Memórias 
 - O escopo padrão é o projeto (`--escopo raiz` para o monorepo todo); use `--escopo global` só para algo que vale em todo projeto: ela só passa a valer depois que o usuário aprovar na página Memórias.
 - Busque com `nobre memorias <termo>` (também mostra as que ficaram fora do limite).
 
+## Épicos e tipos
+
+- Use `--type historia|bug|tarefa|epico` e `--epic <KEY>` (em `nobre start`, `nobre card add` ou depois com `nobre card set [<KEY>] ...`) quando o usuário falar em épico ou história, ou quando o trabalho for parte de um épico existente. `--no-epic` solta o card do épico; `--priority` e `--points` também valem. `--label` define a lista completa de labels do card (repita a flag para várias; ao mudar labels de um card existente, inclua as que ficam) e `--no-labels` limpa todas.
+- Para quebrar um épico, crie uma filha por entrega: `nobre card add "<título>" --epic NAC-60 --type historia`.
+- A sessão num épico é de planejamento: não marque o épico como done; a coluna dele segue as filhas.
+- Nunca crie épicos nem mude o tipo de um card sem o usuário pedir.
+
 ## Como manter o card útil
 
 - Atualize "Onde parei" com `nobre note` a cada passo relevante e antes de parar. Escreva o essencial: o que está feito, o que vem agora e qualquer armadilha.
+- Ao terminar de escrever um plano de implementação, registre as tarefas com `nobre plan` (a spec não é plano). A cada tarefa iniciada, mandada para revisão ou concluída, rode `nobre task`. A tarefa é um passo do plano; `nobre todo` é uma pendência solta, fora do plano.
 - Marque com `nobre file` os arquivos essenciais, sempre com o motivo.
 - Registre decisões com o porquê, e perguntas em aberto com `nobre ask`; assim que uma pergunta for decidida, responda com `nobre answer <id> "<resposta>"`.
 - Se o card só puder continuar depois de outro, rode `nobre block <KEY> --why "<motivo>"` antes de parar; o board passa a mostrar "bloqueado por <KEY>" e, quando o outro concluir, "pronto para retomar".

@@ -17,12 +17,15 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/api"
 	"github.com/nobretech/nobreai-cockpit/internal/board"
 	"github.com/nobretech/nobreai-cockpit/internal/demo"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/integration"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
+	"github.com/nobretech/nobreai-cockpit/internal/proc"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/resources"
 	"github.com/nobretech/nobreai-cockpit/internal/rtk"
@@ -118,6 +121,10 @@ func run(dbPath string, seedDemo bool) error {
 	paths.SearchPATH = func() string { return userPATH.Get(time.Minute) }
 	go userPATH.Get(0) // já na partida, sem atrasar o servidor
 	claudeAdapter.SetPaths(paths)
+	// O Claude vem primeiro: é o agente padrão quando o pedido não escolhe.
+	kiroAdapter := kiro.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish})
+	defer kiroAdapter.Wait()
+	registry := agents.New(claudeAdapter, kiroAdapter)
 	// RTK: comprime a saída dos comandos do Claude Code; o hook mora no mesmo
 	// settings.json. Sem demo o Tool existe, mas o monitor não roda.
 	home, _ := os.UserHomeDir()
@@ -128,7 +135,7 @@ func run(dbPath string, seedDemo bool) error {
 	defer claudeAdapter.Wait()
 	// Recursos dos worktrees: processos a cada 5 s (só em memória) e disco
 	// medido em segundo plano, com cache de 10 min.
-	monitor := resources.Monitor{Sampler: resources.NewSampler("/proc", time.Now), Meter: resources.NewDiskMeter(10*time.Minute, time.Now)}
+	monitor := resources.Monitor{Sampler: resources.NewSampler(proc.Root, time.Now), Meter: resources.NewDiskMeter(10*time.Minute, time.Now)}
 	// Ordem no desligamento: o servidor HTTP para primeiro (Shutdown, no corpo
 	// de run), depois os terminais morrem (Close), depois o Wait do adaptador
 	// e por fim o banco.
@@ -163,11 +170,11 @@ func run(dbPath string, seedDemo bool) error {
 	handler := api.New(st, api.Deps{
 		Integration: integ,
 		Now:         time.Now,
-		ProcRoot:    "/proc",
+		ProcRoot:    proc.Root,
 		Git:         git,
 		Launcher:    launch.Exec{},
 		Hub:         hub,
-		Adapters:    map[string]adapter.Adapter{"claude": claudeAdapter},
+		Agents:      registry,
 		UserPATH:    userPATH,
 		Resources:   monitor,
 		Terminals:   terms,
@@ -192,11 +199,17 @@ func run(dbPath string, seedDemo bool) error {
 	// sessões quando o ctx termina; o Wait do adaptador espera).
 	claudeAdapter.StartBackfill(ctx)
 
-	// Reconciliação a cada 30 s: encerra sessões de processos que morreram.
+	// Reconciliação a cada 30 s: encerra sessões de processos que morreram (ou
+	// cujo PID passou para outro programa). A demonstração usa o PID do próprio
+	// nobred nas sessões vivas: lá basta o PID existir.
+	live := board.Liveness{ProcRoot: proc.Root}
+	if !seedDemo {
+		live.Names = registry.ProcessNames()
+	}
 	recDone := make(chan struct{})
 	go func() {
 		defer close(recDone)
-		board.RunReconciler(ctx, st, "/proc", 30*time.Second, time.Now,
+		board.RunReconciler(ctx, st, live, 30*time.Second, time.Now,
 			func() { hub.Publish("cards"); hub.Publish("sessions") }, log.Printf)
 	}()
 	// Em qualquer retorno (inclusive falha precoce do servidor) o reconciliador

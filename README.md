@@ -28,9 +28,9 @@ binário.
 <sub>O board com os cards do próprio desenvolvimento do Cockpit, que é gerenciado
 por ele mesmo.</sub>
 
-> Estado atual: piloto funcional com o **Claude Code**, em **Linux com
-> systemd**. Os adaptadores para Codex e Kiro, o modo tmux, os limites mensais
-> e o servidor MCP ainda não existem.
+> Estado atual: piloto funcional com o **Claude Code** e o **Kiro** (kiro-cli
+> 3.1 ou mais novo), em **Linux com systemd** e **macOS**. O adaptador para o
+> Codex, o modo tmux, os limites mensais e o servidor MCP ainda não existem.
 
 ## Sumário
 
@@ -151,16 +151,61 @@ restrito). Ele tem três páginas:
 
 ## Requisitos
 
-- **Linux com systemd** (o daemon roda como serviço de usuário e lê `/proc`).
+### Para instalar a versão pronta
+
+- **macOS** ou **Linux com systemd** (o daemon roda como serviço de usuário:
+  LaunchAgent do launchd no macOS, unidade do systemd no Linux).
+- **curl**.
+- **Claude Code** ou **kiro-cli** (3.1 ou mais novo), instalado e autenticado.
+
+### Para compilar do código
+
+- **Linux com systemd** ou **macOS**.
 - **Go** na versão do `go.mod` (hoje 1.26.5) ou mais nova.
 - **Node.js** e **pnpm**, para compilar a interface (testado com Node 24 e
   pnpm 11).
 - **git** e **curl**.
-- **Claude Code** instalado e autenticado.
+- **Claude Code** ou **kiro-cli** instalado e autenticado.
 - Um terminal gráfico (gnome-terminal, konsole, xfce4-terminal, terminator,
-  xterm, alacritty, kitty…) para o botão "Continuar" abrir janelas.
+  xterm, alacritty, kitty…) para o botão "Continuar" abrir janelas. No macOS
+  ele usa o Terminal.app.
 
 ## Instalação
+
+Um comando instala a versão pronta (binários compilados da última release):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | sh
+```
+
+O script faz, em ordem:
+
+1. descobre o sistema (macOS ou Linux) e a arquitetura (arm64 ou amd64);
+2. baixa o pacote da release e o `checksums.txt`;
+3. confere o sha256 e para se não bater;
+4. instala `nobre` e `nobred` em `~/.local/bin`;
+5. acrescenta `~/.local/bin` ao PATH do seu shell de login, se faltar;
+6. roda `nobre setup`: hooks, skill e serviço de usuário;
+7. se o nobred que responde depois do setup está em outra versão, reinicia o serviço;
+8. espera a API responder e mostra `nobre version`.
+
+Variáveis opcionais:
+
+| Variável | Para quê |
+|---|---|
+| `NOBRE_VERSION` | Versão a instalar (ex.: `v0.1.0`). Padrão: a última release. |
+| `NOBRE_BINDIR` | Onde instalar. Padrão: `~/.local/bin`. |
+| `NOBRE_SETUP_ARGS` | Opções extras do `nobre setup`, separadas por espaço. Ex.: `--sem-statusline`. Passe de novo a cada atualização: o script roda o setup toda vez. |
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | NOBRE_VERSION=v0.1.0 sh
+curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | NOBRE_SETUP_ARGS=--sem-statusline sh
+```
+
+Para usar o Kiro, instale o kiro-cli antes. Se ele não estiver instalado, o
+script avisa: instale-o e rode `nobre setup` de novo.
+
+### Compilar do código
 
 ```bash
 git clone https://github.com/jacubovskib/nobreai-cockpit.git
@@ -168,13 +213,6 @@ cd nobreai-cockpit
 make check     # confere as dependências
 make setup     # compila, instala em ~/.local/bin e configura tudo
 ```
-
-O daemon não guarda o `PATH` do terminal onde você rodou o setup. Toda vez que
-abre um agente ("Continuar" ou `nobre run`) ou procura o `claude`, ele pergunta
-o `PATH` ao seu shell de login (bash ou zsh). Assim, trocar a versão do Node,
-de um venv ou do mise não quebra nada, e não é preciso reinstalar. A unidade do
-systemd guarda o `PATH` do terminal do setup só como reserva, para quando o
-shell não puder ser consultado (fish, por exemplo).
 
 O `make setup` faz, em ordem:
 
@@ -187,7 +225,9 @@ O `make setup` faz, em ordem:
      com as chaves em ordem alfabética, mas o seu conteúdo é preservado;
    - instala a skill em `~/.claude/skills/nobre-cockpit/SKILL.md`;
    - grava `~/.config/systemd/user/nobred.service` e roda
-     `systemctl --user enable --now nobred`;
+     `systemctl --user enable --now nobred` (no macOS, grava
+     `~/Library/LaunchAgents/io.nobretech.nobred.plist` e o carrega com
+     `launchctl bootstrap`);
    - pergunta se o repositório atual deve ser cadastrado como projeto.
 
 O setup roda sempre a partir do binário instalado, nunca do clone: os hooks e
@@ -217,6 +257,16 @@ Na interface, em **Configuração → Agentes detectados**, o Claude Code deve
 aparecer como detectado e com os hooks instalados. Se faltar algo, use
 **Instalar o que falta**.
 
+### O PATH do daemon
+
+Vale para as duas formas de instalar. O daemon não guarda o `PATH` do terminal
+onde o setup rodou (pelo script ou pelo `make setup`). Toda vez que abre um
+agente ("Continuar" ou `nobre run`) ou procura o `claude` ou o `kiro-cli`, ele
+pergunta o `PATH` ao seu shell de login (bash ou zsh). Assim, trocar a versão
+do Node, de um venv ou do mise não quebra nada, e não é preciso reinstalar. A
+unidade do systemd (ou o LaunchAgent, no macOS) guarda o `PATH` do setup só
+como reserva, para quando o shell não puder ser consultado (fish, por exemplo).
+
 ## Primeiros passos
 
 1. **Cadastre os preços dos modelos.** Em **Configuração → Preços e moeda**,
@@ -233,11 +283,12 @@ aparecer como detectado e com os hooks instalados. Se faltar algo, use
    Também dá para cadastrar em **Configuração → Projetos**. Se o agente abrir
    uma sessão num repositório ainda não cadastrado, a skill o cadastra sozinha
    e sugere cards a partir dos branches e planos em andamento.
-3. **Trabalhe normalmente.** Abra o `claude` no repositório e peça uma tarefa
-   de várias etapas. O agente cria o card, e você acompanha no **Board** sem
-   recarregar a página.
+3. **Trabalhe normalmente.** Abra o agente no repositório (`claude` ou
+   `kiro-cli chat --v3`) e peça uma tarefa de várias etapas. O agente cria o
+   card, e você acompanha no **Board** sem recarregar a página.
 
-Para conhecer a interface sem dados reais:
+Para conhecer a interface sem dados reais, rode no clone do repositório (veja
+[Compilar do código](#compilar-do-código)):
 
 ```bash
 make demo      # sobe um nobred de demonstração em http://127.0.0.1:7421
@@ -308,9 +359,13 @@ nobre project scan --nao-sugerir apps/old,packages/x      # recusa pastas relati
 Grupo com pasta: uma pasta que não é repositório git (por exemplo `~/workspace/clientes`, com vários repositórios dentro) também pode virar um grupo.
 
 ```sh
-nobre project add ~/workspace/clientes                   # pasta sem git: cadastra um grupo com pasta, se achar repositórios dentro dela
+nobre project add ~/workspace/clientes                   # pasta sem git: cadastra um grupo com pasta e liga a ele os repositórios que achar dentro dela
+nobre project add ~/workspace/clientes --sem-filhos      # só o grupo; os repositórios ficam como sugestão
 ```
 
+- `nobre start` e `nobre card add` criam o card no projeto da pasta onde o comando rodou: o projeto cadastrado mais específico que a contém. Numa sessão aberta na pasta do grupo (ou numa pasta-mãe sem cadastro), rode o comando dentro do repositório filho para o card nascer nele, com o branch de lá. Se a pasta do comando não tem projeto, vale o projeto da sessão.
+- Os repositórios do grupo são ligados sem `--pai`: `nobre project add` na pasta do grupo liga os que achar (de novo, acrescenta os novos); `nobre project add <repositório>` dentro do grupo liga só ele; e `nobre start` ou `nobre card add` rodado dentro de um repositório do grupo ainda não cadastrado o liga na hora, a menos que você o tenha recusado em "Não sugerir estes". Fora de um grupo cadastrado, nada é cadastrado sozinho.
+- `nobre start` numa sessão sem projeto (aberta numa pasta sem cadastro) liga a sessão ao projeto do card, com a captura dele.
 - O grupo com pasta não usa git: não tem branch, worktree nem base. Ele aceita cards (o grupo sem pasta continua recusando) e aparece em Worktrees só como cabeçalho, com os repositórios dos filhos abaixo.
 - Na Configuração, "Adicionar projeto" abre o seletor de pasta. Escolha a pasta e o Cockpit varre os sub-projetos (repositório, monorepo ou grupo) e cadastra tudo de uma vez, com os sub-projetos que você marcar. "Varrer de novo" repete a varredura numa pasta já cadastrada.
 - Na página do projeto principal, a linha "geral" da tabela "Por app" mostra `(raiz)`: é o que caiu no principal e não em um app.
@@ -328,6 +383,7 @@ Comandos para o agente (dentro de uma sessão):
 | `nobre decide "<decisão>" --why "<porquê>"` | Registra uma decisão |
 | `nobre file <caminho> --why "<motivo>" [--lines L12-96]` | Marca um arquivo essencial |
 | `nobre todo add "<texto>"` / `nobre todo done <id>` | Adiciona ou conclui uma pendência |
+| `nobre plan <arquivo> --task "<tarefa>" …` / `nobre task <n> <estado>` | Registra as tarefas do plano e muda o estado de cada uma |
 | `nobre ask "<pergunta>"` / `nobre answer <id> "<resposta>"` | Abre ou responde uma pergunta para você |
 | `nobre block <KEY> [--why …]` / `nobre block --clear` | Marca que o card depende de outro |
 | `nobre branch <nome>` | Informa o branch de trabalho do card |
@@ -339,7 +395,7 @@ Comandos de administração:
 
 | Comando | O que faz |
 |---|---|
-| `nobre project add [caminho] [--name <nome>] [--pai <id\|pasta>]` | Cadastra um repositório (ou um app de monorepo, com `--pai`). Numa pasta que não é git e tem repositórios dentro, cadastra um grupo com pasta (não aceita `--pai`) |
+| `nobre project add [caminho] [--name <nome>] [--pai <id\|pasta>] [--sem-filhos]` | Cadastra um repositório (ou um app de monorepo, com `--pai`). Numa pasta que não é git e tem repositórios dentro, cadastra um grupo com pasta e liga a ele os repositórios que achar (`--sem-filhos` cadastra só o grupo; não aceita `--pai`). Um repositório dentro de um grupo com pasta é ligado ao grupo sem `--pai` |
 | `nobre project pai <projeto> <pai\|--nenhum>` | Liga ou desliga um projeto de um pai |
 | `nobre project grupo "<nome>"` | Cria um grupo de repositórios |
 | `nobre app <nome>` / `nobre app --geral` | Põe o card no app do monorepo, ou no principal |
@@ -361,7 +417,7 @@ procurado em `NOBRE_ADDR` (padrão `127.0.0.1:7420`).
 | Alvo | O que faz |
 |---|---|
 | `make` / `make help` | Lista os alvos |
-| `make check` | Confere go, node, pnpm, git, curl, systemd, claude e o `PATH` |
+| `make check` | Confere go, node, pnpm, git, curl, systemd (ou launchd), claude ou kiro-cli e o `PATH` |
 | `make setup` | Compila, instala e configura (primeira instalação) |
 | `make setup-dry-run` | Mostra o que o setup mudaria, sem gravar nada |
 | `make build` | Compila `./nobre` e `./nobred` com a interface embutida |
@@ -369,25 +425,57 @@ procurado em `NOBRE_ADDR` (padrão `127.0.0.1:7420`).
 | `make update` | Reinstala e reinicia o daemon |
 | `make restart` | Reinicia o daemon |
 | `make status` | Mostra o serviço e se a API responde |
-| `make logs` | Acompanha o log do daemon (`journalctl`) |
-| `make demo` | Sobe um daemon de demonstração em `127.0.0.1:7421` |
+| `make logs` | Acompanha o log do daemon (`journalctl`; no macOS, `~/Library/Logs/nobred.log`) |
+| `make demo` | Sobe um daemon de demonstração em `127.0.0.1:7421` (no clone) |
 | `make uninstall` | Desfaz o setup e apaga os binários (o banco fica) |
 | `make uninstall-dry-run` | Mostra o que o `make uninstall` removeria |
 | `make test` | `go vet`, testes Go e testes da interface |
 | `make clean` | Apaga os binários e o build da interface |
 
+### No macOS
+
+Os mesmos comandos valem no macOS (testado no CI em `macos-latest`). O que
+muda:
+
+- O `nobred` roda como LaunchAgent (`io.nobretech.nobred`): o `make restart`
+  usa `launchctl kickstart -k`, o `make status` mostra o `launchctl print` e o
+  log fica em `~/Library/Logs/nobred.log`.
+- O "Continuar" abre o agente numa janela do Terminal.app (via `osascript`).
+  Na primeira vez o macOS pede permissão para o `nobred` controlar o Terminal
+  (Ajustes do Sistema → Privacidade e Segurança → Automação). Para outro
+  terminal (kitty, alacritty), troque o comando em **Configuração**. O modo
+  "em segundo plano" (terminal dentro da plataforma) funciona igual.
+- O monitor de CPU e memória por worktree ainda depende do `/proc` e fica
+  vazio no macOS. O resto (sessões, cards, custo, hooks) funciona igual.
+
+Para migrar de um daemon rodado na mão: pare-o, rode `make setup` e confira
+com `make status`.
+
 ## Atualizar
+
+Atualizar reinicia o serviço `nobred`. **Reiniciar encerra os terminais
+abertos pela plataforma** (`nobre run` e agentes em segundo plano). As sessões
+abertas em janelas de terminal normais continuam. Se houver agentes rodando na plataforma, atualize quando
+eles terminarem.
+
+Quem instalou pelo script roda o mesmo comando da instalação de novo. Ele
+baixa a última release e só reinicia o serviço se a versão em execução for
+outra:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | sh
+nobre version    # confere as versões do nobre e do nobred
+```
+
+Quem compila do código:
 
 ```bash
 git pull
 make update
 ```
 
-O `make update` recompila, reinstala os binários e reinicia o `nobred`.
-**Reiniciar encerra os terminais que estão rodando dentro da plataforma**
-(`nobre run` e "Continuar" em segundo plano). As sessões abertas em janelas de
-terminal normais continuam. Se houver agentes rodando na plataforma, use
-`make install` agora e `make restart` depois.
+O `make update` recompila, reinstala os binários e reinicia o `nobred`. Para
+adiar o reinício, use `make install` agora e `make restart` depois.
 
 Só é preciso rodar `make setup` de novo se a skill ou os hooks mudarem (o
 `PATH` o daemon pega do seu shell na hora). O setup é idempotente: o que já está certo fica como está.
@@ -429,6 +517,15 @@ O primeiro admin nasce de um convite criado na linha de comando:
 
 ## Desinstalar
 
+Quem instalou pelo script:
+
+```bash
+nobre setup --remover
+rm ~/.local/bin/nobre ~/.local/bin/nobred
+```
+
+Quem compilou do código:
+
 ```bash
 make uninstall-dry-run   # mostra o que seria removido
 make uninstall
@@ -453,6 +550,15 @@ guarda os hooks de quando começou e continuaria chamando o `nobre` apagado.
 go run ./cmd/nobred          # daemon em :7420 (use NOBRE_ADDR para outra porta)
 pnpm -C web dev              # Vite em :5173, com proxy de /api para o daemon
 make test                    # go vet, go test e vitest
+make dist                    # empacota os binários de macOS e Linux em dist/
+make test-install            # testa o install.sh com binários falsos
+```
+
+Para publicar uma versão, crie e envie a tag. O CI roda os testes, empacota
+com `make dist` e publica a release com os pacotes e o `checksums.txt`:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
 ```
 
 Estrutura:

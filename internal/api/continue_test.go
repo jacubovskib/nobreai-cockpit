@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
@@ -84,7 +86,7 @@ func continueAPIDeps(t *testing.T, g gitinfo.GitInfo, mgr *pty.Manager, tweak fu
 	ad.SetPaths(claude.Paths{ClaudeBin: bin})
 	l := &fakeLauncher{}
 	deps := Deps{Now: func() time.Time { return testNow }, Hub: hub,
-		Adapters: map[string]adapter.Adapter{"claude": ad}, Launcher: l, Git: g, Terminals: mgr, SessionPATH: sessionPATH,
+		Agents: agents.New(ad), Launcher: l, Git: g, Terminals: mgr, SessionPATH: sessionPATH,
 		ResolveTerminal: func(n string) (string, error) {
 			if n == "x-terminal-emulator" {
 				return "/usr/bin/terminator", nil
@@ -277,6 +279,23 @@ func TestContinueAgentBinaryNotFound(t *testing.T) {
 	}
 }
 
+// O aviso de CLI não encontrado cita o comando do agente pedido, não o claude.
+func TestContinueOtherAgentBinaryNotFound(t *testing.T) {
+	g := &fakeGit{branch: "main", clean: true}
+	a, l := continueAPIDeps(t, g, nil, func(d *Deps) {
+		k := kiro.New(nil, adapter.Deps{})
+		k.SetPaths(kiro.Paths{KiroBin: filepath.Join(t.TempDir(), "kiro-cli")})
+		d.Agents = agents.New(k)
+	})
+	got := errOf(t, a, http.StatusConflict, map[string]any{"agent": "kiro"})
+	if got != "não encontrei o comando kiro-cli; rode nobre setup de um terminal onde `kiro-cli` funciona" {
+		t.Fatalf("erro = %q", got)
+	}
+	if len(g.checkouts) != 0 || len(l.calls) != 0 {
+		t.Fatalf("checkout %v / lançamentos %d sem o kiro-cli", g.checkouts, len(l.calls))
+	}
+}
+
 func TestContinueRendersPackageEmpty(t *testing.T) {
 	a, l := continueAPI(t, &fakeGit{branch: "feat/x", clean: true})
 	c, err := a.st.GetCard("NAC-1")
@@ -342,8 +361,35 @@ func bgClaude(t *testing.T) string {
 	return p
 }
 
+// No limite de terminais o Continuar em segundo plano recusa antes do
+// checkout, com o mesmo erro do Start.
+func TestContinueBackgroundAtTerminalLimit(t *testing.T) {
+	proj := realTempDir(t)
+	g := &fakeGit{branch: "main", clean: true}
+	mgr := pty.NewManager(pty.Options{MaxLive: 1})
+	t.Cleanup(mgr.Close)
+	if _, err := mgr.Start(pty.StartSpec{Argv: []string{"cat"}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := continueAPIWith(t, g, mgr, bgClaude(t))
+	p, _ := a.st.CreateProject("real", proj)
+	if _, err := a.st.CreateCard(domain.Card{Title: "bg", ProjectID: p.ID, Branch: "feat/y"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := a.do(t, "POST", "/api/cards/NAC-2/continue", map[string]any{"agent": "claude", "mode": "background", "prompt_slug": "nenhum"}, 0)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+	if got := decode[map[string]string](t, rec)["error"]; got != pty.ErrTooMany.Error() {
+		t.Fatalf("erro = %q", got)
+	}
+	if len(g.checkouts) != 0 {
+		t.Fatalf("checkouts = %v", g.checkouts)
+	}
+}
+
 func TestContinueBackgroundStartsTerminal(t *testing.T) {
-	proj := t.TempDir()
+	proj := realTempDir(t)
 	g := &fakeGit{branch: "main", clean: true}
 	mgr := pty.NewManager(pty.Options{})
 	t.Cleanup(mgr.Close)

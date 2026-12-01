@@ -11,23 +11,21 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nobretech/nobreai-cockpit/internal/adapter"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/rtk"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/version"
 )
 
-// Version é a versão do nobred informada em /api/health.
-const Version = "0.1.0"
-
 // Deps são as dependências do servidor. Campos nil recebem padrão em New
-// (Now = time.Now, Hub = NewHub()); Adapters, Launcher e Git podem ficar nil.
+// (Now = time.Now, Hub = NewHub()); Agents, Launcher e Git podem ficar nil.
 type Deps struct {
 	Now      func() time.Time
 	ProcRoot string
-	Adapters map[string]adapter.Adapter
+	Agents   *agents.Registry
 	Launcher launch.Launcher
 	Git      gitinfo.GitInfo
 	// ResolveTerminal resolve o binário do terminal (nil = launch.ResolveBinary).
@@ -76,7 +74,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s := &server{st: st, deps: deps, hub: deps.Hub}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": Version})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": version.Version})
 	})
 	mux.Handle("GET /api/stream", s.hub)
 	s.cardRoutes(mux)
@@ -86,6 +84,8 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.promptRoutes(mux)
 	s.usageRoutes(mux)
 	s.contextRoutes(mux)
+	s.contextLiveRoutes(mux)
+	s.restartCleanRoutes(mux)
 	s.overviewRoutes(mux)
 	s.hookRoutes(mux)
 	s.agentRoutes(mux)
@@ -192,6 +192,8 @@ func writeStoreError(w http.ResponseWriter, err error, notFound string) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, notFound)
+	case errors.Is(err, store.ErrInvalid):
+		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), store.ErrInvalid.Error()+": "))
 	case errors.Is(err, store.ErrFamily):
 		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), store.ErrFamily.Error()+": "))
 	default:

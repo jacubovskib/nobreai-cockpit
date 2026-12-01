@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/nobretech/nobreai-cockpit/internal/client"
@@ -21,14 +22,17 @@ const defaultAddr = "127.0.0.1:7420"
 const usage = `nobre: CLI do NobreAI Cockpit
 
 Agente (use dentro de uma sessão de agente):
-  nobre start "<título>" [--goal ...] [--done-when ...]   cria um card e liga esta sessão
-  nobre card add "<título>" [--goal ...] [--done-when ...] [--branch ...] [--where "<onde parei>"] [--column backlog|pausado]  cria um card sem ligar esta sessão
+  nobre start "<título>" [--goal ...] [--done-when ...] [--type epico|historia|tarefa|bug] [--epic <KEY>] [--priority mais_alta|alta|media|baixa|mais_baixa] [--label <x>... | --no-labels] [--points <n>]   cria um card e liga esta sessão
+  nobre card add "<título>" [--goal ...] [--done-when ...] [--branch ...] [--where "<onde parei>"] [--column backlog|pausado] [--type ...] [--epic <KEY>] [--priority ...] [--label <x>... | --no-labels] [--points <n>]  cria um card sem ligar esta sessão
+  nobre card set [<KEY>] [--type ...] [--epic <KEY> | --no-epic] [--priority ...] [--label <x>... | --no-labels] [--points <n> | --no-points]  muda tipo, épico, prioridade, labels e pontos (sem KEY, o card desta sessão)
   nobre resume <KEY> [--force]                            liga esta sessão ao card e imprime o pacote
   nobre note "<onde parei>"                               atualiza "Onde parei"
   nobre decide "<decisão>" --why "<porquê>"               registra uma decisão
   nobre file <path> --why "<motivo>" [--lines L12-96]     marca um arquivo essencial
   nobre todo add "<texto>"                                adiciona uma pendência
   nobre todo done <id>                                    conclui uma pendência
+  nobre plan <arquivo> --task "<título>" [--task ...]     liga o plano ao card e registra as tarefas em ordem (de novo, quando o plano mudar)
+  nobre task <n> <estado>                                 muda o estado da tarefa: a-fazer, andamento, revisao ou concluida
   nobre ask "<pergunta>"                                  registra uma pergunta em aberto
   nobre branch <nome>                                     informa o branch de trabalho do card
   nobre app <nome> | --geral                              põe o card num app (sub-projeto) do monorepo; --geral volta ao projeto principal
@@ -41,7 +45,7 @@ Agente (use dentro de uma sessão de agente):
   nobre status                                            mostra o card e a prontidão do handoff
 
 Administração:
-  nobre project add [path] [--name <nome>]                cadastra um projeto (padrão: diretório atual)
+  nobre project add [path] [--name <nome>] [--sem-filhos] cadastra um projeto (padrão: diretório atual); numa pasta de repositórios, o grupo e os repositórios dentro dela (--sem-filhos: só o grupo)
   nobre project scan [path]                               levanta branches, planos, sessões e cards do projeto (só leitura)
   nobre project base <branch> [path]                      define o branch base do projeto
   nobre project list                                      lista os projetos
@@ -50,6 +54,7 @@ Administração:
   nobre prompt save --name <n> --tag <t>                  salva um prompt (corpo pelo stdin)
   nobre run <agente> [args...]                            roda o agente com o terminal visível na plataforma (Ctrl+] solta)
   nobre ui                                                abre o Cockpit no navegador
+  nobre version                                           mostra a versão do nobre e do nobred
   nobre setup [--dry-run] [--sem-statusline]              instala hooks, skill e status line do Claude Code e ativa o daemon
   nobre setup --remover-statusline [--dry-run]            só remove a integração da status line (devolve o comando original)
   nobre setup --remover [--dry-run]                       desfaz o setup: hooks, status line, skill e serviço (binários e banco ficam)
@@ -82,7 +87,7 @@ type cli struct {
 
 func newCLI() *cli {
 	c := &cli{in: os.Stdin, out: os.Stdout, err: os.Stderr, getenv: os.Getenv, cwd: os.Getwd, git: gitinfo.Exec{},
-		opener: func(url string) error { return exec.Command("xdg-open", url).Start() }}
+		opener: openURL}
 	c.spawn = func(p []byte) { spawnStatuslineSender(c.addr())(p) }
 	return c
 }
@@ -143,6 +148,10 @@ func (c *cli) run(args []string) int {
 		err = c.file(rest)
 	case "todo":
 		err = c.todo(rest)
+	case "plan":
+		err = c.plan(rest)
+	case "task":
+		err = c.task(rest)
 	case "done":
 		err = c.done(rest)
 	case "lembrar":
@@ -159,6 +168,8 @@ func (c *cli) run(args []string) int {
 		err = c.ui()
 	case "setup":
 		err = c.setup(rest)
+	case "version":
+		err = c.version()
 	default:
 		fmt.Fprintf(c.err, "comando desconhecido: %s\n\n%s", cmd, usage)
 		return 2
@@ -274,4 +285,13 @@ func helpFor(cmd string) string {
 		return usage
 	}
 	return "Uso:\n" + b.String()
+}
+
+// openURL abre url no navegador padrão: open no macOS, xdg-open nos demais.
+func openURL(url string) error {
+	name := "xdg-open"
+	if runtime.GOOS == "darwin" {
+		name = "open"
+	}
+	return exec.Command(name, url).Start()
 }

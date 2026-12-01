@@ -11,6 +11,8 @@ type Content struct {
 	Files     []EssentialFile `json:"files"`
 	Todos     []Todo          `json:"todos"`
 	Questions []Question      `json:"questions"`
+	// Plan é o plano da entrega; nil quando o card não tem tarefa.
+	Plan *Plan `json:"plan"`
 }
 
 // Settings são as preferências do usuário, persistidas na tabela settings.
@@ -34,6 +36,19 @@ type Settings struct {
 	InjectPausedCards bool `json:"inject_paused_cards"`
 	// MemoryBudgetTokens é o teto de tokens do bloco de memórias injetado na sessão (0 desliga).
 	MemoryBudgetTokens int `json:"memory_budget_tokens"`
+	// ContextWarnPcts são as faixas (% da janela, crescentes) em que o agente é avisado do tamanho do contexto.
+	ContextWarnPcts []int `json:"context_warn_pcts"`
+	// BigOutputTokens é o tamanho (tokens) a partir do qual uma saída de ferramenta vira aviso; BigOutputMax
+	// é o máximo de avisos desses por sessão (0 desliga).
+	BigOutputTokens int `json:"big_output_tokens"`
+	BigOutputMax    int `json:"big_output_max"`
+	// AgentContextWarnings liga os avisos de contexto e de saída grande ao agente.
+	AgentContextWarnings bool `json:"agent_context_warnings"`
+	// ModelWindows é a janela de contexto (tokens) por modelo; o que não está aqui usa 200.000
+	// (e "[1m]" no nome do modelo, 1.000.000).
+	ModelWindows map[string]int `json:"model_windows"`
+	// PlanPatterns são os padrões (path.Match, relativos ao projeto) dos arquivos de plano; lista vazia desliga.
+	PlanPatterns []string `json:"plan_patterns"`
 }
 
 // DefaultSettings devolve os padrões do piloto.
@@ -54,6 +69,12 @@ func DefaultSettings() Settings {
 		AgentCreatesCards:     true,
 		InjectPausedCards:     true,
 		MemoryBudgetTokens:    1500,
+		ContextWarnPcts:       []int{60, 80},
+		BigOutputTokens:       15000,
+		BigOutputMax:          3,
+		AgentContextWarnings:  true,
+		ModelWindows:          map[string]int{"claude-opus-5-5": 1000000},
+		PlanPatterns:          DefaultPlanPatterns(),
 	}
 }
 
@@ -101,6 +122,7 @@ func Readiness(c Card, ct Content, live bool, lastEdit *time.Time, s Settings, n
 				}
 			}
 		case "todo_open":
+			ok = ct.Plan.Open() > 0
 			for _, t := range ct.Todos {
 				if !t.Done {
 					ok = true

@@ -11,11 +11,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
-	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/proc"
 	"github.com/nobretech/nobreai-cockpit/internal/workspaces"
@@ -26,6 +27,27 @@ const Timeout = 2 * time.Second
 
 // AgentPIDHeader identifica o processo do agente nas rotas /api/me.
 const AgentPIDHeader = "X-Nobre-Agent-PID"
+
+// AgentSessionHeader leva `<agente>:<id>` da variável de sessão do agente,
+// para quando o PID não acha a sessão.
+const AgentSessionHeader = "X-Nobre-Agent-Session"
+
+// agentSessionFromEnv devolve `<agente>:<valor>` da primeira variável de
+// sessão presente (agentes em ordem alfabética, para ser determinístico).
+func agentSessionFromEnv() string {
+	envs := agents.SessionEnvs()
+	names := make([]string, 0, len(envs))
+	for n := range envs {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if v := os.Getenv(envs[n]); v != "" {
+			return n + ":" + v
+		}
+	}
+	return ""
+}
 
 // Client fala com o nobred. PID é o processo do agente (0 = desconhecido).
 type Client struct {
@@ -60,11 +82,12 @@ func DetectAgentPID() int {
 			return n
 		}
 	}
-	var names []string
-	for _, a := range []adapter.Adapter{claude.New(nil, adapter.Deps{})} {
-		names = append(names, a.ProcessNames()...)
-	}
-	pid, err := proc.FindAgentAncestor("/proc", os.Getppid(), names)
+	return findAgentPID(proc.Root, os.Getppid(), agents.Static())
+}
+
+// findAgentPID sobe a árvore de processos de root a partir de start.
+func findAgentPID(root string, start int, names []string) int {
+	pid, err := proc.FindAgentAncestor(root, start, names)
 	if err != nil {
 		return 0
 	}
@@ -99,6 +122,9 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 	}
 	if c.PID > 0 {
 		req.Header.Set(AgentPIDHeader, strconv.Itoa(c.PID))
+	}
+	if v := agentSessionFromEnv(); v != "" {
+		req.Header.Set(AgentSessionHeader, v)
 	}
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -135,9 +161,15 @@ func (c *Client) Hook(ctx context.Context, agent string, call adapter.HookCall) 
 // StatusCard é o card do agente em `nobre status`.
 type StatusCard struct {
 	domain.Card
-	ProjectName string                 `json:"project_name"`
-	Readiness   domain.ReadinessResult `json:"readiness"`
-	Content     domain.Content         `json:"content"`
+	ProjectName string `json:"project_name"`
+	ParentKey   string `json:"parent_key"`
+	ParentTitle string `json:"parent_title"`
+	Children    *struct {
+		Total int `json:"total"`
+		Done  int `json:"done"`
+	} `json:"children"`
+	Readiness domain.ReadinessResult `json:"readiness"`
+	Content   domain.Content         `json:"content"`
 }
 
 // Status é a resposta de GET /api/me/status.
@@ -152,11 +184,87 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	return s, c.Do(ctx, "GET", "/api/me/status", nil, &s)
 }
 
-// Start cria um card e liga a sessão a ele.
-func (c *Client) Start(ctx context.Context, title, goal, doneWhen string) (domain.Card, error) {
-	var card domain.Card
-	err := c.Do(ctx, "POST", "/api/me/start", map[string]string{"title": title, "goal": goal, "done_when": doneWhen}, &card)
+// CardFields são os campos de tipo, pai, prioridade, labels e points de um card.
+// Campo vazio não vai no corpo (o servidor não muda); ParentKey "" tira o pai;
+// ClearLabels esvazia a lista de labels; ClearPoints tira a estimativa.
+type CardFields struct {
+	Type, Priority string
+	ParentKey      *string
+	Labels         []string
+	Points         *float64
+	ClearLabels    bool
+	ClearPoints    bool
+}
+
+func (f CardFields) body() map[string]any {
+	b := map[string]any{}
+	if f.Type != "" {
+		b["type"] = f.Type
+	}
+	if f.Priority != "" {
+		b["priority"] = f.Priority
+	}
+	if f.ParentKey != nil {
+		b["parent_key"] = *f.ParentKey
+	}
+	switch {
+	case f.ClearLabels:
+		b["labels"] = []string{}
+	case len(f.Labels) > 0:
+		b["labels"] = f.Labels
+	}
+	switch {
+	case f.ClearPoints:
+		b["points"] = nil
+	case f.Points != nil:
+		b["points"] = *f.Points
+	}
+	return b
+}
+
+// CreatedCard é o card criado por nobre start ou nobre card add. ProjectLabel
+// vem preenchido quando o projeto não é o da sessão; LinkedRepo e LinkedGroup,
+// quando o comando cadastrou o repositório no grupo (LinkedDir é o nome da
+// pasta, se o projeto entrou com outro nome); LinkRefused é o repositório que
+// o grupo LinkedGroup recusou (o card ficou no grupo).
+type CreatedCard struct {
+	domain.Card
+	ProjectLabel string `json:"project_label"`
+	LinkedRepo   string `json:"linked_repo"`
+	LinkedGroup  string `json:"linked_group"`
+	LinkedDir    string `json:"linked_dir"`
+	LinkRefused  string `json:"link_refused"`
+}
+
+// Start cria um card e liga a sessão a ele. cwd é a pasta onde o comando
+// rodou (o daemon escolhe o projeto por ela); vazio não vai no corpo e vale o
+// projeto da sessão.
+func (c *Client) Start(ctx context.Context, title, goal, doneWhen, cwd string, f CardFields) (CreatedCard, error) {
+	var card CreatedCard
+	body := f.body()
+	body["title"], body["goal"], body["done_when"] = title, goal, doneWhen
+	if cwd != "" {
+		body["cwd"] = cwd
+	}
+	err := c.Do(ctx, "POST", "/api/me/start", body, &card)
 	return card, err
+}
+
+// CardSetResult é o card depois de `nobre card set`, com a chave do épico pai.
+type CardSetResult struct {
+	domain.Card
+	ParentKey string `json:"parent_key"`
+}
+
+// CardSet muda tipo, pai, prioridade, labels e points do card key (vazio = o
+// card da sessão).
+func (c *Client) CardSet(ctx context.Context, key string, f CardFields) (CardSetResult, error) {
+	var out CardSetResult
+	body := f.body()
+	if key != "" {
+		body["key"] = key
+	}
+	return out, c.Do(ctx, "POST", "/api/me/card-set", body, &out)
 }
 
 // Resume liga a sessão ao card e devolve o pacote em markdown.
@@ -250,10 +358,12 @@ func (c *Client) AddGroup(ctx context.Context, name string) (AddedProject, error
 
 // FolderScan espelha GET /api/fs/scan: o que a pasta é e os repositórios dentro.
 type FolderScan struct {
-	Path        string `json:"path"`
-	Git         bool   `json:"git"`
-	Kind        string `json:"kind"`
-	Name        string `json:"name"`
+	Path string `json:"path"`
+	Git  bool   `json:"git"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	// Registered é o projeto já cadastrado nessa pasta (nil se não há).
+	Registered  *domain.Project `json:"registered"`
 	Suggestions []struct {
 		workspaces.Suggestion
 		Registered *domain.Project `json:"registered"`
@@ -274,11 +384,24 @@ type BatchResult struct {
 	Moved    Moved            `json:"moved"`
 }
 
-// ProjectsBatch cadastra o principal de path (grupo, se a pasta não é git)
-// sem filhos; é o que o nobre project add faz numa pasta de repositórios.
-func (c *Client) ProjectsBatch(ctx context.Context, name, path string) (BatchResult, error) {
+// BatchChild é um filho do lote: a pasta e o nome. AutoName, sem nome, deixa
+// o daemon usar o da pasta e trocá-lo por um distinto se já existe no grupo
+// (o daemon antigo ignora o campo e recusa o lote com nome repetido).
+type BatchChild struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	AutoName bool   `json:"auto_name,omitempty"`
+}
+
+// ProjectsBatch cadastra o principal de path (grupo, se a pasta não é git; o
+// que já existe é reaproveitado) e liga os filhos; é o que o nobre project add
+// faz numa pasta de repositórios.
+func (c *Client) ProjectsBatch(ctx context.Context, name, path string, children []BatchChild) (BatchResult, error) {
 	var r BatchResult
-	err := c.Do(ctx, "POST", "/api/projects/batch", map[string]any{"name": name, "path": path, "children": []any{}}, &r)
+	if children == nil {
+		children = []BatchChild{}
+	}
+	err := c.Do(ctx, "POST", "/api/projects/batch", map[string]any{"name": name, "path": path, "children": children}, &r)
 	return r, err
 }
 
@@ -353,10 +476,15 @@ func (c *Client) DismissSuggestions(ctx context.Context, id int64, rels []string
 	return c.Do(ctx, "POST", "/api/projects/"+strconv.FormatInt(id, 10)+"/suggestions/dismiss", map[string][]string{"rels": rels}, nil)
 }
 
-// AddCard cria um card no projeto da sessão sem ligar a sessão a ele.
-func (c *Client) AddCard(ctx context.Context, in map[string]string) (domain.Card, error) {
-	var card domain.Card
-	return card, c.Do(ctx, "POST", "/api/me/cards", in, &card)
+// AddCard cria um card sem ligar a sessão a ele: no projeto da pasta
+// in["cwd"] (onde o comando rodou), se ela veio; senão, no da sessão.
+func (c *Client) AddCard(ctx context.Context, in map[string]string, f CardFields) (CreatedCard, error) {
+	var card CreatedCard
+	body := f.body()
+	for k, v := range in {
+		body[k] = v
+	}
+	return card, c.Do(ctx, "POST", "/api/me/cards", body, &card)
 }
 
 // Prompts lista os prompts.
@@ -387,6 +515,12 @@ type AddedProject struct {
 	Reassigned  int                     `json:"reassigned"`
 	Moved       Moved                   `json:"moved"`
 	Suggestions []workspaces.Suggestion `json:"suggestions"`
+	// AttachedTo é o grupo a que o daemon ligou o projeto por conta própria
+	// (a pasta fica dentro da pasta do grupo e nenhum pai foi informado).
+	AttachedTo string `json:"attached_to"`
+	// NotAttached é o grupo da pasta a que o projeto não foi ligado porque o
+	// nome escolhido já existe nele.
+	NotAttached string `json:"not_attached"`
 }
 
 // RememberResult é a memória gravada por `nobre lembrar` e as parecidas que já existiam.

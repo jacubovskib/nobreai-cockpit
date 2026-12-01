@@ -2,13 +2,19 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/adapter"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
 // liveSession cria uma sessão viva com o PID e, se key != "", liga ao card.
@@ -159,7 +165,7 @@ func TestMeStartAndContent(t *testing.T) {
 }
 
 func TestMeStartWithoutProjectAsksTheUser(t *testing.T) {
-	a := newTestAPI(t)
+	a := guideAPI(t) // o aviso cita a skill do driver do Claude
 	a.liveSession(t, "claude:s", 4242, "")
 	rec := a.do(t, "POST", "/api/me/start", map[string]string{"title": "Novo"}, 4242)
 	want := "Este repositório não está cadastrado no NobreAI Cockpit. Cadastre com nobre project add e faça o levantamento com nobre project scan (veja a skill nobre-cockpit)."
@@ -456,6 +462,43 @@ func TestMeCardsNoProject409(t *testing.T) {
 	rec := a.do(t, "POST", "/api/me/cards", map[string]string{"title": "B"}, 4242)
 	if rec.Code != http.StatusConflict || decode[map[string]string](t, rec)["error"] != msgNoProject {
 		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// guideAPI é o testAPI com os drivers do Claude e do Kiro registrados.
+func guideAPI(t *testing.T) *testAPI {
+	t.Helper()
+	st, err := store.Open(t.TempDir() + "/cockpit.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	reg := agents.New(claude.New(st, adapter.Deps{}), kiro.New(st, adapter.Deps{}))
+	return &testAPI{st: st, h: New(st, Deps{Now: func() time.Time { return testNow }, Agents: reg})}
+}
+
+// O aviso de repositório não cadastrado cita o guia do nobre do agente da
+// sessão (agentcore.Guide); sem driver registrado, não cita guia.
+func TestMeNoProjectCitesAgentGuide(t *testing.T) {
+	a := guideAPI(t)
+	st := a.st
+	base := "Este repositório não está cadastrado no NobreAI Cockpit. Cadastre com nobre project add e faça o levantamento com nobre project scan"
+	for _, c := range []struct {
+		id, agent string
+		pid       int
+		want      string
+	}{
+		{"claude:s", "claude", 4242, base + " (veja a skill nobre-cockpit)."},
+		{"kiro:s", "kiro", 4343, base + " (veja as instruções do Cockpit no steering do Kiro)."},
+		{"codex:s", "codex", 4444, base + "."},
+	} {
+		if err := st.StartSession(domain.Session{ID: c.id, Agent: c.agent, PID: c.pid, Cwd: "/w/fora", StartedAt: testNow}); err != nil {
+			t.Fatal(err)
+		}
+		rec := a.do(t, "POST", "/api/me/cards", map[string]string{"title": "B"}, c.pid)
+		if got := decode[map[string]string](t, rec)["error"]; rec.Code != http.StatusConflict || got != c.want {
+			t.Errorf("%s: code = %d, erro = %q", c.agent, rec.Code, got)
+		}
 	}
 }
 
@@ -782,5 +825,299 @@ func TestMeAppGeralRefusedWhenFamilyRootIsAGroup(t *testing.T) {
 	}
 	if got, _ := a.st.GetCard(c.Key); got.ProjectID != repo.ID {
 		t.Fatalf("project_id = %d", got.ProjectID)
+	}
+}
+
+// doSessionHeader chama /api/me/note só com X-Nobre-Agent-Session (e PID opcional).
+func (a *testAPI) doSessionHeader(t *testing.T, header string, pid int) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("POST", "/api/me/note", strings.NewReader(`{"text":"x"}`))
+	req.Host = "127.0.0.1:7420"
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("Content-Type", "application/json")
+	if header != "" {
+		req.Header.Set("X-Nobre-Agent-Session", header)
+	}
+	if pid > 0 {
+		req.Header.Set("X-Nobre-Agent-PID", strconv.Itoa(pid))
+	}
+	rec := httptest.NewRecorder()
+	a.h.ServeHTTP(rec, req)
+	return rec
+}
+
+func (a *testAPI) kiroSession(t *testing.T, id string, pid int, key string) {
+	t.Helper()
+	if err := a.st.StartSession(domain.Session{ID: id, Agent: "kiro", PID: pid, Cwd: "/w/api/sub", StartedAt: testNow}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.AttachSession(id, key, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMeAchaSessaoPeloCabecalhoDoAgente(t *testing.T) {
+	a := newTestAPI(t)
+	key := a.card(t).Key
+	a.kiroSession(t, "kiro:sess_x", 111, key)
+	// PID desconhecido, cabeçalho de sessão viva.
+	if rec := a.doSessionHeader(t, "kiro:sess_x", 9999); rec.Code != http.StatusOK {
+		t.Fatalf("PID desconhecido + cabeçalho: %d %s", rec.Code, rec.Body)
+	}
+	// Sem PID algum.
+	if rec := a.doSessionHeader(t, "kiro:sess_x", 0); rec.Code != http.StatusOK {
+		t.Fatalf("só cabeçalho: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMeCabecalhoDeSessaoEncerradaOuDesconhecida404(t *testing.T) {
+	a := newTestAPI(t)
+	key := a.card(t).Key
+	a.kiroSession(t, "kiro:sess_x", 111, key)
+	if err := a.st.EndSession("kiro:sess_x", "exit", testNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"kiro:sess_x", "kiro:sess_nao_existe"} {
+		rec := a.doSessionHeader(t, h, 0)
+		if rec.Code != http.StatusNotFound || decode[map[string]string](t, rec)["error"] != msgNoSession {
+			t.Fatalf("%s: %d %s", h, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestMeSemPIDNemCabecalho400(t *testing.T) {
+	a := newTestAPI(t)
+	if rec := a.doSessionHeader(t, "", 0); rec.Code != http.StatusBadRequest {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+	// Cabeçalho malformado (agente desconhecido) conta como ausente.
+	if rec := a.doSessionHeader(t, "zzz:sess_x", 0); rec.Code != http.StatusBadRequest {
+		t.Fatalf("agente desconhecido: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMePIDVivoTemPrioridadeSobreCabecalho(t *testing.T) {
+	a := newTestAPI(t)
+	key := a.card(t).Key
+	a.liveSession(t, "claude:s1", 4242, "")
+	a.kiroSession(t, "kiro:sess_x", 111, key)
+	// PID acha claude:s1 (sem card -> 409); o cabeçalho (com card) é ignorado.
+	rec := a.doSessionHeader(t, "kiro:sess_x", 4242)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMeTaskWithoutPlan(t *testing.T) {
+	a := newTestAPI(t)
+	c := a.card(t)
+	a.liveSession(t, "claude:s", 4242, c.Key)
+	rec := a.do(t, "POST", "/api/me/task", map[string]any{"n": 1, "status": "andamento"}, 4242)
+	if rec.Code != http.StatusNotFound || decode[map[string]string](t, rec)["error"] != "o card não tem plano: registre com nobre plan" {
+		t.Fatalf("sem plano = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMePlanAndTask(t *testing.T) {
+	a := newTestAPI(t)
+	c := a.card(t)
+	a.liveSession(t, "claude:s", 4242, c.Key)
+	if rec := a.do(t, "POST", "/api/me/plan", map[string]any{"path": "docs/p.md", "tasks": []string{"A", "B"}}, 4242); rec.Code != http.StatusOK {
+		t.Fatalf("plan = %d %s", rec.Code, rec.Body)
+	}
+	rec := a.do(t, "POST", "/api/me/task", map[string]any{"n": 1, "status": "andamento"}, 4242)
+	if rec.Code != http.StatusOK || decode[map[string]any](t, rec)["status"] != "em_andamento" {
+		t.Fatalf("task = %d %s", rec.Code, rec.Body)
+	}
+	cards := decode[[]map[string]any](t, a.do(t, "GET", "/api/cards", nil, 0))
+	plan, _ := cards[0]["plan"].(map[string]any)
+	tasks, _ := plan["tasks"].([]any)
+	if len(tasks) != 2 || tasks[0].(map[string]any)["status"] != "em_andamento" {
+		t.Fatalf("plan = %v", cards[0]["plan"])
+	}
+	// O detalhe do card (página do card e nobre status) também traz o plano,
+	// e a prontidão conta as tarefas abertas.
+	detail := decode[map[string]any](t, a.do(t, "GET", "/api/cards/"+c.Key, nil, 0))
+	dplan, _ := detail["content"].(map[string]any)["plan"].(map[string]any)
+	if dplan == nil || dplan["path"] != "docs/p.md" || len(dplan["tasks"].([]any)) != 2 {
+		t.Fatalf("detalhe sem plano: %v", detail["content"])
+	}
+	todoOpen := false
+	for _, it := range detail["readiness"].(map[string]any)["items"].([]any) {
+		item := it.(map[string]any)
+		if item["rule"] == "todo_open" {
+			todoOpen = item["ok"] == true
+		}
+	}
+	if !todoOpen {
+		t.Fatalf("todo_open deveria valer com tarefas abertas: %v", detail["readiness"])
+	}
+	evs, _ := a.st.RecentEvents(10)
+	kinds := map[string]bool{}
+	for _, e := range evs {
+		if e.CardID != nil && *e.CardID == c.ID {
+			kinds[e.Kind] = true
+		}
+	}
+	if !kinds[domain.EvPlan] || !kinds[domain.EvTask] {
+		t.Fatalf("eventos = %v", kinds)
+	}
+
+	rec = a.do(t, "POST", "/api/me/task", map[string]any{"n": 9, "status": "concluida"}, 4242)
+	if rec.Code != http.StatusNotFound || decode[map[string]string](t, rec)["error"] != "tarefa 9 não existe no plano do card" {
+		t.Fatalf("n=9 = %d %s", rec.Code, rec.Body)
+	}
+	rec = a.do(t, "POST", "/api/me/task", map[string]any{"n": 1, "status": "feito"}, 4242)
+	if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec)["error"] != "estado inválido: use a-fazer, andamento, revisao ou concluida" {
+		t.Fatalf("feito = %d %s", rec.Code, rec.Body)
+	}
+	rec = a.do(t, "POST", "/api/me/plan", map[string]any{"path": "docs/p.md", "tasks": []string{}}, 4242)
+	if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec)["error"] != "informe ao menos uma tarefa" {
+		t.Fatalf("vazio = %d %s", rec.Code, rec.Body)
+	}
+
+	rec = a.do(t, "POST", "/api/me/plan", map[string]any{"path": "  ", "tasks": []string{"A"}}, 4242)
+	if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec)["error"] != "informe o arquivo do plano" {
+		t.Fatalf("path vazio = %d %s", rec.Code, rec.Body)
+	}
+
+	a.liveSession(t, "claude:n", 4343, "")
+	for _, p := range []string{"/api/me/plan", "/api/me/task"} {
+		if rec := a.do(t, "POST", p, map[string]any{"tasks": []string{"A"}, "n": 1, "status": "concluida"}, 4343); rec.Code != http.StatusConflict {
+			t.Fatalf("%s sem card = %d %s", p, rec.Code, rec.Body)
+		}
+	}
+}
+
+// epic cria um épico no projeto p.
+func (a *testAPI) epic(t *testing.T, p domain.Project) domain.Card {
+	t.Helper()
+	e, err := a.st.CreateCard(domain.Card{Title: "Épico", ProjectID: p.ID, Type: domain.TypeEpico})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestMeStartWithEpic(t *testing.T) {
+	a := newTestAPI(t)
+	p := a.project(t)
+	e := a.epic(t, p)
+	a.liveSession(t, "claude:s", 4242, "")
+	rec := a.do(t, "POST", "/api/me/start", map[string]any{"title": "Filha", "type": "historia", "parent_key": e.Key}, 4242)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	k := decode[domain.Card](t, rec)
+	if k.Type != domain.TypeHistoria || k.ParentID == nil || *k.ParentID != e.ID || k.Column != domain.EmAndamento {
+		t.Fatalf("card = %+v", k)
+	}
+	if s, _ := a.st.GetSession("claude:s"); s.CardID == nil || *s.CardID != k.ID {
+		t.Fatalf("sessão não ligada: %+v", s)
+	}
+	if got, _ := a.st.GetCard(e.Key); got.Column != domain.EmAndamento {
+		t.Fatalf("épico em %s", got.Column)
+	}
+}
+
+func TestMeCardsEpicPausedRefused(t *testing.T) {
+	a := newTestAPI(t)
+	a.project(t)
+	a.liveSession(t, "claude:s", 4242, "")
+	rec := a.do(t, "POST", "/api/me/cards", map[string]any{"title": "E", "type": "epico", "column": "pausado"}, 4242)
+	if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec)["error"] != "um épico não vai para Pausado; crie em backlog" {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+	if rec := a.do(t, "POST", "/api/me/cards", map[string]any{"title": "E", "type": "epico"}, 4242); rec.Code != http.StatusCreated {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMeCardSetOtherCard(t *testing.T) {
+	a := newTestAPI(t)
+	p := a.project(t)
+	e := a.epic(t, p)
+	c, err := a.st.CreateCard(domain.Card{Title: "x", ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.liveSession(t, "claude:s", 4242, "")
+	// Sem key e sem card na sessão: 409.
+	if rec := a.do(t, "POST", "/api/me/card-set", map[string]any{"priority": "alta"}, 4242); rec.Code != http.StatusConflict {
+		t.Fatalf("sem card = %d %s", rec.Code, rec.Body)
+	}
+	rec := a.do(t, "POST", "/api/me/card-set", map[string]any{"key": c.Key, "parent_key": e.Key, "priority": "alta", "points": 0.5}, 4242)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("card-set = %d %s", rec.Code, rec.Body)
+	}
+	if pk := decode[map[string]any](t, rec)["parent_key"]; pk != e.Key {
+		t.Fatalf("parent_key = %v", pk)
+	}
+	got, _ := a.st.GetCard(c.Key)
+	if got.ParentID == nil || *got.ParentID != e.ID || got.Priority != domain.PrioAlta || got.Points == nil || *got.Points != 0.5 {
+		t.Fatalf("card = %+v", got)
+	}
+	// Pedido inválido não grava nada.
+	rec = a.do(t, "POST", "/api/me/card-set", map[string]any{"key": c.Key, "priority": "baixa", "type": "xyz"}, 4242)
+	if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec)["error"] != "tipo inválido (use epico, historia, tarefa ou bug)" {
+		t.Fatalf("inválido = %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := a.st.GetCard(c.Key); got.Priority != domain.PrioAlta {
+		t.Fatalf("gravou apesar do erro: %+v", got)
+	}
+	// O card da sessão é o padrão.
+	a.liveSession(t, "claude:t", 4343, c.Key)
+	rec = a.do(t, "POST", "/api/me/card-set", map[string]any{"parent_key": ""}, 4343)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("card-set = %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := a.st.GetCard(c.Key); got.ParentID != nil {
+		t.Fatalf("pai não saiu: %+v", got)
+	}
+}
+
+func TestMeDoneOnEpic(t *testing.T) {
+	a := newTestAPI(t)
+	e := a.epic(t, a.project(t))
+	a.liveSession(t, "claude:s", 4242, e.Key)
+	rec := a.do(t, "POST", "/api/me/done", nil, 4242)
+	want := e.Key + " é um épico: a coluna do épico segue as filhas (nada mudou)"
+	if rec.Code != http.StatusConflict || decode[map[string]string](t, rec)["error"] != want {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+	if evs, _ := a.st.RecentEvents(5); len(evs) != 0 {
+		t.Fatalf("evento gravado: %+v", evs)
+	}
+}
+
+func TestEpicSkipsBranchSync(t *testing.T) {
+	a := newTestAPI(t)
+	p := a.project(t)
+	if err := a.st.SetProjectBase(p.ID, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.StartSession(domain.Session{ID: "claude:s", Agent: "claude", PID: 4242, Cwd: "/w/api", Branch: "feat/x", StartedAt: testNow}); err != nil {
+		t.Fatal(err)
+	}
+	rec := a.do(t, "POST", "/api/me/start", map[string]any{"title": "E", "type": "epico"}, 4242)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	if got := decode[domain.Card](t, rec); got.Type != domain.TypeEpico || got.Branch != "" {
+		t.Fatalf("card = %+v", got)
+	}
+	if got, _ := a.st.GetCard("NAC-1"); got.Branch != "" {
+		t.Fatalf("branch = %q", got.Branch)
+	}
+}
+
+func TestMeBranchRefusesEpic(t *testing.T) {
+	a := newTestAPI(t)
+	p := a.project(t)
+	e := a.postCard(t, map[string]any{"title": "E", "type": "epico", "project_id": p.ID})
+	a.liveSession(t, "claude:e", 4242, e.Key)
+	rec := a.do(t, "POST", "/api/me/branch", map[string]string{"branch": "feat/x"}, 4242)
+	if rec.Code != http.StatusConflict || decode[map[string]string](t, rec)["error"] != "o épico não guarda branch" {
+		t.Fatalf("branch = %d %s", rec.Code, rec.Body)
 	}
 }

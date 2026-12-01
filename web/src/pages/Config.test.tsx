@@ -31,6 +31,7 @@ const settings = {
   where_stopped_ttl_min: 15, grace_min: 15, reminder_edit_threshold: 3, launch_mode: 'terminal', terminal_cmd: ['x-terminal-emulator', '-e'],
   currency: 'USD', brl_rate: 0, incomplete_action: 'ask_agent', demo: false,
   agent_creates_cards: true, inject_paused_cards: true, memory_budget_tokens: 1500,
+  plan_patterns: ['docs/plan*.md', '.kiro/specs/*/tasks.md'],
 }
 const routes = (s: object = settings) => ({
   '/api/settings': s, '/api/limits': [], '/api/projects': [], '/api/cards': [], '/api/prices': [],
@@ -52,6 +53,20 @@ describe('Config opções reais', () => {
     fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
     expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ agent_creates_cards: true, inject_paused_cards: false, reminder_edit_threshold: 3 })
+  })
+
+  it('edita os padrões de plano, um por linha', async () => {
+    const fn = mock(routes())
+    wrap(<Config />)
+    const sec = await screen.findByRole('region', { name: 'Criação de cards' })
+    const f = within(sec).getByLabelText('Arquivos de plano')
+    expect(f.tagName).toBe('TEXTAREA')
+    expect(f).toHaveValue('docs/plan*.md\n.kiro/specs/*/tasks.md')
+    expect(within(sec).getByText(/Vazio desliga a cobrança de plano\./)).toBeInTheDocument()
+    fireEvent.change(f, { target: { value: 'docs/a*.md\n\n  \nx/*.md\n' } })
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
+    expect(calls(fn, 'PUT', '/api/settings')[0].plan_patterns).toEqual(['docs/a*.md', 'x/*.md'])
   })
 
   it('salva o limite das memórias', async () => {
@@ -223,5 +238,96 @@ describe('Config sessões avisadas e histórico', () => {
     mock({ ...routes(), '/api/config-log?limit=50': [] })
     wrap(<Config />)
     expect(await screen.findByText('Nenhuma mudança registrada.')).toBeInTheDocument()
+  })
+})
+
+describe('Config monitor de contexto', () => {
+  const withCtx = { ...settings, context_warn_pcts: [60, 80], big_output_tokens: 15000, big_output_max: 3, agent_context_warnings: true, model_windows: { 'claude-opus-5-5': 1000000 } }
+
+  it('salva as faixas, a saída grande, o máximo e o aviso', async () => {
+    const fn = mock(routes(withCtx))
+    wrap(<Config />)
+    const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
+    expect(within(sec).getByLabelText('Faixa 1 (% da janela)')).toHaveValue('60')
+    expect(within(sec).getByLabelText('Avisar o agente')).toBeChecked()
+    fireEvent.change(within(sec).getByLabelText('Faixa 1 (% da janela)'), { target: { value: '50' } })
+    fireEvent.change(within(sec).getByLabelText('Saída grande (tokens)'), { target: { value: '20000' } })
+    fireEvent.change(within(sec).getByLabelText(/Máximo de avisos/), { target: { value: '5' } })
+    fireEvent.click(within(sec).getByLabelText('Avisar o agente'))
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
+    expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ context_warn_pcts: [50, 80], big_output_tokens: 20000, big_output_max: 5, agent_context_warnings: false })
+  })
+
+  it('lista vazia salva e avisa que não há avisos de faixa', async () => {
+    const fn = mock(routes({ ...withCtx, context_warn_pcts: [] }))
+    wrap(<Config />)
+    const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
+    expect(within(sec).getByText(/sem avisos de faixa/i)).toBeInTheDocument()
+    expect(within(sec).queryByLabelText(/^Faixa 1/)).toBeNull()
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
+    expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ context_warn_pcts: [] })
+  })
+
+  it('mostra e salva três faixas inteiras, e remove todas', async () => {
+    const fn = mock(routes({ ...withCtx, context_warn_pcts: [50, 70, 90] }))
+    wrap(<Config />)
+    const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
+    expect(within(sec).getByLabelText('Faixa 3 (% da janela)')).toHaveValue('90')
+    expect(within(sec).queryByText(/sem avisos de faixa/i)).toBeNull()
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
+    expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ context_warn_pcts: [50, 70, 90] })
+    for (let i = 0; i < 3; i++) fireEvent.click(within(sec).getAllByRole('button', { name: /^Remover faixa/ })[0])
+    expect(within(sec).getByText(/sem avisos de faixa/i)).toBeInTheDocument()
+  })
+
+  it('acrescenta uma faixa', async () => {
+    const fn = mock(routes(withCtx))
+    wrap(<Config />)
+    const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
+    fireEvent.click(within(sec).getByRole('button', { name: 'Adicionar faixa' }))
+    fireEvent.change(within(sec).getByLabelText('Faixa 3 (% da janela)'), { target: { value: '95' } })
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
+    expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ context_warn_pcts: [60, 80, 95] })
+  })
+
+  it.each([
+    ['Faixa 1 (% da janela)', '80', /em ordem crescente/],
+    ['Faixa 1 (% da janela)', '0', /entre 1 e 99/],
+    ['Faixa 1 (% da janela)', '', /entre 1 e 99/],
+    ['Faixa 2 (% da janela)', '100', /entre 1 e 99/],
+    ['Saída grande (tokens)', '999', /pelo menos 1000/],
+    [/Máximo de avisos/, '21', /entre 0 e 20/],
+  ])('valida %s=%s sem enviar', async (label, value, msg) => {
+    const fn = mock(routes(withCtx))
+    wrap(<Config />)
+    const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
+    fireEvent.change(within(sec).getByLabelText(label), { target: { value } })
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
+    expect(await within(sec).findByText(msg)).toBeInTheDocument()
+    expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(0)
+  })
+
+  it('edita a tabela de janelas por modelo: adiciona, remove e valida', async () => {
+    const fn = mock(routes(withCtx))
+    wrap(<Config />)
+    const sec = await screen.findByRole('region', { name: 'Preços e moeda' })
+    expect(within(sec).getByDisplayValue('claude-opus-5-5')).toBeInTheDocument()
+    fireEvent.click(within(sec).getByRole('button', { name: 'Adicionar janela' }))
+    const models = within(sec).getAllByLabelText('Modelo')
+    fireEvent.change(models[models.length - 1], { target: { value: 'outro' } })
+    const wins = within(sec).getAllByLabelText('Janela (tokens)')
+    fireEvent.change(wins[wins.length - 1], { target: { value: '500' } })
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar janelas' }))
+    expect(await within(sec).findByText(/pelo menos 1000/)).toBeInTheDocument()
+    expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(0)
+    fireEvent.change(wins[wins.length - 1], { target: { value: '128.000' } })
+    fireEvent.click(within(sec).getByRole('button', { name: 'Remover janela de claude-opus-5-5' }))
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar janelas' }))
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
+    expect(calls(fn, 'PUT', '/api/settings')[0].model_windows).toEqual({ outro: 128000 })
   })
 })

@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -242,11 +244,12 @@ func (s *Store) ProjectsSessionsSince(projectIDs []int64, since time.Time) ([]do
 
 // SessionsForCard lista as sessões do card, da mais antiga para a mais nova:
 // as ligadas a ele agora e as que deixaram uso ou eventos nele (histórico de
-// uma sessão que trocou de card ou foi deslocada).
+// uma sessão que trocou de card ou foi deslocada). O uso conta para a janela
+// dona (a filha grava o uso com o id da principal).
 func (s *Store) SessionsForCard(cardID int64) ([]domain.Session, error) {
 	return querySessions(s.DB, `SELECT `+sessionCols+` FROM sessions
 		WHERE card_id=?
-			OR id IN (SELECT session_id FROM usage WHERE card_id=?)
+			OR id IN (SELECT COALESCE(NULLIF(window_session_id,''), session_id) FROM usage WHERE card_id=?)
 			OR id IN (SELECT session_id FROM events WHERE card_id=?)
 		ORDER BY julianday(started_at), id`, cardID, cardID, cardID)
 }
@@ -272,23 +275,66 @@ func (s *Store) RecentSessions(limit int) ([]domain.Session, error) {
 	return querySessions(s.DB, `SELECT `+sessionCols+` FROM sessions ORDER BY julianday(started_at) DESC, id DESC LIMIT ?`, limit)
 }
 
-// moveCardTx aplica a transição ao card dentro da transação.
+// SessionProjects devolve o projeto efetivo (sessionProjectSQL) de cada sessão
+// pedida, por id. Sessão sem projeto nenhum fica com nil.
+func (s *Store) SessionProjects(ids []string) (map[string]*int64, error) {
+	out := make(map[string]*int64, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := s.DB.Query(`SELECT s.id, `+sessionProjectSQL+` FROM sessions s LEFT JOIN cards c ON c.id = s.card_id WHERE s.id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var p sql.NullInt64
+		if err := rows.Scan(&id, &p); err != nil {
+			return nil, err
+		}
+		if p.Valid {
+			out[id] = &p.Int64
+		} else {
+			out[id] = nil
+		}
+	}
+	return out, rows.Err()
+}
+
+// moveCardTx aplica a transição ao card dentro da transação. Épico não é
+// movido por sessão (a coluna dele segue as filhas); a filha que muda de
+// coluna recalcula o épico pai.
 func moveCardTx(tx *sql.Tx, cardID int64, ev domain.Transition) error {
 	var cur domain.Column
-	if err := tx.QueryRow(`SELECT col FROM cards WHERE id=?`, cardID).Scan(&cur); err != nil {
+	var typ domain.CardType
+	var parent sql.NullInt64
+	if err := tx.QueryRow(`SELECT col, type, parent_id FROM cards WHERE id=?`, cardID).Scan(&cur, &typ, &parent); err != nil {
 		return err
+	}
+	if typ == domain.TypeEpico {
+		return nil
 	}
 	next := domain.NextColumn(cur, ev)
 	if next == cur && next != domain.EmAndamento {
 		return nil
 	}
+	q := `UPDATE cards SET col=?, updated_at=? WHERE id=?`
 	if next == domain.EmAndamento {
 		// Novo dono vivo: as marcas da pausa e do handoff anterior caem.
-		_, err := tx.Exec(`UPDATE cards SET col=?, pause_reason='', handoff_incomplete=0, blocked_by='', updated_at=? WHERE id=?`, string(next), fmtTime(time.Now()), cardID)
+		q = `UPDATE cards SET col=?, pause_reason='', handoff_incomplete=0, blocked_by='', updated_at=? WHERE id=?`
+	}
+	if _, err := tx.Exec(q, string(next), fmtTime(time.Now()), cardID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`UPDATE cards SET col=?, updated_at=? WHERE id=?`, string(next), fmtTime(time.Now()), cardID)
-	return err
+	if next == cur || !parent.Valid {
+		return nil
+	}
+	return recalcEpicTx(tx, parent.Int64)
 }
 
 // AttachSession liga a sessão ao card, move o card para em_andamento e copia
@@ -362,11 +408,14 @@ func attachSessionTx(tx *sql.Tx, sessionID, cardKey string, force bool) error {
 		}
 	}
 	// Só os eventos e o uso ainda sem card vêm junto: o que a sessão fez num
-	// card anterior continua no histórico (e no custo) dele.
+	// card anterior continua no histórico (e no custo) dele. O uso é o da
+	// janela: a filha grava o uso com o id da principal (window_session_id =
+	// filha), e o da principal é o seu sem janela filha.
 	if _, err := tx.Exec(`UPDATE events SET card_id=? WHERE session_id=? AND card_id IS NULL`, cardID, sessionID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE usage SET card_id=? WHERE session_id=? AND card_id IS NULL`, cardID, sessionID); err != nil {
+	if _, err := tx.Exec(`UPDATE usage SET card_id=? WHERE card_id IS NULL
+		AND ((session_id=? AND window_session_id='') OR window_session_id=?)`, cardID, sessionID, sessionID); err != nil {
 		return err
 	}
 	if err := moveCardTx(tx, cardID, domain.SessionAttached); err != nil {
@@ -459,6 +508,123 @@ func (s *Store) DistinctEditedFiles(sessionID string) (int, error) {
 		WHERE session_id=? AND kind=? AND COALESCE(json_extract(data, '$.path'), '') <> ''`,
 		sessionID, domain.EvFileEdit).Scan(&n)
 	return n, err
+}
+
+// SessionEditedPaths devolve os caminhos distintos de file_edit da sessão
+// feitos enquanto ela estava no card cardID (nil = sem card), na ordem da
+// primeira edição: a sessão que troca de card não leva as edições do anterior.
+func (s *Store) SessionEditedPaths(sessionID string, cardID *int64) ([]string, error) {
+	rows, err := s.DB.Query(`SELECT json_extract(data, '$.path') AS p FROM events
+		WHERE session_id=? AND card_id IS ? AND kind=? AND COALESCE(json_extract(data, '$.path'), '') <> ''
+		GROUP BY p ORDER BY MIN(id)`, sessionID, cardID, domain.EvFileEdit)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, closeRows(rows)
+}
+
+// SessionCommittedAfter diz se a sessão rodou git commit com sucesso (exit_code
+// ausente ou 0) depois de after. A linha de comando que também roda nobre task
+// ou nobre plan não conta: a tarefa muda no meio do comando, e o evento só é
+// gravado no fim, com horário posterior.
+func (s *Store) SessionCommittedAfter(sessionID string, after time.Time) (bool, error) {
+	rows, err := s.DB.Query(`SELECT COALESCE(json_extract(data, '$.command'), '') FROM events
+		WHERE session_id=? AND kind=? AND julianday(at) > julianday(?)
+			AND COALESCE(json_extract(data, '$.exit_code'), 0) = 0
+		ORDER BY id`, sessionID, domain.EvCommand, fmtTime(after))
+	if err != nil {
+		return false, err
+	}
+	found := false
+	for rows.Next() {
+		var cmd string
+		if err := rows.Scan(&cmd); err != nil {
+			rows.Close()
+			return false, err
+		}
+		if domain.IsGitCommit(cmd) && !runsNobrePlanOrTask(cmd) {
+			found = true
+			break
+		}
+	}
+	if err := closeRows(rows); err != nil {
+		return false, err
+	}
+	return found, nil
+}
+
+// runsNobrePlanOrTask diz se alguma parte da linha de comando roda nobre plan
+// ou nobre task: o nobre abre a parte (depois de atribuições VAR=valor e de um
+// rtk), para que a mensagem de um commit que só cita os comandos não conte.
+func runsNobrePlanOrTask(cmd string) bool {
+	for _, f := range domain.CommandParts(cmd) {
+		i := 0
+		for i < len(f) && (f[i] == "rtk" || strings.Contains(f[i], "=")) {
+			i++
+		}
+		if i+1 < len(f) && path.Base(f[i]) == "nobre" && (f[i+1] == "plan" || f[i+1] == "task") {
+			return true
+		}
+	}
+	return false
+}
+
+// MarkPlanReminded marca que a sessão recebeu, no card cardID (nil = sem
+// card), o lembrete de registrar o plano.
+func (s *Store) MarkPlanReminded(id string, cardID *int64) error {
+	res, err := s.DB.Exec(`UPDATE sessions SET plan_reminded_for=? WHERE id=?`, planScope(cardID), id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
+// SessionPlanReminded diz se a sessão já recebeu, no card cardID (nil = sem
+// card), o lembrete de registrar o plano.
+func (s *Store) SessionPlanReminded(id string, cardID *int64) (bool, error) {
+	var r string
+	err := s.DB.QueryRow(`SELECT plan_reminded_for FROM sessions WHERE id=?`, id).Scan(&r)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return r == planScope(cardID), err
+}
+
+// planScope é o valor de plan_reminded_for para o card (ou a falta dele).
+func planScope(cardID *int64) string {
+	if cardID == nil {
+		return "sem-card"
+	}
+	return strconv.FormatInt(*cardID, 10)
+}
+
+// TaskRemindedFor devolve a última mudança de tarefa (no formato FmtTime) pela
+// qual a sessão já foi lembrada de atualizar as tarefas; "" se nenhuma.
+func (s *Store) TaskRemindedFor(id string) (string, error) {
+	var v string
+	err := s.DB.QueryRow(`SELECT task_reminded_for FROM sessions WHERE id=?`, id).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return v, err
+}
+
+// SetTaskRemindedFor grava a mudança de tarefa pela qual a sessão foi lembrada.
+func (s *Store) SetTaskRemindedFor(id, v string) error {
+	res, err := s.DB.Exec(`UPDATE sessions SET task_reminded_for=? WHERE id=?`, v, id)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
 }
 
 // EndSession encerra a sessão e, se ela tem card, aplica a transição
@@ -683,4 +849,39 @@ func (s *Store) AdoptSession(id string, projectID int64) error {
 		return err
 	}
 	return requireAffected(res)
+}
+
+// DetachSessionCard desliga o card da sessão (card_id NULL; a sessão segue
+// viva, sem card) e, se o card fica sem outro dono vivo, aplica a regra de
+// sessão encerrada (em_andamento vira pausado), tudo numa transação. Não mexe
+// nos demais campos do card. ErrNotFound se a sessão não existe; sem card é
+// no-op.
+func (s *Store) DetachSessionCard(sessionID string) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var card sql.NullInt64
+	if err := tx.QueryRow(`SELECT card_id FROM sessions WHERE id=?`, sessionID).Scan(&card); errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if !card.Valid {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE sessions SET card_id=NULL WHERE id=?`, sessionID); err != nil {
+		return err
+	}
+	var live int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM sessions WHERE card_id=? AND `+liveCond, card.Int64).Scan(&live); err != nil {
+		return err
+	}
+	if live == 0 {
+		if err := moveCardTx(tx, card.Int64, domain.SessionEnded); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

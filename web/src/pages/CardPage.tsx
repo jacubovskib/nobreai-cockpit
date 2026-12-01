@@ -1,29 +1,33 @@
-import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { patch } from '../api/client'
 import { useCard, useLimits, useProjects, useSettings } from '../api/queries'
 import { ApiError } from '../api/client'
 import { agentInfo } from '../ui/agents'
-import { Money } from '../ui/Money'
+import { Credits, Money } from '../ui/Money'
 import { StatusBadge } from '../ui/StatusBadge'
 import { formatTokens } from '../ui/Tokens'
 import { WorktreeTag } from '../ui/WorktreeTag'
-import { cardMarks, minutesSince, plural } from './board'
+import { cardMarks, minutesSince, plural } from './boardModel'
 import { BlockedBy } from './card/BlockedBy'
 import { CardTerminal } from './card/CardTerminal'
 import { CliPanel } from './card/CliPanel'
 import { ContinuePanel } from './card/ContinuePanel'
 import { Decisions } from './card/Decisions'
 import { Files } from './card/Files'
+import { EpicChildren } from './card/EpicChildren'
 import { Goal } from './card/Goal'
+import { Hierarchy } from './card/Hierarchy'
 import { LimitPanel } from './card/LimitPanel'
 import { Questions } from './card/Questions'
 import { ReadinessPanel } from './card/ReadinessPanel'
 import { ResumePreview } from './card/ResumePreview'
 import { Sessions } from './card/Sessions'
+import { Plan } from './card/Plan'
 import { Todos } from './card/Todos'
 import { WhereStopped } from './card/WhereStopped'
+import { CardContext } from './context/ContextSessions'
 import { ErrorLine, btnPrimary, input, muted } from './card/shared'
 import { displayName, familyIds, isGroup, useWithProject } from '../app/project'
 
@@ -47,6 +51,13 @@ export function CardPage() {
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['card', key] }), qc.invalidateQueries({ queryKey: ['cards'] })]),
   })
 
+  // Âncora na URL (ex.: #cont-t, vinda de "Continuar" no board): rola até ela quando o card carrega.
+  const { hash } = useLocation()
+  const loaded = !!card.data
+  useEffect(() => {
+    if (loaded && hash.length > 1) document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' })
+  }, [loaded, hash])
+
   if (card.isLoading) return <p className="placeholder">Carregando…</p>
   if (card.error instanceof ApiError && card.error.status === 404) {
     return (
@@ -64,6 +75,7 @@ export function CardPage() {
   const project = projects.data?.find((p) => p.id === c.project_id)
   const family = project ? familyIds(projects.data ?? [], project.parent_id ?? project.id) : []
   const agents = new Set(c.sessions.map((s) => s.agent)).size
+  const lastAgent = [...c.sessions].sort((a, b) => Date.parse(b.last_event_at) - Date.parse(a.last_event_at))[0]?.agent
   const t = c.totals
   const tokens = t.input + t.output + t.cache_write + t.cache_read
   // Sessão dona cujo processo sumiu (carência antes de encerrar): não é viva.
@@ -101,8 +113,9 @@ export function CardPage() {
           {where && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>Worktree <WorktreeTag path={where.worktree} linked={where.worktree_linked} /></span>}
           <span>{plural(c.sessions.length, 'sessão', 'sessões')} · {plural(agents, 'agente', 'agentes')}</span>
           <span>{formatTokens(tokens)} tokens</span>
-          <span><Money usd={t.cost_usd} unpriced={t.unpriced} currency={currency} rate={rate} /> no total</span>
+          <span><Money usd={t.cost_usd} unpriced={t.unpriced} currency={currency} rate={rate} /><Credits credits={t.credits} /> no total</span>
         </div>
+        <Hierarchy key={`${c.key}:${c.type}:${c.parent_key}:${c.priority}:${(c.labels ?? []).join(',')}:${c.points}`} card={c} />
         <BlockedBy key={`${c.key}:${c.blocked_by}`} card={c} />
         {c.column === 'revisao' && (
           <div>
@@ -116,19 +129,22 @@ export function CardPage() {
       </header>
       <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '2 1 480px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {c.type === 'epico' && <EpicChildren card={c} />}
           <CardTerminal cardKey={c.key} focusId={focusTerminal} />
+          <CardContext card={c} />
           <WhereStopped card={c} />
           <Goal card={c} />
           <Todos card={c} />
+          <Plan card={c} />
           <Decisions card={c} />
           <Files card={c} />
           <Sessions card={c} currency={currency} rate={rate} />
           <Questions card={c} />
         </div>
         <aside aria-label="Handoff" style={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <ContinuePanel cardKey={c.key} enabled onTerminal={setFocusTerminal} />
+          <ContinuePanel cardKey={c.key} enabled onTerminal={setFocusTerminal} lastAgent={lastAgent} />
           <CliPanel cardKey={c.key} previewOpen={preview} onTogglePreview={() => setPreview(!preview)} />
-          <ReadinessPanel readiness={c.readiness} />
+          {c.type !== 'epico' && <ReadinessPanel readiness={c.readiness} />}
           <LimitPanel card={c} limits={limits.data ?? []} currency={currency} rate={rate} />
         </aside>
       </div>

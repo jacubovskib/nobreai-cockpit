@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -82,7 +83,7 @@ func newEnv(t *testing.T) *env {
 	e.ad.SetPaths(claude.Paths{ClaudeBin: e.claudeBin})
 	e.srv = httptest.NewServer(api.New(e.st, api.Deps{
 		Now: e.clock, Hub: hub, ProcRoot: e.procDir,
-		Adapters:    map[string]adapter.Adapter{"claude": e.ad},
+		Agents:      agents.New(e.ad),
 		Launcher:    e.launch,
 		SessionPATH: "/usr/bin:/opt/nobre/bin",
 		ResolveTerminal: func(string) (string, error) {
@@ -242,7 +243,7 @@ func TestHandoffEndToEnd(t *testing.T) {
 	// --- Sessão A (PID 100) ---
 	e.hook(100, sessA, "SessionStart", map[string]any{"source": "startup"}, nil)
 	a := e.agent(100)
-	card, err := a.Start(ctx, "Refresh de token OAuth", "Renovar o token sem logout", "Refresh automático passa nos testes")
+	card, err := a.Start(ctx, "Refresh de token OAuth", "Renovar o token sem logout", "Refresh automático passa nos testes", "", client.CardFields{})
 	must(t, err)
 	if card.Key != "NAC-1" {
 		t.Fatalf("chave = %q", card.Key)
@@ -390,7 +391,7 @@ func TestHandoffEndToEnd(t *testing.T) {
 	reconcile := func() {
 		set, err := e.st.GetSettings()
 		must(t, err)
-		_, err = board.Reconcile(e.st, e.procDir, e.clock(), set)
+		_, err = board.Reconcile(e.st, board.Liveness{ProcRoot: e.procDir}, e.clock(), set)
 		must(t, err)
 	}
 	reconcile()

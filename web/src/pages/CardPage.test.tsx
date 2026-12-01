@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { CardPage } from './CardPage'
@@ -44,7 +44,7 @@ const prompts = [
   { slug: 'a', name: 'Revisar', is_default_handoff: false },
   { slug: 'retomar', name: 'Retomar card', is_default_handoff: true },
 ]
-const base = { '/api/settings': { currency: 'USD', brl_rate: 0 }, '/api/limits': [{ agent: 'claude', card_usd: 12, daily_usd: 0, warn_pct: 80, action: 'warn' }], '/api/projects': [{ id: 1, name: 'portal-api' }], '/api/prompts': prompts }
+const base = { '/api/agents': [{ agent: 'claude', installable: true, status_line: true, detection: { found: true, path: '/usr/bin/claude', version: '2', checks: [] } }], '/api/settings': { currency: 'USD', brl_rate: 0 }, '/api/limits': [{ agent: 'claude', card_usd: 12, daily_usd: 0, warn_pct: 80, action: 'warn' }], '/api/projects': [{ id: 1, name: 'portal-api' }], '/api/prompts': prompts }
 function wrap(ui: React.ReactNode, path = '/cards/NAC-42') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -277,5 +277,155 @@ describe('ContinuePanel', () => {
     wrap(<CardPage />)
     const sel = await screen.findByLabelText('Projeto')
     expect(Array.from((sel as HTMLSelectElement).options).map((o) => o.text)).toEqual(['loja', 'loja › web'])
+  })
+})
+
+describe('CardPage contexto', () => {
+  const ctx = { tokens: 620000, model: 'm', window_tokens: 1000000, window_estimated: false, pct: 62, growth_per_turn: 12000, turns_to_limit: 25, at_limit: false, turns_since_compact: 4, compactions: 1, cache_hit_pct: 90, recent_rewrite: null, ttl: '5m', idle_sec: 30, idle_over_ttl: false, top_outputs: [] }
+  const live = (key: string) => [{ id: 's1', card_key: key, card_title: 'x', tokens: 620000, window_tokens: 1000000, pct: 62, over80: false, rewrite: false, idle_over_ttl: false }]
+
+  it('mostra o contexto das sessões vivas do card e recomeça limpo', async () => {
+    const fn = mock({ ...base, '/api/cards/NAC-42': detail, '/api/context/live': live('NAC-42'), '/api/sessions/s1/context': ctx, 'POST /api/sessions/s1/restart-clean': { ok: true, terminal_id: 't1' } })
+    wrap(<CardPage />)
+    expect(await screen.findByRole('heading', { name: 'Contexto' })).toBeInTheDocument()
+    expect(await screen.findByText('Cache aproveitado')).toBeInTheDocument()
+    expect(screen.getByText('62% · 620 mil / 1 milhão')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Recomeçar limpo' }))
+    const sec = await screen.findByRole('region', { name: 'Recomeçar limpo' })
+    expect(sec).toBeInTheDocument()
+    // where_stopped_at é nulo no fixture: o registro está velho e o texto é exigido.
+    fireEvent.click(sec.querySelector('button')!)
+    await screen.findByText('Terminal novo aberto.')
+    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{ where_stopped: 'Falta store.Delete' }])
+  })
+
+  it('sem sessão viva do card, não há seção Contexto', async () => {
+    mock({ ...base, '/api/cards/NAC-42': detail, '/api/context/live': live('NAC-99') })
+    wrap(<CardPage />)
+    await screen.findByRole('heading', { name: 'Onde parei' })
+    expect(screen.queryByRole('heading', { name: 'Contexto' })).not.toBeInTheDocument()
+  })
+})
+
+describe('CardPage plano', () => {
+  it('mostra a seção Plano com caminho e tarefas', async () => {
+    const plan = { path: 'docs/plan.md', tasks: [
+      { n: 1, title: 'API', status: 'concluida', session_id: 's1', updated_at: '2026-11-03T12:00:00Z' },
+      { n: 2, title: 'Filtros', status: 'em_revisao', session_id: 's1', updated_at: '2026-11-05T12:00:00Z' },
+    ] }
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, content: { ...detail.content, plan } } })
+    wrap(<CardPage />)
+    const sec = await screen.findByRole('region', { name: 'Plano' })
+    const path = within(sec).getByText('docs/plan.md')
+    expect(path).toHaveClass('mono')
+    const row = within(sec).getByText('Filtros').closest('li')!
+    expect(row).toHaveTextContent('2')
+    expect(row).toHaveTextContent('em revisão')
+    expect(row).toHaveTextContent('05/11')
+    expect(within(sec).getByText('API').closest('li')).toHaveTextContent('concluída')
+  })
+  it('sem plano', async () => {
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, content: { ...detail.content, plan: null } } })
+    wrap(<CardPage />)
+    expect(await screen.findByText('Sem plano registrado. O agente registra com nobre plan.')).toBeInTheDocument()
+  })
+})
+
+describe('CardPage · hierarquia', () => {
+  const cardsRoute = [
+    { key: 'NAC-7', title: 'Plataforma', type: 'epico', column: 'backlog', project_id: 2 },
+    { key: 'NAC-8', title: 'Velho', type: 'epico', column: 'concluido', project_id: 1 },
+    { key: 'NAC-42', title: 'Migrar autenticação', type: 'tarefa', column: 'revisao', project_id: 1 },
+  ]
+  const typed = { ...detail, type: 'tarefa', priority: 'media', labels: [], points: null, parent_key: '', parent_title: '', child_cards: null, children: null }
+
+  it('salva tipo, épico, prioridade, labels e pontos pelo PATCH', async () => {
+    const fn = mock({ ...base, '/api/cards': cardsRoute, '/api/cards/NAC-42': typed, 'PATCH /api/cards/NAC-42': {} })
+    wrap(<CardPage />)
+    await screen.findByRole('option', { name: 'NAC-7 · Plataforma' })
+    expect(screen.queryByRole('option', { name: /NAC-8/ })).toBeNull()
+    expect(screen.getByRole('option', { name: 'sem épico' })).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Tipo'), { target: { value: 'bug' } })
+    fireEvent.change(screen.getByLabelText('Épico'), { target: { value: 'NAC-7' } })
+    fireEvent.change(screen.getByLabelText('Prioridade'), { target: { value: 'alta' } })
+    fireEvent.change(screen.getByLabelText('Labels'), { target: { value: 'api, urgente  web' } })
+    fireEvent.change(screen.getByLabelText('Pontos'), { target: { value: '0.5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
+    await waitFor(() => expect(bodies(fn, 'PATCH', '/api/cards/NAC-42')).toEqual([
+      { type: 'bug', parent_key: 'NAC-7', priority: 'alta', labels: ['api', 'urgente', 'web'], points: 0.5 },
+    ]))
+  })
+
+  it('"sem épico" remove o pai e pontos vazios enviam null', async () => {
+    const fn = mock({ ...base, '/api/cards': cardsRoute, '/api/cards/NAC-42': { ...typed, parent_key: 'NAC-7', parent_title: 'Plataforma', points: 3 }, 'PATCH /api/cards/NAC-42': {} })
+    wrap(<CardPage />)
+    await screen.findByRole('option', { name: 'NAC-7 · Plataforma' })
+    fireEvent.change(screen.getByLabelText('Épico'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Pontos'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
+    await waitFor(() => expect(bodies(fn, 'PATCH', '/api/cards/NAC-42')).toEqual([{ parent_key: '', points: null }]))
+  })
+
+  it('pontos inválidos não são enviados e mostram erro', async () => {
+    const fn = mock({ ...base, '/api/cards': cardsRoute, '/api/cards/NAC-42': { ...typed, points: 3 }, 'PATCH /api/cards/NAC-42': {} })
+    wrap(<CardPage />)
+    await screen.findByRole('option', { name: 'NAC-7 · Plataforma' })
+    for (const v of ['abc', '-1']) {
+      fireEvent.change(screen.getByLabelText('Pontos'), { target: { value: v } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
+      expect(await screen.findByText('points precisa ser um número maior ou igual a zero')).toBeInTheDocument()
+    }
+    expect(bodies(fn, 'PATCH', '/api/cards/NAC-42')).toEqual([])
+  })
+
+  it('mostra o erro do servidor no ErrorLine', async () => {
+    mock({ ...base, '/api/cards': cardsRoute, '/api/cards/NAC-42': typed, 'PATCH /api/cards/NAC-42': { status: 409, body: { error: 'só épico pode ser pai' } } })
+    wrap(<CardPage />)
+    await screen.findByRole('option', { name: 'NAC-7 · Plataforma' })
+    fireEvent.change(screen.getByLabelText('Prioridade'), { target: { value: 'baixa' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
+    expect(await screen.findByText('só épico pode ser pai')).toBeInTheDocument()
+  })
+
+  it('página de épico mostra as filhas, o resumo de custo e Nova filha; sem prontidão', async () => {
+    const kid = {
+      key: 'NAC-50', title: 'Filha um', type: 'bug', column: 'em_andamento', project_id: 1, agent: 'claude', live: false,
+      totals: tot({ cost_usd: 1.5 }),
+    }
+    const epic = {
+      ...typed, key: 'NAC-7', type: 'epico', title: 'Plataforma', child_cards: [kid], children: { total: 1, done: 0 },
+      totals: tot({ cost_usd: 1 }), children_totals: tot({ cost_usd: 1.5 }), tree_totals: tot({ cost_usd: 2.5 }),
+      readiness: { met: 0, total: 0, ready: false, items: [] },
+    }
+    mock({ ...base, '/api/cards': cardsRoute, '/api/cards/NAC-7': epic })
+    wrap(<CardPage />, '/cards/NAC-7')
+    const row = (await screen.findByText('Filha um')).closest('tr')!
+    expect(within(row).getByText('NAC-50')).toBeInTheDocument()
+    expect(within(row).getByText('Bug')).toBeInTheDocument()
+    expect(within(row).getByText('portal-api')).toBeInTheDocument()
+    expect(within(row).getByText('US$ 1,50')).toBeInTheDocument()
+    expect(screen.getByText(/custo do épico/)).toHaveTextContent(/custo do épico US\$\s1,00 · das filhas US\$\s1,50 · total US\$\s2,50/)
+    expect(screen.getByRole('button', { name: 'Nova filha' })).toBeInTheDocument()
+    expect(screen.queryByText('Prontidão')).toBeNull()
+    expect(screen.queryByLabelText('Épico')).toBeNull()
+  })
+})
+
+describe('CardPage · âncora (NAC-61)', () => {
+  it('com #cont-t rola até o painel Continuar depois que o card carrega', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, live: null } })
+    wrap(<CardPage />, '/cards/NAC-42#cont-t')
+    const h = await screen.findByRole('heading', { name: 'Continuar com outro agente' })
+    await waitFor(() => expect(scroll.mock.contexts).toContain(h))
+  })
+  it('sem âncora não rola', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, live: null } })
+    wrap(<CardPage />)
+    await screen.findByRole('heading', { name: 'Continuar com outro agente' })
+    expect(scroll).not.toHaveBeenCalled()
   })
 })

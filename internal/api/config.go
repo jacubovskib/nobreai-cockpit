@@ -3,10 +3,12 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -77,14 +79,40 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 	old := st
 	old.Rules = maps.Clone(st.Rules)
 	old.TerminalCmd = slices.Clone(st.TerminalCmd)
+	// readJSON decodifica sobre a fatia existente: sem cópia, old mudaria junto e o diff do log perderia a troca.
+	old.ContextWarnPcts = slices.Clone(st.ContextWarnPcts)
+	old.ModelWindows = maps.Clone(st.ModelWindows)
+	old.PlanPatterns = slices.Clone(st.PlanPatterns)
+	keepPatterns := st.PlanPatterns
+	st.PlanPatterns = nil
 	keepCmd := old.TerminalCmd
+	// Janelas por modelo: o corpo substitui o mapa inteiro (decodificar sobre o atual só mesclaria).
+	keepWindows := st.ModelWindows
+	st.ModelWindows = nil
 	if !readJSON(w, r, &st) {
 		return
+	}
+	if st.ModelWindows == nil {
+		st.ModelWindows = keepWindows
+	}
+	if st.PlanPatterns == nil { // omitido ou null: mantém; só [] explícito desliga
+		st.PlanPatterns = keepPatterns
+	}
+	if st.ContextWarnPcts == nil {
+		st.ContextWarnPcts = []int{}
 	}
 	if st.TerminalCmd == nil { // omitido ou null: mantém o atual
 		st.TerminalCmd = keepCmd
 	}
 	if msg := validateLaunch(st.LaunchMode, st.TerminalCmd); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := validatePlanPatterns(st.PlanPatterns); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if msg := validateContextSettings(st); msg != "" {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
@@ -280,7 +308,8 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msgHomeProject)
 		return
 	}
-	if strings.TrimSpace(in.Name) == "" {
+	autoName := strings.TrimSpace(in.Name) == ""
+	if autoName {
 		in.Name = filepath.Base(in.Path)
 	}
 	var (
@@ -288,9 +317,45 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 		moved store.Moved
 		err   error
 	)
-	if in.ParentID != nil {
+	// Sem pai informado, um repositório dentro de um grupo com pasta nasce
+	// ligado a esse grupo (attached diz qual), dentro das travas do vínculo
+	// automático (groupAccepts); fora delas nasce solto. Nome de pasta que já existe no
+	// grupo vira um nome distinto (store.ChildSpec.Auto); se quem bate é o nome
+	// que o usuário escolheu, o projeto nasce solto, como sem o vínculo
+	// automático, e notAttached diz de qual grupo ficou fora.
+	attached, notAttached := "", ""
+	if in.ParentID == nil {
+		g, err := s.st.ProjectForPath(in.Path)
+		if err != nil {
+			writeStoreError(w, err, "")
+			return
+		}
+		ok := false
+		if g != nil {
+			if _, ok, err = s.groupAccepts(*g, in.Path); err != nil {
+				writeStoreError(w, err, "")
+				return
+			}
+		}
+		if ok {
+			var kids []domain.Project
+			_, kids, moved, err = s.st.CreateFamily(*g, []store.ChildSpec{{Name: in.Name, Path: in.Path, Auto: autoName}})
+			switch {
+			case errors.Is(err, store.ErrNameTaken):
+				notAttached = g.Name
+			case err != nil:
+				writeProjectError(w, err, "")
+				return
+			case len(kids) == 1:
+				p, attached = kids[0], g.Name
+			}
+		}
+	}
+	switch {
+	case attached != "":
+	case in.ParentID != nil:
 		p, moved, err = s.st.CreateChild(in.Name, in.Path, *in.ParentID)
-	} else {
+	default:
 		p, err = s.st.CreateProject(in.Name, in.Path)
 	}
 	if err != nil {
@@ -356,7 +421,9 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 		Reassigned  int                     `json:"reassigned"`
 		Moved       store.Moved             `json:"moved"`
 		Suggestions []workspaces.Suggestion `json:"suggestions"`
-	}{p, n, moved, sugg})
+		AttachedTo  string                  `json:"attached_to,omitempty"`
+		NotAttached string                  `json:"not_attached,omitempty"`
+	}{p, n, moved, sugg, attached, notAttached})
 }
 
 // readPatchBody lê o corpo do PATCH de projeto: aplica os campos em p e devolve
@@ -524,6 +591,43 @@ func validateLaunch(mode string, cmd []string) string {
 	}
 	if !filepath.IsAbs(cmd[0]) && !bareCommand.MatchString(cmd[0]) {
 		return "terminal_cmd: o primeiro elemento deve ser um caminho absoluto ou o nome de um comando (sem caracteres especiais do shell)"
+	}
+	return ""
+}
+
+// validateContextSettings confere as preferências do medidor de contexto; "" = válidas.
+func validateContextSettings(st domain.Settings) string {
+	prev := 0
+	for _, p := range st.ContextWarnPcts {
+		if p < 1 || p > 99 || p <= prev {
+			return "context_warn_pcts deve ter percentuais entre 1 e 99, em ordem crescente"
+		}
+		prev = p
+	}
+	if st.BigOutputTokens < 1000 {
+		return "big_output_tokens deve ser de pelo menos 1000"
+	}
+	if st.BigOutputMax < 0 || st.BigOutputMax > 20 {
+		return "big_output_max deve ficar entre 0 e 20"
+	}
+	for m, w := range st.ModelWindows {
+		if m == "" || w < 1000 {
+			return "model_windows: modelo não pode ser vazio e a janela deve ser de pelo menos 1000"
+		}
+	}
+	return ""
+}
+
+// validatePlanPatterns confere os padrões de arquivo de plano; "" = válidos.
+func validatePlanPatterns(pats []string) string {
+	for _, p := range pats {
+		if p == "" || strings.TrimSpace(p) != p || strings.HasPrefix(p, "/") ||
+			strings.Contains(p, "**") || strings.HasPrefix(p, "./") {
+			return "padrão de plano inválido: " + p
+		}
+		if _, err := path.Match(p, ""); err != nil {
+			return "padrão de plano inválido: " + p
+		}
 	}
 	return ""
 }

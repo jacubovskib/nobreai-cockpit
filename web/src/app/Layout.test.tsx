@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AppRoutes } from './routes'
@@ -24,12 +24,22 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('Layout', () => {
   it('mostra a faixa de demonstração e o daemon ativo', async () => {
-    mockApi({ '/api/health': { ok: true, version: '0.1.0' }, '/api/settings': { demo: true } })
+    mockApi({ '/api/health': { ok: true, version: 'v0.1.0' }, '/api/settings': { demo: true } })
     renderApp()
     expect(await screen.findByText('Dados de demonstração')).toBeInTheDocument()
     expect(await screen.findByText('nobred ativo')).toBeInTheDocument()
     expect(screen.getByText('127.0.0.1:7420 · v0.1.0')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Board/ })).toHaveAttribute('aria-current', 'page')
+  })
+  it('versão sem "v" ganha o "v"; outras aparecem como vêm', async () => {
+    mockApi({ '/api/health': { ok: true, version: '0.2.0' }, '/api/settings': { demo: false } })
+    renderApp()
+    expect(await screen.findByText('127.0.0.1:7420 · v0.2.0')).toBeInTheDocument()
+  })
+  it('versão de build do código aparece sem "v"', async () => {
+    mockApi({ '/api/health': { ok: true, version: 'dev' }, '/api/settings': { demo: false } })
+    renderApp()
+    expect(await screen.findByText('127.0.0.1:7420 · dev')).toBeInTheDocument()
   })
   it('sem demo não mostra a faixa; daemon fora do ar fica vermelho', async () => {
     mockApi({ '/api/health': new Error('x'), '/api/settings': { demo: false } })
@@ -41,7 +51,7 @@ describe('Layout', () => {
 
 describe('Navegação', () => {
   it('tem a página de worktrees no menu', async () => {
-    mockApi({ '/api/health': { ok: true, version: '0.1.0' }, '/api/settings': { demo: false }, '/api/worktrees': [] })
+    mockApi({ '/api/health': { ok: true, version: 'v0.1.0' }, '/api/settings': { demo: false }, '/api/worktrees': [] })
     renderApp('/worktrees')
     expect(await screen.findByRole('heading', { name: 'Worktrees' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Worktrees/ })).toHaveAttribute('aria-current', 'page')
@@ -50,7 +60,7 @@ describe('Navegação', () => {
 
 describe('Seletor de projeto', () => {
   const base = {
-    '/api/health': { ok: true, version: '0.1.0' }, '/api/settings': { demo: false },
+    '/api/health': { ok: true, version: 'v0.1.0' }, '/api/settings': { demo: false },
     '/api/projects': [{ id: 1, name: 'cockpit', path: '/w/cockpit', capture: true }, { id: 2, name: 'site', path: '/w/site', capture: true }],
     '/api/cards': [], '/api/usage/totals?group=project': [],
   }
@@ -61,7 +71,7 @@ describe('Seletor de projeto', () => {
     renderApp('/board')
     const sel = await screen.findByRole('combobox', { name: 'Projeto' })
     await screen.findByRole('option', { name: 'site' })
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Todos os projetos', 'cockpit', 'site'])
+    expect(within(sel).getAllByRole('option').map((o) => o.textContent)).toEqual(['Todos os projetos', 'cockpit', 'site'])
     fireEvent.change(sel, { target: { value: '2' } })
     await waitFor(() => expect(hrefs().every((h) => h!.endsWith('?projeto=2'))).toBe(true))
     expect(screen.getByRole('link', { name: /Board/ })).toHaveAttribute('aria-current', 'page')
@@ -102,7 +112,7 @@ describe('Seletor de projeto', () => {
       renderApp('/board')
       const sel = await screen.findByRole('combobox', { name: 'Projeto' })
       await screen.findByRole('option', { name: 'site' })
-      expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Todos os projetos', 'bravonix', 'site'])
+      expect(within(sel).getAllByRole('option').map((o) => o.textContent)).toEqual(['Todos os projetos', 'bravonix', 'site'])
       expect(screen.queryByRole('combobox', { name: 'App' })).not.toBeInTheDocument()
       fireEvent.change(sel, { target: { value: '1' } })
       const app = await screen.findByRole('combobox', { name: 'App' })

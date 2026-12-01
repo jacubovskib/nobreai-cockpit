@@ -6,8 +6,35 @@ BINDIR     ?= $(PREFIX)/bin
 NOBRE_ADDR ?= 127.0.0.1:7420
 DEMO_ADDR  ?= 127.0.0.1:7421
 
+# Versão gravada nos binários (git describe; "dev" fora de um repositório).
+VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+GO_LDFLAGS  = -X github.com/nobretech/nobreai-cockpit/internal/version.Version=$(VERSION)
+
+# Serviço do nobred: launchd no macOS (o `nobre setup` grava o LaunchAgent
+# com este rótulo), systemd do usuário nos demais.
+UNAME         := $(shell uname -s)
+LAUNCHD_LABEL := io.nobretech.nobred
+ifeq ($(UNAME),Darwin)
+LAUNCHD_TARGET = gui/$$(id -u)/$(LAUNCHD_LABEL)
+SVC_TOOL       = launchctl
+SVC_INSTALLED  = launchctl print $(LAUNCHD_TARGET) >/dev/null 2>&1
+SVC_ACTIVE     = launchctl print $(LAUNCHD_TARGET) 2>/dev/null | grep -q 'state = running'
+SVC_STATE      = if $(SVC_ACTIVE); then echo active; elif $(SVC_INSTALLED); then echo inactive; else echo "não instalado"; fi
+SVC_RESTART    = launchctl kickstart -k $(LAUNCHD_TARGET)
+SVC_SHOW       = launchctl print $(LAUNCHD_TARGET) 2>/dev/null | grep -E '^[[:space:]]*(state|pid|path) = '
+SVC_LOGS       = tail -F $(HOME)/Library/Logs/nobred.log
+else
+SVC_TOOL       = systemctl
+SVC_ACTIVE     = systemctl --user is-active --quiet nobred
+SVC_INSTALLED  = systemctl --user cat nobred >/dev/null 2>&1
+SVC_STATE      = systemctl --user is-active nobred || true
+SVC_RESTART    = systemctl --user restart nobred
+SVC_SHOW       = systemctl --user show nobred --property=MainPID,ActiveEnterTimestamp,FragmentPath 2>/dev/null
+SVC_LOGS       = journalctl --user -u nobred -f
+endif
+
 .DEFAULT_GOAL := help
-.PHONY: help check web build build-team install setup setup-dry-run update restart status logs demo dev test clean uninstall uninstall-dry-run
+.PHONY: help check web build build-team install setup setup-dry-run update restart status logs demo dev test test-install dist clean uninstall uninstall-dry-run
 
 help: ## mostra esta ajuda
 	@echo "NobreAI Cockpit"
@@ -19,9 +46,9 @@ help: ## mostra esta ajuda
 	@echo
 	@echo "Variáveis: PREFIX=$(PREFIX)  BINDIR=$(BINDIR)  NOBRE_ADDR=$(NOBRE_ADDR)"
 
-check: ## confere as dependências (go, node, pnpm, systemd, claude, PATH)
+check: ## confere as dependências (go, node, pnpm, systemd ou launchd, claude ou kiro-cli, PATH)
 	@ok=1; \
-	for t in go node pnpm git curl systemctl; do \
+	for t in go node pnpm git curl $(SVC_TOOL); do \
 	  if command -v $$t >/dev/null 2>&1; then printf '✓ %-10s %s\n' $$t "$$(command -v $$t)"; \
 	  else printf '! %-10s não encontrado\n' $$t; ok=0; fi; \
 	done; \
@@ -30,10 +57,16 @@ check: ## confere as dependências (go, node, pnpm, systemd, claude, PATH)
 	if [ -n "$$have" ] && [ "$$(printf '%s\n%s\n' "$$want" "$$have" | sort -V | head -1)" != "$$want" ]; then \
 	  echo "! go $$have é mais antigo que o exigido pelo go.mod ($$want)"; ok=0; \
 	elif [ -n "$$have" ]; then echo "✓ go $$have (go.mod pede $$want)"; fi; \
-	if systemctl --user show-environment >/dev/null 2>&1; then echo "✓ systemd do usuário disponível"; \
+	if [ "$(UNAME)" = Darwin ]; then echo "✓ launchd (macOS): o nobred roda como LaunchAgent"; \
+	elif systemctl --user show-environment >/dev/null 2>&1; then echo "✓ systemd do usuário disponível"; \
 	else echo "! systemctl --user não responde (o nobred roda como serviço de usuário do systemd)"; ok=0; fi; \
-	if command -v claude >/dev/null 2>&1; then echo "✓ claude     $$(command -v claude)"; \
-	else echo "! claude não está no PATH deste terminal (instale o Claude Code ou ponha o diretório dele no PATH)"; ok=0; fi; \
+	ag=; for a in claude kiro-cli; do \
+	  p=$$(command -v $$a 2>/dev/null); \
+	  if [ -z "$$p" ] && [ -x "$$HOME/.local/bin/$$a" ]; then p="$$HOME/.local/bin/$$a"; fi; \
+	  if [ -n "$$p" ]; then ag="$$ag $$p"; fi; \
+	done; \
+	if [ -n "$$ag" ]; then printf '✓ %-10s%s\n' agente "$$ag"; \
+	else echo "! nenhum agente encontrado (instale o Claude Code ou o kiro-cli)"; ok=0; fi; \
 	case ":$$PATH:" in *":$(BINDIR):"*) echo "✓ $(BINDIR) está no PATH";; \
 	  *) echo "! $(BINDIR) não está no PATH (adicione ao seu ~/.zshrc ou ~/.bashrc)"; ok=0;; esac; \
 	if [ $$ok = 1 ]; then echo; echo "Tudo certo. Próximo passo: make setup"; \
@@ -43,17 +76,17 @@ web: ## compila a interface web (web/dist, embutida no nobred)
 	pnpm -C web install && pnpm -C web build
 
 build: web build-team ## compila ./nobre, ./nobred e ./nobre-team (com a interface embutida)
-	go build -o nobre ./cmd/nobre
-	go build -o nobred ./cmd/nobred
+	go build -ldflags "$(GO_LDFLAGS)" -o nobre ./cmd/nobre
+	go build -ldflags "$(GO_LDFLAGS)" -o nobred ./cmd/nobred
 
 build-team: web ## compila só o servidor do time (./nobre-team)
-	go build -o nobre-team ./cmd/nobre-team
+	go build -ldflags "$(GO_LDFLAGS)" -o nobre-team ./cmd/nobre-team
 
 install: build ## instala nobre e nobred em BINDIR (não reinicia o daemon)
 	install -d "$(BINDIR)"
 	install -m755 nobre nobred "$(BINDIR)/"
 	@echo "Instalado em $(BINDIR)."
-	@if [ "$(filter update,$(MAKECMDGOALS))" = "" ] && systemctl --user is-active --quiet nobred 2>/dev/null; then \
+	@if [ "$(filter update,$(MAKECMDGOALS))" = "" ] && $(SVC_ACTIVE); then \
 	  echo "O nobred está rodando com a versão anterior. Rode 'make restart' para trocar."; fi
 
 setup: install ## instala e configura: hooks, skill e status line do Claude Code e o serviço nobred
@@ -66,13 +99,14 @@ update: install ## reinstala os binários e reinicia o daemon (fecha os terminai
 	@$(MAKE) --no-print-directory restart
 
 restart: ## reinicia o nobred (os terminais abertos na plataforma são encerrados)
-	systemctl --user restart nobred
+	@$(SVC_INSTALLED) || { echo "! o serviço do nobred não está instalado: rode make setup"; exit 1; }
+	$(SVC_RESTART)
 	@for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null "http://$(NOBRE_ADDR)/api/health" 2>/dev/null && break; sleep 0.5; done
 	@$(MAKE) --no-print-directory status
 
 status: ## mostra o serviço e se a API responde
-	@printf 'Serviço nobred: '; systemctl --user is-active nobred || true
-	@systemctl --user show nobred --property=MainPID,ActiveEnterTimestamp,FragmentPath 2>/dev/null | sed 's/^/  /'
+	@printf 'Serviço nobred: '; $(SVC_STATE)
+	@$(SVC_SHOW) | sed 's/^[[:space:]]*/  /' || true
 	@if curl -fsS "http://$(NOBRE_ADDR)/api/health" 2>/dev/null; then \
 	  echo; echo "Interface: http://$(NOBRE_ADDR)"; \
 	else echo "! a API não respondeu em http://$(NOBRE_ADDR)"; fi
@@ -89,7 +123,7 @@ uninstall-dry-run: ## mostra o que o make uninstall removeria
 	@echo "[dry-run] Apagaria $(BINDIR)/nobre e $(BINDIR)/nobred"
 
 logs: ## acompanha o log do nobred
-	journalctl --user -u nobred -f
+	$(SVC_LOGS)
 
 demo: build ## sobe um nobred com dados de demonstração em DEMO_ADDR (banco separado)
 	@echo "Demonstração em http://$(DEMO_ADDR) (Ctrl+C para sair)"
@@ -99,9 +133,34 @@ demo: build ## sobe um nobred com dados de demonstração em DEMO_ADDR (banco se
 dev: ## explica como rodar daemon e interface em modo de desenvolvimento
 	@echo "Rode 'go run ./cmd/nobred' em um terminal e 'pnpm -C web dev' em outro."
 
-test: ## roda go vet, testes Go e testes da interface
+test: ## roda go vet, testes Go, testes da interface e do install.sh
 	go vet ./... && go test ./... && pnpm -C web test --run
+	@$(MAKE) --no-print-directory test-install
 
-clean: ## apaga os binários e o build da interface
+test-install: ## testa o install.sh com binários falsos
+	bash scripts/test-install.sh
+
+# Pacotes da release: um tar.gz por plataforma e o checksums.txt.
+DIST_TARGETS = darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
+
+dist: web ## empacota nobre e nobred para macOS e Linux em dist/ (VERSION=v0.1.0)
+	rm -rf dist
+	mkdir -p dist/work
+	@set -e; for t in $(DIST_TARGETS); do \
+	  os=$${t%/*}; arch=$${t#*/}; w=dist/work/$${os}_$${arch}; \
+	  pkg=nobreai-cockpit_$(VERSION)_$${os}_$${arch}.tar.gz; \
+	  echo "==> $$pkg"; \
+	  mkdir -p $$w; \
+	  for c in nobre nobred; do \
+	    CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w $(GO_LDFLAGS)" -o $$w/$$c ./cmd/$$c; \
+	  done; \
+	  tar -C $$w -czf dist/$$pkg nobre nobred; \
+	done
+	rm -rf dist/work
+	@cd dist && if command -v sha256sum >/dev/null 2>&1; then sha256sum *.tar.gz; else shasum -a 256 *.tar.gz; fi > checksums.txt
+	@echo "Pacotes e checksums.txt em dist/."
+
+clean: ## apaga os binários, os pacotes e o build da interface
+	rm -rf dist
 	rm -f nobre nobred nobre-team
 	find web/dist -mindepth 1 ! -name .gitkeep -exec rm -rf {} +

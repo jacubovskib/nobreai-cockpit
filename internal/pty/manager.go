@@ -52,7 +52,9 @@ type Options struct {
 	Retention    time.Duration
 	SubLimit     int
 	WriteTimeout time.Duration
-	Now          func() time.Time
+	// PasteSettle é a espera entre o fim da colagem e o Enter em Submit (150 ms).
+	PasteSettle time.Duration
+	Now         func() time.Time
 }
 
 // StartSpec descreve o processo a rodar no PTY. Origin: "plataforma" | "nobre run".
@@ -113,6 +115,9 @@ func NewManager(opts Options) *Manager {
 	if opts.WriteTimeout <= 0 {
 		opts.WriteTimeout = defaultWriteTO
 	}
+	if opts.PasteSettle <= 0 {
+		opts.PasteSettle = defaultPasteSettle
+	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
@@ -136,13 +141,7 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 		return nil, ErrEnded
 	}
 	m.pruneLocked()
-	live := 0
-	for _, t := range m.terms {
-		if !t.ended() {
-			live++
-		}
-	}
-	if live >= m.opts.MaxLive {
+	if m.fullLocked() {
 		return nil, ErrTooMany
 	}
 	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
@@ -172,7 +171,7 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 	}
 	t := &Terminal{
 		ptmx: ptmx, cmd: cmd, ring: NewRing(m.opts.RingSize), now: m.opts.Now,
-		subLimit: m.opts.SubLimit, writeTimeout: m.opts.WriteTimeout,
+		subLimit: m.opts.SubLimit, writeTimeout: m.opts.WriteTimeout, pasteSettle: m.opts.PasteSettle, sleep: time.Sleep,
 		subs: map[*sub]struct{}{}, done: make(chan struct{}),
 		info: Info{
 			ID: newID(), CardKey: spec.CardKey, Agent: spec.Agent, Origin: spec.Origin, Dir: spec.Dir,
@@ -184,6 +183,25 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 	m.wg.Add(1)
 	go func() { defer m.wg.Done(); t.run() }()
 	return t, nil
+}
+
+// Full diz se um Start agora recusaria por limite (ErrTooMany). Só consulta:
+// outro Start pode ocupar a vaga entre esta checagem e o seu.
+func (m *Manager) Full() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fullLocked()
+}
+
+// fullLocked conta os terminais vivos contra o limite; exige mu.
+func (m *Manager) fullLocked() bool {
+	live := 0
+	for _, t := range m.terms {
+		if !t.ended() {
+			live++
+		}
+	}
+	return live >= m.opts.MaxLive
 }
 
 // pollable recria o master em modo não bloqueante: assim Close interrompe o
@@ -343,6 +361,8 @@ type Terminal struct {
 
 	subLimit     int
 	writeTimeout time.Duration
+	pasteSettle  time.Duration
+	sleep        func(time.Duration) // espera de Submit; os testes trocam
 
 	mu     sync.Mutex
 	info   Info
@@ -351,6 +371,7 @@ type Terminal struct {
 	// ptmxClosed (sob mu) evita Setsize concorrente com o Close do ptmx.
 	ptmxClosed bool
 	wmu        sync.Mutex // serializa Write (prazo por escrita)
+	inMu       sync.Mutex // serializa Submit (colagem + Enter sem intercalar)
 }
 
 func (t *Terminal) ended() bool {
@@ -503,7 +524,8 @@ func (t *Terminal) Subscribe() ([]byte, <-chan []byte, func()) {
 	return snap, s.out, cancel
 }
 
-// Write envia entrada ao processo.
+// Write envia entrada ao processo. Erro de escrita com o terminal encerrando
+// (PTY já fechado pelo run) vira ErrEnded.
 func (t *Terminal) Write(p []byte) error {
 	if t.ended() {
 		return ErrEnded
@@ -512,7 +534,20 @@ func (t *Terminal) Write(p []byte) error {
 	defer t.wmu.Unlock()
 	_ = t.ptmx.SetWriteDeadline(time.Now().Add(t.writeTimeout))
 	_, err := t.ptmx.Write(p)
+	if err != nil && t.closing() {
+		return ErrEnded
+	}
 	return err
+}
+
+// closing diz se o terminal encerrou ou o run já fechou o PTY.
+func (t *Terminal) closing() bool {
+	if t.ended() {
+		return true
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.ptmxClosed
 }
 
 // Resize ajusta o tamanho do PTY.
