@@ -160,3 +160,31 @@ func TestDeviceStart_LimitePorIP(t *testing.T) {
 		t.Fatalf("depois de 10 min = %d", rr.Code)
 	}
 }
+
+// No IPv6 o limite do início do login de dispositivo agrupa como o do login:
+// 10 por /64 e 40 por /48.
+func TestDeviceStart_LimitePorIPv6(t *testing.T) {
+	e := novoEnv(t)
+	agora := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
+	a := auth.NewAuth(e.st, func() time.Time { return agora }, false)
+	h := New(e.st, a, Deps{Now: func() time.Time { return agora }, PublicURL: "https://time.example.com"})
+	start := func(ip string) *httptest.ResponseRecorder {
+		return postDe(h, "["+ip+"]:1", "", "/api/device/start", map[string]string{"name": "x"})
+	}
+	for i := 0; i < 10; i++ {
+		if rr := start("2001:db8:1:0::" + strconv.Itoa(i+1)); rr.Code != 200 {
+			t.Fatalf("pedido %d do /64 = %d %s", i, rr.Code, rr.Body)
+		}
+	}
+	wantErr(t, start("2001:db8:1:0:ffff::1"), 429, "muitos pedidos; tente de novo em alguns minutos")
+	// mais 30 /64 do mesmo /48 completam os 40 do bloco
+	for i := 1; i <= 30; i++ {
+		if rr := start("2001:db8:1:" + strconv.FormatInt(int64(i), 16) + "::1"); rr.Code != 200 {
+			t.Fatalf("/64 %d = %d %s", i, rr.Code, rr.Body)
+		}
+	}
+	wantErr(t, start("2001:db8:1:ffff::1"), 429, "muitos pedidos; tente de novo em alguns minutos")
+	if rr := start("2001:db8:2::1"); rr.Code != 200 {
+		t.Fatalf("outro /48 = %d", rr.Code)
+	}
+}
