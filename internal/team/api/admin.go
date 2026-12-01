@@ -94,6 +94,12 @@ func (s *server) removeMember(w http.ResponseWriter, r *http.Request, me store.M
 		writeError(w, http.StatusNotFound, "não encontrado")
 		return
 	}
+	// O admin não remove a si mesmo (nem com outro admin no time): a remoção
+	// apagaria a própria sessão no meio da ação. Outro admin faz isso.
+	if id == me.ID {
+		writeError(w, http.StatusConflict, "você não pode remover a si mesmo; peça a outro administrador")
+		return
+	}
 	if err := s.st.RemoveMember(id, me.ID, origem, s.deps.Now()); err != nil {
 		fail(w, err, "não dá para remover o último administrador")
 		return

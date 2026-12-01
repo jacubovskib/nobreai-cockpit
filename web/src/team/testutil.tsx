@@ -2,7 +2,9 @@ import { render } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
-export type Handler = (init: RequestInit | undefined, url: string) => { status?: number; body?: unknown; text?: string }
+type Out = { status?: number; body?: unknown; text?: string }
+// O handler pode devolver uma Promise para segurar a resposta (veja gate).
+export type Handler = (init: RequestInit | undefined, url: string) => Out | Promise<Out>
 
 // mockFetch roteia por "MÉTODO url"; devolve o vi.fn para conferir as chamadas.
 export function mockFetch(routes: Record<string, Handler | unknown>) {
@@ -10,7 +12,7 @@ export function mockFetch(routes: Record<string, Handler | unknown>) {
     const key = `${init?.method ?? 'GET'} ${url}`
     if (!(key in routes)) return new Response(JSON.stringify({ error: `sem rota ${key}` }), { status: 404 })
     const r = routes[key]
-    const out = typeof r === 'function' ? (r as Handler)(init, url) : { body: r }
+    const out = typeof r === 'function' ? await (r as Handler)(init, url) : { body: r }
     // 204/205/304 não podem ter corpo: o Response do Node recusa até string vazia.
     if ([204, 205, 304].includes(out.status ?? 200)) return new Response(null, { status: out.status })
     if (out.text !== undefined) return new Response(out.text, { status: out.status ?? 200 })
@@ -18,6 +20,13 @@ export function mockFetch(routes: Record<string, Handler | unknown>) {
   })
   vi.stubGlobal('fetch', fn)
   return fn
+}
+
+// gate segura uma resposta até release(): serve para testar o que acontece com a requisição pendente.
+export function gate() {
+  let release!: () => void
+  const wait = new Promise<void>((r) => { release = r })
+  return { wait, release }
 }
 
 export function Probe() {

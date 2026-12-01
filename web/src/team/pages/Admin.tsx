@@ -8,7 +8,7 @@ import { ErrorLine, btn, btnPrimary, input, label, panel, when } from '../ui'
 
 const row = { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } as const
 
-function Members() {
+function Members({ meId }: { meId: number }) {
   const qc = useQueryClient()
   const members = useMembers()
   const [email, setEmail] = useState('')
@@ -17,7 +17,6 @@ function Members() {
   const [copy, setCopy] = useState<'' | 'ok' | 'fail'>('')
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<number | null>(null)
-  const [removeError, setRemoveError] = useState('')
   const invite = useMutation({
     mutationFn: () => teamApi<{ link: string }>('/api/invites', { method: 'POST', body: { email, role } }),
     onSuccess: (r) => { setLink(r.link); setCopy(''); setError(''); setEmail('') },
@@ -26,9 +25,11 @@ function Members() {
   const remove = useMutation({
     mutationFn: (id: number) => teamApi(`/api/members/${id}`, { method: 'DELETE' }),
     // O membro removido deixa de ser responsável pelos cards: o board também muda.
-    onSuccess: () => { setRemoving(null); setRemoveError(''); qc.invalidateQueries({ queryKey: ['members'] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
-    onError: (e) => setRemoveError(errText(e)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['members'] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
   })
+  // Trocar de confirmação dá reset() (o erro vem da mutação); com a remoção
+  // pendente, Voltar e os outros Remover ficam desabilitados.
+  const pick = (id: number | null) => { remove.reset(); setRemoving(id) }
   const active = (members.data ?? []).filter((m: Member) => !m.removed_at)
   return (
     <section style={panel} aria-label="Membros">
@@ -38,19 +39,22 @@ function Members() {
           <li key={m.id} style={{ ...row, listStyle: 'none' }}>
             <span>{m.name} <span style={{ color: 'var(--text-2)' }}>({m.email})</span></span>
             <span className="badge">{m.role}</span>
-            {removing === m.id ? (
+            {/* O próprio admin não se remove (o servidor também recusa): outro admin faz isso. */}
+            {m.id === meId ? (
+              <span style={{ color: 'var(--text-2)' }}>(você)</span>
+            ) : removing === m.id ? (
               <>
                 <span>Remover {m.name}?</span>
-                <button type="button" style={btnPrimary} disabled={remove.isPending} onClick={() => remove.mutate(m.id)}>Confirmar remoção</button>
-                <button type="button" style={btn} onClick={() => { setRemoving(null); setRemoveError('') }}>Voltar</button>
+                <button type="button" style={btnPrimary} disabled={remove.isPending} onClick={() => remove.mutate(m.id, { onSuccess: () => setRemoving(null) })}>Confirmar remoção</button>
+                <button type="button" style={btn} disabled={remove.isPending} onClick={() => pick(null)}>Voltar</button>
               </>
             ) : (
-              <button type="button" style={btn} aria-label={`Remover ${m.name}`} onClick={() => { setRemoving(m.id); setRemoveError('') }}>Remover</button>
+              <button type="button" style={btn} aria-label={`Remover ${m.name}`} disabled={remove.isPending} onClick={() => pick(m.id)}>Remover</button>
             )}
           </li>
         ))}
       </ul>
-      <ErrorLine text={removeError} />
+      <ErrorLine text={remove.isError ? errText(remove.error) : ''} />
       <label style={label} htmlFor="c-email">E-mail do convidado</label>
       <input id="c-email" type="email" style={input} value={email} onChange={(e) => setEmail(e.target.value)} />
       <label style={label} htmlFor="c-papel">Papel</label>
@@ -66,6 +70,7 @@ function Members() {
           <input id="c-link" readOnly style={input} value={link} onFocus={(e) => e.currentTarget.select()} />
           <div style={row}>
             <button type="button" style={btn} onClick={async () => setCopy((await copyText(link)) ? 'ok' : 'fail')}>Copiar link</button>
+            <button type="button" style={btn} onClick={() => { setLink(''); setCopy('') }}>Dispensar link</button>
             {copy === 'ok' && <span role="status" style={{ color: 'var(--ok)' }}>Copiado</span>}
             {copy === 'fail' && <span role="status" style={{ color: 'var(--warn)' }}>Não foi possível copiar; selecione o link acima.</span>}
           </div>
@@ -81,7 +86,9 @@ function ProjectItem({ p }: { p: Project }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(p.name)
   const [repo, setRepo] = useState(p.repo_url)
-  const [error, setError] = useState('')
+  // O erro vem do estado da mutação e fechar dá reset() nela. Com o PATCH
+  // pendente, Cancelar fica desabilitado: o reset() nunca descarta uma
+  // requisição em andamento, e não há como reabrir e salvar por cima.
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, string> = {}
@@ -89,9 +96,9 @@ function ProjectItem({ p }: { p: Project }) {
       if (repo !== p.repo_url) body.repo_url = repo
       return teamApi(`/api/projects/${p.id}`, { method: 'PATCH', body })
     },
-    onSuccess: () => { setEditing(false); setError(''); qc.invalidateQueries({ queryKey: ['projects'] }) },
-    onError: (e) => setError(errText(e)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['projects'] }) },
   })
+  const close = () => { save.reset(); setEditing(false) }
   if (!editing) {
     return (
       <li style={{ ...row, listStyle: 'none' }}>
@@ -109,10 +116,10 @@ function ProjectItem({ p }: { p: Project }) {
       <label style={label} htmlFor={`pr-${p.id}`}>Repositório</label>
       <input id={`pr-${p.id}`} style={input} maxLength={500} value={repo} onChange={(e) => setRepo(e.target.value)} />
       <div style={row}>
-        <button type="button" style={btnPrimary} disabled={!changed || save.isPending} onClick={() => save.mutate()}>Salvar projeto</button>
-        <button type="button" style={btn} onClick={() => { setEditing(false); setError('') }}>Cancelar</button>
+        <button type="button" style={btnPrimary} disabled={!changed || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: close })}>Salvar projeto</button>
+        <button type="button" style={btn} disabled={save.isPending} onClick={close}>Cancelar</button>
       </div>
-      <ErrorLine text={error} />
+      <ErrorLine text={save.isError ? errText(save.error) : ''} />
     </li>
   )
 }
@@ -152,12 +159,12 @@ function Devices() {
   const qc = useQueryClient()
   const devices = useQuery({ queryKey: ['devices'], queryFn: () => teamApi<Device[]>('/api/devices') })
   const [revoking, setRevoking] = useState<number | null>(null)
-  const [error, setError] = useState('')
   const revoke = useMutation({
     mutationFn: (id: number) => teamApi(`/api/devices/${id}/revoke`, { method: 'POST' }),
-    onSuccess: () => { setRevoking(null); setError(''); qc.invalidateQueries({ queryKey: ['devices'] }) },
-    onError: (e) => setError(errText(e)),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['devices'] }) },
   })
+  // Mesmo padrão dos membros: erro da mutação, reset() ao trocar, nada troca com a revogação pendente.
+  const pick = (id: number | null) => { revoke.reset(); setRevoking(id) }
   const list = devices.data ?? []
   return (
     <section style={panel} aria-label="Dispositivos">
@@ -175,16 +182,16 @@ function Devices() {
             {!d.revoked_at && (revoking === d.id ? (
               <>
                 <span>Revogar {d.name}?</span>
-                <button type="button" style={btnPrimary} disabled={revoke.isPending} onClick={() => revoke.mutate(d.id)}>Confirmar revogação</button>
-                <button type="button" style={btn} onClick={() => { setRevoking(null); setError('') }}>Voltar</button>
+                <button type="button" style={btnPrimary} disabled={revoke.isPending} onClick={() => revoke.mutate(d.id, { onSuccess: () => setRevoking(null) })}>Confirmar revogação</button>
+                <button type="button" style={btn} disabled={revoke.isPending} onClick={() => pick(null)}>Voltar</button>
               </>
             ) : (
-              <button type="button" style={btn} aria-label={`Revogar ${d.name}`} onClick={() => { setRevoking(d.id); setError('') }}>Revogar</button>
+              <button type="button" style={btn} aria-label={`Revogar ${d.name}`} disabled={revoke.isPending} onClick={() => pick(d.id)}>Revogar</button>
             ))}
           </li>
         ))}
       </ul>
-      <ErrorLine text={error} />
+      <ErrorLine text={revoke.isError ? errText(revoke.error) : ''} />
     </section>
   )
 }
@@ -231,7 +238,7 @@ export function Admin() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
       <h1 style={{ fontSize: 22 }}>Time</h1>
       <Settings />
-      <Members />
+      <Members meId={me.data.id} />
       <Projects />
       <Devices />
     </div>
