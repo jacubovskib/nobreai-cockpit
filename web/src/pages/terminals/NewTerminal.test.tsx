@@ -27,13 +27,13 @@ function stub(agents: unknown = AGENTS, post: Handler = () => json({ id: 'new1' 
 const posts = (f: ReturnType<typeof stub>) =>
   f.mock.calls.filter(([, i]) => (i as RequestInit | undefined)?.method === 'POST').map(([u, i]) => ({ url: u as string, body: JSON.parse(String((i as RequestInit).body)) }))
 
-function setup(o: { defaultProjectId?: number | null; projects?: Project[]; qc?: QueryClient } = {}) {
+function setup(o: { defaultProjectId?: number | null; projects?: Project[]; qc?: QueryClient; cards?: Card[] } = {}) {
   const onCreated = vi.fn()
   const onClose = vi.fn()
   const qc = o.qc ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const ui = (projects: Project[]) => (
     <QueryClientProvider client={qc}>
-      <NewTerminal projects={projects} cards={CARDS} defaultProjectId={o.defaultProjectId === undefined ? null : o.defaultProjectId} onCreated={onCreated} onClose={onClose} />
+      <NewTerminal projects={projects} cards={o.cards ?? CARDS} defaultProjectId={o.defaultProjectId === undefined ? null : o.defaultProjectId} onCreated={onCreated} onClose={onClose} />
     </QueryClientProvider>
   )
   const r = render(ui(o.projects ?? PROJECTS))
@@ -301,6 +301,24 @@ describe('NewTerminal', () => {
     await waitFor(() => expect(posts(f)).toHaveLength(1))
     expect(posts(f)[0]).toMatchObject({ url: '/api/cards/NAC-1/continue', body: { title: 'T NAC-1' } })
   })
+  it('título longo do card é cortado em 80 caracteres e perde as quebras de linha', async () => {
+    const long = 'Primeira\nlinha ' + '🙂'.repeat(70) // 85 code points
+    const f = stub()
+    setup({ defaultProjectId: 1, cards: [{ ...card('NAC-1', 1), title: long } as Card, card('NAC-2', 1)] })
+    await ready()
+    fireEvent.change(screen.getByLabelText('Card'), { target: { value: 'NAC-1' } })
+    const want = Array.from('Primeira linha ' + '🙂'.repeat(70)).slice(0, 80).join('')
+    expect(screen.getByLabelText('Título')).toHaveValue(want)
+    // Continua sendo a sugestão: outro card troca.
+    fireEvent.change(screen.getByLabelText('Card'), { target: { value: 'NAC-2' } })
+    expect(screen.getByLabelText('Título')).toHaveValue('T NAC-2')
+    fireEvent.change(screen.getByLabelText('Card'), { target: { value: 'NAC-1' } })
+    fireEvent.click(create())
+    await waitFor(() => expect(posts(f)).toHaveLength(1))
+    expect(Array.from(posts(f)[0].body.title as string)).toHaveLength(80)
+    expect(posts(f)[0].body.title).toBe(want)
+  })
+
   it('Título limita a 80 caracteres', () => {
     stub()
     setup()

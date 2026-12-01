@@ -34,6 +34,9 @@ const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), texta
 const defaultProject = (projects: Project[], id: number | null) =>
   id !== null && projects.some((p) => p.id === id) ? String(id) : projects.length > 0 ? String(projects[0].id) : OTHER
 
+const CONTROL = /[\u0000-\u001f\u007f]/g
+const suggestTitle = (t: string) => Array.from(t.replace(CONTROL, ' ')).slice(0, 80).join('')
+
 export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onClose }: NewTerminalProps) {
   const agentsQ = useAgents()
   // Erro ou formato inesperado em /api/agents vale como lista vazia.
@@ -73,8 +76,10 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   })
   // Card efetivo mudou (trocou o card ou o projeto): o título acompanha se
   // ainda for vazio ou a sugestão anterior.
+  // A sugestão segue a regra do campo (maxLength não vale para valor posto
+  // pelo código): sem controles, até 80 code points.
   const retitle = (key: string) => {
-    const next = cards.find((c) => c.key === key)?.title ?? ''
+    const next = suggestTitle(cards.find((c) => c.key === key)?.title ?? '')
     if (title === '' || title === suggested) setTitle(next)
     setSuggested(next)
   }
