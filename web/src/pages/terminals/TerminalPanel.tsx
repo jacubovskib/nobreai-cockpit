@@ -47,8 +47,12 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
   const [status, setStatus] = useState<Status>('conectando')
   const [endedHere, setEndedHere] = useState(false)
   const [shown, setShown] = useState(false)
+  // Encerrado já ao abrir: só assiste, como o nobre run. Fixado na montagem:
+  // trocar as props da view no meio a faria reconectar.
+  const [endedAtOpen] = useState(() => !isLive(t))
 
   const run = isRun(t)
+  const watch = run || endedAtOpen
   const ended = !isLive(t) || endedHere
   const agent = agentInfo(t.agent)
   const reduced = query('(prefers-reduced-motion: reduce)')?.matches ?? false
@@ -112,65 +116,70 @@ export function TerminalPanel({ t, project, projects, cardKey, ctxPct, ctxLimit,
   const stateColor = ended ? 'var(--text-2)' : lost ? 'var(--warn)' : 'var(--ok)'
 
   return (
-    <div
-      ref={root}
-      onKeyDown={onTab}
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Terminal ${agent.name}`}
-      style={{
-        position: 'fixed', left: 0, right: 0, bottom: 0, top: 48, zIndex: 40, display: 'flex', flexDirection: 'column',
-        background: 'var(--surface, #14171D)', borderTop: '1px solid var(--border)',
-        transform: shown ? 'translateY(0)' : 'translateY(100%)',
-        transition: reduced ? 'none' : 'transform 180ms ease-out',
-      }}
-    >
-      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agent.color} /></svg>
-          {agent.name}
-        </span>
-        <ProjectTag project={project} projects={projects} />
-        {cardKey
-          ? <Link to={withP(`/cards/${cardKey}`)} className="mono">{cardKey}</Link>
-          : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
-        <span role="status" style={{ color: stateColor }}>{stateText}</span>
-        {!ended && ctxPct !== null && <CtxChip pct={ctxPct} limit={ctxLimit} />}
-        <button ref={closeBtn} type="button" style={{ ...btn, marginLeft: 'auto' }} onClick={onClose}>Fechar</button>
-      </header>
+    <>
+      {/* Fundo irmão do diálogo, não filho: o transform do diálogo prenderia um
+          fixed dentro dele, e o fundo precisa cobrir também a faixa do topo. */}
+      <div data-testid="painel-fundo" aria-hidden="true" onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 39, background: 'rgba(0,0,0,.5)' }} />
       <div
+        ref={root}
+        onKeyDown={onTab}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Terminal ${agent.name}`}
         style={{
-          flex: '1 1 auto', minHeight: 0, display: 'grid', gap: 0,
-          gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 4fr) minmax(220px, 1fr)',
-          gridTemplateRows: narrow ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)',
+          position: 'fixed', left: 0, right: 0, bottom: 0, top: 48, zIndex: 40, display: 'flex', flexDirection: 'column',
+          background: 'var(--surface, #14171D)', borderTop: '1px solid var(--border)',
+          transform: shown ? 'translateY(0)' : 'translateY(100%)',
+          transition: reduced ? 'none' : 'transform 180ms ease-out',
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-          <div data-interactive={run ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
-            <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-              <LazyTerminalView
-                id={t.id}
-                grid
-                active
-                readonly={run ? true : undefined}
-                fitOnOpen={run ? undefined : true}
-                restoreOnClose={run ? undefined : true}
-                maxFont={run ? RUN_MAX_FONT : undefined}
-                onStatus={setStatus}
-                onEnded={() => setEndedHere(true)}
-              />
+        <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+            <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agent.color} /></svg>
+            {agent.name}
+          </span>
+          <ProjectTag project={project} projects={projects} />
+          {cardKey
+            ? <Link to={withP(`/cards/${cardKey}`)} className="mono">{cardKey}</Link>
+            : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
+          <span role="status" style={{ color: stateColor }}>{stateText}</span>
+          {!ended && ctxPct !== null && <CtxChip pct={ctxPct} limit={ctxLimit} />}
+          <button ref={closeBtn} type="button" style={{ ...btn, marginLeft: 'auto' }} onClick={onClose}>Fechar</button>
+        </header>
+        <div
+          style={{
+            flex: '1 1 auto', minHeight: 0, display: 'grid', gap: 0,
+            gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 4fr) minmax(220px, 1fr)',
+            gridTemplateRows: narrow ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+            <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
+              <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+                <LazyTerminalView
+                  id={t.id}
+                  grid
+                  active
+                  readonly={watch ? true : undefined}
+                  fitOnOpen={watch ? undefined : true}
+                  restoreOnClose={watch ? undefined : true}
+                  maxFont={watch ? RUN_MAX_FONT : undefined}
+                  onStatus={setStatus}
+                  onEnded={() => setEndedHere(true)}
+                />
+              </div>
             </div>
+            {!ended && (
+              <TileInput terminalId={t.id} agent={t.agent} agentName={agent.name} cardKey={cardKey} project={project} run={run} simple={false} />
+            )}
           </div>
-          {!ended && (
-            <TileInput terminalId={t.id} agent={t.agent} agentName={agent.name} cardKey={cardKey} project={project} run={run} simple={false} />
-          )}
-        </div>
-        <div style={{ minHeight: 0, minWidth: 0, borderLeft: narrow ? 0 : '1px solid var(--border)', borderTop: narrow ? '1px solid var(--border)' : 0, display: 'flex', maxHeight: narrow ? '30vh' : undefined }}>
-          <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-            <PanelColumn terminalId={t.id} agent={t.agent} project={project} cardKey={cardKey} ended={ended} />
+          <div style={{ minHeight: 0, minWidth: 0, borderLeft: narrow ? 0 : '1px solid var(--border)', borderTop: narrow ? '1px solid var(--border)' : 0, display: 'flex', maxHeight: narrow ? '30vh' : undefined }}>
+            <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+              <PanelColumn terminalId={t.id} agent={t.agent} project={project} cardKey={cardKey} ended={ended} />
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </>
   )
 }

@@ -55,6 +55,7 @@ describe('TerminalPanel', () => {
     // O tamanho devolvido vem do socket (primeiro info), não do TerminalInfo da lista.
     expect(last?.restoreOnClose).toBe(true)
     expect(last).not.toHaveProperty('restoreSize')
+    expect(document.querySelector('[data-interactive="1"]')).not.toBeNull()
   })
 
   it('nobre run: readonly e maxFont 22, sem fitOnOpen nem restoreOnClose', () => {
@@ -63,6 +64,33 @@ describe('TerminalPanel', () => {
     expect(last?.maxFont).toBe(22)
     expect(last?.fitOnOpen).toBeFalsy()
     expect(last?.restoreOnClose).toBeFalsy()
+  })
+
+  it('terminal já encerrado ao abrir: só assistindo, sem ajuste nem devolução', () => {
+    setup({ t: term({ ended_at: new Date().toISOString(), exit_code: 0 }) })
+    expect(last?.readonly).toBe(true)
+    expect(last?.maxFont).toBe(22)
+    expect(last?.fitOnOpen).toBeFalsy()
+    expect(last?.restoreOnClose).toBeFalsy()
+    expect(document.querySelector('[data-interactive="1"]')).toBeNull()
+  })
+
+  it('terminal que encerra com o painel aberto não troca as props da view (não reconecta)', () => {
+    const { rerenderWith } = setup()
+    rerenderWith({ t: term({ ended_at: new Date().toISOString(), exit_code: 0 }) })
+    expect(last?.readonly).toBeFalsy()
+    expect(last?.fitOnOpen).toBe(true)
+  })
+
+  it('o fundo escurecido cobre a janela toda, atrás do painel, e fecha ao clicar', () => {
+    const { props } = setup()
+    const bg = screen.getByTestId('painel-fundo')
+    expect(bg.style.position).toBe('fixed')
+    expect(bg.style.inset).toBe('0px')
+    expect(bg.style.background).toBe('rgba(0, 0, 0, 0.5)')
+    expect(screen.getByRole('dialog')).not.toContainElement(bg)
+    fireEvent.click(bg)
+    expect(props.onClose).toHaveBeenCalledOnce()
   })
 
   it('Fechar chama onClose', () => {

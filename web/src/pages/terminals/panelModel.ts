@@ -4,7 +4,8 @@ import { matches } from './inputModel'
 
 // Itens por aba da coluna de peças; o resto some atrás de "Refine a busca".
 export const MAX_COLUMN = 50
-// Teto da fonte do terminal de `nobre run` no painel (na grade é 13).
+// Teto da fonte do terminal que o painel só assiste (`nobre run` ou já
+// encerrado ao abrir); na grade é 13.
 export const RUN_MAX_FONT = 22
 
 // Não concluídos: o card do terminal primeiro, depois o mais recente. Sem corte.
