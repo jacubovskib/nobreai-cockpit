@@ -32,6 +32,7 @@ export interface GridTileProps {
   ctxTokens?: number; ctxWindow?: number; ctxPctOnly?: boolean
   ctxLimit?: number        // ausente = 80
   whereStopped?: string; whereStoppedAt?: string | null   // "Onde parei" do card da sessão casada
+  onOpen?(): void          // abre o terminal no painel grande
   onRestarted?(terminalId: string): void                  // o agente novo abriu no terminal terminalId
 }
 
@@ -157,6 +158,8 @@ function GridTileView(p: GridTileProps) {
           p.onDragStart()
         }}
         onDragEnd={p.onDragEnd}
+        // Duplo clique em botão ou link do cabeçalho é desses controles, não abre.
+        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a')) p.onOpen?.() }}
         style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: 13 }}
       >
         <span aria-hidden="true" title="Arrastar para reordenar" style={{ cursor: 'grab', color: 'var(--text-2)' }}>⠿</span>
@@ -183,6 +186,7 @@ function GridTileView(p: GridTileProps) {
           </>
         )}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4, position: 'relative' }}>
+          <button type="button" style={btn} aria-label="Abrir em painel" onClick={() => p.onOpen?.()}>Abrir</button>
           <button type="button" style={btn} aria-label="Diminuir terminal" onClick={() => p.onStep(-1)}>−</button>
           <button type="button" style={btn} aria-label="Aumentar terminal" onClick={() => p.onStep(1)}>+</button>
           <button type="button" style={btn} aria-label="Ocupar a linha toda" onClick={p.onToggleFull}>⤢</button>

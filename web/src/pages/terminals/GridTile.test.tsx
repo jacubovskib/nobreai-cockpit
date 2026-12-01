@@ -28,7 +28,7 @@ function setup(over: Partial<GridTileProps> = {}) {
   const props: GridTileProps = {
     t: term(), project: null, projects: [], size: { span: 1, h: 360 }, cols: 3, simple: false, live: true, focused: false,
     onFocus: vi.fn(), onWake: vi.fn(), onStep: vi.fn(), onToggleFull: vi.fn(), onResize: vi.fn(),
-    onDragStart: vi.fn(), onDragOverTile: vi.fn(), onDropTile: vi.fn(), onDragEnd: vi.fn(), dropMark: null, ...over,
+    onDragStart: vi.fn(), onDragOverTile: vi.fn(), onDropTile: vi.fn(), onDragEnd: vi.fn(), onOpen: vi.fn(), dropMark: null, ...over,
   }
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const ui = (p: GridTileProps) => <QueryClientProvider client={qc}><MemoryRouter><GridTile {...p} /></MemoryRouter></QueryClientProvider>
@@ -512,5 +512,31 @@ describe('barra de entrada no tile', () => {
     expect(body()).not.toHaveAttribute('data-interactive')
     act(() => last!.onMode!(false))
     expect(body()).toHaveAttribute('data-interactive', '1')
+  })
+
+  it('botão Abrir em painel chama onOpen, também em pausa e encerrado', () => {
+    const a = setup()
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir em painel' }))
+    expect(a.props.onOpen).toHaveBeenCalledOnce()
+    expect(a.props.onOpen).toHaveBeenCalledWith() // sem o evento do clique
+    expect(screen.getByRole('button', { name: 'Abrir em painel' })).toHaveTextContent('Abrir')
+    a.unmount()
+    const b = setup({ live: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir em painel' }))
+    expect(b.props.onOpen).toHaveBeenCalledOnce()
+    b.unmount()
+    const c = setup({ t: term({ ended_at: new Date().toISOString(), exit_code: 0 }), live: false })
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir em painel' }))
+    expect(c.props.onOpen).toHaveBeenCalledOnce()
+  })
+
+  it('duplo clique no cabeçalho abre; num botão do cabeçalho não', () => {
+    const { props } = setup()
+    fireEvent.doubleClick(screen.getByTestId('tile-header'))
+    expect(props.onOpen).toHaveBeenCalledTimes(1)
+    fireEvent.doubleClick(screen.getByRole('button', { name: 'Aumentar terminal' }))
+    expect(props.onOpen).toHaveBeenCalledTimes(1)
+    fireEvent.doubleClick(screen.getByRole('link', { name: 'NAC-7' }))
+    expect(props.onOpen).toHaveBeenCalledTimes(1)
   })
 })

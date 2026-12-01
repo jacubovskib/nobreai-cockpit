@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { invalidateForKind } from '../api/useStream'
 import type { TerminalHandle, TerminalViewProps } from '../ui/TerminalView'
 import { KEY } from './terminals/gridStore'
+import { resetDrafts } from './terminals/inputDrafts'
 import { Terminals } from './Terminals'
 
 // Terminal simulado: conta quantas vezes cada tile desenhou o terminal (o
@@ -593,6 +594,108 @@ describe('Terminais em grade', () => {
     expect(screen.getByText('Inserir em: Claude Code · NAC-1')).toBeInTheDocument()
   })
 
+  describe('painel grande', () => {
+    const openPanel = async (id = 'a') => {
+      fireEvent.click(within(tile(id)).getByRole('button', { name: 'Abrir em painel' }))
+      return screen.findByRole('dialog', { name: 'Terminal Claude Code' })
+    }
+    const ctrlK = () => act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })) })
+
+    it('Abrir mostra o painel e deixa o terminal selecionado; nenhum tile fica ligado', async () => {
+      api([info({ id: 'a' }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(1) })])
+      renderAt()
+      await screen.findAllByTestId('tv')
+      await openPanel()
+      expect(tiles()).toHaveLength(2)
+      expect(screen.getAllByRole('button', { name: 'Em pausa. Clique para ligar.' })).toHaveLength(2)
+      expect(within(tile('a')).queryByTestId('tv')).toBeNull()
+    })
+
+    it('Fechar tira o painel, os tiles voltam e o mesmo tile segue selecionado', async () => {
+      api([info({ id: 'a' }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(1) })])
+      renderAt()
+      await screen.findAllByTestId('tv')
+      const dlg = await openPanel()
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar' }))
+      expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull()
+      await waitFor(() => expect(within(tile('a')).getByTestId('tv')).toHaveAttribute('data-active', 'true'))
+      expect(within(tile('b')).getByTestId('tv')).toHaveAttribute('data-active', 'false')
+    })
+
+    it('o texto digitado na barra do painel aparece na barra do tile depois de fechar', async () => {
+      api([info({ id: 'a' })])
+      renderAt()
+      await screen.findByTestId('tv')
+      const dlg = await openPanel()
+      fireEvent.change(within(dlg).getByRole('textbox', { name: /Enviar ao agente/ }), { target: { value: 'oi painel' } })
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar' }))
+      await waitFor(() => expect(within(tile('a')).getByRole('textbox', { name: /Enviar ao agente/ })).toHaveValue('oi painel'))
+    })
+
+    it('depois de fechar, Ctrl+K insere no mesmo terminal', async () => {
+      resetDrafts() // o rascunho de outro teste não entra na conta
+      const CARD = { id: 9, key: 'NAC-9', title: 'Tela de login', project_id: 1, column: 'backlog', updated_at: ago(1) }
+      api([info({ id: 'a', agent: 'claude', card_key: 'NAC-1' })], [], [CARD])
+      renderAt()
+      await screen.findByTestId('tv')
+      const dlg = await openPanel()
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Fechar' }))
+      await waitFor(() => expect(within(tile('a')).getByRole('textbox', { name: /Enviar ao agente/ })).toBeInTheDocument())
+      ctrlK()
+      const pal = await screen.findByRole('dialog', { name: 'Buscar' })
+      expect(screen.getByText('Inserir em: Claude Code · NAC-1')).toBeInTheDocument()
+      fireEvent.click(await within(pal).findByRole('button', { name: /NAC-9 · Tela de login/ }))
+      expect(screen.queryByRole('dialog', { name: 'Buscar' })).toBeNull()
+      await waitFor(() => expect(within(tile('a')).getByRole('textbox', { name: /Enviar ao agente/ })).toHaveValue('NAC-9 · Tela de login'))
+    })
+
+    it('com o painel aberto, Ctrl+K insere no terminal do painel', async () => {
+      api([info({ id: 'a', agent: 'claude', card_key: 'NAC-1' }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(1) })])
+      renderAt()
+      await waitFor(() => expect(screen.getAllByTestId('tv')).toHaveLength(2))
+      fireEvent.click(within(tile('b')).getByRole('button', { name: 'Aumentar terminal' })) // b em foco
+      await openPanel('a')
+      ctrlK()
+      await screen.findByRole('dialog', { name: 'Buscar' })
+      expect(screen.getByText('Inserir em: Claude Code · NAC-1')).toBeInTheDocument()
+    })
+
+    it('clicar no fundo escurecido fecha o painel', async () => {
+      api([info({ id: 'a' })])
+      renderAt()
+      await screen.findByTestId('tv')
+      await openPanel()
+      fireEvent.click(screen.getByTestId('painel-fundo'))
+      expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull()
+    })
+
+    it('o terminal some da lista com o painel aberto: o painel fecha', async () => {
+      let terms: object[] = [info({ id: 'a' }), info({ id: 'b', card_key: 'NAC-2', started_at: ago(1) })]
+      // O painel também lê prompts e memórias: só /api/terminals devolve a lista.
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(url === '/api/terminals' ? terms : []), { status: 200 })))
+      const { qc } = renderAt()
+      await waitFor(() => expect(screen.getAllByTestId('tv')).toHaveLength(2))
+      await openPanel()
+      terms = [info({ id: 'b', card_key: 'NAC-2', started_at: ago(1) })]
+      await act(() => qc.invalidateQueries({ queryKey: ['terminals'] }))
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull())
+    })
+
+    it('com a paleta aberta sobre o painel, Esc fecha só a paleta', async () => {
+      api([info({ id: 'a' })])
+      renderAt()
+      await screen.findByTestId('tv')
+      await openPanel()
+      ctrlK()
+      const pal = await screen.findByRole('dialog', { name: 'Buscar' })
+      fireEvent.keyDown(pal, { key: 'Escape' })
+      expect(screen.queryByRole('dialog', { name: 'Buscar' })).toBeNull()
+      expect(screen.getByRole('dialog', { name: 'Terminal Claude Code' })).toBeInTheDocument()
+      fireEvent.keyDown(window, { key: 'Escape' })
+      expect(screen.queryByRole('dialog', { name: 'Terminal Claude Code' })).toBeNull()
+    })
+  })
+
   it('mostra carregando', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
     renderAt()
@@ -608,7 +711,86 @@ describe('Terminais em grade', () => {
   it('mostra estado vazio', async () => {
     api([])
     renderAt()
-    expect(await screen.findByText('Nenhum terminal aberto. Inicie um agente em um card, em segundo plano, para vê-lo aqui.')).toBeInTheDocument()
+    expect(await screen.findByText('Nenhum terminal aberto. Crie um em Novo terminal.')).toBeInTheDocument()
+  })
+
+  describe('Novo terminal', () => {
+    const AGENTS = [{ agent: 'claude', detection: { found: true } }]
+
+    it('o botão aparece com zero terminais e abre o diálogo', async () => {
+      api([], PROJECTS, [], { '/api/agents': AGENTS })
+      renderAt()
+      fireEvent.click(await screen.findByRole('button', { name: 'Novo terminal' }))
+      expect(screen.getByRole('dialog', { name: 'Novo terminal' })).toBeInTheDocument()
+    })
+
+    it('depois de criar, recarrega a lista e abre o painel no terminal novo', async () => {
+      let created = false
+      api([], PROJECTS, [], {
+        '/api/agents': AGENTS,
+        '/api/terminals': (init?: RequestInit) => {
+          if (init?.method === 'POST') { created = true; return json(info({ id: 'novo', card_key: '', dir: '/w/loja' }), 201) }
+          return json(created ? [info({ id: 'novo', card_key: '', dir: '/w/loja' })] : [])
+        },
+      })
+      renderAt()
+      fireEvent.click(await screen.findByRole('button', { name: 'Novo terminal' }))
+      const dlg = screen.getByRole('dialog', { name: 'Novo terminal' })
+      await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Criar terminal' })).toBeEnabled())
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Criar terminal' }))
+      expect(await screen.findByRole('dialog', { name: 'Terminal Claude Code' })).toBeInTheDocument()
+      expect(screen.queryByRole('dialog', { name: 'Novo terminal' })).toBeNull()
+    })
+
+    it('com o diálogo aberto, Ctrl+K não abre a paleta', async () => {
+      api([info({ id: 'a' })], PROJECTS, [], { '/api/agents': AGENTS })
+      renderAt()
+      await screen.findByTestId('tv')
+      fireEvent.click(screen.getByRole('button', { name: 'Novo terminal' }))
+      await screen.findByRole('dialog', { name: 'Novo terminal' })
+      act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })) })
+      await settle()
+      expect(screen.queryByRole('dialog', { name: 'Buscar' })).toBeNull()
+    })
+
+    it('ao fechar o diálogo o foco volta ao botão Novo terminal', async () => {
+      api([], PROJECTS, [], { '/api/agents': AGENTS })
+      renderAt()
+      const btn = await screen.findByRole('button', { name: 'Novo terminal' })
+      btn.focus() // o navegador foca o botão clicado
+      fireEvent.click(btn)
+      expect(screen.getByLabelText('Projeto')).toHaveFocus()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+      expect(screen.queryByRole('dialog', { name: 'Novo terminal' })).toBeNull()
+      expect(btn).toHaveFocus()
+    })
+
+    it('o terminal novo leva a grade para a aba Todos e o filtro Todos', async () => {
+      let created = false
+      const old = info({ id: 'velho', card_key: 'NAC-3', dir: '/w/solo', started_at: ago(5) })
+      const novo = info({ id: 'novo', card_key: '', dir: '/w/loja', started_at: ago(0) })
+      api([], PROJECTS, [], {
+        '/api/agents': AGENTS,
+        '/api/terminals': (init?: RequestInit) => {
+          if (init?.method === 'POST') { created = true; return json(novo, 201) }
+          return json(created ? [novo, old] : [old])
+        },
+      })
+      renderAt()
+      await screen.findByTestId('tv')
+      fireEvent.click(within(await findTabList()).getByRole('tab', { name: /solo/ }))
+      fireEvent.click(screen.getByRole('button', { name: 'Ao vivo' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Novo terminal' }))
+      const dlg = screen.getByRole('dialog', { name: 'Novo terminal' })
+      fireEvent.change(within(dlg).getByLabelText('Projeto'), { target: { value: '1' } })
+      await waitFor(() => expect(within(dlg).getByRole('button', { name: 'Criar terminal' })).toBeEnabled())
+      fireEvent.click(within(dlg).getByRole('button', { name: 'Criar terminal' }))
+      const panel = await screen.findByRole('dialog', { name: 'Terminal Claude Code' })
+      fireEvent.click(within(panel).getByRole('button', { name: 'Fechar' }))
+      expect(within(tabList()).getByRole('tab', { name: /Todos/ })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.getByRole('button', { name: 'Todos' })).toHaveAttribute('aria-pressed', 'true')
+      expect(tileIds()).toContain('novo')
+    })
   })
 
   it('id desconhecido mostra que o terminal não existe mais', async () => {

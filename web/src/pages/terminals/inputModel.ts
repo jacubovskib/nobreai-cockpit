@@ -6,7 +6,7 @@ export const MAX_GROUP = 8
 
 // Sem diferenciar maiúsculas nem acentos.
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-const matches = (q: string, ...fields: string[]) => {
+export const matches = (q: string, ...fields: string[]) => {
   const n = norm(q)
   return fields.some((f) => norm(f).includes(n))
 }
