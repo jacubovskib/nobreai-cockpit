@@ -191,7 +191,14 @@ func adoptCard(tx *sql.Tx, dev Device, member Member, localID int64, key string)
 		return Card{}, fmt.Errorf("%w: o card %s pertence a outro dispositivo", ErrConflict, key)
 	}
 	// O PM reatribuiu ou cancelou: adotar religaria um card que não é mais do dono.
-	if canceled.Valid || (assignee.Valid && assignee.Int64 != member.ID) {
+	var cur Card
+	if canceled.Valid {
+		cur.CanceledAt = &time.Time{}
+	}
+	if assignee.Valid {
+		cur.AssigneeID = &assignee.Int64
+	}
+	if mexidoPeloPM(cur, member) {
 		return Card{}, fmt.Errorf("%w: %s", ErrConflict, msgMexido(key))
 	}
 	if _, err := tx.Exec(`UPDATE cards SET owner_device_id = ?, local_card_id = ? WHERE id = ?`, dev.ID, localID, id); err != nil {

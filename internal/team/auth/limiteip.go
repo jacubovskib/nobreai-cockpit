@@ -17,6 +17,11 @@ import (
 //
 // Cada login que chega ao bcrypt gasta uma ficha de cada balde; o login certo
 // as devolve, então quem tem a senha não é limitado pelos baldes.
+//
+// O início do login de dispositivo (POST /api/device/start) usa o mesmo
+// esquema em baldes próprios (Auth.porIPDispositivo, via tiraCom): rajada de
+// 10 por chave com uma ficha por minuto (10 a cada 10 min) e, no IPv6, 40 por
+// /48 com uma ficha a cada 15 s. Esses não devolvem fichas.
 const (
 	ipBurst     = 10
 	ipRefill    = 6 * time.Second
