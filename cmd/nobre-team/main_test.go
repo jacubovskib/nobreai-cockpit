@@ -7,12 +7,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/team/api"
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 )
@@ -361,6 +363,32 @@ func TestAvisoHTTPExposto(t *testing.T) {
 		got := avisoHTTPExposto(c.addr, c.pub)
 		if (got != "") != c.avisa {
 			t.Errorf("%s %s: aviso = %q", c.addr, c.pub, got)
+		}
+	}
+}
+
+func TestAvisoSemTrustedProxy(t *testing.T) {
+	proxy, err := api.ParseTrustedProxies("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		addr, pub string
+		trusted   []netip.Prefix
+		avisa     bool
+	}{
+		{"127.0.0.1:7430", "https://time.exemplo.com", nil, true},
+		{"localhost:7430", "https://time.exemplo.com", nil, true},
+		{"[::1]:7430", "https://time.exemplo.com", nil, true},
+		{"127.0.0.1:7430", "https://time.exemplo.com", proxy, false},
+		{"127.0.0.1:7430", "http://localhost:7430", nil, false},
+		{"0.0.0.0:7430", "https://time.exemplo.com", nil, false},
+		{":7430", "https://time.exemplo.com", nil, false},
+		{"10.0.0.5:7430", "https://time.exemplo.com", nil, false},
+	} {
+		got := avisoSemTrustedProxy(c.addr, c.pub, c.trusted)
+		if (got != "") != c.avisa {
+			t.Errorf("%s %s %v: aviso = %q", c.addr, c.pub, c.trusted, got)
 		}
 	}
 }

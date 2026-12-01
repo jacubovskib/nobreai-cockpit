@@ -99,6 +99,9 @@ func serve(ctx context.Context, args []string) error {
 	if aviso := avisoHTTPExposto(*addr, pub); aviso != "" {
 		log.Print(aviso)
 	}
+	if aviso := avisoSemTrustedProxy(*addr, pub, trusted); aviso != "" {
+		log.Print(aviso)
+	}
 	st, err := openDB(*dbPath)
 	if err != nil {
 		return err
@@ -179,6 +182,24 @@ func avisoHTTPExposto(addr, pub string) string {
 		return ""
 	}
 	return fmt.Sprintf("aviso: escutando em %s (fora do loopback) com --public-url sem https: o login passa em HTTP aberto e o cookie sai sem Secure", addr)
+}
+
+// avisoSemTrustedProxy devolve um aviso quando a URL pública é https e o serve
+// escuta só no loopback (portanto atrás de um proxy reverso) sem
+// --trusted-proxy: o IP do cliente nos limites vira o do proxy, e todos os
+// clientes dividem o mesmo balde de login. Só avisa.
+func avisoSemTrustedProxy(addr, pub string, trusted []netip.Prefix) string {
+	if !strings.HasPrefix(pub, "https://") || len(trusted) > 0 {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	if host == "" || !isLoopbackHost(host) {
+		return ""
+	}
+	return fmt.Sprintf("aviso: escutando em %s (loopback) com --public-url https e sem --trusted-proxy: atrás de um proxy reverso, todos os clientes dividem o limite de login do IP do proxy; informe o IP dele em --trusted-proxy (ex.: --trusted-proxy 127.0.0.1)", addr)
 }
 
 // isLoopbackHost diz se o host é local (localhost, 127.0.0.0/8 ou ::1).

@@ -508,6 +508,11 @@ O banco fica em `$XDG_DATA_HOME/nobre-team/team.db` (`--db` muda; `--addr` muda 
 Com `--public-url` sem `https://` o cookie de sessão não leva `Secure` (o servidor avisa no log se
 escutar fora do loopback). O `invite` precisa usar o mesmo `--db` do `serve`.
 
+Atrás do proxy, informe o IP dele em `--trusted-proxy` (IPs ou CIDRs separados por vírgula; com o
+proxy na mesma máquina, `--trusted-proxy 127.0.0.1`). Assim o IP do cliente vem do
+`X-Forwarded-For` e os limites de login valem por cliente; sem isso, todos dividem o limite do IP
+do proxy (o `serve` avisa no log quando a URL é https, a escuta é loopback e falta a opção).
+
 O primeiro admin nasce de um convite criado na linha de comando:
 
 ```bash
