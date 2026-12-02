@@ -124,8 +124,10 @@ do terminal aberto volta em "assistir".
   terminais. O texto do estado vazio passa a ser "Nenhum terminal aberto. Crie
   um em Novo terminal."
 - Abre um diálogo com:
-  - **Projeto**: os cadastrados, mais a opção "Outra pasta…", que mostra um
-    campo de caminho absoluto. O padrão é o projeto da aba atual.
+  - **Projeto**: os cadastrados, mais a opção "Outra pasta…", que abre o
+    seletor de pastas da Config (caminho clicável, subpastas, colar caminho;
+    só dentro da home, como `GET /api/fs/dirs`). O padrão é o projeto da aba
+    atual.
   - **Agente**: os de `GET /api/agents` com `detection.found`; os outros
     aparecem desligados com "(não instalado)". Sem nenhum instalado, o botão de
     criar fica desligado e aparece "Nenhum agente instalado." (também quando
