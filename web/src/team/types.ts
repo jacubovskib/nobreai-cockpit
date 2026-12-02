@@ -90,7 +90,7 @@ export interface Device {
 export interface Card {
   id: number
   key: string
-  project_id: number
+  project_id: number | null
   title: Field
   goal: Field
   done_when: Field
@@ -108,6 +108,17 @@ export interface Card {
   priority: Priority
   points: number | null
   labels: string[]
+  // Camada Scrum (NAC-53): item de produto no backlog.
+  backlog_at?: string | null
+  backlog_by?: number | null
+  backlog_rank?: number | null
+  story_id?: number | null
+  accepted_at?: string | null
+  accepted_by?: number | null
+  created_via?: string
+  epic_color?: string
+  target_sprint?: number | null
+  is_item?: boolean
   children?: Child[]
   dev: DevFields
   // Sincronização com o Cockpit do dev (plano 2a).
@@ -146,8 +157,58 @@ export interface Change {
   at: string
 }
 
+export interface Criterion {
+  id: number
+  pos: number
+  text: string
+  checked_at: string | null
+  checked_by: number | null
+  checked_origin: string
+  note: string
+}
+
+export interface Sprint {
+  id: number; number: number; name: string; goal?: string; state: 'planejado' | 'ativo' | 'encerrado'
+  start_date?: string; end_date?: string
+}
+
+export interface ReadyState {
+  ready: boolean
+  text: string
+  tone: 'verde' | 'cinza' | 'amarela'
+  checks: { label: string; ok: boolean }[]
+}
+
+// Linha do Backlog (GET /api/backlog).
+export interface BacklogRow {
+  key: string
+  type: CardType
+  title: string
+  goal: string
+  epic: { key: string; title: string; color: string } | null
+  points: number | null
+  assignee_id: number | null
+  project_id: number | null
+  ready: ReadyState
+  created_by: number
+  created_origin: string
+  created_via: string
+  backlog_by: number | null
+  owner_name: string
+}
+
+export interface BacklogView {
+  planned: { sprint: Sprint; items: BacklogRow[] } | null
+  active: { number: number } | null
+  backlog: BacklogRow[]
+  summary: { count: number; points: number; ready: number }
+  origins: string[]
+  velocity: number | null
+}
+
 export interface CardDetail {
   card: Card
+  criteria?: Criterion[]
   questions: Question[]
   changes: Change[]
   members_by_id: Record<string, Member>

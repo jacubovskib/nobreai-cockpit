@@ -17,18 +17,19 @@ func TestTextLimits(t *testing.T) {
 		}
 	}
 
-	// Criar: no limite passa, um a mais falha.
-	c, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: r(200), Goal: r(4000), DoneWhen: r(4000)}, m.ID, "web", t0)
+	// Criar: no limite passa, um a mais falha. O pronto quando em texto só
+	// vale fora do item (D17), por isso o épico.
+	c, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: r(200), Goal: r(4000), DoneWhen: r(4000), Type: "epico"}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatalf("no limite: %v", err)
 	}
-	_, err = s.CreateCard(NewCard{ProjectID: p.ID, Title: r(201)}, m.ID, "web", t0)
+	_, err = s.CreateCard(NewCard{ProjectID: &p.ID, Title: r(201)}, m.ID, "web", t0)
 	invalido(err, "título: no máximo 200 caracteres")
-	_, err = s.CreateCard(NewCard{ProjectID: p.ID, Title: "a\nb"}, m.ID, "web", t0)
+	_, err = s.CreateCard(NewCard{ProjectID: &p.ID, Title: "a\nb"}, m.ID, "web", t0)
 	invalido(err, "o título deve ter uma linha só")
-	_, err = s.CreateCard(NewCard{ProjectID: p.ID, Title: "t", Goal: r(4001)}, m.ID, "web", t0)
+	_, err = s.CreateCard(NewCard{ProjectID: &p.ID, Title: "t", Goal: r(4001)}, m.ID, "web", t0)
 	invalido(err, "objetivo: no máximo 4000 caracteres")
-	_, err = s.CreateCard(NewCard{ProjectID: p.ID, Title: "t", DoneWhen: r(4001)}, m.ID, "web", t0)
+	_, err = s.CreateCard(NewCard{ProjectID: &p.ID, Title: "t", DoneWhen: r(4001)}, m.ID, "web", t0)
 	invalido(err, "critério de pronto: no máximo 4000 caracteres")
 
 	// Editar.

@@ -78,15 +78,15 @@ func TestCampos_MigracaoPreservaCards(t *testing.T) {
 func TestCampos_LeituraComEpico(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	e, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "Épico"}, m.ID, "web", t0)
+	e, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "Épico"}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "Filha"}, m.ID, "web", t0)
+	f, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "Filha"}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	x, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "Cancelada"}, m.ID, "web", t0)
+	x, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "Cancelada"}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestCampos_LeituraComEpico(t *testing.T) {
 func TestCampos_JSONComListaVazia(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	c, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x"}, m.ID, "web", t0)
+	c, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "x"}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -102,13 +102,13 @@ export function Board() {
   }
 
   const memberName = (id: number | null) => (id == null ? null : members.data?.find((m) => m.id === id)?.name ?? `membro ${id}`)
-  const projectName = (id: number) => projects.data?.find((p) => p.id === id)?.name ?? ''
+  const projectName = (id: number | null) => (id == null ? '' : projects.data?.find((p) => p.id === id)?.name ?? '')
   const list = cards.data ?? []
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-end' }}>
-        <h1 style={{ fontSize: 22, marginRight: 'auto' }}>Board</h1>
+        <h1 style={{ fontSize: 22, marginRight: 'auto' }}>Board dos agentes</h1>
         <div>
           <label style={label} htmlFor="f-projeto">Projeto</label>
           <select id="f-projeto" style={input} value={projeto} onChange={(e) => setParam('projeto', e.target.value)}>

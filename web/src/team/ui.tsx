@@ -95,50 +95,68 @@ export const draftOf = (c?: Card): ClassDraft => ({
 export const parsePoints = (s: string) => (s.trim() === '' ? null : Number(s.trim().replace(',', '.')))
 
 // Opção do seletor de épico.
-export interface EpicOption { id: number; label: string }
+export interface EpicOption { id: number; label: string; title: string }
 
 // Épicos da web onde um card da web pode entrar: de qualquer projeto do time,
 // sem cancelados, sem concluídos e sem o próprio card. O de outro projeto leva
 // o nome do projeto no rótulo.
-export function useEpics(projectId: number | undefined, selfKey = ''): EpicOption[] {
+export function useEpics(projectId: number | null | undefined, selfKey = ''): EpicOption[] {
   const q = useQuery({ queryKey: ['cards', 'epics'], queryFn: () => teamApi<Card[]>('/api/cards') })
   const projects = useProjects()
-  const name = (id: number) => projects.data?.find((p) => p.id === id)?.name
+  const name = (id: number | null) => projects.data?.find((p) => p.id === id)?.name
   return (q.data ?? [])
     .filter((c) => c.type === 'epico' && c.key !== selfKey && !doDispositivo(c) && !c.canceled_at && c.column !== 'concluido')
     .map((c) => {
       const other = c.project_id !== projectId ? name(c.project_id) : undefined
-      return { id: c.id, label: `${c.key} · ${c.title.value}${other ? ` (${other})` : ''}` }
+      return { id: c.id, title: c.title.value, label: `${c.key} · ${c.title.value}${other ? ` (${other})` : ''}` }
     })
 }
 
+// Campos que ClassFields mostra; o que a pessoa não pode editar fica de fora (nada desabilitado).
+export type ClassField = 'type' | 'priority' | 'points' | 'labels' | 'epic'
+export const POINT_SUGGESTIONS = [1, 2, 3, 5, 8, 13]
+
 // Controles de classificação de um card da web.
-export function ClassFields({ draft, onChange, epics }: { draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: EpicOption[] }) {
+// typesOff: tipos que aparecem desabilitados (sem o can para criar).
+export function ClassFields({ draft, onChange, epics, show = {}, typesOff = [] }: {
+  draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: EpicOption[]; show?: Partial<Record<ClassField, boolean>>; typesOff?: CardType[]
+}) {
   const set = (o: Partial<ClassDraft>) => onChange({ ...draft, ...o })
   const col: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
+  const on = (f: ClassField) => show[f] !== false
   return (
     <>
-      <div style={col}>
-        <label style={label} htmlFor="c-tipo">Tipo</label>
-        <select id="c-tipo" style={input} value={draft.type} onChange={(e) => set({ type: e.target.value as CardType })}>
-          {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
-        </select>
-      </div>
-      <div style={col}>
-        <label style={label} htmlFor="c-prio">Prioridade</label>
-        <select id="c-prio" style={input} value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
-          {(Object.keys(PRIORITY_LABEL) as Priority[]).map((k) => <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>)}
-        </select>
-      </div>
-      <div style={col}>
-        <label style={label} htmlFor="c-pontos">Pontos</label>
-        <input id="c-pontos" style={input} inputMode="decimal" value={draft.points} onChange={(e) => set({ points: e.target.value })} />
-      </div>
-      <div style={col}>
-        <label style={label} htmlFor="c-labels">Labels (separadas por vírgula ou espaço)</label>
-        <input id="c-labels" style={input} value={draft.labels} onChange={(e) => set({ labels: e.target.value })} />
-      </div>
-      {draft.type !== 'epico' && (
+      {on('type') && (
+        <div style={col}>
+          <label style={label} htmlFor="c-tipo">Tipo</label>
+          <select id="c-tipo" style={input} value={draft.type} onChange={(e) => set({ type: e.target.value as CardType })}>
+            {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k} disabled={typesOff.includes(k)}>{TYPE_LABEL[k]}</option>)}
+          </select>
+        </div>
+      )}
+      {on('priority') && (
+        <div style={col}>
+          <label style={label} htmlFor="c-prio">Prioridade</label>
+          <select id="c-prio" style={input} value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
+            {(Object.keys(PRIORITY_LABEL) as Priority[]).map((k) => <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>)}
+          </select>
+        </div>
+      )}
+      {on('points') && (
+        <div style={col}>
+          <label style={label} htmlFor="c-pontos">Pontos</label>
+          <input id="c-pontos" style={input} type="number" step={0.5} min={0} list="c-pontos-sugestoes" value={draft.points}
+            onChange={(e) => set({ points: e.target.value })} />
+          <datalist id="c-pontos-sugestoes">{POINT_SUGGESTIONS.map((n) => <option key={n} value={n} />)}</datalist>
+        </div>
+      )}
+      {on('labels') && (
+        <div style={col}>
+          <label style={label} htmlFor="c-labels">Labels (separadas por vírgula ou espaço)</label>
+          <input id="c-labels" style={input} value={draft.labels} onChange={(e) => set({ labels: e.target.value })} />
+        </div>
+      )}
+      {on('epic') && draft.type !== 'epico' && (
         <div style={col}>
           <label style={label} htmlFor="c-epico">Épico</label>
           <select id="c-epico" style={input} value={draft.epic} onChange={(e) => set({ epic: e.target.value })}>
@@ -150,3 +168,9 @@ export function ClassFields({ draft, onChange, epics }: { draft: ClassDraft; onC
     </>
   )
 }
+
+// Paleta de cores dos épicos (nomes fixos; o servidor aceita só estes).
+export const CORES: { nome: string; tom: string }[] = [
+  { nome: 'azul', tom: '#4a7fd4' }, { nome: 'verde', tom: '#3fa66b' }, { nome: 'roxo', tom: '#8b62d1' }, { nome: 'laranja', tom: '#d98a3d' },
+  { nome: 'rosa', tom: '#d1629b' }, { nome: 'ciano', tom: '#3aa7b8' }, { nome: 'amarelo', tom: '#c9b03a' }, { nome: 'cinza', tom: '#8a8f98' },
+]

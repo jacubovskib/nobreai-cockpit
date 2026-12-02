@@ -1,6 +1,7 @@
 package cardmd
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +12,8 @@ import (
 
 func TestParse_Full(t *testing.T) {
 	got := Parse("# Exportar CSV\n\n## Objetivo\nGerar o arquivo.\n\n## Pronto quando\nBaixa sem erro.\n")
-	want := Fields{Title: "Exportar CSV", Goal: "Gerar o arquivo.", DoneWhen: "Baixa sem erro."}
-	if got != want {
+	want := Fields{Title: "Exportar CSV", Goal: "Gerar o arquivo.", DoneWhen: "Baixa sem erro.", Criteria: []string{"Baixa sem erro."}}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
 }
@@ -20,7 +21,7 @@ func TestParse_Full(t *testing.T) {
 func TestParse_NoHeadings(t *testing.T) {
 	got := Parse("  só um texto solto\ncom duas linhas  \n")
 	want := Fields{Goal: "só um texto solto\ncom duas linhas"}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
 }
@@ -100,7 +101,7 @@ O arquivo baixa e abre no Excel.
 ## Onde parei
 ainda sem notícia do Cockpit do dev
 `
-	if got := Render(c, p, m, qs); got != want {
+	if got := Render(c, &p, m, qs, nil); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
@@ -109,7 +110,7 @@ func TestRender_NoAssigneeNoQuestionsWhereStopped(t *testing.T) {
 	c, p, m, _ := fixture(t)
 	c.AssigneeID = nil
 	c.Dev.WhereStopped = "no handler"
-	got := Render(c, p, m, nil)
+	got := Render(c, &p, m, nil, nil)
 	for _, s := range []string{"responsável: sem responsável", "## Onde parei\nno handler\n"} {
 		if !strings.Contains(got, s) {
 			t.Errorf("faltou %q em:\n%s", s, got)
@@ -123,9 +124,9 @@ func TestRender_NoAssigneeNoQuestionsWhereStopped(t *testing.T) {
 func TestParse_RenderedCard(t *testing.T) {
 	c, p, m, qs := fixture(t)
 	c.Dev.WhereStopped = "parei no handler"
-	got := Parse(Render(c, p, m, qs))
-	want := Fields{Title: "Exportar relatório em CSV", Goal: c.Goal.Value, DoneWhen: c.DoneWhen.Value}
-	if got != want {
+	got := Parse(Render(c, &p, m, qs, nil))
+	want := Fields{Title: "Exportar relatório em CSV", Goal: c.Goal.Value, DoneWhen: c.DoneWhen.Value, Criteria: []string{c.DoneWhen.Value}}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v want %+v", got, want)
 	}
 }
@@ -154,7 +155,7 @@ func TestRender_RoundTripHostileText(t *testing.T) {
 		c, p, m, qs := fixture(t)
 		c.Goal.Value, c.DoneWhen.Value = s, s
 		c.Dev.WhereStopped = "```\n### Objetivo\ndev"
-		got := Parse(Render(c, p, m, qs))
+		got := Parse(Render(c, &p, m, qs, nil))
 		if got.Goal != s || got.DoneWhen != s || got.Title != c.Title.Value {
 			t.Errorf("caso %q: got %+v", s, got)
 		}
@@ -166,7 +167,7 @@ func TestRender_SingleLineFields(t *testing.T) {
 	c.Title.Value = "Linha 1\n## Objetivo\nforjado"
 	qs[0].Text = "a\nb"
 	qs[1].Answer = "c\r\nd"
-	got := Render(c, p, m, qs)
+	got := Render(c, &p, m, qs, nil)
 	if !strings.Contains(got, "# PRD-14 · Linha 1 ## Objetivo forjado\nprojeto:") ||
 		!strings.Contains(got, "] a b — ") || !strings.Contains(got, "→ c d — ") {
 		t.Fatalf("got:\n%s", got)
@@ -175,7 +176,7 @@ func TestRender_SingleLineFields(t *testing.T) {
 
 func TestRender_PerguntasDentroDoPedido(t *testing.T) {
 	c, p, m, qs := fixture(t)
-	got := Render(c, p, m, qs)
+	got := Render(c, &p, m, qs, nil)
 	perg, fim := strings.Index(got, "### Perguntas"), strings.Index(got, fimPedido)
 	if perg < 0 || fim < 0 || perg > fim {
 		t.Fatalf("perguntas fora da seção delimitada:\n%s", got)
@@ -195,10 +196,10 @@ func TestRender_RoundTripPerguntasHostis(t *testing.T) {
 		c, p, m, qs := fixture(t)
 		qs[0].Text, qs[1].Text, qs[1].Answer = s, s, s
 		qs[0].Origin, qs[1].AskedBySide = s, s // rótulos desconhecidos também ficam numa linha
-		md := Render(c, p, m, qs)
+		md := Render(c, &p, m, qs, nil)
 		got := Parse(md)
-		want := Fields{Title: c.Title.Value, Goal: c.Goal.Value, DoneWhen: c.DoneWhen.Value}
-		if got != want {
+		want := Fields{Title: c.Title.Value, Goal: c.Goal.Value, DoneWhen: c.DoneWhen.Value, Criteria: []string{c.DoneWhen.Value}}
+		if !reflect.DeepEqual(got, want) {
 			t.Errorf("caso %q: got %+v\n%s", s, got, md)
 		}
 		sec := md[strings.Index(md, "### Perguntas"):strings.Index(md, "\n"+fimPedido)]
@@ -207,5 +208,63 @@ func TestRender_RoundTripPerguntasHostis(t *testing.T) {
 				t.Errorf("caso %q: linha de pergunta virou estrutura: %q", s, ln)
 			}
 		}
+	}
+}
+
+func TestRender_ItemGeraProntoDosCriterios(t *testing.T) {
+	c, p, m, qs := fixture(t)
+	at := time.Now()
+	c.BacklogAt, c.IsItem = &at, true
+	crit := []store.Criterion{{Pos: 0, Text: "a", CheckedAt: &at}, {Pos: 1, Text: "b\n# forjado"}}
+	got := Render(c, &p, m, qs, crit)
+	for _, s := range []string{"## Pronto quando\n- [x] a\n- [ ] b # forjado\n"} {
+		if !strings.Contains(got, s) {
+			t.Errorf("faltou %q em:\n%s", s, got)
+		}
+	}
+	if strings.Contains(got, c.DoneWhen.Value) {
+		t.Errorf("item não usa o pronto quando em texto:\n%s", got)
+	}
+	if f := Parse(got); !reflect.DeepEqual(f.Criteria, []string{"a", "b # forjado"}) || f.Goal != c.Goal.Value {
+		t.Errorf("parse = %+v", f)
+	}
+}
+
+func TestRender_SemProjeto(t *testing.T) {
+	c, _, m, qs := fixture(t)
+	got := Render(c, nil, m, qs, nil)
+	if strings.Contains(got, "projeto:") || !strings.Contains(got, "\ncoluna: Revisão · responsável: Beto\n") {
+		t.Fatalf("got:\n%s", got)
+	}
+	if f := Parse(got); f.Goal != c.Goal.Value {
+		t.Fatalf("parse = %+v", f)
+	}
+}
+
+func TestParse_CriteriosEMeta(t *testing.T) {
+	got := Parse("Pontos: 3\nTipo: bug\nÉpico: Login\n# T\n## Pronto quando\n- a\n- [x] b")
+	if got.Points == nil || *got.Points != 3 || got.Type != "bug" || got.Epic != "Login" ||
+		!reflect.DeepEqual(got.Criteria, []string{"a", "b"}) || got.Title != "T" || got.Goal != "" {
+		t.Fatalf("got %+v", got)
+	}
+	got = Parse("pontos: 2,5\ntipo: História\n# T\n## Pronto quando\n* um\n  continua\n- [ ] dois\n- [X] três\n-\n")
+	if got.Points == nil || *got.Points != 2.5 || got.Type != "historia" ||
+		!reflect.DeepEqual(got.Criteria, []string{"um continua", "dois", "três"}) {
+		t.Fatalf("got %+v", got)
+	}
+	// Linha que não é meta válida fica no texto; depois do título, meta não vale.
+	got = Parse("Tipo: épico\nPontos: muitos\nPontos: NaN\nPontos: -1\n# T\nPontos: 5\n")
+	if got.Points != nil || got.Type != "" || got.Goal != "Tipo: épico\nPontos: muitos\nPontos: NaN\nPontos: -1\nPontos: 5" {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestParse_ProntoSemLista(t *testing.T) {
+	got := Parse("# T\n## Pronto quando\nBaixa sem erro\ne abre no Excel.\n")
+	if !reflect.DeepEqual(got.Criteria, []string{"Baixa sem erro\ne abre no Excel."}) {
+		t.Fatalf("got %+v", got)
+	}
+	if got := Parse("# T\n## Objetivo\nx\n"); got.Criteria != nil {
+		t.Fatalf("sem pronto quando: %+v", got)
 	}
 }

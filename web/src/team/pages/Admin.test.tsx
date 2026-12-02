@@ -9,7 +9,7 @@ afterEach(() => vi.unstubAllGlobals())
 const proj = { id: 1, name: 'api', repo_url: 'github.com/o/api', created_at: '' }
 const base = (extra: Record<string, unknown> = {}) => ({
   'GET /api/me': ana, 'GET /api/members': [ana, beto], 'GET /api/projects': [proj],
-  'GET /api/settings': { name: 'Time X', key_prefix: 'PRD' }, 'GET /api/devices': [], ...extra,
+  'GET /api/settings': { name: 'Time X', key_prefix: 'PRD', po_member_id: null, timezone: 'America/Sao_Paulo', sprint_days: 14, forecast_mode: 'nenhuma' }, 'GET /api/devices': [], ...extra,
 })
 const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
   f.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method).map((c) => JSON.parse((c[1] as RequestInit).body as string))
@@ -171,18 +171,48 @@ describe('Admin', () => {
     await userEvent.clear(nome)
     await userEvent.type(nome, 'Novo')
     await userEvent.click(screen.getByRole('button', { name: 'Salvar configurações' }))
-    await waitFor(() => expect(bodies(f, 'PUT')[1]).toEqual({ name: 'Novo', key_prefix: 'ABC' }))
+    await waitFor(() => expect(bodies(f, 'PUT')[1]).toEqual({ name: 'Novo', key_prefix: 'ABC', po_member_id: null, timezone: 'America/Sao_Paulo', sprint_days: 14 }))
+  })
+  it('salva PO, fuso e duração', async () => {
+    const f = mockFetch(base({ 'PUT /api/settings': (init: RequestInit | undefined) => ({ body: JSON.parse(init!.body as string) }) }))
+    wrap(<Admin />)
+    const po = await screen.findByLabelText('PO')
+    await waitFor(() => expect(within(po).getByRole('option', { name: 'Beto' })).toBeInTheDocument())
+    expect(within(po).getByRole('option', { name: 'sem PO' })).toBeInTheDocument()
+    await userEvent.selectOptions(po, 'Beto')
+    const fuso = screen.getByLabelText('Fuso do time')
+    await userEvent.clear(fuso)
+    await userEvent.type(fuso, 'America/Manaus')
+    const dias = screen.getByLabelText('Duração do sprint (dias)')
+    await userEvent.clear(dias)
+    await userEvent.type(dias, '10')
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar configurações' }))
+    await waitFor(() => expect(bodies(f, 'PUT')[0]).toEqual({ name: 'Time X', key_prefix: 'PRD', po_member_id: 2, timezone: 'America/Manaus', sprint_days: 10 }))
+  })
+  it('PO removido começa em "sem PO" e salvar manda null', async () => {
+    const cris = { ...beto, id: 9, name: 'Cris', removed_at: '2026-11-01T00:00:00Z' }
+    const f = mockFetch(base({
+      'GET /api/members': [ana, beto, cris],
+      'GET /api/settings': { name: 'Time X', key_prefix: 'PRD', po_member_id: 9, timezone: 'America/Sao_Paulo', sprint_days: 14, forecast_mode: 'nenhuma' },
+      'PUT /api/settings': (init: RequestInit | undefined) => ({ body: JSON.parse(init!.body as string) }),
+    }))
+    wrap(<Admin />)
+    const po = await screen.findByLabelText('PO')
+    await waitFor(() => expect(within(po).getByRole('option', { name: 'Beto' })).toBeInTheDocument())
+    expect(po).toHaveValue('')
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar configurações' }))
+    await waitFor(() => expect(bodies(f, 'PUT')[0]).toEqual({ name: 'Time X', key_prefix: 'PRD', po_member_id: null, timezone: 'America/Sao_Paulo', sprint_days: 14 }))
   })
   it('membro com configurar_time vê só a configuração do time', async () => {
     mockFetch(base({ 'GET /api/me': { ...beto, can: [...CAN_MEMBRO, 'configurar_time'] } }))
     wrap(<Admin />)
-    expect(await screen.findByRole('region', { name: 'Configurações do time' })).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Configuração do time' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Membros' })).toBeNull()
   })
   it('membro comum não vê a aba Time', async () => {
     mockFetch({ 'GET /api/me': beto, 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] })
     wrap(<App />, '/')
-    await screen.findByRole('heading', { name: 'Board' })
+    await screen.findByRole('heading', { name: 'Board dos agentes' })
     expect(screen.queryByRole('link', { name: 'Time' })).toBeNull()
   })
   it('membro comum em /time vê aviso', async () => {

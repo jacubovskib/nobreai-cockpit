@@ -3,10 +3,12 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -57,14 +59,22 @@ func Open(path string) (*Store, error) {
 // Close fecha a conexão.
 func (s *Store) Close() error { return s.DB.Close() }
 
-func (s *Store) migrate() error {
+func (s *Store) migrate() error { return s.migrateUpTo(math.MaxInt) }
+
+type migration struct {
+	version int
+	name    string
+}
+
+// noForeignKeysMarker na primeira linha pede que a migração rode sem FK
+// (reconstrução de tabela referenciada por outras).
+const noForeignKeysMarker = "-- nobre:foreign_keys=off"
+
+// migrateUpTo aplica as migrações pendentes até a versão limit (inclusive).
+func (s *Store) migrateUpTo(limit int) error {
 	entries, err := migrationsFS.ReadDir("migrations")
 	if err != nil {
 		return err
-	}
-	type migration struct {
-		version int
-		name    string
 	}
 	var ms []migration
 	for _, e := range entries {
@@ -86,12 +96,18 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("ler user_version: %w", err)
 	}
 	for _, m := range ms {
-		if m.version <= current {
+		if m.version <= current || m.version > limit {
 			continue
 		}
 		body, err := migrationsFS.ReadFile("migrations/" + m.name)
 		if err != nil {
 			return err
+		}
+		if strings.HasPrefix(string(body), noForeignKeysMarker) {
+			if err := s.applyWithoutFK(m, string(body)); err != nil {
+				return err
+			}
+			continue
 		}
 		tx, err := s.DB.Begin()
 		if err != nil {
@@ -109,6 +125,56 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migração %s: %w", m.name, err)
 		}
 	}
+	return nil
+}
+
+// applyWithoutFK aplica uma migração com foreign_keys=OFF. O PRAGMA só vale
+// fora de transação, então tudo roda numa conexão dedicada: PRAGMA, BEGIN, o
+// corpo, foreign_key_check e COMMIT. Se a checagem achar violações, aborta.
+func (s *Store) applyWithoutFK(m migration, body string) (err error) {
+	ctx := context.Background()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+		return fmt.Errorf("migração %s: desligar FK: %w", m.name, err)
+	}
+	// Religa a FK em qualquer saída: a conexão volta ao pool.
+	defer func() {
+		if _, e := conn.ExecContext(ctx, `PRAGMA foreign_keys=ON`); e != nil && err == nil {
+			err = fmt.Errorf("migração %s: religar FK: %w", m.name, e)
+		}
+	}()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return fmt.Errorf("migração %s: %w", m.name, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			conn.ExecContext(ctx, `ROLLBACK`)
+		}
+	}()
+	if _, err := conn.ExecContext(ctx, body); err != nil {
+		return fmt.Errorf("migração %s: %w", m.name, err)
+	}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", m.version)); err != nil {
+		return fmt.Errorf("migração %s: user_version: %w", m.name, err)
+	}
+	rows, err := conn.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("migração %s: foreign_key_check: %w", m.name, err)
+	}
+	violations := rows.Next()
+	rows.Close()
+	if violations {
+		return fmt.Errorf("migração %s: foreign_key_check encontrou violações", m.name)
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return fmt.Errorf("migração %s: %w", m.name, err)
+	}
+	committed = true
 	return nil
 }
 
@@ -197,5 +263,60 @@ func (s *Store) SetSettings(name, keyPrefix string) error {
 		return err
 	}
 	_, err := s.DB.Exec(`UPDATE settings SET name = ?, key_prefix = ? WHERE id = 1`, name, keyPrefix)
+	return err
+}
+
+// TeamConfig é a configuração Scrum do time (tabela settings).
+type TeamConfig struct {
+	POMemberID   *int64 `json:"po_member_id"`
+	Timezone     string `json:"timezone"`
+	SprintDays   int    `json:"sprint_days"`
+	ForecastMode string `json:"forecast_mode"`
+}
+
+// TeamConfig devolve o PO, o fuso, a duração do sprint e o modo de previsão.
+func (s *Store) TeamConfig() (TeamConfig, error) {
+	var c TeamConfig
+	var po sql.NullInt64
+	err := s.DB.QueryRow(`SELECT po_member_id, timezone, sprint_days, forecast_mode FROM settings WHERE id = 1`).
+		Scan(&po, &c.Timezone, &c.SprintDays, &c.ForecastMode)
+	if po.Valid {
+		c.POMemberID = &po.Int64
+	}
+	return c, err
+}
+
+// ValidateTeamConfig confere fuso, duração (1 a 60 dias) e PO, sem gravar. O PO
+// só é conferido (membro ativo) quando muda: manter o gravado nunca trava o salvar.
+func (s *Store) ValidateTeamConfig(c TeamConfig) error {
+	if _, err := time.LoadLocation(c.Timezone); err != nil || c.Timezone == "" {
+		return fmt.Errorf("%w: fuso inválido", ErrInvalid)
+	}
+	if c.SprintDays < 1 || c.SprintDays > 60 {
+		return fmt.Errorf("%w: a duração do sprint deve ser de 1 a 60 dias", ErrInvalid)
+	}
+	var cur sql.NullInt64
+	if err := s.DB.QueryRow(`SELECT po_member_id FROM settings WHERE id = 1`).Scan(&cur); err != nil {
+		return err
+	}
+	if c.POMemberID != nil && !(cur.Valid && cur.Int64 == *c.POMemberID) {
+		var n int
+		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM members WHERE id = ? AND removed_at IS NULL`, *c.POMemberID).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%w: esse membro foi removido e não pode ser PO", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+// SetTeamConfig valida e grava a configuração Scrum do time.
+func (s *Store) SetTeamConfig(c TeamConfig) error {
+	if err := s.ValidateTeamConfig(c); err != nil {
+		return err
+	}
+	_, err := s.DB.Exec(`UPDATE settings SET po_member_id = ?, timezone = ?, sprint_days = ?, forecast_mode = ? WHERE id = 1`,
+		c.POMemberID, c.Timezone, c.SprintDays, c.ForecastMode)
 	return err
 }

@@ -151,7 +151,7 @@ func wantErr(t *testing.T, rr *httptest.ResponseRecorder, code int, msg string) 
 }
 
 func (e *env) novoCard(title string) store.Card {
-	rr := e.mem("POST", "/api/cards", map[string]any{"project_id": e.proj.ID, "title": title, "goal": "g", "done_when": "d"})
+	rr := e.mem("POST", "/api/cards", map[string]any{"project_id": e.proj.ID, "title": title, "goal": "g"})
 	if rr.Code != 201 {
 		e.t.Fatalf("criar card: %d %s", rr.Code, rr.Body)
 	}
@@ -378,6 +378,7 @@ func TestCardDetail_RemovedMemberName(t *testing.T) {
 func TestMarkdownRoutes(t *testing.T) {
 	e := novoEnv(t)
 	e.novoCard("Meu título")
+	wantErr(t, e.mem("PUT", "/api/cards/PRD-1/criteria", []map[string]string{{"text": "d"}}), 200, "")
 	rr := e.mem("GET", "/api/cards/PRD-1/markdown", nil)
 	if rr.Code != 200 || !strings.HasPrefix(rr.Header().Get("Content-Type"), "text/markdown") {
 		t.Fatalf("markdown: %d %s", rr.Code, rr.Header())
@@ -387,8 +388,8 @@ func TestMarkdownRoutes(t *testing.T) {
 		t.Fatalf("markdown = %s", body)
 	}
 	rr = e.mem("POST", "/api/markdown/parse", map[string]string{"text": body})
-	f := jsonOf[map[string]string](t, rr)
-	if f["title"] != "Meu título" || f["goal"] != "g" || f["done_when"] != "d" {
+	f := jsonOf[map[string]any](t, rr)
+	if cs, _ := f["criteria"].([]any); f["title"] != "Meu título" || f["goal"] != "g" || len(cs) != 1 || cs[0] != "d" {
 		t.Fatalf("parse = %v (%s)", f, rr.Body)
 	}
 }
@@ -536,6 +537,7 @@ func TestMutatingRoutesNeedCSRFHeader(t *testing.T) {
 		{"POST", "/api/cards/PRD-1/questions"}, {"POST", "/api/questions/1/answer"},
 		{"POST", "/api/markdown/parse"}, {"POST", "/api/invites"}, {"DELETE", "/api/members/1"},
 		{"POST", "/api/projects"}, {"PATCH", "/api/projects/1"}, {"PUT", "/api/settings"},
+		{"PUT", "/api/cards/PRD-1/criteria"},
 	}
 	for _, r := range rotas {
 		wantErr(t, e.do(r.m, r.p, map[string]string{}, e.adminC, false), 403, "")
@@ -604,7 +606,7 @@ func TestTextLimits(t *testing.T) {
 	e := novoEnv(t)
 	longo := func(n int) string { return strings.Repeat("é", n) }
 	card := func(title, goal string) map[string]any {
-		return map[string]any{"project_id": e.proj.ID, "title": title, "goal": goal, "done_when": "d"}
+		return map[string]any{"project_id": e.proj.ID, "title": title, "goal": goal}
 	}
 	wantErr(t, e.mem("POST", "/api/cards", card(longo(201), "g")), 400, "título: no máximo 200 caracteres")
 	wantErr(t, e.mem("POST", "/api/cards", card("a\nb", "g")), 400, "o título deve ter uma linha só")
@@ -988,4 +990,93 @@ func TestSettings_RecusaPrefixoNAC(t *testing.T) {
 	if rr := e.adm("PUT", "/api/settings", map[string]string{"name": "T", "key_prefix": "PRD"}); rr.Code != 200 {
 		t.Fatalf("PRD = %d %s", rr.Code, rr.Body)
 	}
+}
+
+func TestSettings_ConfigDoTime(t *testing.T) {
+	e := novoEnv(t)
+	g := jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != nil || g["timezone"] != "America/Sao_Paulo" || g["sprint_days"] != float64(14) || g["forecast_mode"] != "nenhuma" {
+		t.Fatalf("padrão = %v", g)
+	}
+	rr := e.adm("PUT", "/api/settings", map[string]any{"name": "T", "key_prefix": "ABC",
+		"po_member_id": e.membro.ID, "timezone": "America/Manaus", "sprint_days": 10})
+	if rr.Code != 200 {
+		t.Fatalf("put: %d %s", rr.Code, rr.Body)
+	}
+	g = jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != float64(e.membro.ID) || g["timezone"] != "America/Manaus" || g["sprint_days"] != float64(10) {
+		t.Fatalf("config = %v", g)
+	}
+	// ausente não mexe
+	e.adm("PUT", "/api/settings", map[string]any{"name": "T2", "key_prefix": "ABC"})
+	g = jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != float64(e.membro.ID) || g["timezone"] != "America/Manaus" || g["sprint_days"] != float64(10) || g["name"] != "T2" {
+		t.Fatalf("ausente mexeu: %v", g)
+	}
+	// null limpa o PO
+	if rr := e.adm("PUT", "/api/settings", map[string]any{"name": "T2", "key_prefix": "ABC", "po_member_id": nil}); rr.Code != 200 {
+		t.Fatalf("null: %d %s", rr.Code, rr.Body)
+	}
+	g = jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != nil || g["timezone"] != "America/Manaus" {
+		t.Fatalf("após null = %v", g)
+	}
+}
+
+func TestSettings_ConfigInvalida(t *testing.T) {
+	e := novoEnv(t)
+	put := func(extra map[string]any) *httptest.ResponseRecorder {
+		b := map[string]any{"name": "Novo nome", "key_prefix": "ABC"}
+		for k, v := range extra {
+			b[k] = v
+		}
+		return e.adm("PUT", "/api/settings", b)
+	}
+	wantErr(t, put(map[string]any{"timezone": "Marte/Olympus"}), 400, "fuso inválido")
+	wantErr(t, put(map[string]any{"sprint_days": 0}), 400, "a duração do sprint deve ser de 1 a 60 dias")
+	wantErr(t, put(map[string]any{"sprint_days": 61}), 400, "a duração do sprint deve ser de 1 a 60 dias")
+	wantErr(t, put(map[string]any{"po_member_id": 9999}), 400, "esse membro foi removido e não pode ser PO")
+	hash, _ := auth.HashPassword("senha-segura-1")
+	m, err := e.st.CreateMember("c@x.com", "Cris", "membro", hash, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RemoveMember(m.ID, e.admin.ID, "web", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, put(map[string]any{"po_member_id": m.ID}), 400, "esse membro foi removido e não pode ser PO")
+	// recusa não grava nada
+	if g := jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil)); g["name"] == "Novo nome" {
+		t.Fatalf("gravou pela metade: %v", g)
+	}
+}
+
+func TestSettings_SemPODepoisDeRemover(t *testing.T) {
+	e := novoEnv(t)
+	if rr := e.adm("PUT", "/api/settings", map[string]any{"name": "T", "key_prefix": "ABC", "po_member_id": e.membro.ID}); rr.Code != 200 {
+		t.Fatalf("put: %d %s", rr.Code, rr.Body)
+	}
+	if rr := e.adm("DELETE", "/api/members/"+itoa(e.membro.ID), nil); rr.Code/100 != 2 {
+		t.Fatalf("remover: %d %s", rr.Code, rr.Body)
+	}
+	if rr := e.adm("PUT", "/api/settings", map[string]any{"name": "Time novo", "key_prefix": "ABC"}); rr.Code != 200 {
+		t.Fatalf("salvar sem PO: %d %s", rr.Code, rr.Body)
+	}
+	g := jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != nil || g["name"] != "Time novo" {
+		t.Fatalf("config = %v", g)
+	}
+	// PO removido gravado antes da correção: salvar sem po_member_id não trava.
+	hash, _ := auth.HashPassword("senha-segura-1")
+	m, _ := e.st.CreateMember("c@x.com", "Cris", "membro", hash, time.Now())
+	e.st.DB.Exec(`UPDATE settings SET po_member_id = ? WHERE id = 1`, m.ID)
+	e.st.DB.Exec(`UPDATE members SET removed_at = '2026-01-01T00:00:00.000000000Z' WHERE id = ?`, m.ID)
+	if rr := e.adm("PUT", "/api/settings", map[string]any{"name": "Time 3", "key_prefix": "ABC"}); rr.Code != 200 {
+		t.Fatalf("salvar com PO antigo: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func TestSettings_ForecastModeRecusado(t *testing.T) {
+	e := novoEnv(t)
+	wantErr(t, e.adm("PUT", "/api/settings", map[string]any{"name": "T", "key_prefix": "ABC", "forecast_mode": "pontos"}), 400, "JSON inválido")
 }

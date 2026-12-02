@@ -21,9 +21,9 @@ func TestRemoveMember_GravaMudancaEAnulaConvites(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
 	b, _ := s.CreateMember("bia@x.com", "Bia", "admin", "h", t0)
-	c1, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", AssigneeID: &b.ID}, m.ID, "web", t0)
-	c2, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "B", AssigneeID: &b.ID}, m.ID, "web", t0)
-	livre, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "C"}, m.ID, "web", t0)
+	c1, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A", AssigneeID: &b.ID}, m.ID, "web", t0)
+	c2, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "B", AssigneeID: &b.ID}, m.ID, "web", t0)
+	livre, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "C"}, m.ID, "web", t0)
 	exp := t0.Add(7 * 24 * time.Hour)
 	// convite criado por Bia, convite para o e-mail dela, convite de outro admin
 	for _, inv := range []struct {
@@ -141,7 +141,7 @@ func TestAcceptInvite_ReativaRemovido(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
 	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h-velho", t0)
-	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", AssigneeID: &b.ID}, b.ID, "web", t0)
+	c, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A", AssigneeID: &b.ID}, b.ID, "web", t0)
 	if err := s.RemoveMember(b.ID, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}

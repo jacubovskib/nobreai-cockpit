@@ -51,7 +51,7 @@ func TestApplySnapshot_CriaComChaveDoTime(t *testing.T) {
 	if c.Title.Value != "Login" || !c.Title.UpdatedAt.Equal(t0) || !c.Synced || !c.Live || c.SyncStoppedAt != nil {
 		t.Fatalf("card = %+v", c)
 	}
-	if c.ProjectID != p.ID {
+	if c.ProjectID == nil || *c.ProjectID != p.ID {
 		t.Fatal("projeto")
 	}
 	// projeto inexistente
@@ -335,7 +335,7 @@ func TestCard_LastSeenDoDispositivoDono(t *testing.T) {
 		t.Fatal("ListCards sem last_seen")
 	}
 	// Card criado na web não tem dono.
-	w, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "W"}, m.ID, "web", t0)
+	w, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "W"}, m.ID, "web", t0)
 	if w.Synced || w.Dev.LastSeen != nil {
 		t.Fatalf("card web = %+v", w)
 	}

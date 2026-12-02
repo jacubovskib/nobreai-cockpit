@@ -3,20 +3,23 @@ import { Link, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi, teamFetch } from '../api'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
-import { cardDetailQuery, useMembers } from '../queries'
-import { COLUMNS, LIMITS, type Card, type CardDetail, type CardType, type DevSession, type Member, type Priority, type Question } from '../types'
+import { cardDetailQuery, useMe, useMembers } from '../queries'
+import { COLUMNS, LIMITS, type Card, type CardDetail, type CardType, type Criterion, type DevSession, type Member, type Me, type Priority, type Question } from '../types'
 import {
   ClassFields, CUSTO_RESTRITO, ErrorLine, PRIORITY_LABEL, SOON_2B, SyncNotice, TYPE_ICON, TYPE_LABEL, VEM_DO_DEV, btn, btnPrimary,
-  doDispositivo, draftOf, duration, input, label, panel, parsePoints, splitLabels, usd, useEpics, when,
+  doDispositivo, draftOf, duration, input, label, panel, parsePoints, pode, splitLabels, usd, useEpics, when,
 } from '../ui'
 
 type Names = Record<string, Member>
+
+// Quem edita título, objetivo e classificação: o épico tem ação própria.
+const podeEditar = (me: Me | undefined, card: Card) => pode(me, card.type === 'epico' ? 'editar_epico' : 'editar_backlog')
 const nameOf = (names: Names, id: number | null | undefined) => (id == null ? 'alguém' : names[String(id)]?.name ?? `membro ${id}`)
 
 // Campo de produto editável: o PATCH leva só o campo que mudou.
-function ProductField({ id, text, field, limit, multiline, cardKey, names }: {
+function ProductField({ id, text, field, limit, multiline, cardKey, names, canEdit }: {
   id: 'title' | 'goal' | 'done_when'; text: string; field: Card['title']; limit: number; multiline: boolean
-  cardKey: string; names: Names
+  cardKey: string; names: Names; canEdit: boolean
 }) {
   const qc = useQueryClient()
   const [draft, setDraft] = useState(field.value)
@@ -38,12 +41,14 @@ function ProductField({ id, text, field, limit, multiline, cardKey, names }: {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <label style={label} htmlFor={`f-${id}`}>{text}</label>
-      <Tag id={`f-${id}`} style={{ ...input, minHeight: multiline ? 90 : undefined }} value={draft} maxLength={limit}
+      <Tag id={`f-${id}`} style={{ ...input, minHeight: multiline ? 90 : undefined }} value={draft} maxLength={limit} readOnly={!canEdit}
         onChange={(e) => setDraft(e.target.value)} />
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button type="button" style={btn} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
-          Salvar {text.toLowerCase()}
-        </button>
+        {canEdit && (
+          <button type="button" style={btn} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
+            Salvar {text.toLowerCase()}
+          </button>
+        )}
         <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
           editado por {nameOf(names, field.updated_by)} ({field.origin}) em {when(field.updated_at)}
         </span>
@@ -54,7 +59,7 @@ function ProductField({ id, text, field, limit, multiline, cardKey, names }: {
   )
 }
 
-function Assignee({ card, names }: { card: Card; names: Names }) {
+function Assignee({ card, names, canEdit }: { card: Card; names: Names; canEdit: boolean }) {
   const qc = useQueryClient()
   const members = useMembers()
   const [error, setError] = useState('')
@@ -71,7 +76,7 @@ function Assignee({ card, names }: { card: Card; names: Names }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <label style={label} htmlFor="f-resp">Responsável</label>
-      <select id="f-resp" style={input} value={card.assignee_id ?? ''} disabled={card.synced}
+      <select id="f-resp" style={input} value={card.assignee_id ?? ''} disabled={card.synced || !canEdit}
         aria-describedby={card.synced ? 'f-resp-aviso' : undefined}
         onChange={(e) => change.mutate(e.target.value === '' ? null : Number(e.target.value))}>
         <option value="">sem responsável</option>
@@ -84,13 +89,15 @@ function Assignee({ card, names }: { card: Card; names: Names }) {
 }
 
 // Tipo, prioridade, pontos, labels e épico (NAC-88). Card do dispositivo é só leitura.
-function Classification({ card }: { card: Card }) {
+function Classification({ card, me }: { card: Card; me: Me | undefined }) {
   const qc = useQueryClient()
   const doDev = doDispositivo(card)
   const epics = useEpics(card.project_id, card.key)
   const base = draftOf(card)
   const [draft, setDraft] = useState(base)
   const [error, setError] = useState('')
+  const canEdit = podeEditar(me, card)
+  const canEstimate = pode(me, 'estimar')
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = {}
@@ -125,11 +132,14 @@ function Classification({ card }: { card: Card }) {
         </>
       ) : (
         <>
-          <ClassFields draft={draft} onChange={setDraft} epics={epics} />
+          <ClassFields draft={draft} onChange={setDraft} epics={epics}
+            show={{ type: canEdit, priority: canEdit, labels: canEdit, epic: canEdit, points: canEstimate }} />
           {card.parent_key && <span style={{ fontSize: 12 }}>Épico atual: <Link to={`/card/${card.parent_key}`}>{card.parent_key}</Link></span>}
           <ErrorLine text={error} />
-          <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={save.isPending}
-            onClick={() => { setError(''); save.mutate() }}>Salvar classificação</button>
+          {(canEdit || canEstimate) && (
+            <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={save.isPending}
+              onClick={() => { setError(''); save.mutate() }}>Salvar classificação</button>
+          )}
         </>
       )}
       {card.type === 'epico' && (
@@ -300,7 +310,7 @@ function Questions({ detail }: { detail: CardDetail }) {
   )
 }
 
-function ReviewActions({ card }: { card: Card }) {
+function ReviewActions({ card, me }: { card: Card; me: Me | undefined }) {
   const qc = useQueryClient()
   const [returning, setReturning] = useState(false)
   const [approving, setApproving] = useState(false)
@@ -329,8 +339,8 @@ function ReviewActions({ card }: { card: Card }) {
     <section style={panel} aria-label="Revisão">
       <h2 style={{ fontSize: 15 }}>Revisão</h2>
       <div style={{ display: 'flex', gap: 8 }}>
-        {!approving && <button type="button" style={btnPrimary} disabled={busy} onClick={() => show(true, false)}>Aprovar</button>}
-        {!returning && !approving && !epicoDaWeb && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
+        {!approving && pode(me, 'aceitar') && <button type="button" style={btnPrimary} disabled={busy} onClick={() => show(true, false)}>Aprovar</button>}
+        {!returning && !approving && !epicoDaWeb && pode(me, 'devolver') && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
       </div>
       {approving && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -396,13 +406,16 @@ function CopyMarkdown({ cardKey }: { cardKey: string }) {
   )
 }
 
+type Fields = Pick<Parsed, 'title' | 'goal' | 'done_when'>
+
 // Colar markdown no card: mostra uma prévia só com o que mudou; o PATCH leva só esses campos e só depois de confirmar.
 function PasteOnCard({ card }: { card: Card }) {
+  const itemKeys = card.is_item ? (['title', 'goal'] as const) : (['title', 'goal', 'done_when'] as const)
   const qc = useQueryClient()
-  const [preview, setPreview] = useState<Partial<Parsed> | null>(null)
+  const [preview, setPreview] = useState<Partial<Fields> | null>(null)
   const cur = { title: card.title.value, goal: card.goal.value, done_when: card.done_when.value }
   const save = useMutation({
-    mutationFn: (body: Partial<Parsed>) => teamApi(`/api/cards/${card.key}`, { method: 'PATCH', body }),
+    mutationFn: (body: Partial<Fields>) => teamApi(`/api/cards/${card.key}`, { method: 'PATCH', body }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
   })
   // Erro da mutação; Descartar e nova prévia dão reset(). Salvando, Descartar e
@@ -410,13 +423,13 @@ function PasteOnCard({ card }: { card: Card }) {
   const discard = () => { save.reset(); setPreview(null) }
   function onParsed(p: Parsed) {
     // Campo vazio no markdown colado não apaga o do card.
-    const diff: Partial<Parsed> = {}
-    for (const k of ['title', 'goal', 'done_when'] as const) if (p[k] !== '' && p[k] !== cur[k]) diff[k] = p[k]
+    const diff: Partial<Fields> = {}
+    for (const k of itemKeys) if (p[k] !== '' && p[k] !== cur[k]) diff[k] = p[k]
     save.reset()
     setPreview(diff)
   }
-  const names: Record<keyof Parsed, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando' }
-  const keys = preview ? (Object.keys(preview) as (keyof Parsed)[]) : []
+  const names: Record<keyof Fields, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando' }
+  const keys = preview ? (Object.keys(preview) as (keyof Fields)[]) : []
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <PasteMarkdown onParsed={onParsed} disabled={save.isPending} />
@@ -481,7 +494,7 @@ function History({ detail }: { detail: CardDetail }) {
   )
 }
 
-function Cancel({ card }: { card: Card }) {
+function Cancel({ card, me }: { card: Card; me: Me | undefined }) {
   const qc = useQueryClient()
   const [ask, setAsk] = useState(false)
   // Erro no estado da mutação; Voltar dá reset() e some com ele (desabilitado com o pedido pendente).
@@ -490,7 +503,7 @@ function Cancel({ card }: { card: Card }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
   })
   const back = () => { cancel.reset(); setAsk(false) }
-  if (card.canceled_at) return null
+  if (card.canceled_at || !pode(me, 'cancelar')) return null
   return (
     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
       {!ask ? (
@@ -510,14 +523,64 @@ function Cancel({ card }: { card: Card }) {
   )
 }
 
+// Critérios de aceite do item: lista e edição (uma linha por critério). O PUT leva o id dos que
+// ficaram com o mesmo texto; linha nova vai sem id.
+function Criteria({ card, criteria, canEdit }: { card: Card; criteria: Criterion[]; canEdit: boolean }) {
+  const qc = useQueryClient()
+  const [editing, setEditing] = useState(false)
+  const [text, setText] = useState('')
+  const save = useMutation({
+    mutationFn: () => {
+      const livres = [...criteria]
+      const body = text.split('\n').map((l) => l.trim()).filter(Boolean).map((t) => {
+        const i = livres.findIndex((c) => c.text === t)
+        if (i < 0) return { text: t }
+        return { id: livres.splice(i, 1)[0].id, text: t }
+      })
+      return teamApi(`/api/cards/${card.key}/criteria`, { method: 'PUT', body })
+    },
+    onSuccess: () => { setEditing(false); qc.invalidateQueries({ queryKey: ['card', card.key] }) },
+  })
+  const close = () => { save.reset(); setEditing(false) }
+  return (
+    <section style={panel} aria-label="Critérios de aceite">
+      <h2 style={{ fontSize: 15 }}>Critérios de aceite</h2>
+      {editing ? (
+        <>
+          <label style={label} htmlFor="criterios">Um critério por linha</label>
+          <textarea id="criterios" style={{ ...input, minHeight: 110 }} maxLength={LIMITS.long} value={text} onChange={(e) => setText(e.target.value)} />
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" style={btnPrimary} disabled={save.isPending} onClick={() => save.mutate()}>Salvar critérios</button>
+            <button type="button" style={btn} disabled={save.isPending} onClick={close}>Cancelar</button>
+          </div>
+          <ErrorLine text={save.isError ? errText(save.error) : ''} />
+        </>
+      ) : (
+        <>
+          {criteria.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Sem critérios ainda.</p>}
+          <ul style={{ margin: 0, padding: 0 }}>
+            {criteria.map((c) => <li key={c.id} style={{ listStyle: 'none' }}>{c.checked_at ? '☑' : '☐'} {c.text}</li>)}
+          </ul>
+          {canEdit && (
+            <button type="button" style={{ ...btn, alignSelf: 'flex-start' }}
+              onClick={() => { setText(criteria.map((c) => c.text).join('\n')); setEditing(true) }}>Editar</button>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 export function CardPage() {
   const { key = '' } = useParams()
   const q = useQuery(cardDetailQuery(key))
+  const me = useMe().data
   if (q.isPending) return <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
   if (q.isError) return <ErrorLine text={errText(q.error)} />
   const detail = q.data
   const card = detail.card
   const col = COLUMNS.find((c) => c.id === card.column)?.label ?? card.column
+  const canEdit = podeEditar(me, card)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
       <Link to="/" style={{ fontSize: 13 }}>← Board</Link>
@@ -529,16 +592,17 @@ export function CardPage() {
       <SyncNotice />
       <section style={panel} aria-label="Do produto">
         <h2 style={{ fontSize: 15 }}>Do produto</h2>
-        <ProductField id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} />
-        <ProductField id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
-        <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} />
-        <Assignee card={card} names={detail.members_by_id} />
-        <PasteOnCard card={card} />
+        <ProductField id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
+        <ProductField id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
+        {!card.is_item && <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />}
+        <Assignee card={card} names={detail.members_by_id} canEdit={canEdit} />
+        {canEdit && <PasteOnCard card={card} />}
         <CopyMarkdown cardKey={card.key} />
-        <Cancel card={card} />
+        <Cancel card={card} me={me} />
       </section>
-      <Classification key={`${card.type}|${card.priority}|${card.points}|${card.parent_id}|${(card.labels ?? []).join()}`} card={card} />
-      {card.column === 'revisao' && !card.canceled_at && <ReviewActions card={card} />}
+      {card.is_item && <Criteria key={(detail.criteria ?? []).map((c) => `${c.id}:${c.text}`).join('|')} card={card} criteria={detail.criteria ?? []} canEdit={pode(me, 'editar_criterios')} />}
+      <Classification key={`${card.type}|${card.priority}|${card.points}|${card.parent_id}|${(card.labels ?? []).join()}`} card={card} me={me} />
+      {card.column === 'revisao' && !card.canceled_at && (pode(me, 'aceitar') || pode(me, 'devolver')) && <ReviewActions card={card} me={me} />}
       <DevSection card={card} />
       <Questions detail={detail} />
       <History detail={detail} />

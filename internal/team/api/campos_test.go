@@ -133,11 +133,11 @@ func TestCampos_EpicoUsaEditarEpico(t *testing.T) {
 	}
 	// épico existente e tarefa que vira épico, criados direto no store.
 	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
-	ep, err := e.st.CreateCard(store.NewCard{ProjectID: e.proj.ID, Title: "E", Type: "epico"}, e.admin.ID, "web", now)
+	ep, err := e.st.CreateCard(store.NewCard{ProjectID: &e.proj.ID, Title: "E", Type: "epico"}, e.admin.ID, "web", now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tf, err := e.st.CreateCard(store.NewCard{ProjectID: e.proj.ID, Title: "T"}, e.admin.ID, "web", now)
+	tf, err := e.st.CreateCard(store.NewCard{ProjectID: &e.proj.ID, Title: "T"}, e.admin.ID, "web", now)
 	if err != nil {
 		t.Fatal(err)
 	}

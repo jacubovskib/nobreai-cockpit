@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
 import { CAN_MEMBRO, ana, beto, mockFetch, wrap } from './testutil'
@@ -6,6 +6,31 @@ import { CAN_MEMBRO, ana, beto, mockFetch, wrap } from './testutil'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('App', () => {
+  const base = { 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] }
+  it('barra lateral com Produto e Engenharia e nome do time', async () => {
+    mockFetch({ ...base, 'GET /api/me': beto, 'GET /api/settings': { name: 'Nobre Dev', key_prefix: 'NAC', stale_after_min: 10 } })
+    wrap(<App />, '/')
+    const nav = await screen.findByRole('navigation', { name: 'Principal' })
+    expect(nav).toHaveTextContent('Produto')
+    expect(nav).toHaveTextContent('Engenharia')
+    expect(within(nav).getByRole('link', { name: 'Backlog' })).toHaveAttribute('href', '/backlog')
+    expect(within(nav).getByRole('link', { name: 'Board dos agentes' })).toHaveAttribute('href', '/')
+    expect(screen.getByText('time · servidor do time')).toBeInTheDocument()
+    expect(await screen.findByText('Nobre Dev')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Sprint ativo|Roadmap|Relatórios/ })).toBeNull()
+  })
+  it('rodapé mostra conectado e contagem', async () => {
+    mockFetch({ ...base, 'GET /api/me': beto, 'GET /api/team-status': { members: 3, devices_synced: 2 } })
+    wrap(<App />, '/')
+    expect(await screen.findByText('servidor do time conectado')).toBeInTheDocument()
+    expect(screen.getByText('3 membros · 2 nobred sincronizados')).toBeInTheDocument()
+  })
+  it('rodapé mostra sem conexão quando team-status falha', async () => {
+    mockFetch({ ...base, 'GET /api/me': beto, 'GET /api/team-status': () => ({ status: 500, body: { error: 'erro interno' } }) })
+    wrap(<App />, '/')
+    expect(await screen.findByText('sem conexão com o servidor do time')).toBeInTheDocument()
+    expect(screen.queryByText(/nobred sincronizados/)).toBeNull()
+  })
   it('link Time aparece por can, não por papel', async () => {
     const rotas = { 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] }
     mockFetch({ ...rotas, 'GET /api/me': { ...beto, can: [...CAN_MEMBRO, 'configurar_time'] } })
@@ -14,19 +39,30 @@ describe('App', () => {
     a.unmount()
     mockFetch({ ...rotas, 'GET /api/me': beto })
     wrap(<App />, '/')
-    await screen.findByRole('heading', { name: 'Board' })
+    await screen.findByRole('heading', { name: 'Board dos agentes' })
     expect(screen.queryByRole('link', { name: 'Time' })).toBeNull()
+  })
+  it('link de novo item aparece por can, não por papel', async () => {
+    const rotas = { 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] }
+    mockFetch({ ...rotas, 'GET /api/me': beto })
+    const a = wrap(<App />, '/')
+    expect(await screen.findByRole('link', { name: 'Nova história' })).toBeInTheDocument()
+    a.unmount()
+    mockFetch({ ...rotas, 'GET /api/me': { ...ana, can: ['configurar_time'] } })
+    wrap(<App />, '/')
+    await screen.findByRole('heading', { name: 'Board dos agentes' })
+    expect(screen.queryByRole('link', { name: 'Nova história' })).toBeNull()
   })
   it('logado em /login vai para o board', async () => {
     mockFetch({ 'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [] })
     wrap(<App />, '/login')
-    expect(await screen.findByRole('heading', { name: 'Board' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Board dos agentes' })).toBeInTheDocument()
     expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/)
   })
   it('logado em /login?volta= com tab não sai do site', async () => {
     mockFetch({ 'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [] })
     wrap(<App />, '/login?volta=%2F%09%2Fevil.com')
-    expect(await screen.findByRole('heading', { name: 'Board' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Board dos agentes' })).toBeInTheDocument()
     expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/)
   })
   it('logado em /login?volta= do próprio site volta para a página', async () => {

@@ -14,7 +14,7 @@ func cardComSessao(t *testing.T) Card {
 	t.Helper()
 	s := novo(t)
 	m, p := base(t, s)
-	c, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A"}, m.ID, "web", t0)
+	c, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A"}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
