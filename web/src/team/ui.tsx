@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { teamApi } from './api'
+import { useProjects } from './queries'
 import type { Action, Card, CardType, Me, Priority } from './types'
 
 export const CUSTO_RESTRITO = 'custo visível só ao dono e ao admin'
@@ -93,14 +94,26 @@ export const draftOf = (c?: Card): ClassDraft => ({
 // Pontos do rascunho: null = sem pontos; NaN = texto inválido.
 export const parsePoints = (s: string) => (s.trim() === '' ? null : Number(s.trim().replace(',', '.')))
 
-// Épicos da web do mesmo projeto, onde um card da web pode entrar.
-export function useEpics(projectId: number | undefined, selfKey = '') {
+// Opção do seletor de épico.
+export interface EpicOption { id: number; label: string }
+
+// Épicos da web onde um card da web pode entrar: de qualquer projeto do time,
+// sem cancelados, sem concluídos e sem o próprio card. O de outro projeto leva
+// o nome do projeto no rótulo.
+export function useEpics(projectId: number | undefined, selfKey = ''): EpicOption[] {
   const q = useQuery({ queryKey: ['cards', 'epics'], queryFn: () => teamApi<Card[]>('/api/cards') })
-  return (q.data ?? []).filter((c) => c.type === 'epico' && c.project_id === projectId && c.key !== selfKey && !doDispositivo(c) && !c.canceled_at)
+  const projects = useProjects()
+  const name = (id: number) => projects.data?.find((p) => p.id === id)?.name
+  return (q.data ?? [])
+    .filter((c) => c.type === 'epico' && c.key !== selfKey && !doDispositivo(c) && !c.canceled_at && c.column !== 'concluido')
+    .map((c) => {
+      const other = c.project_id !== projectId ? name(c.project_id) : undefined
+      return { id: c.id, label: `${c.key} · ${c.title.value}${other ? ` (${other})` : ''}` }
+    })
 }
 
 // Controles de classificação de um card da web.
-export function ClassFields({ draft, onChange, epics }: { draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: Card[] }) {
+export function ClassFields({ draft, onChange, epics }: { draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: EpicOption[] }) {
   const set = (o: Partial<ClassDraft>) => onChange({ ...draft, ...o })
   const col: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
   return (
@@ -130,7 +143,7 @@ export function ClassFields({ draft, onChange, epics }: { draft: ClassDraft; onC
           <label style={label} htmlFor="c-epico">Épico</label>
           <select id="c-epico" style={input} value={draft.epic} onChange={(e) => set({ epic: e.target.value })}>
             <option value="">sem épico</option>
-            {epics.map((c) => <option key={c.id} value={c.id}>{c.key} · {c.title.value}</option>)}
+            {epics.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </div>
       )}

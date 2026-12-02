@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi, teamFetch } from '../api'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
 import { cardDetailQuery, useMembers } from '../queries'
-import { COLUMNS, LIMITS, type Card, type CardDetail, type DevSession, type Member, type Question } from '../types'
+import { COLUMNS, LIMITS, type Card, type CardDetail, type CardType, type DevSession, type Member, type Priority, type Question } from '../types'
 import {
   ClassFields, CUSTO_RESTRITO, ErrorLine, PRIORITY_LABEL, SOON_2B, SyncNotice, TYPE_ICON, TYPE_LABEL, VEM_DO_DEV, btn, btnPrimary,
   doDispositivo, draftOf, duration, input, label, panel, parsePoints, splitLabels, usd, useEpics, when,
@@ -323,12 +323,14 @@ function ReviewActions({ card }: { card: Card }) {
     giveBack.mutate(undefined, { onSuccess: done })
   }
   const serverError = approve.isError ? errText(approve.error) : giveBack.isError ? errText(giveBack.error) : ''
+  // A coluna do épico da web segue as filhas: o servidor recusa devolver (P3).
+  const epicoDaWeb = card.type === 'epico' && !doDispositivo(card)
   return (
     <section style={panel} aria-label="Revisão">
       <h2 style={{ fontSize: 15 }}>Revisão</h2>
       <div style={{ display: 'flex', gap: 8 }}>
         {!approving && <button type="button" style={btnPrimary} disabled={busy} onClick={() => show(true, false)}>Aprovar</button>}
-        {!returning && !approving && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
+        {!returning && !approving && !epicoDaWeb && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
       </div>
       {approving && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -438,7 +440,10 @@ function PasteOnCard({ card }: { card: Card }) {
   )
 }
 
-const FIELD_LABEL: Record<string, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando', assignee_id: 'Responsável', column: 'coluna' }
+const FIELD_LABEL: Record<string, string> = {
+  title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando', assignee_id: 'Responsável', column: 'coluna',
+  type: 'Tipo', parent_id: 'Épico', priority: 'Prioridade', points: 'Pontos', labels: 'Labels',
+}
 // Nomes das colunas no histórico (sem o "/ Handoff" do board).
 const COLUMN_NAME: Record<string, string> = { backlog: 'Backlog', em_andamento: 'Em andamento', pausado: 'Pausado', revisao: 'Revisão', concluido: 'Concluído' }
 const clip = (s: string) => (s.length > 80 ? `${s.slice(0, 80)}…` : s)
@@ -447,6 +452,11 @@ function History({ detail }: { detail: CardDetail }) {
   const names = detail.members_by_id
   const val = (field: string, v: string) => {
     if (field === 'column') return COLUMN_NAME[v] ?? v
+    if (field === 'type') return TYPE_LABEL[v as CardType] ?? v
+    if (field === 'priority') return PRIORITY_LABEL[v as Priority] ?? v
+    if (field === 'parent_id') return v === '' ? 'sem épico' : v
+    if (field === 'points') return v === '' ? 'sem pontos' : Number(v).toLocaleString('pt-BR')
+    if (field === 'labels') return v === '' ? 'sem labels' : clip(v.split(',').join(', '))
     if (field !== 'assignee_id') return clip(v)
     return v === '' ? 'sem responsável' : nameOf(names, Number(v))
   }
