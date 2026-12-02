@@ -85,15 +85,16 @@ func keyOf(q querier, id *int64) (string, error) {
 }
 
 // checkHierarchyTx monta domain.HierarchyCheck com o pai (tipo, dono) e as filhas
-// do banco; erro de validação volta embrulhado em ErrInvalid. Recusa pai de
+// do banco; erro de validação volta embrulhado em ErrInvalid. Ao entrar no
+// épico, recusa épico cancelado (ErrInvalid "o épico está cancelado") e pai de
 // dispositivo (P1) com ErrConflict "este épico vem do dev; só cards do dev entram nele".
 func checkHierarchyTx(tx querier, card domain.Card, oldType domain.CardType, parentID *int64, isNew bool) error {
 	h := domain.HierarchyCheck{Card: card, OldType: oldType, New: isNew}
-	parentFromDevice := false
+	parentFromDevice, parentCanceled := false, false
 	if parentID != nil {
 		var typ string
-		err := tx.QueryRow(`SELECT type, owner_device_id IS NOT NULL FROM cards WHERE id = ?`, *parentID).
-			Scan(&typ, &parentFromDevice)
+		err := tx.QueryRow(`SELECT type, owner_device_id IS NOT NULL, canceled_at IS NOT NULL FROM cards WHERE id = ?`, *parentID).
+			Scan(&typ, &parentFromDevice, &parentCanceled)
 		if err == sql.ErrNoRows {
 			return fmt.Errorf("%w: épico %d não encontrado", ErrNotFound, *parentID)
 		}
@@ -118,8 +119,11 @@ func checkHierarchyTx(tx querier, card domain.Card, oldType domain.CardType, par
 	if err := domain.CheckHierarchy(h); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	// P1 vale para entrar no épico: a filha que já estava num épico depois
-	// adotado por um dispositivo continua editável e pode sair dele.
+	// As duas recusas valem para entrar no épico: a filha que já estava num
+	// épico depois cancelado ou adotado por um dispositivo continua editável.
+	if parentCanceled && entering {
+		return fmt.Errorf("%w: o épico está cancelado", ErrInvalid)
+	}
 	if parentFromDevice && entering {
 		return errEpicoDoDev
 	}

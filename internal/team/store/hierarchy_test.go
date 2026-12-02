@@ -192,6 +192,10 @@ func TestPatch_ValidacaoDoDominio(t *testing.T) {
 	if _, err := s.DB.Exec(`UPDATE cards SET owner_device_id = ? WHERE id = ?`, d.ID, ed.ID); err != nil {
 		t.Fatal(err)
 	}
+	ec := webCard(t, s, m, p, "Épico cancelado", "epico")
+	if _, err := s.Cancel(ec.Key, m.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
 	ptr := func(id int64) **int64 { v := &id; return &v }
 	pts := func(f float64) **float64 { v := &f; return &v }
 	lbl := func(l ...string) *[]string { return &l }
@@ -210,6 +214,7 @@ func TestPatch_ValidacaoDoDominio(t *testing.T) {
 		{"épico com pai", e2.Key, CardPatch{ParentID: ptr(e.ID)}, ErrInvalid, "um épico não pode ter pai"},
 		{"deixar de ser épico", e.Key, CardPatch{Type: sp("tarefa")}, ErrInvalid, "remova as 2 filhas do épico antes"},
 		{"pai do dispositivo", c.Key, CardPatch{ParentID: ptr(ed.ID)}, ErrConflict, "este épico vem do dev; só cards do dev entram nele"},
+		{"épico cancelado", c.Key, CardPatch{ParentID: ptr(ec.ID)}, ErrInvalid, "o épico está cancelado"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := s.PatchCard(tc.key, tc.patch, m.ID, "web", t0)
@@ -228,6 +233,17 @@ func TestPatch_ValidacaoDoDominio(t *testing.T) {
 	}
 	if all, _ := s.Changes(c.ID); len(all) != 0 {
 		t.Fatalf("gravou: %+v", all)
+	}
+	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", ParentID: &ec.ID}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), "o épico está cancelado") {
+		t.Fatalf("criar no épico cancelado: %v", err)
+	}
+	// a filha que já estava no épico depois cancelado continua editável
+	if _, err := s.Cancel(e.Key, m.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.PatchCard(f2.Key, CardPatch{Priority: sp("alta")}, m.ID, "web", t0); err != nil {
+		t.Fatalf("filha de épico cancelado: %v", err)
 	}
 	// tipo epico e sair do épico no mesmo patch passa
 	var nada *int64
