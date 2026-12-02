@@ -33,7 +33,9 @@ func validColumn(c domain.Column) bool {
 //     data atual do campo (o último a escrever vence); `At` no futuro vale `at`;
 //   - coluna: o servidor só mantém a dele (aprovar ou devolver) enquanto o
 //     retrato ainda traz a coluna de onde ele moveu;
-//   - campos do dev e `live`: o retrato manda;
+//   - campos do dev, `live` e a chave local: o retrato manda;
+//   - atividade: mudança de coluna, do total do plano e do onde parei entra no
+//     histórico com a hora local, limitada à hora de chegada (clampAt);
 //   - perguntas: entram uma vez (por id local); a resposta local só preenche
 //     uma pergunta ainda sem resposta.
 func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syncproto.Snapshot, at time.Time) (Card, error) {
@@ -104,6 +106,8 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		} else if err := updateProduct(tx, cur, member, snap, at); err != nil {
 			return err
 		}
+		// Campos do dev antes deste retrato (card novo: sem plano e sem onde parei).
+		prevDev := cur.Dev.Dev
 		// Os scans acima não leem as labels: recarrega o card antes de comparar.
 		if cur, err = cardByKey(tx, cur.Key); err != nil {
 			return err
@@ -124,7 +128,7 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 					if _, err := tx.Exec(`UPDATE cards SET col = ? WHERE id = ?`, string(snap.Column), cur.ID); err != nil {
 						return err
 					}
-					if _, err := addChange(tx, cur.ID, member.ID, "column", string(cur.Column), string(snap.Column), originSync, at); err != nil {
+					if _, err := addChange(tx, cur.ID, member.ID, "column", string(cur.Column), string(snap.Column), originSync, clampAt(snap.ColumnAt, at)); err != nil {
 						return err
 					}
 				}
@@ -137,8 +141,11 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		if snap.Live {
 			live = 1
 		}
-		if _, err := tx.Exec(`UPDATE cards SET dev_json = ?, live = ?, synced_at = ?, sync_stopped_at = NULL WHERE id = ?`,
-			string(devJSON), live, fmtTime(at), cur.ID); err != nil {
+		if err := addDevActivity(tx, cur.ID, member.ID, prevDev, snap.Dev, at); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE cards SET dev_json = ?, live = ?, local_key = ?, synced_at = ?, sync_stopped_at = NULL WHERE id = ?`,
+			string(devJSON), live, snap.LocalKey, fmtTime(at), cur.ID); err != nil {
 			return err
 		}
 		for _, q := range snap.Questions {
@@ -166,6 +173,51 @@ func notAfter(f *syncproto.ProductField, at time.Time) *syncproto.ProductField {
 		c.At = at
 	}
 	return &c
+}
+
+// clampAt devolve a hora local do retrato limitada à hora de chegada: nil ou
+// depois de at vira at.
+func clampAt(t *time.Time, at time.Time) time.Time {
+	if t == nil || t.After(at) {
+		return at
+	}
+	return *t
+}
+
+// maxActivity é o tamanho, em runes, do texto do onde parei no histórico.
+const maxActivity = 200
+
+// planTotal é o total de tarefas do plano; sem plano é 0.
+func planTotal(p *syncproto.Plan) int {
+	if p == nil {
+		return 0
+	}
+	return p.Total
+}
+
+func cutRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+// addDevActivity grava no histórico a mudança do total do plano e do onde
+// parei entre o retrato anterior (prev) e o novo (cur).
+func addDevActivity(tx *sql.Tx, cardID, member int64, prev, cur syncproto.Dev, at time.Time) error {
+	if a, b := planTotal(prev.Plan), planTotal(cur.Plan); a != b {
+		if _, err := addChange(tx, cardID, member, "plan", fmt.Sprintf("%d tarefas", a), fmt.Sprintf("%d tarefas", b), originSync, at); err != nil {
+			return err
+		}
+	}
+	if prev.WhereStopped != cur.WhereStopped {
+		if _, err := addChange(tx, cardID, member, "where_stopped", cutRunes(prev.WhereStopped, maxActivity),
+			cutRunes(cur.WhereStopped, maxActivity), originSync, clampAt(cur.WhereStoppedAt, at)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func msgMexido(key string) string {
@@ -381,24 +433,31 @@ func applyProductClass(tx *sql.Tx, cur Card, member Member, snap syncproto.Snaps
 }
 
 // upsertDeviceQuestion grava a pergunta do dev uma única vez (por id local) e
-// preenche a resposta só se a pergunta ainda não tem uma.
+// preenche a resposta só se a pergunta ainda não tem uma. As horas locais
+// passam por clampAt, e a resposta nunca fica antes da pergunta. O destino
+// (addressed_to) fica o do primeiro envio.
 func upsertDeviceQuestion(tx *sql.Tx, dev Device, member Member, cardID int64, q syncproto.Question, at time.Time) error {
 	var id, qCard int64
 	var answered sql.NullString
-	err := tx.QueryRow(`SELECT id, card_id, answered_at FROM questions WHERE device_id = ? AND local_id = ?`, dev.ID, q.LocalID).
-		Scan(&id, &qCard, &answered)
-	ts := fmtTime(at)
+	var asked string
+	err := tx.QueryRow(`SELECT id, card_id, answered_at, COALESCE(asked_at, created_at) FROM questions WHERE device_id = ? AND local_id = ?`, dev.ID, q.LocalID).
+		Scan(&id, &qCard, &answered, &asked)
 	switch {
 	case err == sql.ErrNoRows:
+		askedAt := clampAt(q.AskedAt, at)
 		var ansBy, ansAt any
 		origin := ""
 		if q.Answer != "" {
-			ansBy, ansAt, origin = member.ID, ts, "agent"
+			ansBy, ansAt, origin = member.ID, fmtTime(answerAt(q.AnsweredAt, askedAt, at)), "agent"
 		}
-		_, err := tx.Exec(`INSERT INTO questions(card_id, author_id, text, origin, asked_by_side, addressed_to, created_at,
+		to := "dev"
+		if q.AddressedTo == "product" {
+			to = "product"
+		}
+		_, err := tx.Exec(`INSERT INTO questions(card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, asked_at,
  answer, answered_by, answered_at, answer_origin, device_id, local_id)
- VALUES (?,?,?,?,?,?,?, ?,?,?,?, ?,?)`,
-			cardID, member.ID, strings.TrimSpace(q.Text), "agent", "dev", "dev", ts,
+ VALUES (?,?,?,?,?,?,?,?, ?,?,?,?, ?,?)`,
+			cardID, member.ID, strings.TrimSpace(q.Text), "agent", "dev", to, fmtTime(at), fmtTime(askedAt),
 			q.Answer, ansBy, ansAt, origin, dev.ID, q.LocalID)
 		return mapErr(err)
 	case err != nil:
@@ -408,10 +467,19 @@ func upsertDeviceQuestion(tx *sql.Tx, dev Device, member Member, cardID int64, q
 	}
 	if q.Answer != "" && !answered.Valid {
 		_, err := tx.Exec(`UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, answer_origin = 'agent' WHERE id = ?`,
-			q.Answer, member.ID, ts, id)
+			q.Answer, member.ID, fmtTime(answerAt(q.AnsweredAt, parseTime(asked), at)), id)
 		return err
 	}
 	return nil
+}
+
+// answerAt é a hora da resposta: a local limitada a at, nunca antes da pergunta.
+func answerAt(t *time.Time, asked, at time.Time) time.Time {
+	a := clampAt(t, at)
+	if a.Before(asked) {
+		return asked
+	}
+	return a
 }
 
 // StopSync marca como desligados (e não mais ao vivo) os cards do dispositivo

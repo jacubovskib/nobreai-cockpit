@@ -70,6 +70,7 @@ type Card struct {
 	EpicColor    string     `json:"epic_color"` // "" = automática
 	TargetSprint *int       `json:"target_sprint"`
 	IsItem       bool       `json:"is_item"`
+	LocalKey     string     `json:"local_key"` // chave do card no dispositivo dono; "" = card da web
 
 	// OwnerMemberID é o membro do dispositivo dono (mesmo revogado); nil = card da web.
 	OwnerMemberID *int64 `json:"-"`
@@ -154,7 +155,7 @@ const cardCols = `id, key, project_id,
  (SELECT last_seen_at FROM devices WHERE devices.id = cards.owner_device_id),
  (SELECT member_id FROM devices WHERE devices.id = cards.owner_device_id),
  type, parent_id, (SELECT p.key FROM cards p WHERE p.id = cards.parent_id), priority, points,
- backlog_at, backlog_by, backlog_rank, story_id, accepted_at, accepted_by, created_via, epic_color, target_sprint`
+ backlog_at, backlog_by, backlog_rank, story_id, accepted_at, accepted_by, created_via, epic_color, target_sprint, local_key`
 
 func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 	var c Card
@@ -171,7 +172,7 @@ func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 		&assignee, &assignedBy, &assignedAt, &col, &c.CreatedBy, &c.CreatedOrigin, &createdAt, &canceledAt, &devJSON,
 		&c.Synced, &c.Live, &stoppedAt, &lastSeen, &ownerMember,
 		&c.Type, &parent, &parentKey, &c.Priority, &points,
-		&backlogAt, &backlogBy, &rank, &story, &acceptedAt, &acceptedBy, &c.CreatedVia, &c.EpicColor, &target); err != nil {
+		&backlogAt, &backlogBy, &rank, &story, &acceptedAt, &acceptedBy, &c.CreatedVia, &c.EpicColor, &target, &c.LocalKey); err != nil {
 		return Card{}, mapErr(err)
 	}
 	c.ProjectID = ptrInt(project)
