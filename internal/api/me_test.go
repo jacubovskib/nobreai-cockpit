@@ -299,7 +299,7 @@ func TestMeDoneRefusesOpenQuestion(t *testing.T) {
 	}
 	q, _ := a.st.AddQuestion(domain.Question{CardID: c.ID, Text: "?"})
 	a.wantDoneRefused(t, c, nil, "1 pergunta(s) sem resposta: responda com nobre answer <id>")
-	if err := a.st.AnswerQuestion(q.ID, "sim"); err != nil {
+	if err := a.st.AnswerQuestion(q.ID, "sim", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if rec := a.do(t, "POST", "/api/me/done", nil, 4242); rec.Code != http.StatusOK {

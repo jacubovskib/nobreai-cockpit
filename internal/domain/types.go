@@ -55,6 +55,8 @@ type Card struct {
 	Labels    []string  `json:"labels"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// ColumnAt é quando o card entrou na coluna atual (nil = sem registro).
+	ColumnAt *time.Time `json:"column_at"`
 }
 
 type Session struct {
@@ -160,6 +162,10 @@ type Question struct {
 	Text      string `json:"text"`
 	Answer    string `json:"answer"`
 	SessionID string `json:"session_id"`
+	// AddressedTo diz quem deve responder: "dev" (padrão) ou "product".
+	AddressedTo string     `json:"addressed_to"`
+	AskedAt     time.Time  `json:"asked_at"`
+	AnsweredAt  *time.Time `json:"answered_at"`
 }
 
 type UsageRow struct {

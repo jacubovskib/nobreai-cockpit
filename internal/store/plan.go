@@ -17,9 +17,12 @@ var ErrInvalid = errors.New("entrada inválida")
 // SetPlan registra o plano do card: o arquivo e a lista de títulos. Cada título reaproveita a primeira
 // tarefa antiga de mesmo título ainda não usada (com estado, sessão e data); os novos entram como a_fazer
 // em at; as antigas que sobram somem. A numeração segue a nova ordem, de 1 em diante.
-func (s *Store) SetPlan(cardID int64, path string, titles []string, sessionID string, at time.Time) (domain.Plan, error) {
+func (s *Store) SetPlan(cardID int64, path string, titles []string, risk string, sessionID string, at time.Time) (domain.Plan, error) {
 	if len(titles) == 0 {
 		return domain.Plan{}, fmt.Errorf("%w: o plano precisa de ao menos uma tarefa", ErrInvalid)
+	}
+	if !slices.Contains([]string{"", "baixo", "medio", "alto"}, risk) {
+		return domain.Plan{}, fmt.Errorf("%w: risco deve ser baixo, medio ou alto", ErrInvalid)
 	}
 	titles = slices.Clone(titles)
 	for i, t := range titles {
@@ -65,13 +68,13 @@ func (s *Store) SetPlan(cardID int64, path string, titles []string, sessionID st
 			return domain.Plan{}, err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE cards SET plan_path = ?, plan_updated_at = ? WHERE id = ?`, path, fmtTime(at), cardID); err != nil {
+	if _, err := tx.Exec(`UPDATE cards SET plan_path = ?, plan_risk = ?, plan_updated_at = ? WHERE id = ?`, path, risk, fmtTime(at), cardID); err != nil {
 		return domain.Plan{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return domain.Plan{}, err
 	}
-	return domain.Plan{Path: path, Tasks: next}, nil
+	return domain.Plan{Path: path, Tasks: next, Risk: risk}, nil
 }
 
 // SetTaskStatus muda o estado da tarefa n do card (ErrNotFound se não existe).
@@ -122,11 +125,11 @@ func (s *Store) cardPlan(cardID int64) (*domain.Plan, error) {
 	if err != nil || len(ts) == 0 {
 		return nil, err
 	}
-	var path string
-	if err := s.DB.QueryRow(`SELECT plan_path FROM cards WHERE id = ?`, cardID).Scan(&path); err != nil {
+	var path, risk string
+	if err := s.DB.QueryRow(`SELECT plan_path, plan_risk FROM cards WHERE id = ?`, cardID).Scan(&path, &risk); err != nil {
 		return nil, err
 	}
-	return &domain.Plan{Path: path, Tasks: ts}, nil
+	return &domain.Plan{Path: path, Tasks: ts, Risk: risk}, nil
 }
 
 func queryTasks(q querier, cardID int64) ([]domain.PlanTask, error) {

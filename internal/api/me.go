@@ -936,7 +936,7 @@ func (s *server) meAnswer(w http.ResponseWriter, r *http.Request, sess domain.Se
 		writeError(w, http.StatusNotFound, "pergunta não encontrada neste card")
 		return
 	}
-	if err := s.st.AnswerQuestion(in.ID, in.Answer); err != nil {
+	if err := s.st.AnswerQuestion(in.ID, in.Answer, s.now()); err != nil {
 		writeStoreError(w, err, "pergunta não encontrada")
 		return
 	}
@@ -1117,6 +1117,7 @@ func (s *server) setPlan(w http.ResponseWriter, r *http.Request, c domain.Card, 
 	var in struct {
 		Path  string   `json:"path"`
 		Tasks []string `json:"tasks"`
+		Risk  string   `json:"risk"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -1130,7 +1131,7 @@ func (s *server) setPlan(w http.ResponseWriter, r *http.Request, c domain.Card, 
 		writeError(w, http.StatusBadRequest, "informe o arquivo do plano")
 		return
 	}
-	p, err := s.st.SetPlan(c.ID, in.Path, in.Tasks, sessionID, s.now())
+	p, err := s.st.SetPlan(c.ID, in.Path, in.Tasks, in.Risk, sessionID, s.now())
 	if err != nil {
 		writeStoreError(w, err, "")
 		return

@@ -111,7 +111,7 @@ func TestTeamTriggers_CadaEscritaMarcaSujo(t *testing.T) {
 			if _, err := f.s.DB.Exec(`DELETE FROM team_outbox`); err != nil {
 				return err
 			}
-			return f.s.AnswerQuestion(q.ID, "sim")
+			return f.s.AnswerQuestion(q.ID, "sim", time.Now())
 		}},
 		{"MoveCard", func(f *teamFixture, c domain.Card) error {
 			return f.s.MoveCard(c.Key, domain.Revisao)
@@ -797,5 +797,59 @@ func TestTeamOutbox_EpicoGanhaChaveSujaFilhas(t *testing.T) {
 	must(t, f.s.MarkPushed(epic.ID, 1, "PRD-9", TeamCardState{}, time.Now()))
 	if f.rev(t, kid.ID) != 0 {
 		t.Fatal("filha suja sem o épico ganhar chave")
+	}
+}
+
+func TestColAt_GatilhoGravaHoraDaMudanca(t *testing.T) {
+	f := newTeamFixture(t)
+	c := f.cLinked
+	if err := f.s.MoveCard(c.Key, domain.Revisao); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.s.GetCardByID(c.ID)
+	if err != nil || got.ColumnAt == nil || !got.ColumnAt.Equal(got.UpdatedAt) {
+		t.Fatalf("col_at = %v, updated_at = %v, err = %v", got.ColumnAt, got.UpdatedAt, err)
+	}
+	antes := *got.ColumnAt
+	// Atualização que não muda a coluna não mexe em col_at.
+	must(t, f.s.SetWhereStopped(c.ID, "parei", time.Now().Add(time.Minute)))
+	got, _ = f.s.GetCardByID(c.ID)
+	if got.ColumnAt == nil || !got.ColumnAt.Equal(antes) || got.UpdatedAt.Equal(antes) {
+		t.Fatalf("col_at = %v, quer %v (updated_at %v)", got.ColumnAt, antes, got.UpdatedAt)
+	}
+	// Mover de novo muda.
+	must(t, f.s.MoveCard(c.Key, domain.EmAndamento))
+	got, _ = f.s.GetCardByID(c.ID)
+	if !got.ColumnAt.Equal(got.UpdatedAt) || got.ColumnAt.Equal(antes) {
+		t.Fatalf("col_at = %v, updated_at = %v", got.ColumnAt, got.UpdatedAt)
+	}
+}
+
+func TestTeamOutbox_PlanoSujaCard(t *testing.T) {
+	f := newTeamFixture(t)
+	c := f.cLinked
+	passos := []struct {
+		nome string
+		fn   func() error
+	}{
+		{"SetPlan", func() error {
+			_, err := f.s.SetPlan(c.ID, "p.md", []string{"A", "B"}, "", "s", time.Now())
+			return err
+		}},
+		{"SetTaskStatus", func() error {
+			_, err := f.s.SetTaskStatus(c.ID, 1, domain.TaskDone, "s", time.Now())
+			return err
+		}},
+		{"Risco", func() error {
+			_, err := f.s.DB.Exec(`UPDATE cards SET plan_risk = 'medio' WHERE id = ?`, c.ID)
+			return err
+		}},
+	}
+	for _, p := range passos {
+		antes := f.rev(t, c.ID)
+		must(t, p.fn())
+		if f.rev(t, c.ID) <= antes {
+			t.Errorf("%s: rev = %d, antes %d", p.nome, f.rev(t, c.ID), antes)
+		}
 	}
 }

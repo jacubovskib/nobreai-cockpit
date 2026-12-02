@@ -142,7 +142,7 @@ func (s *server) patchQuestion(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.st.AnswerQuestion(id, in.Answer); err != nil {
+	if err := s.st.AnswerQuestion(id, in.Answer, s.now()); err != nil {
 		writeStoreError(w, err, "pergunta não encontrada")
 		return
 	}
