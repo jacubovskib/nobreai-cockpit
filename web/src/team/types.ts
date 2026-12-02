@@ -90,7 +90,7 @@ export interface Device {
 export interface Card {
   id: number
   key: string
-  project_id: number
+  project_id: number | null
   title: Field
   goal: Field
   done_when: Field
@@ -108,6 +108,17 @@ export interface Card {
   priority: Priority
   points: number | null
   labels: string[]
+  // Camada Scrum (NAC-53): item de produto no backlog.
+  backlog_at?: string | null
+  backlog_by?: number | null
+  backlog_rank?: number | null
+  story_id?: number | null
+  accepted_at?: string | null
+  accepted_by?: number | null
+  created_via?: string
+  epic_color?: string
+  target_sprint?: number | null
+  is_item?: boolean
   children?: Child[]
   dev: DevFields
   // Sincronização com o Cockpit do dev (plano 2a).
@@ -146,8 +157,21 @@ export interface Change {
   at: string
 }
 
+export interface Criterion {
+  id: number
+  pos: number
+  text: string
+  checked_at: string | null
+  checked_by: number | null
+  checked_origin: string
+  note: string
+}
+
+export interface Sprint { id: number; number: number; name: string; state: 'planejado' | 'ativo' | 'encerrado' }
+
 export interface CardDetail {
   card: Card
+  criteria?: Criterion[]
   questions: Question[]
   changes: Change[]
   members_by_id: Record<string, Member>

@@ -102,7 +102,7 @@ export function Board() {
   }
 
   const memberName = (id: number | null) => (id == null ? null : members.data?.find((m) => m.id === id)?.name ?? `membro ${id}`)
-  const projectName = (id: number) => projects.data?.find((p) => p.id === id)?.name ?? ''
+  const projectName = (id: number | null) => (id == null ? '' : projects.data?.find((p) => p.id === id)?.name ?? '')
   const list = cards.data ?? []
 
   return (

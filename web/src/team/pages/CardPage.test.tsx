@@ -15,6 +15,7 @@ const detail = (c = card(), questions: object[] = [], changes: object[] = []) =>
   card: c, questions, changes, members_by_id: { '1': ana, '2': beto },
 })
 const base = (extra: Record<string, unknown> = {}) => ({
+  'GET /api/me': beto,
   'GET /api/members': [ana, beto],
   'GET /api/projects': [{ id: 1, name: 'api', repo_url: '', created_at: '' }],
   'GET /api/cards/PRD-1': detail(),
@@ -470,6 +471,97 @@ describe('CardPage', () => {
       await userEvent.selectOptions(await screen.findByLabelText('Prioridade'), 'baixa')
       await userEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
       expect(await screen.findByText('a coluna do épico segue as filhas')).toBeInTheDocument()
+    })
+  })
+  describe('item e permissões', () => {
+    const item = (o: object = {}) => card({ is_item: true, type: 'historia', ...o })
+    const crit = (id: number, text: string) => ({ id, pos: id, text, checked_at: null, checked_by: null, checked_origin: '', note: '' })
+    const sem = (...fora: string[]) => ({ ...beto, can: beto.can.filter((a) => !fora.includes(a)) })
+    it('item não mostra o campo Pronto quando', async () => {
+      mockFetch(base({ 'GET /api/cards/PRD-1': { ...detail(item()), criteria: [] } }))
+      wrap(ui, '/card/PRD-1')
+      await screen.findByLabelText('Objetivo')
+      expect(screen.queryByLabelText('Pronto quando')).toBeNull()
+      expect(screen.getByRole('region', { name: 'Critérios de aceite' })).toBeInTheDocument()
+    })
+    it('card que não é item continua com Pronto quando e sem critérios', async () => {
+      mockFetch(base())
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByLabelText('Pronto quando')).toBeInTheDocument()
+      expect(screen.queryByRole('region', { name: 'Critérios de aceite' })).toBeNull()
+    })
+    it('edita critérios do item', async () => {
+      const f = mockFetch(base({
+        'GET /api/cards/PRD-1': { ...detail(item()), criteria: [crit(1, 'a'), crit(2, 'b')] },
+        'PUT /api/cards/PRD-1/criteria': { criteria: [] },
+      }))
+      wrap(ui, '/card/PRD-1')
+      const sec = await screen.findByRole('region', { name: 'Critérios de aceite' })
+      expect(within(sec).getByText(/☐ a/)).toBeInTheDocument()
+      await userEvent.click(within(sec).getByRole('button', { name: 'Editar' }))
+      const area = screen.getByLabelText('Um critério por linha')
+      expect(area).toHaveValue('a\nb')
+      await userEvent.clear(area)
+      await userEvent.type(area, 'a{enter}novo')
+      await userEvent.click(screen.getByRole('button', { name: 'Salvar critérios' }))
+      await waitFor(() => expect(bodies(f, 'PUT')).toEqual([[{ id: 1, text: 'a' }, { text: 'novo' }]]))
+    })
+    it('sem editar_criterios não há Editar', async () => {
+      mockFetch(base({ 'GET /api/me': sem('editar_criterios'), 'GET /api/cards/PRD-1': { ...detail(item()), criteria: [crit(1, 'a')] } }))
+      wrap(ui, '/card/PRD-1')
+      await screen.findByText(/☐ a/)
+      expect(screen.queryByRole('button', { name: 'Editar' })).toBeNull()
+    })
+    it('sem aceitar e devolver a revisão some; cada botão segue o seu can', async () => {
+      const rev = card({ column: 'revisao' })
+      mockFetch(base({ 'GET /api/me': sem('aceitar'), 'GET /api/cards/PRD-1': detail(rev) }))
+      const a = wrap(ui, '/card/PRD-1')
+      expect(await screen.findByRole('button', { name: 'Devolver' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Aprovar' })).toBeNull()
+      a.unmount()
+      mockFetch(base({ 'GET /api/me': sem('devolver'), 'GET /api/cards/PRD-1': detail(rev) }))
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByRole('button', { name: 'Aprovar' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Devolver' })).toBeNull()
+    })
+    it('sem cancelar não há Cancelar card', async () => {
+      mockFetch(base({ 'GET /api/me': sem('cancelar') }))
+      wrap(ui, '/card/PRD-1')
+      await screen.findByLabelText('Objetivo')
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancelar card' })).toBeNull())
+    })
+    it('sem editar_backlog título e objetivo ficam só para leitura', async () => {
+      mockFetch(base({ 'GET /api/me': sem('editar_backlog') }))
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByLabelText('Título')).toHaveAttribute('readonly')
+      expect(screen.queryByRole('button', { name: 'Salvar título' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Salvar objetivo' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Colar markdown' })).toBeNull()
+    })
+    it('épico edita pelo editar_epico, não pelo editar_backlog', async () => {
+      mockFetch(base({ 'GET /api/me': sem('editar_backlog'), 'GET /api/cards/PRD-1': detail(card({ type: 'epico' })) }))
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByRole('button', { name: 'Salvar título' })).toBeInTheDocument()
+    })
+    it('Classificação: campos por editar_backlog e pontos por estimar', async () => {
+      mockFetch(base({ 'GET /api/me': sem('editar_backlog') }))
+      const a = wrap(ui, '/card/PRD-1')
+      await screen.findByLabelText('Pontos')
+      expect(screen.queryByLabelText('Prioridade')).toBeNull()
+      expect(screen.queryByLabelText(/^Labels/)).toBeNull()
+      expect(screen.queryByLabelText('Épico')).toBeNull()
+      a.unmount()
+      mockFetch(base({ 'GET /api/me': sem('estimar') }))
+      wrap(ui, '/card/PRD-1')
+      await screen.findByLabelText('Prioridade')
+      expect(screen.queryByLabelText('Pontos')).toBeNull()
+    })
+    it('sem nenhuma das duas, a Classificação não tem botão Salvar', async () => {
+      mockFetch(base({ 'GET /api/me': sem('editar_backlog', 'estimar') }))
+      wrap(ui, '/card/PRD-1')
+      await screen.findByRole('region', { name: 'Classificação' })
+      await waitFor(() => expect(screen.queryByLabelText('Prioridade')).toBeNull())
+      expect(screen.queryByRole('button', { name: 'Salvar classificação' })).toBeNull()
     })
   })
 })

@@ -38,7 +38,7 @@ function Shell() {
       <header style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center', padding: '12px 32px', borderBottom: '1px solid var(--border)', background: 'var(--sidebar)' }}>
         <strong style={{ marginRight: 8 }}>NobreAI Cockpit · time</strong>
         <NavLink to="/" end style={link}>Board</NavLink>
-        <NavLink to="/novo" style={link}>Novo card</NavLink>
+        {(pode(me.data, 'editar_backlog') || pode(me.data, 'editar_epico')) && <NavLink to="/novo" style={link}>Nova história</NavLink>}
         {(me.data.role === 'admin' || pode(me.data, 'configurar_time')) && <NavLink to="/time" style={link}>Time</NavLink>}
         <span style={{ marginLeft: 'auto', color: 'var(--text-2)' }}>{me.data.name}</span>
         <button type="button" style={btn} onClick={logout}>Sair</button>

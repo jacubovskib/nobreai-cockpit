@@ -17,6 +17,17 @@ describe('App', () => {
     await screen.findByRole('heading', { name: 'Board' })
     expect(screen.queryByRole('link', { name: 'Time' })).toBeNull()
   })
+  it('link de novo item aparece por can, não por papel', async () => {
+    const rotas = { 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] }
+    mockFetch({ ...rotas, 'GET /api/me': beto })
+    const a = wrap(<App />, '/')
+    expect(await screen.findByRole('link', { name: 'Nova história' })).toBeInTheDocument()
+    a.unmount()
+    mockFetch({ ...rotas, 'GET /api/me': { ...ana, can: ['configurar_time'] } })
+    wrap(<App />, '/')
+    await screen.findByRole('heading', { name: 'Board' })
+    expect(screen.queryByRole('link', { name: 'Nova história' })).toBeNull()
+  })
   it('logado em /login vai para o board', async () => {
     mockFetch({ 'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [] })
     wrap(<App />, '/login')
