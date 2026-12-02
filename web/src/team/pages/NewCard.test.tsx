@@ -3,13 +3,18 @@ import userEvent from '@testing-library/user-event'
 import { Route, Routes } from 'react-router-dom'
 import { NewCard } from './NewCard'
 import { ASSISTANT_PROMPT } from '../assistantPrompt'
-import { ana, beto, card, field, gate, mockFetch, wrap } from '../testutil'
+import { CAN_MEMBRO, ana, beto, card, field, gate, mockFetch as mockRotas, wrap } from '../testutil'
+import type { Action } from '../types'
 
 afterEach(() => vi.unstubAllGlobals())
 
+// Toda rota da página precisa do /api/me: Criar e o tipo seguem o me.can.
+const mockFetch = (r: Record<string, unknown>) => mockRotas({ 'GET /api/me': beto, ...r })
+const sem = (...a: Action[]) => ({ ...beto, can: CAN_MEMBRO.filter((x) => !a.includes(x)) })
+
 const ui = <Routes><Route path="/novo" element={<NewCard />} /><Route path="/card/:key" element={<p>página do card</p>} /></Routes>
 const projs = [{ id: 1, name: 'api', repo_url: 'h/o/api', created_at: '' }, { id: 2, name: 'web', repo_url: 'h/o/web', created_at: '' }]
-const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
+const bodies = (f: ReturnType<typeof mockRotas>, method: string) =>
   f.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method).map((c) => JSON.parse((c[1] as RequestInit).body as string))
 
 const base = { type: 'historia', priority: 'media', points: null, labels: [], criteria: [], origin: 'web' }
@@ -257,5 +262,22 @@ describe('NewCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Criar' }))
     await waitFor(() => expect(bodies(f, 'POST')).toHaveLength(1))
     expect(bodies(f, 'POST')[0]).toMatchObject({ type: 'bug', priority: 'alta', points: 2, labels: ['a', 'b'] })
+  })
+  it('sem editar_backlog Criar fica desabilitado para história', async () => {
+    mockFetch({ 'GET /api/me': sem('editar_backlog'), 'GET /api/projects': projs })
+    wrap(ui, '/novo')
+    await userEvent.type(await screen.findByLabelText('Título'), 'x')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Criar' })).toBeDisabled())
+  })
+  it('sem editar_epico o tipo Épico fica desabilitado e ?tipo=epico não cria', async () => {
+    mockFetch({ 'GET /api/me': sem('editar_epico'), 'GET /api/projects': projs.slice(0, 1) })
+    const a = wrap(ui, '/novo')
+    const tipo = await screen.findByLabelText('Tipo')
+    await waitFor(() => expect(within(tipo).getByRole('option', { name: 'Épico' })).toBeDisabled())
+    expect(within(tipo).getByRole('option', { name: 'História' })).not.toBeDisabled()
+    a.unmount()
+    wrap(ui, '/novo?tipo=epico')
+    await userEvent.type(await screen.findByLabelText('Nome'), 'x')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Criar' })).toBeDisabled())
   })
 })

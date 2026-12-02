@@ -59,7 +59,7 @@ function ProductField({ id, text, field, limit, multiline, cardKey, names, canEd
   )
 }
 
-function Assignee({ card, names }: { card: Card; names: Names }) {
+function Assignee({ card, names, canEdit }: { card: Card; names: Names; canEdit: boolean }) {
   const qc = useQueryClient()
   const members = useMembers()
   const [error, setError] = useState('')
@@ -76,7 +76,7 @@ function Assignee({ card, names }: { card: Card; names: Names }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <label style={label} htmlFor="f-resp">Responsável</label>
-      <select id="f-resp" style={input} value={card.assignee_id ?? ''} disabled={card.synced}
+      <select id="f-resp" style={input} value={card.assignee_id ?? ''} disabled={card.synced || !canEdit}
         aria-describedby={card.synced ? 'f-resp-aviso' : undefined}
         onChange={(e) => change.mutate(e.target.value === '' ? null : Number(e.target.value))}>
         <option value="">sem responsável</option>
@@ -595,7 +595,7 @@ export function CardPage() {
         <ProductField id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
         <ProductField id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
         {!card.is_item && <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />}
-        <Assignee card={card} names={detail.members_by_id} />
+        <Assignee card={card} names={detail.members_by_id} canEdit={canEdit} />
         {canEdit && <PasteOnCard card={card} />}
         <CopyMarkdown cardKey={card.key} />
         <Cancel card={card} me={me} />

@@ -117,8 +117,9 @@ export type ClassField = 'type' | 'priority' | 'points' | 'labels' | 'epic'
 export const POINT_SUGGESTIONS = [1, 2, 3, 5, 8, 13]
 
 // Controles de classificação de um card da web.
-export function ClassFields({ draft, onChange, epics, show = {} }: {
-  draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: EpicOption[]; show?: Partial<Record<ClassField, boolean>>
+// typesOff: tipos que aparecem desabilitados (sem o can para criar).
+export function ClassFields({ draft, onChange, epics, show = {}, typesOff = [] }: {
+  draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: EpicOption[]; show?: Partial<Record<ClassField, boolean>>; typesOff?: CardType[]
 }) {
   const set = (o: Partial<ClassDraft>) => onChange({ ...draft, ...o })
   const col: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
@@ -129,7 +130,7 @@ export function ClassFields({ draft, onChange, epics, show = {} }: {
         <div style={col}>
           <label style={label} htmlFor="c-tipo">Tipo</label>
           <select id="c-tipo" style={input} value={draft.type} onChange={(e) => set({ type: e.target.value as CardType })}>
-            {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
+            {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k} disabled={typesOff.includes(k)}>{TYPE_LABEL[k]}</option>)}
           </select>
         </div>
       )}

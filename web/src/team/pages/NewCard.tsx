@@ -5,9 +5,9 @@ import { errText, teamApi } from '../api'
 import { ASSISTANT_PROMPT } from '../assistantPrompt'
 import { copyText } from '../clipboard'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
-import { useMembers, useProjects } from '../queries'
+import { useMe, useMembers, useProjects } from '../queries'
 import { LIMITS, type Card, type CardType, type Sprint } from '../types'
-import { CORES, ClassFields, ErrorLine, btn, btnPrimary, draftOf, input, label, panel, parsePoints, splitLabels, TYPE_LABEL, useEpics } from '../ui'
+import { CORES, ClassFields, ErrorLine, btn, btnPrimary, draftOf, input, label, panel, parsePoints, pode, splitLabels, TYPE_LABEL, useEpics } from '../ui'
 
 function AssistantHelp() {
   const [open, setOpen] = useState(false)
@@ -50,6 +50,7 @@ export function NewCard() {
   const nav = useNavigate()
   const qc = useQueryClient()
   const [params] = useSearchParams()
+  const me = useMe()
   const projects = useProjects()
   const members = useMembers()
   // Sprint planejado e ativo para o seletor; sem a rota (ou com erro) fica só o Backlog.
@@ -113,14 +114,17 @@ export function NewCard() {
     setCls(next)
     setVia(assistente)
   }
-  const ready = title.trim() !== '' && pointsOk && targetOk && (!isEpic || projectId !== '')
+  // Criar item pede editar_backlog; criar épico, editar_epico (P11).
+  const podeCriar = pode(me.data, isEpic ? 'editar_epico' : 'editar_backlog')
+  const ready = podeCriar && title.trim() !== '' && pointsOk && targetOk && (!isEpic || projectId !== '')
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
       <h1 style={{ fontSize: 22 }}>{isEpic ? 'Novo épico' : 'Nova história'}</h1>
       <section style={panel} aria-label="Pedido">
         <PasteMarkdown onParsed={fill} />
         <AssistantHelp />
-        <ClassFields draft={cls} onChange={setCls} epics={epics} show={{ priority: !isEpic, points: !isEpic, labels: !isEpic, epic: !isEpic }} />
+        <ClassFields draft={cls} onChange={setCls} epics={epics} show={{ priority: !isEpic, points: !isEpic, labels: !isEpic, epic: !isEpic }}
+          typesOff={pode(me.data, 'editar_epico') ? [] : ['epico']} />
         <label style={label} htmlFor="n-titulo">{isEpic ? 'Nome' : 'Título'}</label>
         <input id="n-titulo" style={input} maxLength={LIMITS.title} value={title} onChange={(e) => setTitle(e.target.value)} />
         <label style={label} htmlFor="n-objetivo">{isEpic ? 'Descrição' : 'Objetivo'}</label>
