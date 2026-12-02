@@ -217,7 +217,7 @@ func TestMigracaoScrum_Unicos(t *testing.T) {
 	execErr(t, db, "número repetido", insSprint, 4, "Sprint 4b", "encerrado", ts, m.ID)
 	execErr(t, db, "estado inválido", insSprint, 7, "Sprint 7", "x", ts, m.ID)
 
-	c, err := s.CreateCard(NewCard{ProjectID: 1, Title: "A"}, m.ID, "web", t0)
+	c, err := s.CreateCard(NewCard{ProjectID: &[]int64{1}[0], Title: "A"}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
 	}

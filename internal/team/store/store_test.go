@@ -41,11 +41,11 @@ func base(t *testing.T, s *Store) (Member, Project) {
 func TestCreateCard_KeysAndDefaults(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	c1, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", Goal: "g", DoneWhen: "d"}, m.ID, "web", t0)
+	c1, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A", Goal: "g"}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c2, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "B"}, m.ID, "mcp", t0)
+	c2, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "B"}, m.ID, "mcp", t0)
 	if c1.Key != "PRD-1" || c2.Key != "PRD-2" {
 		t.Fatalf("chaves = %s, %s", c1.Key, c2.Key)
 	}
@@ -61,7 +61,7 @@ func TestCreateCard_KeysAndDefaults(t *testing.T) {
 	if err := s.SetSettings("Time", "ABC"); err != nil {
 		t.Fatal(err)
 	}
-	c3, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "C"}, m.ID, "web", t0)
+	c3, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "C"}, m.ID, "web", t0)
 	if c3.Key != "ABC-3" {
 		t.Fatalf("chave = %s", c3.Key)
 	}
@@ -87,7 +87,7 @@ func TestCreateCard_ConcurrentKeys(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x"}, m.ID, "web", t0)
+			c, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "x"}, m.ID, "web", t0)
 			if err != nil {
 				t.Error(err)
 				return
@@ -112,7 +112,8 @@ func TestPatchCard(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
 	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
-	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", Goal: "g", DoneWhen: "d"}, m.ID, "web", t0)
+	// Épico: o pronto quando em texto não vale em item (D17).
+	c, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A", Goal: "g", DoneWhen: "d", Type: "epico"}, m.ID, "web", t0)
 
 	t1 := t0.Add(time.Hour)
 	novoTitulo := "A2"
@@ -168,7 +169,7 @@ func TestPatchCard(t *testing.T) {
 func TestApproveReturnCancel(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A"}, m.ID, "web", t0)
+	c, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A"}, m.ID, "web", t0)
 	if _, err := s.Approve(c.Key, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("approve fora de revisão: %v", err)
 	}
@@ -198,7 +199,7 @@ func TestApproveReturnCancel(t *testing.T) {
 		t.Fatalf("approve: %+v %v", got, err)
 	}
 
-	c2, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "B"}, m.ID, "web", t0)
+	c2, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "B"}, m.ID, "web", t0)
 	got, err = s.Cancel(c2.Key, m.ID, "web", t0)
 	if err != nil || got.CanceledAt == nil || got.Column != domain.Backlog {
 		t.Fatalf("cancel: %+v %v", got, err)
@@ -217,9 +218,9 @@ func TestListCards_OrderAndFilter(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
 	p2, _ := s.CreateProject("Outro", "github.com/org/outro", t0)
-	a, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "a"}, m.ID, "web", t0)
-	b, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "b", AssigneeID: &m.ID}, m.ID, "web", t0.Add(time.Minute))
-	c, _ := s.CreateCard(NewCard{ProjectID: p2.ID, Title: "c"}, m.ID, "web", t0.Add(2*time.Minute))
+	a, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "a"}, m.ID, "web", t0)
+	b, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "b", AssigneeID: &m.ID}, m.ID, "web", t0.Add(time.Minute))
+	c, _ := s.CreateCard(NewCard{ProjectID: &p2.ID, Title: "c"}, m.ID, "web", t0.Add(2*time.Minute))
 	s.SetColumn(a.Key, domain.Concluido)
 	s.SetColumn(c.Key, domain.Pausado)
 	got, _ := s.ListCards(CardFilter{})
@@ -244,7 +245,7 @@ func TestListCards_OrderAndFilter(t *testing.T) {
 func TestDevFieldsJSON(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A"}, m.ID, "web", t0)
+	c, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A"}, m.ID, "web", t0)
 	raw, _ := json.Marshal(c)
 	var out map[string]any
 	json.Unmarshal(raw, &out)
@@ -282,7 +283,7 @@ func TestDevFieldsJSON(t *testing.T) {
 func TestQuestions(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A"}, m.ID, "web", t0)
+	c, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A"}, m.ID, "web", t0)
 	q, err := s.AddQuestion(c.ID, m.ID, "como?", "web", "product", "dev", t0)
 	if err != nil || q.Answer != "" || q.AnsweredAt != nil {
 		t.Fatalf("q = %+v %v", q, err)
@@ -320,7 +321,7 @@ func TestMembers(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
-	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A", AssigneeID: &b.ID}, m.ID, "web", t0)
+	c, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A", AssigneeID: &b.ID}, m.ID, "web", t0)
 	if c.AssigneeID == nil || c.AssignedBy == nil || *c.AssignedBy != m.ID {
 		t.Fatalf("responsável na criação: %+v", c)
 	}
@@ -372,7 +373,7 @@ func TestProjects(t *testing.T) {
 func TestFixes_ChangesTimesValidation(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	c, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "A"}, m.ID, "web", t0)
+	c, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "A"}, m.ID, "web", t0)
 
 	// transições gravam Change
 	s.SetColumn(c.Key, domain.Revisao)
@@ -401,11 +402,11 @@ func TestFixes_ChangesTimesValidation(t *testing.T) {
 	}
 
 	// FK -> ErrNotFound
-	if _, err := s.CreateCard(NewCard{ProjectID: 999, Title: "x"}, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
+	if _, err := s.CreateCard(NewCard{ProjectID: &[]int64{999}[0], Title: "x"}, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("projeto inexistente: %v", err)
 	}
 	bad := int64(999)
-	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", AssigneeID: &bad}, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
+	if _, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "x", AssigneeID: &bad}, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("responsável inexistente: %v", err)
 	}
 	if _, err := s.AddQuestion(999, m.ID, "x", "web", "dev", "product", t0); !errors.Is(err, ErrNotFound) {
@@ -415,17 +416,17 @@ func TestFixes_ChangesTimesValidation(t *testing.T) {
 	// responsável removido
 	b, _ := s.CreateMember("bia@x.com", "Bia", "membro", "h", t0)
 	s.RemoveMember(b.ID, m.ID, "web", t0)
-	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", AssigneeID: &b.ID}, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "x", AssigneeID: &b.ID}, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("create removido: %v", err)
 	}
-	c2, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "y"}, m.ID, "web", t0)
+	c2, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "y"}, m.ID, "web", t0)
 	as := &b.ID
 	if _, _, err := s.PatchCard(c2.Key, CardPatch{AssigneeID: &as}, m.ID, "web", t0); !errors.Is(err, ErrConflict) {
 		t.Fatalf("patch removido: %v", err)
 	}
 
 	// ErrInvalid
-	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "  "}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) {
+	if _, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "  "}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("título vazio: %v", err)
 	}
 	s.SetColumn(c2.Key, domain.Revisao)
@@ -466,8 +467,8 @@ func TestRemoveMember_UltimoAdmin(t *testing.T) {
 func TestListCards_OpenQuestionCounts(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
-	a, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "a"}, m.ID, "web", t0)
-	b, _ := s.CreateCard(NewCard{ProjectID: p.ID, Title: "b"}, m.ID, "web", t0)
+	a, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "a"}, m.ID, "web", t0)
+	b, _ := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "b"}, m.ID, "web", t0)
 	q1, _ := s.AddQuestion(a.ID, m.ID, "1", "web", "dev", "product", t0)
 	s.AddQuestion(a.ID, m.ID, "2", "web", "dev", "product", t0)
 	s.AddQuestion(a.ID, m.ID, "3", "web", "product", "dev", t0)

@@ -16,7 +16,7 @@ func fp(f float64) *float64 { return &f }
 // webCard cria um card da web com o tipo dado.
 func webCard(t *testing.T, s *Store, m Member, p Project, title, typ string) Card {
 	t.Helper()
-	c, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: title, Type: typ}, m.ID, "web", t0)
+	c, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: title, Type: typ}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,12 +235,12 @@ func TestPatch_ValidacaoDoDominio(t *testing.T) {
 	if all, _ := s.Changes(c.ID); len(all) != 0 {
 		t.Fatalf("gravou: %+v", all)
 	}
-	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", ParentID: &ec.ID}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) ||
+	if _, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "x", ParentID: &ec.ID}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) ||
 		!strings.Contains(err.Error(), "o épico está cancelado") {
 		t.Fatalf("criar no épico cancelado: %v", err)
 	}
 	nenhum := int64(9999)
-	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", ParentID: &nenhum}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) ||
+	if _, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "x", ParentID: &nenhum}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) ||
 		!strings.Contains(err.Error(), "épico não encontrado") {
 		t.Fatalf("criar em épico inexistente: %v", err)
 	}
@@ -341,7 +341,7 @@ func TestEpicoDaWeb_CriarDentroEVirarEpico(t *testing.T) {
 	if col := colunaDe(t, s, e.Key); col != domain.Revisao {
 		t.Fatalf("antes: %s", col)
 	}
-	c, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "Nova", Type: "bug", ParentID: &e.ID,
+	c, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "Nova", Type: "bug", ParentID: &e.ID,
 		Priority: "baixa", Points: fp(2), Labels: []string{"b", "a", "b"}}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)
@@ -354,12 +354,12 @@ func TestEpicoDaWeb_CriarDentroEVirarEpico(t *testing.T) {
 		t.Fatalf("criada em backlog dentro do épico: %s", col)
 	}
 	for _, in := range []NewCard{
-		{ProjectID: p.ID, Title: "x", Type: "xyz"},
-		{ProjectID: p.ID, Title: "x", Priority: "x"},
-		{ProjectID: p.ID, Title: "x", Points: fp(-1)},
-		{ProjectID: p.ID, Title: "x", Labels: []string{"a b"}},
-		{ProjectID: p.ID, Title: "x", Type: "epico", ParentID: &e.ID},
-		{ProjectID: p.ID, Title: "x", ParentID: &a.ID},
+		{ProjectID: &p.ID, Title: "x", Type: "xyz"},
+		{ProjectID: &p.ID, Title: "x", Priority: "x"},
+		{ProjectID: &p.ID, Title: "x", Points: fp(-1)},
+		{ProjectID: &p.ID, Title: "x", Labels: []string{"a b"}},
+		{ProjectID: &p.ID, Title: "x", Type: "epico", ParentID: &e.ID},
+		{ProjectID: &p.ID, Title: "x", ParentID: &a.ID},
 	} {
 		if _, err := s.CreateCard(in, m.ID, "web", t0); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v: err = %v", in, err)
@@ -454,7 +454,7 @@ func TestCriarPelaWeb_SemHistoricoDosCampos(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
 	e := webCard(t, s, m, p, "Épico", "epico")
-	c, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "C", Type: "historia", Priority: "alta", Points: fp(2),
+	c, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "C", Type: "historia", Priority: "alta", Points: fp(2),
 		Labels: []string{"a"}, ParentID: &e.ID}, m.ID, "web", t0)
 	if err != nil {
 		t.Fatal(err)

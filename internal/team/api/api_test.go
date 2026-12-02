@@ -151,7 +151,7 @@ func wantErr(t *testing.T, rr *httptest.ResponseRecorder, code int, msg string) 
 }
 
 func (e *env) novoCard(title string) store.Card {
-	rr := e.mem("POST", "/api/cards", map[string]any{"project_id": e.proj.ID, "title": title, "goal": "g", "done_when": "d"})
+	rr := e.mem("POST", "/api/cards", map[string]any{"project_id": e.proj.ID, "title": title, "goal": "g"})
 	if rr.Code != 201 {
 		e.t.Fatalf("criar card: %d %s", rr.Code, rr.Body)
 	}
@@ -378,6 +378,7 @@ func TestCardDetail_RemovedMemberName(t *testing.T) {
 func TestMarkdownRoutes(t *testing.T) {
 	e := novoEnv(t)
 	e.novoCard("Meu título")
+	wantErr(t, e.mem("PUT", "/api/cards/PRD-1/criteria", []map[string]string{{"text": "d"}}), 200, "")
 	rr := e.mem("GET", "/api/cards/PRD-1/markdown", nil)
 	if rr.Code != 200 || !strings.HasPrefix(rr.Header().Get("Content-Type"), "text/markdown") {
 		t.Fatalf("markdown: %d %s", rr.Code, rr.Header())
@@ -387,8 +388,8 @@ func TestMarkdownRoutes(t *testing.T) {
 		t.Fatalf("markdown = %s", body)
 	}
 	rr = e.mem("POST", "/api/markdown/parse", map[string]string{"text": body})
-	f := jsonOf[map[string]string](t, rr)
-	if f["title"] != "Meu título" || f["goal"] != "g" || f["done_when"] != "d" {
+	f := jsonOf[map[string]any](t, rr)
+	if cs, _ := f["criteria"].([]any); f["title"] != "Meu título" || f["goal"] != "g" || len(cs) != 1 || cs[0] != "d" {
 		t.Fatalf("parse = %v (%s)", f, rr.Body)
 	}
 }
@@ -536,6 +537,7 @@ func TestMutatingRoutesNeedCSRFHeader(t *testing.T) {
 		{"POST", "/api/cards/PRD-1/questions"}, {"POST", "/api/questions/1/answer"},
 		{"POST", "/api/markdown/parse"}, {"POST", "/api/invites"}, {"DELETE", "/api/members/1"},
 		{"POST", "/api/projects"}, {"PATCH", "/api/projects/1"}, {"PUT", "/api/settings"},
+		{"PUT", "/api/cards/PRD-1/criteria"},
 	}
 	for _, r := range rotas {
 		wantErr(t, e.do(r.m, r.p, map[string]string{}, e.adminC, false), 403, "")
@@ -604,7 +606,7 @@ func TestTextLimits(t *testing.T) {
 	e := novoEnv(t)
 	longo := func(n int) string { return strings.Repeat("é", n) }
 	card := func(title, goal string) map[string]any {
-		return map[string]any{"project_id": e.proj.ID, "title": title, "goal": goal, "done_when": "d"}
+		return map[string]any{"project_id": e.proj.ID, "title": title, "goal": goal}
 	}
 	wantErr(t, e.mem("POST", "/api/cards", card(longo(201), "g")), 400, "título: no máximo 200 caracteres")
 	wantErr(t, e.mem("POST", "/api/cards", card("a\nb", "g")), 400, "o título deve ter uma linha só")

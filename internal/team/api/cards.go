@@ -89,16 +89,22 @@ func conflito(err error, padrao string) string {
 
 func (s *server) createCard(w http.ResponseWriter, r *http.Request, me store.Member) {
 	var in struct {
-		ProjectID  int64    `json:"project_id"`
-		Title      string   `json:"title"`
-		Goal       string   `json:"goal"`
-		DoneWhen   string   `json:"done_when"`
-		AssigneeID *int64   `json:"assignee_id"`
-		Type       string   `json:"type"`
-		ParentID   *int64   `json:"parent_id"`
-		Priority   string   `json:"priority"`
-		Points     *float64 `json:"points"`
-		Labels     []string `json:"labels"`
+		ProjectID    *int64   `json:"project_id"` // ausente ou null = sem projeto (só item)
+		Title        string   `json:"title"`
+		Goal         string   `json:"goal"`
+		DoneWhen     string   `json:"done_when"`
+		AssigneeID   *int64   `json:"assignee_id"`
+		Type         string   `json:"type"`
+		ParentID     *int64   `json:"parent_id"`
+		Priority     string   `json:"priority"`
+		Points       *float64 `json:"points"`
+		Labels       []string `json:"labels"`
+		Criteria     []string `json:"criteria"`
+		SprintID     *int64   `json:"sprint_id"`
+		CreatedVia   string   `json:"created_via"`
+		Origin       string   `json:"origin"` // web | markdown
+		EpicColor    string   `json:"epic_color"`
+		TargetSprint *int     `json:"target_sprint"`
 	}
 	// O corpo é lido antes do allow só para saber a ação; quem decide é o allow.
 	if !decode(w, r, &in) {
@@ -117,7 +123,9 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request, me store.Mem
 	}
 	c, err := s.st.CreateCard(store.NewCard{ProjectID: in.ProjectID, Title: in.Title, Goal: in.Goal,
 		DoneWhen: in.DoneWhen, AssigneeID: in.AssigneeID, Type: in.Type, ParentID: in.ParentID,
-		Priority: in.Priority, Points: in.Points, Labels: in.Labels}, me.ID, origem, s.deps.Now())
+		Priority: in.Priority, Points: in.Points, Labels: in.Labels,
+		Criteria: in.Criteria, SprintID: in.SprintID, CreatedVia: in.CreatedVia, Origin: in.Origin,
+		EpicColor: in.EpicColor, TargetSprint: in.TargetSprint}, me.ID, origem, s.deps.Now())
 	if err != nil {
 		fail(w, err, conflito(err, msgRemovido))
 		return
@@ -181,6 +189,11 @@ func (s *server) getCard(w http.ResponseWriter, r *http.Request, me store.Member
 		fail(w, err, "")
 		return
 	}
+	crit, err := s.st.Criteria(c.ID)
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
 	ms, err := s.membrosDoCard(c, chs, qs)
 	if err != nil {
 		fail(w, err, "")
@@ -196,7 +209,7 @@ func (s *server) getCard(w http.ResponseWriter, r *http.Request, me store.Member
 		}
 	}
 	s.filtraCusto(me, &c)
-	writeJSON(w, http.StatusOK, map[string]any{"card": c, "questions": qs, "changes": chs, "members_by_id": ms})
+	writeJSON(w, http.StatusOK, map[string]any{"card": c, "questions": qs, "changes": chs, "criteria": crit, "members_by_id": ms})
 }
 
 func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Member) {
@@ -210,19 +223,22 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		Priority   *string         `json:"priority"`
 		Points     json.RawMessage `json:"points"` // ausente = não mexe; null = sem pontos
 		Labels     *[]string       `json:"labels"`
+		// ausente = não mexe; null = sem projeto (só item), sem meta.
+		ProjectID    json.RawMessage `json:"project_id"`
+		EpicColor    *string         `json:"epic_color"`
+		TargetSprint json.RawMessage `json:"target_sprint"`
 	}
-	// O corpo e o card são lidos antes do allow só para saber a ação; quem decide é o allow.
+	// O corpo e o card são lidos antes do allow só para saber as ações; quem decide é o allow.
 	if !decode(w, r, &in) {
 		return
 	}
-	acao := scrum.EditarBacklog
-	if in.Type != nil && *in.Type == string(domain.TypeEpico) {
-		acao = scrum.EditarEpico
-	} else if cur, err := s.st.Card(r.PathValue("key")); err == nil && cur.Type == string(domain.TypeEpico) {
-		acao = scrum.EditarEpico
-	}
-	if !s.allow(w, me, acao, scrum.Alvo{}) {
-		return
+	for _, acao := range s.acoesDoPatch(r.PathValue("key"), in.Type, in.Points != nil,
+		in.EpicColor != nil || in.TargetSprint != nil,
+		in.Title != nil || in.Goal != nil || in.DoneWhen != nil || in.AssigneeID != nil || in.Type != nil ||
+			in.ParentID != nil || in.Priority != nil || in.Labels != nil || in.ProjectID != nil) {
+		if !s.allow(w, me, acao, scrum.Alvo{}) {
+			return
+		}
 	}
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
 		writeError(w, http.StatusBadRequest, "o título não pode ser vazio")
@@ -232,7 +248,23 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		return
 	}
 	p := store.CardPatch{Title: in.Title, Goal: in.Goal, DoneWhen: in.DoneWhen,
-		Type: in.Type, Priority: in.Priority, Labels: in.Labels}
+		Type: in.Type, Priority: in.Priority, Labels: in.Labels, EpicColor: in.EpicColor}
+	if in.ProjectID != nil {
+		var id *int64
+		if err := json.Unmarshal(in.ProjectID, &id); err != nil {
+			writeError(w, http.StatusBadRequest, "project_id inválido")
+			return
+		}
+		p.ProjectID = &id
+	}
+	if in.TargetSprint != nil {
+		var n *int
+		if err := json.Unmarshal(in.TargetSprint, &n); err != nil {
+			writeError(w, http.StatusBadRequest, "target_sprint inválido")
+			return
+		}
+		p.TargetSprint = &n
+	}
 	if in.ParentID != nil {
 		var id *int64
 		if err := json.Unmarshal(in.ParentID, &id); err != nil {
@@ -264,6 +296,49 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 	}
 	s.filtraCusto(me, &c)
 	writeJSON(w, http.StatusOK, map[string]any{"card": c, "changes": chs})
+}
+
+// acoesDoPatch escolhe as ações do PATCH de card, uma por grupo de campos
+// presente: pontos pedem estimar; cor e meta do épico, editar_epico; os
+// demais campos (ou corpo vazio), editar_backlog, ou editar_epico quando o
+// card é ou vira épico.
+func (s *server) acoesDoPatch(key string, typ *string, pontos, epico, outros bool) []scrum.Action {
+	var out []scrum.Action
+	if pontos {
+		out = append(out, scrum.Estimar)
+	}
+	if epico {
+		out = append(out, scrum.EditarEpico)
+	}
+	if outros || len(out) == 0 {
+		acao := scrum.EditarBacklog
+		if typ != nil && *typ == string(domain.TypeEpico) {
+			acao = scrum.EditarEpico
+		} else if cur, err := s.st.Card(key); err == nil && cur.Type == string(domain.TypeEpico) {
+			acao = scrum.EditarEpico
+		}
+		if !epico || acao != scrum.EditarEpico {
+			out = append(out, acao)
+		}
+	}
+	return out
+}
+
+// putCriteria troca a lista de critérios do item pela do corpo, na ordem.
+func (s *server) putCriteria(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.EditarCriterios, scrum.Alvo{}) {
+		return
+	}
+	var in []store.CriterionInput
+	if !decode(w, r, &in) {
+		return
+	}
+	cs, err := s.st.SetCriteria(r.PathValue("key"), in, me.ID, origem, s.deps.Now())
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"criteria": cs})
 }
 
 // msgTransicao escolhe a mensagem do 409 de aprovar/devolver: card cancelado
@@ -396,10 +471,13 @@ func (s *server) markdown(w http.ResponseWriter, r *http.Request, me store.Membe
 		fail(w, err, "")
 		return
 	}
-	var proj store.Project
-	for _, p := range projs {
-		if p.ID == c.ProjectID {
-			proj = p
+	var proj *store.Project
+	if c.ProjectID != nil {
+		proj = &store.Project{}
+		for _, p := range projs {
+			if p.ID == *c.ProjectID {
+				*proj = p
+			}
 		}
 	}
 	qs, err := s.st.Questions(c.ID)
@@ -412,13 +490,18 @@ func (s *server) markdown(w http.ResponseWriter, r *http.Request, me store.Membe
 		fail(w, err, "")
 		return
 	}
+	crit, err := s.st.Criteria(c.ID)
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
 	ms, err := s.membrosDoCard(c, chs, qs)
 	if err != nil {
 		fail(w, err, "")
 		return
 	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	w.Write([]byte(cardmd.Render(c, proj, ms, qs)))
+	w.Write([]byte(cardmd.Render(c, proj, ms, qs, crit)))
 }
 
 func (s *server) parseMarkdown(w http.ResponseWriter, r *http.Request, me store.Member) {
@@ -429,7 +512,11 @@ func (s *server) parseMarkdown(w http.ResponseWriter, r *http.Request, me store.
 		return
 	}
 	f := cardmd.Parse(in.Text)
-	writeJSON(w, http.StatusOK, map[string]string{"title": f.Title, "goal": f.Goal, "done_when": f.DoneWhen})
+	if f.Criteria == nil {
+		f.Criteria = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"title": f.Title, "goal": f.Goal, "done_when": f.DoneWhen,
+		"criteria": f.Criteria, "points": f.Points, "type": f.Type, "epic": f.Epic})
 }
 
 // cardSincronizado responde 409 e devolve true se o card tem sincronização

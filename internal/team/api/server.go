@@ -72,6 +72,7 @@ type rotaCamada struct {
 var rotasCamada = []rotaCamada{
 	{"POST /api/cards", (*server).createCard},
 	{"PATCH /api/cards/{key}", (*server).patchCard},
+	{"PUT /api/cards/{key}/criteria", (*server).putCriteria},
 	{"POST /api/cards/{key}/approve", (*server).approve},
 	{"POST /api/cards/{key}/return", (*server).returnCard},
 	{"POST /api/cards/{key}/cancel", (*server).cancel},
