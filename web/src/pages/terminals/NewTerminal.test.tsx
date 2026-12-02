@@ -16,9 +16,17 @@ const AGENTS = [
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
 
 type Handler = (url: string, init?: RequestInit) => Response
+// GET /api/fs/dirs: a home é /h/u, com as subpastas loja e solo; outro caminho volta sem subpastas.
+const HOME = '/h/u'
+function dirs(url: string) {
+  const p = new URL(url, 'http://x').searchParams.get('path') ?? HOME
+  const sub = p === HOME ? [{ name: 'loja', path: HOME + '/loja', git: true, registered: false }, { name: 'solo', path: HOME + '/solo', git: false, registered: false }] : []
+  return json({ path: p, parent: p === HOME ? '' : HOME, dirs: sub })
+}
 function stub(agents: unknown = AGENTS, post: Handler = () => json({ id: 'new1' }, 201)) {
   const f = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/agents') return typeof agents === 'number' ? json({}, agents) : json(agents)
+    if (url.startsWith('/api/fs/dirs')) return dirs(url)
     return post(url, init)
   })
   vi.stubGlobal('fetch', f)
@@ -40,6 +48,20 @@ function setup(o: { defaultProjectId?: number | null; projects?: Project[]; qc?:
   return { onCreated, onClose, unmount: r.unmount, setProjects: (p: Project[]) => r.rerender(ui(p)) }
 }
 const create = () => screen.getByRole('button', { name: 'Criar terminal' })
+// Escolhe a pasta pelo seletor (abre sozinho em "Outra pasta…" sem pasta;
+// depois, por "Trocar pasta…"), colando o caminho.
+async function pick(path: string) {
+  if (!screen.queryByRole('group', { name: 'Escolher pasta' })) {
+    if ((screen.getByLabelText('Projeto') as HTMLSelectElement).value !== 'outra') fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
+    else fireEvent.click(screen.getByRole('button', { name: /^(Escolher|Trocar) pasta…$/ }))
+  }
+  fireEvent.change(screen.getByLabelText('Colar caminho'), { target: { value: path } })
+  fireEvent.click(screen.getByRole('button', { name: 'Ir' }))
+  const name = path.split('/').filter(Boolean).pop()!
+  await screen.findByRole('button', { name })
+  fireEvent.click(screen.getByRole('button', { name: 'Usar esta pasta' }))
+  expect(screen.getByLabelText('Pasta escolhida')).toHaveTextContent(path)
+}
 const ready = async () => { await waitFor(() => expect(create()).toBeEnabled()) }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -90,18 +112,60 @@ describe('NewTerminal', () => {
     expect(create()).toBeDisabled()
   })
 
-  it('"Outra pasta…" mostra o caminho, esconde o Card e exige caminho absoluto', async () => {
+  it('"Outra pasta…" abre o seletor de pastas na home, esconde o Card e exige uma pasta', async () => {
     stub()
     setup()
     await ready()
     fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
     expect(screen.queryByLabelText('Card')).not.toBeInTheDocument()
-    const path = screen.getByLabelText('Caminho da pasta')
-    expect(create()).toBeDisabled()
-    fireEvent.change(path, { target: { value: 'relativo/x' } })
-    expect(create()).toBeDisabled()
-    fireEvent.change(path, { target: { value: '/tmp/x' } })
+    expect(screen.queryByPlaceholderText('/caminho/absoluto')).toBeNull()
+    expect(screen.getByRole('group', { name: 'Escolher pasta' })).toBeInTheDocument()
+    // Com o seletor aberto, os botões dele substituem Cancelar/Criar.
+    expect(screen.queryByRole('button', { name: 'Criar terminal' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: /^loja\// }))
+    await screen.findByRole('button', { name: 'loja' })
+    fireEvent.click(screen.getByRole('button', { name: 'Usar esta pasta' }))
+    expect(screen.getByLabelText('Pasta escolhida')).toHaveTextContent('/h/u/loja')
     expect(create()).toBeEnabled()
+  })
+
+  it('cancelar o seletor sem pasta deixa o botão Escolher pasta… e Criar desligado', async () => {
+    stub()
+    setup()
+    await ready()
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
+    await screen.findByRole('button', { name: /^loja\// })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByLabelText('Pasta escolhida')).toHaveTextContent('Nenhuma pasta escolhida')
+    expect(screen.getByRole('button', { name: 'Escolher pasta…' })).toBeInTheDocument()
+    expect(create()).toBeDisabled()
+  })
+
+  it('com o seletor aberto Esc fecha só o seletor', async () => {
+    stub()
+    const { onClose } = setup()
+    await ready()
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('group', { name: 'Escolher pasta' })).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it('Enter em Colar caminho navega no seletor e não cria o terminal', async () => {
+    const f = stub()
+    setup()
+    await ready()
+    await pick('/h/u/solo')
+    fireEvent.click(screen.getByRole('button', { name: 'Trocar pasta…' }))
+    const paste = screen.getByLabelText('Colar caminho')
+    fireEvent.change(paste, { target: { value: '/h/u/loja' } })
+    const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    paste.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    await screen.findByRole('button', { name: 'loja' })
+    expect(posts(f)).toHaveLength(0)
   })
 
   it('o Card lista só os não concluídos do projeto e dos filhos', async () => {
@@ -121,12 +185,11 @@ describe('NewTerminal', () => {
     expect(posts(f)).toEqual([{ url: '/api/terminals', body: { agent: 'claude', dir: '/w/solo' } }])
   })
 
-  it('outra pasta manda o caminho digitado', async () => {
+  it('outra pasta manda a pasta escolhida no seletor', async () => {
     const f = stub()
     const { onCreated } = setup()
     await ready()
-    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
-    fireEvent.change(screen.getByLabelText('Caminho da pasta'), { target: { value: '/tmp/x' } })
+    await pick('/tmp/x')
     fireEvent.click(create())
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('new1'))
     expect(posts(f)[0].body).toEqual({ agent: 'claude', dir: '/tmp/x' })
@@ -218,9 +281,9 @@ describe('NewTerminal', () => {
     await fail()
     fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
     expect(screen.queryByRole('alert')).toBeNull()
-    fireEvent.change(screen.getByLabelText('Caminho da pasta'), { target: { value: '/tmp/x' } })
+    await pick('/tmp/x')
     await fail()
-    fireEvent.change(screen.getByLabelText('Caminho da pasta'), { target: { value: '/tmp/y' } })
+    await pick('/tmp/y')
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -347,14 +410,12 @@ describe('NewTerminal', () => {
     opener.remove()
   })
 
-  it('Enter no caminho cria; dois envios seguidos fazem um POST só', async () => {
+  it('Enter no formulário cria; dois envios seguidos fazem um POST só', async () => {
     const f = stub()
     const { onCreated } = setup()
     await ready()
-    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
-    const path = screen.getByLabelText('Caminho da pasta')
-    fireEvent.change(path, { target: { value: '/tmp/x' } })
-    const form = path.closest('form')!
+    await pick('/tmp/x')
+    const form = screen.getByLabelText('Título').closest('form')!
     expect(form).not.toBeNull()
     fireEvent.submit(form)
     fireEvent.submit(form)

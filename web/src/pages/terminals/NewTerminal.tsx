@@ -4,6 +4,7 @@ import { ApiError } from '../../api/client'
 import { useAgents } from '../../api/queries'
 import type { Card, Project } from '../../api/types'
 import { agentInfo } from '../../ui/agents'
+import { FolderPicker } from '../config/FolderPicker'
 import { OTHER, cardsForProject, createTerminal } from './newTerminalModel'
 
 export interface NewTerminalProps {
@@ -52,6 +53,9 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   const [picked, setPicked] = useState('')
   const [cardKey, setCardKey] = useState('')
   const [path, setPath] = useState('')
+  // Seletor de pastas aberto (em "Outra pasta…"); abre sozinho ao escolher
+  // "Outra pasta…" sem pasta ainda.
+  const [picking, setPicking] = useState(false)
   const [title, setTitle] = useState('')
   // Último título aplicado pelo card: só ele (ou vazio) é trocado ao mudar o card.
   const [suggested, setSuggested] = useState('')
@@ -105,7 +109,8 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {})
   onKey.current = (e) => {
     if (e.isComposing || e.defaultPrevented) return
-    if (e.key === 'Escape') { e.preventDefault(); close() }
+    // Com o seletor aberto, Esc só fecha o seletor.
+    if (e.key === 'Escape') { e.preventDefault(); if (picking) setPicking(false); else close() }
   }
   useEffect(() => {
     const h = (e: KeyboardEvent) => onKey.current(e)
@@ -156,16 +161,27 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
         </label>
         <label style={field}>
           Projeto
-          <select style={control} value={project} onChange={(e) => { setChosen(e.target.value); setCardKey(''); retitle(''); edited() }}>
+          <select style={control} value={project} onChange={(e) => { setChosen(e.target.value); setCardKey(''); retitle(''); setPicking(e.target.value === OTHER && path === ''); edited() }}>
             {projects.map((p) => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
             <option value={OTHER}>Outra pasta…</option>
           </select>
         </label>
-        {other && (
-          <label style={field}>
-            Caminho da pasta
-            <input style={control} value={path} placeholder="/caminho/absoluto" onChange={(e) => { setPath(e.target.value); edited() }} />
-          </label>
+        {other && picking && (
+          <div role="group" aria-label="Escolher pasta" style={field}>
+            Pasta
+            <FolderPicker start={path || undefined} onCancel={() => setPicking(false)} onUse={(p) => { setPath(p); setPicking(false); edited() }} />
+          </div>
+        )}
+        {other && !picking && (
+          <div style={field}>
+            Pasta
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <span aria-label="Pasta escolhida" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontFamily: 'var(--mono)', color: path ? 'var(--text)' : 'var(--text-2)' }}>
+                {path || 'Nenhuma pasta escolhida'}
+              </span>
+              <button type="button" style={btn} onClick={() => setPicking(true)}>{path ? 'Trocar pasta…' : 'Escolher pasta…'}</button>
+            </div>
+          </div>
         )}
         <label style={field}>
           Agente
@@ -196,10 +212,13 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
             <button type="button" style={btn} disabled={start.isPending} onClick={() => submit(true)}>Forçar mesmo assim</button>
           </div>
         )}
-        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
-          <button type="button" style={btn} disabled={start.isPending} onClick={close}>Cancelar</button>
-          <button type="submit" style={{ ...primary, opacity: valid && !start.isPending ? 1 : 0.5 }} disabled={!valid || start.isPending}>Criar terminal</button>
-        </div>
+        {/* Com o seletor aberto, os botões dele (Usar esta pasta, Cancelar) bastam. */}
+        {!(other && picking) && (
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+            <button type="button" style={btn} disabled={start.isPending} onClick={close}>Cancelar</button>
+            <button type="submit" style={{ ...primary, opacity: valid && !start.isPending ? 1 : 0.5 }} disabled={!valid || start.isPending}>Criar terminal</button>
+          </div>
+        )}
       </form>
     </div>
   )

@@ -27,6 +27,7 @@ export function FolderPicker({ start, onUse, onCancel }: { start?: string; onUse
   useEffect(() => { if (q.data) setGood(q.data) }, [q.data])
   const data = q.data ?? good
   const here = data?.path
+  const go = () => { if (paste.trim() !== '') setPath(paste.trim()) }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <nav aria-label="Caminho da pasta" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2 }}>
@@ -37,12 +38,15 @@ export function FolderPicker({ start, onUse, onCancel }: { start?: string; onUse
           </span>
         ))}
       </nav>
-      <form onSubmit={(e) => { e.preventDefault(); if (paste.trim() !== '') setPath(paste.trim()) }} style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {/* Sem <form>: o seletor também vive dentro de outro formulário (Novo
+          terminal), e Enter aqui não pode enviar o de fora. */}
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: 'var(--text-2)', flex: 1, minWidth: 240 }}>Colar caminho
-          <input style={{ ...input, fontFamily: 'var(--mono)' }} placeholder="/home/você/workspace/projeto" value={paste} onChange={(e) => setPaste(e.target.value)} />
+          <input style={{ ...input, fontFamily: 'var(--mono)' }} placeholder="/home/você/workspace/projeto" value={paste} onChange={(e) => setPaste(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); go() } }} />
         </label>
-        <button type="submit" style={{ ...btn, alignSelf: 'flex-end' }} disabled={paste.trim() === ''}>Ir</button>
-      </form>
+        <button type="button" style={{ ...btn, alignSelf: 'flex-end' }} disabled={paste.trim() === ''} onClick={go}>Ir</button>
+      </div>
       {q.isPending && !data && <p style={muted}>Lendo a pasta…</p>}
       <ErrorLine error={q.error} />
       {data && data.dirs.length === 0 && <p style={muted}>Nenhuma subpasta.</p>}
