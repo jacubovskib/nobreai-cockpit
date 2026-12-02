@@ -18,6 +18,11 @@ export interface Member {
   removed_at: string | null
 }
 
+export type Action = 'planejar_sprint' | 'editar_sprint' | 'iniciar_sprint' | 'encerrar_sprint' | 'editar_backlog'
+  | 'editar_criterios' | 'marcar_criterio' | 'estimar' | 'pedir_estimativa' | 'aceitar' | 'devolver' | 'reabrir'
+  | 'cancelar' | 'editar_epico' | 'editar_marcos' | 'configurar_time'
+export interface Me extends Member { can: Action[] }
+
 export interface Project {
   id: number
   name: string
@@ -47,6 +52,7 @@ export interface DevSession {
   cache_read: number | null
   cache_write: number | null
   cost_usd: number | null
+  cost_restricted: boolean
 }
 
 export interface DevFields {
@@ -62,6 +68,7 @@ export interface DevFields {
   todos: DevTodo[]
   sessions: DevSession[]
   cost_usd: number | null
+  cost_restricted: boolean
   last_seen: string | null
 }
 

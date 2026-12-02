@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from '../App'
 import { Admin } from './Admin'
-import { ana, beto, gate, mockFetch, wrap } from '../testutil'
+import { CAN_MEMBRO, ana, beto, gate, mockFetch, wrap } from '../testutil'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -172,6 +172,12 @@ describe('Admin', () => {
     await userEvent.type(nome, 'Novo')
     await userEvent.click(screen.getByRole('button', { name: 'Salvar configurações' }))
     await waitFor(() => expect(bodies(f, 'PUT')[1]).toEqual({ name: 'Novo', key_prefix: 'ABC' }))
+  })
+  it('membro com configurar_time vê só a configuração do time', async () => {
+    mockFetch(base({ 'GET /api/me': { ...beto, can: [...CAN_MEMBRO, 'configurar_time'] } }))
+    wrap(<Admin />)
+    expect(await screen.findByRole('region', { name: 'Configurações do time' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Membros' })).toBeNull()
   })
   it('membro comum não vê a aba Time', async () => {
     mockFetch({ 'GET /api/me': beto, 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] })

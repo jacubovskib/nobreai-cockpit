@@ -5,7 +5,7 @@ import { errText, teamApi, teamFetch } from '../api'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
 import { cardDetailQuery, useMembers } from '../queries'
 import { COLUMNS, LIMITS, type Card, type CardDetail, type DevSession, type Member, type Question } from '../types'
-import { ErrorLine, SOON_2B, SyncNotice, btn, btnPrimary, duration, input, label, panel, usd, when } from '../ui'
+import { CUSTO_RESTRITO, ErrorLine, SOON_2B, SyncNotice, btn, btnPrimary, duration, input, label, panel, usd, when } from '../ui'
 
 type Names = Record<string, Member>
 const nameOf = (names: Names, id: number | null | undefined) => (id == null ? 'alguém' : names[String(id)]?.name ?? `membro ${id}`)
@@ -109,7 +109,7 @@ function DevSection({ card }: { card: Card }) {
     d.handoff_incomplete && 'Handoff incompleto',
     d.blocked_by && `Bloqueado por: ${d.blocked_by}`,
   ].filter(Boolean) as string[]
-  const has = d.last_seen || d.where_stopped || d.how_to_test || d.branch || d.cost_usd != null || marks.length
+  const has = d.last_seen || d.where_stopped || d.how_to_test || d.branch || d.cost_usd != null || d.cost_restricted || marks.length
     || d.decisions.length || d.files.length || d.todos.length || d.sessions.length
   return (
     <section style={panel} aria-label="Do dev">
@@ -125,7 +125,9 @@ function DevSection({ card }: { card: Card }) {
       {d.where_stopped && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Onde parei: {d.where_stopped}</p>}
       {d.how_to_test && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Como testar: {d.how_to_test}</p>}
       {d.branch && <p style={{ margin: 0 }}>Branch: <span className="mono">{d.branch}</span></p>}
-      {d.cost_usd != null && <p style={{ margin: 0 }}>Custo: {usd(d.cost_usd)}</p>}
+      {d.cost_restricted
+        ? <p style={{ margin: 0 }}>Custo: {CUSTO_RESTRITO}</p>
+        : d.cost_usd != null && <p style={{ margin: 0 }}>Custo: {usd(d.cost_usd)}</p>}
       {d.decisions.length > 0 && (
         <DevGroup title="Decisões">
           {d.decisions.map((x, i) => <li key={i} style={{ whiteSpace: 'pre-wrap' }}>{x.what} — {x.why}</li>)}

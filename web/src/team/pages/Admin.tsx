@@ -4,7 +4,7 @@ import { errText, teamApi } from '../api'
 import { copyText } from '../clipboard'
 import { useMe, useMembers, useProjects } from '../queries'
 import type { Device, Member, Project } from '../types'
-import { ErrorLine, btn, btnPrimary, input, label, panel, when } from '../ui'
+import { ErrorLine, btn, btnPrimary, input, label, panel, pode, when } from '../ui'
 
 const row = { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } as const
 
@@ -233,14 +233,20 @@ function Settings() {
 export function Admin() {
   const me = useMe()
   if (me.isPending) return <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
-  if (me.data?.role !== 'admin') return <ErrorLine text="Só administradores acessam esta página." />
+  const admin = me.data?.role === 'admin'
+  const config = pode(me.data, 'configurar_time')
+  if (!me.data || (!admin && !config)) return <ErrorLine text="Só administradores acessam esta página." />
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
       <h1 style={{ fontSize: 22 }}>Time</h1>
-      <Settings />
-      <Members meId={me.data.id} />
-      <Projects />
-      <Devices />
+      {config && <Settings />}
+      {admin && (
+        <>
+          <Members meId={me.data.id} />
+          <Projects />
+          <Devices />
+        </>
+      )}
     </div>
   )
 }
