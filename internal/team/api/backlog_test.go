@@ -1,6 +1,9 @@
 package api
 
 import (
+	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
 	"testing"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
@@ -49,5 +52,42 @@ func TestBacklog_VelocidadeNulaSemSprintEncerrado(t *testing.T) {
 	}
 	if o, _ := m["origins"].([]any); len(o) == 0 || o[0] != "Web do time" {
 		t.Fatalf("origins = %v", m["origins"])
+	}
+}
+
+func TestTeamStatus_ContaMembrosEDispositivos(t *testing.T) {
+	e := novoEnv(t)
+	agora := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC)
+	visto := func(tok string, at time.Time) {
+		t.Helper()
+		if _, _, err := e.st.DeviceByToken(hashToken(tok), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vivo := e.pareia("vivo")
+	visto(vivo.Token, agora.Add(-5*time.Minute))
+	velho := e.pareia("velho")
+	visto(velho.Token, agora.Add(-11*time.Minute))
+	revogado := e.pareia("revogado")
+	visto(revogado.Token, agora.Add(-time.Minute))
+	if err := e.st.RevokeDevice(revogado.DeviceID, agora); err != nil {
+		t.Fatal(err)
+	}
+	e.pareia("sem-noticia")
+	hash, _ := auth.HashPassword("senha-segura-1")
+	extra, err := e.st.CreateMember("c@x.com", "Cris", "membro", hash, agora)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RemoveMember(extra.ID, e.admin.ID, "web", agora); err != nil {
+		t.Fatal(err)
+	}
+	rr := e.mem("GET", "/api/team-status", nil)
+	if rr.Code != 200 {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	got := jsonOf[map[string]int](t, rr)
+	if got["members"] != 2 || got["devices_synced"] != 1 {
+		t.Fatalf("team-status = %v", got)
 	}
 }

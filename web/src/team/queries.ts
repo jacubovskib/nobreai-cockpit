@@ -17,3 +17,8 @@ export const cardDetailQuery = (key: string) => ({
 export interface TeamSettings { name: string; key_prefix: string; stale_after_min?: number
   po_member_id?: number | null; timezone?: string; sprint_days?: number; forecast_mode?: string }
 export const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () => teamApi<TeamSettings>('/api/settings'), retry: false })
+
+export type TeamStatus = { members: number; devices_synced: number }
+// Rodapé da barra lateral: recarrega a cada 30 s; falhar quer dizer "sem conexão".
+export const useTeamStatus = () =>
+  useQuery({ queryKey: ['team-status'], queryFn: () => teamApi<TeamStatus>('/api/team-status'), refetchInterval: 30_000, retry: false })

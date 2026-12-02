@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { teamFetch } from './api'
-import { useMe } from './queries'
+import { useMe, useSettings, useTeamStatus } from './queries'
 import { Admin } from './pages/Admin'
 import { AcceptInvite } from './pages/AcceptInvite'
 import { Backlog } from './pages/Backlog'
@@ -14,8 +14,12 @@ import { NewCard } from './pages/NewCard'
 import { ResetPassword } from './pages/ResetPassword'
 import { btn, pode, voltaPara } from './ui'
 
+const secao = { margin: '0 8px 4px', fontSize: 11, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-2)' }
+
 function Shell() {
   const me = useMe()
+  const settings = useSettings()
+  const ts = useTeamStatus()
   const nav = useNavigate()
   const qc = useQueryClient()
   const [logoutError, setLogoutError] = useState('')
@@ -33,21 +37,40 @@ function Shell() {
   }
   if (me.isPending) return <p style={{ padding: 24, color: 'var(--text-2)' }}>Carregando…</p>
   if (me.isError) return <p role="alert" style={{ padding: 24, color: 'var(--err)' }}>Não foi possível entrar. <Link to="/login">Ir para o login</Link></p>
-  const link = ({ isActive }: { isActive: boolean }) => ({ color: isActive ? '#fff' : 'var(--nav-text)', textDecoration: 'none', fontWeight: isActive ? 600 : 400 })
+  const link = ({ isActive }: { isActive: boolean }) => (isActive ? 'active' : undefined)
   return (
-    <>
-      <header style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center', padding: '12px 32px', borderBottom: '1px solid var(--border)', background: 'var(--sidebar)' }}>
-        <strong style={{ marginRight: 8 }}>NobreAI Cockpit · time</strong>
-        <NavLink to="/" end style={link}>Board</NavLink>
-        <NavLink to="/backlog" style={link}>Backlog</NavLink>
-        {(pode(me.data, 'editar_backlog') || pode(me.data, 'editar_epico')) && <NavLink to="/novo" style={link}>Nova história</NavLink>}
-        {(me.data.role === 'admin' || pode(me.data, 'configurar_time')) && <NavLink to="/time" style={link}>Time</NavLink>}
-        <span style={{ marginLeft: 'auto', color: 'var(--text-2)' }}>{me.data.name}</span>
-        <button type="button" style={btn} onClick={logout}>Sair</button>
-        {logoutError && <span role="alert" style={{ color: 'var(--err)', fontSize: 13 }}>{logoutError}</span>}
-      </header>
-      <main className="main"><Outlet /></main>
-    </>
+    <div className="team-shell">
+      <aside className="team-sidebar">
+        <div className="team-brand">
+          <strong>NobreAI Cockpit</strong>
+          <span className="team-sub">time · servidor do time</span>
+          {settings.data && <span className="team-name">{settings.data.name}</span>}
+        </div>
+        <nav className="team-nav" aria-label="Principal">
+          <div className="team-section">
+            <span style={secao}>Produto</span>
+            <NavLink to="/backlog" className={link}>Backlog</NavLink>
+            {(pode(me.data, 'editar_backlog') || pode(me.data, 'editar_epico')) && <NavLink to="/novo" className={link}>Nova história</NavLink>}
+          </div>
+          <div className="team-section">
+            <span style={secao}>Engenharia</span>
+            <NavLink to="/" end className={link}>Board dos agentes</NavLink>
+          </div>
+        </nav>
+        <div className="team-foot">
+          {(me.data.role === 'admin' || pode(me.data, 'configurar_time')) && <NavLink to="/time" className={link}>Time</NavLink>}
+          <span className="team-me">{me.data.name}</span>
+          <button type="button" style={btn} onClick={logout}>Sair</button>
+          {logoutError && <span role="alert" style={{ color: 'var(--err)', fontSize: 13 }}>{logoutError}</span>}
+          <span className="team-conn" style={{ color: ts.isSuccess ? 'var(--text)' : 'var(--text-2)' }}>
+            <span aria-hidden="true" className="team-dot" style={{ background: ts.isSuccess ? 'var(--ok)' : '#6b7280' }} />
+            {ts.isSuccess ? 'servidor do time conectado' : ts.isPending ? 'conectando ao servidor do time…' : 'sem conexão com o servidor do time'}
+          </span>
+          {ts.isSuccess && <span className="team-count">{ts.data.members} membros · {ts.data.devices_synced} nobred sincronizados</span>}
+        </div>
+      </aside>
+      <main className="main team-content"><Outlet /></main>
+    </div>
   )
 }
 

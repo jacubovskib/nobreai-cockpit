@@ -108,7 +108,7 @@ export function Board() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-end' }}>
-        <h1 style={{ fontSize: 22, marginRight: 'auto' }}>Board</h1>
+        <h1 style={{ fontSize: 22, marginRight: 'auto' }}>Board dos agentes</h1>
         <div>
           <label style={label} htmlFor="f-projeto">Projeto</label>
           <select id="f-projeto" style={input} value={projeto} onChange={(e) => setParam('projeto', e.target.value)}>

@@ -229,3 +229,18 @@ func (s *Store) RevokeDevice(id int64, at time.Time) error {
 		return stopDeviceCards(tx, `id = ?`, at, id)
 	})
 }
+
+// TeamStatus conta os membros ativos e os dispositivos ativos (não revogados,
+// de membro não removido) com notícia desde `since`.
+func (s *Store) TeamStatus(since time.Time) (members, devicesSynced int, err error) {
+	err = s.DB.QueryRow(`SELECT COUNT(*) FROM members WHERE removed_at IS NULL`).Scan(&members)
+	if err != nil {
+		return 0, 0, mapErr(err)
+	}
+	err = s.DB.QueryRow(`SELECT COUNT(*) FROM devices d JOIN members m ON m.id = d.member_id
+ WHERE d.revoked_at IS NULL AND m.removed_at IS NULL AND d.last_seen_at >= ?`, fmtTime(since)).Scan(&devicesSynced)
+	if err != nil {
+		return 0, 0, mapErr(err)
+	}
+	return members, devicesSynced, nil
+}

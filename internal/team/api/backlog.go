@@ -30,3 +30,13 @@ func (s *server) moveBacklog(w http.ResponseWriter, r *http.Request, me store.Me
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// teamStatus alimenta o rodapé da barra lateral: membros e dispositivos com notícia recente.
+func (s *server) teamStatus(w http.ResponseWriter, r *http.Request, me store.Member) {
+	members, synced, err := s.st.TeamStatus(s.deps.Now().Add(-s.deps.StaleAfter))
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"members": members, "devices_synced": synced})
+}

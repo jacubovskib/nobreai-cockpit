@@ -198,7 +198,7 @@ describe('Admin', () => {
   it('membro comum não vê a aba Time', async () => {
     mockFetch({ 'GET /api/me': beto, 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] })
     wrap(<App />, '/')
-    await screen.findByRole('heading', { name: 'Board' })
+    await screen.findByRole('heading', { name: 'Board dos agentes' })
     expect(screen.queryByRole('link', { name: 'Time' })).toBeNull()
   })
   it('membro comum em /time vê aviso', async () => {
