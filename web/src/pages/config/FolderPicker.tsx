@@ -14,7 +14,8 @@ function crumbs(path: string): { label: string; path: string }[] {
 }
 
 // Seletor de pastas: só nomes de subpastas, dentro da home (o daemon recusa o resto).
-export function FolderPicker({ start, onUse, onCancel }: { start?: string; onUse: (path: string) => void; onCancel: () => void }) {
+// listMaxHeight: num diálogo, a lista rola sozinha e os botões ficam à vista.
+export function FolderPicker({ start, onUse, onCancel, listMaxHeight }: { start?: string; onUse: (path: string) => void; onCancel: () => void; listMaxHeight?: string }) {
   const [path, setPath] = useState(start ?? '')
   const [paste, setPaste] = useState('')
   const q = useQuery({
@@ -51,7 +52,7 @@ export function FolderPicker({ start, onUse, onCancel }: { start?: string; onUse
       <ErrorLine error={q.error} />
       {data && data.dirs.length === 0 && <p style={muted}>Nenhuma subpasta.</p>}
       {data && data.dirs.length > 0 && (
-        <ul aria-label="Subpastas" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 4 }}>
+        <ul aria-label="Subpastas" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 4, ...(listMaxHeight ? { maxHeight: listMaxHeight, overflowY: 'auto' } : {}) }}>
           {data.parent !== '' && <li><button type="button" style={{ ...btn, width: '100%' }} onClick={() => setPath(data.parent)}>.. (pasta acima)</button></li>}
           {data.dirs.map((d) => (
             <li key={d.path}>

@@ -169,7 +169,7 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
         {other && picking && (
           <div role="group" aria-label="Escolher pasta" style={field}>
             Pasta
-            <FolderPicker start={path || undefined} onCancel={() => setPicking(false)} onUse={(p) => { setPath(p); setPicking(false); edited() }} />
+            <FolderPicker start={path || undefined} listMaxHeight="32vh" onCancel={() => setPicking(false)} onUse={(p) => { setPath(p); setPicking(false); edited() }} />
           </div>
         )}
         {other && !picking && (
