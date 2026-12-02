@@ -1,6 +1,6 @@
 # Tipo, épico, prioridade, pontos e labels no servidor do time (NAC-88 parte 1)
 
-Status: rascunho, esperando o usuário aprovar as escolhas marcadas com
+Status: aprovada pelo usuário em 2026-12-02, com as escolhas marcadas com
 **(escolha do Claude)**.
 
 ## Por quê
