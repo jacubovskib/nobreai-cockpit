@@ -65,7 +65,17 @@ func (s *server) listCards(w http.ResponseWriter, r *http.Request, me store.Memb
 		fail(w, err, "")
 		return
 	}
+	ptrs := make([]*store.Card, len(cards))
+	for i := range cards {
+		ptrs[i] = &cards[i]
+	}
+	s.filtraCusto(me, ptrs...)
 	writeJSON(w, http.StatusOK, cards)
+}
+
+// filtraCusto é o único chamador de store.FilterCost: toda resposta que leva card passa por aqui.
+func (s *server) filtraCusto(me store.Member, cs ...*store.Card) {
+	store.FilterCost(scrumMember(me), s.can, cs...)
 }
 
 func (s *server) createCard(w http.ResponseWriter, r *http.Request, me store.Member) {
@@ -92,6 +102,7 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request, me store.Mem
 		fail(w, err, msgRemovido)
 		return
 	}
+	s.filtraCusto(me, &c)
 	writeJSON(w, http.StatusCreated, c)
 }
 
@@ -164,6 +175,7 @@ func (s *server) getCard(w http.ResponseWriter, r *http.Request, me store.Member
 			}
 		}
 	}
+	s.filtraCusto(me, &c)
 	writeJSON(w, http.StatusOK, map[string]any{"card": c, "questions": qs, "changes": chs, "members_by_id": ms})
 }
 
@@ -201,6 +213,7 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		fail(w, err, msgRemovido)
 		return
 	}
+	s.filtraCusto(me, &c)
 	writeJSON(w, http.StatusOK, map[string]any{"card": c, "changes": chs})
 }
 
@@ -224,6 +237,7 @@ func (s *server) approve(w http.ResponseWriter, r *http.Request, me store.Member
 		fail(w, err, s.msgTransicao(r.PathValue("key"), err))
 		return
 	}
+	s.filtraCusto(me, &c)
 	writeJSON(w, http.StatusOK, c)
 }
 
@@ -246,6 +260,7 @@ func (s *server) returnCard(w http.ResponseWriter, r *http.Request, me store.Mem
 		fail(w, err, s.msgTransicao(r.PathValue("key"), err))
 		return
 	}
+	s.filtraCusto(me, &c)
 	writeJSON(w, http.StatusOK, map[string]any{"card": c, "question": q})
 }
 
@@ -261,6 +276,7 @@ func (s *server) cancel(w http.ResponseWriter, r *http.Request, me store.Member)
 		fail(w, err, msgCancelado)
 		return
 	}
+	s.filtraCusto(me, &c)
 	writeJSON(w, http.StatusOK, c)
 }
 

@@ -25,7 +25,10 @@ type Field struct {
 // última notícia do dispositivo dono.
 type DevFields struct {
 	syncproto.Dev
-	LastSeen *time.Time `json:"last_seen"`
+	// Sessions faz sombra de Dev.Sessions: o encoding/json usa o campo mais raso.
+	Sessions       []SessionView `json:"sessions"`
+	CostRestricted bool          `json:"cost_restricted"`
+	LastSeen       *time.Time    `json:"last_seen"`
 }
 
 // Card é um card do time.
@@ -45,6 +48,9 @@ type Card struct {
 	CreatedAt     time.Time     `json:"created_at"`
 	CanceledAt    *time.Time    `json:"canceled_at"`
 	Dev           DevFields     `json:"dev"`
+
+	// OwnerMemberID é o membro do dispositivo dono (mesmo revogado); nil = card da web.
+	OwnerMemberID *int64 `json:"-"`
 
 	// Sincronização: Synced = tem dispositivo dono e a sincronização não foi
 	// desligada; Live = sessão viva no último retrato.
@@ -95,23 +101,25 @@ const cardCols = `id, key, project_id,
  done_when, done_when_at, done_when_by, done_when_origin,
  assignee_id, assigned_by, assigned_at, col, created_by, created_origin, created_at, canceled_at, dev_json,
  (owner_device_id IS NOT NULL AND sync_stopped_at IS NULL), live, sync_stopped_at,
- (SELECT last_seen_at FROM devices WHERE devices.id = cards.owner_device_id)`
+ (SELECT last_seen_at FROM devices WHERE devices.id = cards.owner_device_id),
+ (SELECT member_id FROM devices WHERE devices.id = cards.owner_device_id)`
 
 func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 	var c Card
 	var titleAt, goalAt, doneAt, createdAt, devJSON, col string
-	var assignee, assignedBy sql.NullInt64
+	var assignee, assignedBy, ownerMember sql.NullInt64
 	var assignedAt, canceledAt, stoppedAt, lastSeen sql.NullString
 	if err := sc.Scan(&c.ID, &c.Key, &c.ProjectID,
 		&c.Title.Value, &titleAt, &c.Title.UpdatedBy, &c.Title.Origin,
 		&c.Goal.Value, &goalAt, &c.Goal.UpdatedBy, &c.Goal.Origin,
 		&c.DoneWhen.Value, &doneAt, &c.DoneWhen.UpdatedBy, &c.DoneWhen.Origin,
 		&assignee, &assignedBy, &assignedAt, &col, &c.CreatedBy, &c.CreatedOrigin, &createdAt, &canceledAt, &devJSON,
-		&c.Synced, &c.Live, &stoppedAt, &lastSeen); err != nil {
+		&c.Synced, &c.Live, &stoppedAt, &lastSeen, &ownerMember); err != nil {
 		return Card{}, mapErr(err)
 	}
 	c.Title.UpdatedAt, c.Goal.UpdatedAt, c.DoneWhen.UpdatedAt = parseTime(titleAt), parseTime(goalAt), parseTime(doneAt)
 	c.AssigneeID, c.AssignedBy = ptrInt(assignee), ptrInt(assignedBy)
+	c.OwnerMemberID = ptrInt(ownerMember)
 	c.AssignedAt, c.CanceledAt = parseTimePtr(assignedAt), parseTimePtr(canceledAt)
 	c.SyncStoppedAt = parseTimePtr(stoppedAt)
 	c.Column = domain.Column(col)
@@ -135,8 +143,10 @@ func (d *DevFields) fill() {
 	if d.Todos == nil {
 		d.Todos = []syncproto.Todo{}
 	}
+	// Nunca leia d.Dev.Sessions: fica sempre nil depois do Unmarshal (a sombra
+	// d.Sessions recebe o JSON).
 	if d.Sessions == nil {
-		d.Sessions = []syncproto.Session{}
+		d.Sessions = []SessionView{}
 	}
 }
 
