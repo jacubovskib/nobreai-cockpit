@@ -4,6 +4,7 @@
 package syncproto
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"net/url"
@@ -110,7 +111,46 @@ type Snapshot struct {
 	Live      bool          `json:"live"`
 	Dev       Dev           `json:"dev"`
 	Questions []Question    `json:"questions"`
+	// Campos de produto: nil (ou Points sem Set) = o nobred não mandou, e o
+	// servidor não muda nada. EpicKey "" = sem épico.
+	Type     *string   `json:"type,omitempty"`
+	EpicKey  *string   `json:"epic_key,omitempty"`
+	Priority *string   `json:"priority,omitempty"`
+	Points   OptPoints `json:"points,omitzero"`
+	Labels   *[]string `json:"labels,omitempty"`
 }
+
+// OptPoints distingue pontos ausentes, null ("sem pontos") e número no JSON.
+type OptPoints struct {
+	Set   bool     // o campo veio no JSON
+	Value *float64 // nil = "sem pontos"
+}
+
+// MarshalJSON escreve null para "sem pontos" e o número nos demais casos.
+func (p OptPoints) MarshalJSON() ([]byte, error) {
+	if p.Value == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(*p.Value)
+}
+
+// UnmarshalJSON marca o campo como enviado; null vira Value nil.
+func (p *OptPoints) UnmarshalJSON(b []byte) error {
+	p.Set = true
+	if string(b) == "null" {
+		p.Value = nil
+		return nil
+	}
+	var v float64
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	p.Value = &v
+	return nil
+}
+
+// IsZero faz o omitzero esconder o campo quando não foi enviado.
+func (p OptPoints) IsZero() bool { return !p.Set }
 
 // TeamProject é um projeto do servidor do time.
 type TeamProject struct {
