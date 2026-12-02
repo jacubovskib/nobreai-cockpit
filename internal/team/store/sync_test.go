@@ -846,6 +846,17 @@ func TestApplySnapshot_AtividadePlanoEOndeParei(t *testing.T) {
 	if got.Dev.WhereStopped != longo {
 		t.Fatal("onde parei completo não ficou no card")
 	}
+	// 4. Hora local do onde parei no futuro vira a hora de chegada.
+	at4 := at1.Add(3 * time.Minute)
+	futuro := at4.Add(time.Hour)
+	snap.Dev.WhereStopped, snap.Dev.WhereStoppedAt = "outro ponto", &futuro
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at4); err != nil {
+		t.Fatal(err)
+	}
+	ws = filtra("where_stopped")
+	if len(ws) != 2 || ws[1].New != "outro ponto" || !ws[1].At.Equal(at4) {
+		t.Fatalf("onde parei do futuro = %+v", ws)
+	}
 }
 
 func TestApplySnapshot_PlanoInvalido(t *testing.T) {
