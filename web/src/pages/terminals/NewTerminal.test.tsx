@@ -153,6 +153,27 @@ describe('NewTerminal', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
+  it('o foco vai a Colar caminho ao abrir o seletor e volta ao botão ao fechar', async () => {
+    stub()
+    setup()
+    await ready()
+    fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
+    expect(screen.getByLabelText('Colar caminho')).toHaveFocus()
+    await screen.findByRole('button', { name: /^loja\// })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByRole('button', { name: 'Escolher pasta…' })).toHaveFocus()
+  })
+
+  it('projetos que chegam com o seletor aberto: Esc fecha o diálogo de primeira', async () => {
+    stub()
+    const { onClose, setProjects } = setup({ projects: [] })
+    await waitFor(() => expect(screen.getByLabelText('Agente')).toHaveValue('claude'))
+    fireEvent.click(screen.getByRole('button', { name: 'Escolher pasta…' }))
+    setProjects(PROJECTS)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalled()
+  })
+
   it('Enter em Colar caminho navega no seletor e não cria o terminal', async () => {
     const f = stub()
     setup()
@@ -189,10 +210,10 @@ describe('NewTerminal', () => {
     const f = stub()
     const { onCreated } = setup()
     await ready()
-    await pick('/tmp/x')
+    await pick('/h/u/loja')
     fireEvent.click(create())
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith('new1'))
-    expect(posts(f)[0].body).toEqual({ agent: 'claude', dir: '/tmp/x' })
+    expect(posts(f)[0].body).toEqual({ agent: 'claude', dir: '/h/u/loja' })
   })
 
   it('com card usa o continue em background e chama onCreated(terminal_id)', async () => {
@@ -281,9 +302,9 @@ describe('NewTerminal', () => {
     await fail()
     fireEvent.change(screen.getByLabelText('Projeto'), { target: { value: 'outra' } })
     expect(screen.queryByRole('alert')).toBeNull()
-    await pick('/tmp/x')
+    await pick('/h/u/loja')
     await fail()
-    await pick('/tmp/y')
+    await pick('/h/u/solo')
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -410,11 +431,11 @@ describe('NewTerminal', () => {
     opener.remove()
   })
 
-  it('Enter no formulário cria; dois envios seguidos fazem um POST só', async () => {
+  it('enviar o formulário duas vezes seguidas faz um POST só', async () => {
     const f = stub()
     const { onCreated } = setup()
     await ready()
-    await pick('/tmp/x')
+    await pick('/h/u/loja')
     const form = screen.getByLabelText('Título').closest('form')!
     expect(form).not.toBeNull()
     fireEvent.submit(form)

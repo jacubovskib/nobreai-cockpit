@@ -110,7 +110,7 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   onKey.current = (e) => {
     if (e.isComposing || e.defaultPrevented) return
     // Com o seletor aberto, Esc só fecha o seletor.
-    if (e.key === 'Escape') { e.preventDefault(); if (picking) setPicking(false); else close() }
+    if (e.key === 'Escape') { e.preventDefault(); if (other && picking) setPicking(false); else close() }
   }
   useEffect(() => {
     const h = (e: KeyboardEvent) => onKey.current(e)
@@ -121,6 +121,14 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   // Foco: entra no Título e, ao fechar, volta para onde estava (o botão
   // "Novo terminal"), como no TerminalPanel.
   const titleRef = useRef<HTMLInputElement>(null)
+  // Ao fechar o seletor, o foco volta ao botão que o abre (senão cairia no
+  // body, fora da armadilha de Tab).
+  const pickBtn = useRef<HTMLButtonElement>(null)
+  const wasPicking = useRef(false)
+  useEffect(() => {
+    if (wasPicking.current && !picking) pickBtn.current?.focus()
+    wasPicking.current = picking
+  }, [picking])
   const before = useRef<Element | null>(typeof document === 'undefined' ? null : document.activeElement)
   useEffect(() => {
     titleRef.current?.focus()
@@ -169,7 +177,7 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
         {other && picking && (
           <div role="group" aria-label="Escolher pasta" style={field}>
             Pasta
-            <FolderPicker start={path || undefined} listMaxHeight="32vh" onCancel={() => setPicking(false)} onUse={(p) => { setPath(p); setPicking(false); edited() }} />
+            <FolderPicker start={path || undefined} listMaxHeight="32vh" autoFocus onCancel={() => setPicking(false)} onUse={(p) => { setPath(p); setPicking(false); edited() }} />
           </div>
         )}
         {other && !picking && (
@@ -179,7 +187,7 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
               <span aria-label="Pasta escolhida" style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere', fontFamily: 'var(--mono)', color: path ? 'var(--text)' : 'var(--text-2)' }}>
                 {path || 'Nenhuma pasta escolhida'}
               </span>
-              <button type="button" style={btn} onClick={() => setPicking(true)}>{path ? 'Trocar pasta…' : 'Escolher pasta…'}</button>
+              <button ref={pickBtn} type="button" style={btn} onClick={() => setPicking(true)}>{path ? 'Trocar pasta…' : 'Escolher pasta…'}</button>
             </div>
           </div>
         )}
