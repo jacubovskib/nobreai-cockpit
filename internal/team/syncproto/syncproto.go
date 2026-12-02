@@ -92,7 +92,7 @@ type Session struct {
 type PlanTask struct {
 	N      int    `json:"n"`
 	Title  string `json:"title"`  // até MaxTitle
-	Status string `json:"status"` // a_fazer | andamento | revisao | concluida
+	Status string `json:"status"` // a_fazer | em_andamento | em_revisao | concluida
 }
 
 // Plan é o plano do card: contagem e tarefas.
