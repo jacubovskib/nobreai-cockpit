@@ -152,3 +152,73 @@ func (s *Store) SetCriteria(key string, list []CriterionInput, by int64, origin 
 	}
 	return out, nil
 }
+
+var (
+	errCriterioAceito    = fmt.Errorf("%w: critério de item aceito não muda", ErrConflict)
+	errCriterioCancelado = fmt.Errorf("%w: o card foi cancelado", ErrConflict)
+)
+
+// CheckCriterion marca ou desmarca um critério. Marcar grava hora, membro e origem;
+// desmarcar limpa os três e mantém a nota. Já no estado pedido devolve o critério
+// como está, sem histórico. Critério removido ou inexistente é ErrNotFound; de item
+// aceito ou cancelado é ErrConflict. Grava card_changes "criteria" ("☐ texto" ↔ "☑ texto").
+func (s *Store) CheckCriterion(id int64, checked bool, by int64, origin string, at time.Time) (Criterion, error) {
+	var out Criterion
+	err := s.tx(func(tx *sql.Tx) error {
+		var cardID int64
+		if err := tx.QueryRow(`SELECT card_id FROM criteria WHERE id = ? AND removed_at IS NULL`, id).Scan(&cardID); err != nil {
+			return mapErr(err)
+		}
+		var accepted, canceled sql.NullString
+		if err := tx.QueryRow(`SELECT accepted_at, canceled_at FROM cards WHERE id = ?`, cardID).Scan(&accepted, &canceled); err != nil {
+			return mapErr(err)
+		}
+		if accepted.Valid {
+			return errCriterioAceito
+		}
+		if canceled.Valid {
+			return errCriterioCancelado
+		}
+		cur, err := criteriaOf(tx, cardID)
+		if err != nil {
+			return err
+		}
+		for _, c := range cur {
+			if c.ID == id {
+				out = c
+			}
+		}
+		if (out.CheckedAt != nil) == checked {
+			return nil
+		}
+		if checked {
+			_, err = tx.Exec(`UPDATE criteria SET checked_at = ?, checked_by = ?, checked_origin = ? WHERE id = ?`, fmtTime(at), by, origin, id)
+		} else {
+			_, err = tx.Exec(`UPDATE criteria SET checked_at = NULL, checked_by = NULL, checked_origin = '' WHERE id = ?`, id)
+		}
+		if err != nil {
+			return err
+		}
+		old, new := "☑ "+out.Text, "☐ "+out.Text
+		if checked {
+			old, new = new, old
+		}
+		if _, err := addChange(tx, cardID, by, "criteria", old, new, origin, at); err != nil {
+			return err
+		}
+		cur, err = criteriaOf(tx, cardID)
+		if err != nil {
+			return err
+		}
+		for _, c := range cur {
+			if c.ID == id {
+				out = c
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Criterion{}, err
+	}
+	return out, nil
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -229,4 +230,39 @@ func TestRotasItem_ReturnDeCardSegueComoHoje(t *testing.T) {
 	}](t, rr); got.Card.Column != domain.Pausado {
 		t.Fatalf("card = %+v", got.Card)
 	}
+}
+
+func TestRotasCriterio_Marcar(t *testing.T) {
+	e := novoEnv(t)
+	rr := e.mem("POST", "/api/cards", map[string]any{"title": "Item", "type": "historia", "criteria": []string{"abre a tela"}})
+	wantErr(t, rr, 201, "")
+	it := jsonOf[store.Card](t, rr)
+	cs, err := e.st.Criteria(it.ID)
+	if err != nil || len(cs) != 1 {
+		t.Fatalf("critérios = %+v %v", cs, err)
+	}
+	url := "/api/criteria/" + strconv.FormatInt(cs[0].ID, 10) + "/check"
+	rr = e.mem("POST", url, map[string]any{"checked": true})
+	wantErr(t, rr, 200, "")
+	got := jsonOf[store.Criterion](t, rr)
+	if got.CheckedAt == nil || got.CheckedBy == nil || *got.CheckedBy != e.membro.ID || got.CheckedOrigin != "web" {
+		t.Fatalf("marcado = %+v", got)
+	}
+	rr = e.mem("POST", url, map[string]any{"checked": false})
+	wantErr(t, rr, 200, "")
+	if got := jsonOf[store.Criterion](t, rr); got.CheckedAt != nil {
+		t.Fatalf("desmarcado = %+v", got)
+	}
+	wantErr(t, e.mem("POST", url, map[string]any{"checked": true, "x": 1}), 400, "JSON inválido")
+	wantErr(t, e.mem("POST", "/api/criteria/9999/check", map[string]any{"checked": true}), 404, "não encontrado")
+	wantErr(t, e.mem("POST", "/api/criteria/abc/check", map[string]any{"checked": true}), 404, "não encontrado")
+	if _, err := e.st.DB.Exec(`UPDATE cards SET accepted_at = ? WHERE id = ?`, "2026-11-19T10:00:00Z", it.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, e.mem("POST", url, map[string]any{"checked": true}), 409, "critério de item aceito não muda")
+}
+
+func TestRotasCriterio_Politica(t *testing.T) {
+	e := novoEnvDeps(t, recusaSo(scrum.MarcarCriterio))
+	wantErr(t, e.adm("POST", "/api/criteria/1/check", map[string]any{"checked": true}), 403, "recusado: marcar_criterio")
 }

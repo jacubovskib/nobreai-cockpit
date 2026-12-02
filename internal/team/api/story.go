@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/scrum"
@@ -64,4 +65,28 @@ func (s *server) returnItem(w http.ResponseWriter, r *http.Request, me store.Mem
 	}
 	s.filtraCusto(me, &c)
 	writeJSON(w, http.StatusOK, map[string]any{"card": c, "question": q})
+}
+
+// checkCriterion marca ou desmarca um critério de aceite do item.
+func (s *server) checkCriterion(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.MarcarCriterio, scrum.Alvo{}) {
+		return
+	}
+	var in struct {
+		Checked bool `json:"checked"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		fail(w, store.ErrNotFound, "")
+		return
+	}
+	c, err := s.st.CheckCriterion(id, in.Checked, me.ID, origem, s.deps.Now())
+	if err != nil {
+		fail(w, err, conflito(err, ""))
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
 }
