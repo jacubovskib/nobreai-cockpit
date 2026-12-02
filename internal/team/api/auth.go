@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
+	"github.com/nobretech/nobreai-cockpit/internal/team/scrum"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 )
 
@@ -126,5 +127,8 @@ func (s *server) resetPassword(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) me(w http.ResponseWriter, r *http.Request, me store.Member) {
-	writeJSON(w, http.StatusOK, me)
+	writeJSON(w, http.StatusOK, struct {
+		store.Member
+		Can []scrum.Action `json:"can"`
+	}{me, scrum.Allowed(s.can, scrumMember(me))})
 }

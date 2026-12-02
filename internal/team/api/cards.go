@@ -9,6 +9,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/team/cardmd"
+	"github.com/nobretech/nobreai-cockpit/internal/team/scrum"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 )
 
@@ -68,6 +69,9 @@ func (s *server) listCards(w http.ResponseWriter, r *http.Request, me store.Memb
 }
 
 func (s *server) createCard(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.EditarBacklog, scrum.Alvo{}) {
+		return
+	}
 	var in struct {
 		ProjectID  int64  `json:"project_id"`
 		Title      string `json:"title"`
@@ -164,6 +168,9 @@ func (s *server) getCard(w http.ResponseWriter, r *http.Request, me store.Member
 }
 
 func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.EditarBacklog, scrum.Alvo{}) {
+		return
+	}
 	var in struct {
 		Title      *string         `json:"title"`
 		Goal       *string         `json:"goal"`
@@ -209,6 +216,9 @@ func (s *server) msgTransicao(key string, err error) string {
 }
 
 func (s *server) approve(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.Aceitar, scrum.Alvo{}) {
+		return
+	}
 	c, err := s.st.Approve(r.PathValue("key"), me.ID, origem, s.deps.Now())
 	if err != nil {
 		fail(w, err, s.msgTransicao(r.PathValue("key"), err))
@@ -218,6 +228,9 @@ func (s *server) approve(w http.ResponseWriter, r *http.Request, me store.Member
 }
 
 func (s *server) returnCard(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.Devolver, scrum.Alvo{}) {
+		return
+	}
 	var in struct {
 		Question string `json:"question"`
 	}
@@ -237,6 +250,9 @@ func (s *server) returnCard(w http.ResponseWriter, r *http.Request, me store.Mem
 }
 
 func (s *server) cancel(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.Cancelar, scrum.Alvo{}) {
+		return
+	}
 	if s.cardSincronizado(w, r.PathValue("key")) {
 		return
 	}

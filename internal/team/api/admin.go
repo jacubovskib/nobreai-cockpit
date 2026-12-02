@@ -10,6 +10,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
 	"github.com/nobretech/nobreai-cockpit/internal/team/repourl"
+	"github.com/nobretech/nobreai-cockpit/internal/team/scrum"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 )
 
@@ -44,6 +45,9 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, me store.Membe
 }
 
 func (s *server) putSettings(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.ConfigurarTime, scrum.Alvo{}) {
+		return
+	}
 	var in struct {
 		Name      string `json:"name"`
 		KeyPrefix string `json:"key_prefix"`
