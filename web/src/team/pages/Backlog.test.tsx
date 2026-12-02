@@ -43,6 +43,8 @@ describe('Backlog', () => {
     expect(screen.getByText(/Arraste histórias para o Sprint 15\./)).toBeInTheDocument()
     expect(screen.getByDisplayValue('Entregar o login')).toBeInTheDocument()
     expect(screen.getByText('3 histórias · 6 pts estimados · 2 prontas')).toBeInTheDocument()
+    expect(screen.getByText('Produto escreve no assistente que preferir. O Cockpit recebe pelo conector MCP ou pelo markdown colado, e a história entra aqui com a origem anotada.')).toBeInTheDocument()
+    expect(screen.getByText('Web do time')).toBeInTheDocument()
     expect(screen.queryByText(/dez|nov|\d{4}-\d{2}/)).toBeNull()
   })
   it('Iniciar sprint fica desabilitado com sprint ativo e mostra a dica', async () => {

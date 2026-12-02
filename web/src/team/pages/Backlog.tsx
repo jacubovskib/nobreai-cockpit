@@ -204,7 +204,7 @@ export function Backlog() {
           <Refino key={selecionada.key} r={selecionada} editavel={pode(me.data, 'estimar')} onSaved={() => { refresh(); qc.invalidateQueries({ queryKey: ['card', selecionada.key] }) }} />
         ) : <p style={{ ...sub, margin: 0 }}>Clique numa história para refinar.</p>}
         <h3 style={{ margin: '8px 0 0', fontSize: 13 }}>De onde vêm as histórias</h3>
-        <p style={{ ...sub, margin: 0 }}>Cada história guarda de onde veio: do agente por MCP, de um markdown colado, da web do time ou do agente de um dev.</p>
+        <p style={{ ...sub, margin: 0 }}>Produto escreve no assistente que preferir. O Cockpit recebe pelo conector MCP ou pelo markdown colado, e a história entra aqui com a origem anotada.</p>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {v.origins.map((o) => <span key={o} style={{ ...sub, border: '1px solid var(--border)', borderRadius: 12, padding: '2px 8px' }}>{o}</span>)}
         </div>
