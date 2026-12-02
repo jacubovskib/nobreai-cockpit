@@ -459,8 +459,8 @@ func openLinesTx(tx *sql.Tx, sprintID int64) ([]linhaAberta, error) {
 }
 
 // pointChangesTx lê as mudanças de pontos do card, para o PointsAt.
-func pointChangesTx(tx *sql.Tx, cardID int64) ([]scrum.PointChange, error) {
-	rows, err := tx.Query(`SELECT old, new, at FROM card_changes WHERE card_id = ? AND field = 'points' ORDER BY id`, cardID)
+func pointChangesTx(q querier, cardID int64) ([]scrum.PointChange, error) {
+	rows, err := q.Query(`SELECT old, new, at FROM card_changes WHERE card_id = ? AND field = 'points' ORDER BY id`, cardID)
 	if err != nil {
 		return nil, err
 	}

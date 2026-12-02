@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -265,4 +266,80 @@ func TestRotasCriterio_Marcar(t *testing.T) {
 func TestRotasCriterio_Politica(t *testing.T) {
 	e := novoEnvDeps(t, recusaSo(scrum.MarcarCriterio))
 	wantErr(t, e.adm("POST", "/api/criteria/1/check", map[string]any{"checked": true}), 403, "recusado: marcar_criterio")
+}
+
+func TestGetSprint_204ComPlanejado(t *testing.T) {
+	e := novoEnv(t)
+	rr := e.mem("GET", "/api/sprint", nil)
+	if rr.Code != 204 || rr.Header().Get("X-Sprint-Planejado") != "" || rr.Body.Len() != 0 {
+		t.Fatalf("sem sprint: %d %q %s", rr.Code, rr.Header().Get("X-Sprint-Planejado"), rr.Body)
+	}
+	wantErr(t, e.mem("POST", "/api/sprints", map[string]any{"goal": "g"}), 201, "")
+	rr = e.mem("GET", "/api/sprint", nil)
+	if rr.Code != 204 || rr.Header().Get("X-Sprint-Planejado") != "1" {
+		t.Fatalf("com planejado: %d %q %s", rr.Code, rr.Header().Get("X-Sprint-Planejado"), rr.Body)
+	}
+	if rr := e.do("GET", "/api/sprint", nil, nil, true); rr.Code != 401 {
+		t.Fatalf("sem login: %d", rr.Code)
+	}
+}
+
+func TestGetSprint_CustoFiltrado(t *testing.T) {
+	e := novoEnv(t)
+	caio := e.terceiro()
+	now := time.Date(2026, 11, 19, 10, 0, 0, 0, time.UTC) // o Now dos Deps do teste
+	key, _ := e.cardComCusto(domain.EmAndamento, f64(1.5))
+	wantErr(t, e.adm("POST", "/api/cards/"+key+"/backlog", nil), 200, "")
+	sp, err := e.st.PlanSprint(store.SprintInput{Goal: "meta"}, e.membro.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.PutSprintItem(sp.ID, key, e.membro.ID, "web", now); err != nil {
+		t.Fatal(err)
+	}
+	// Começa antes da sessão do retrato (9h), para ela entrar no total.
+	if _, err := e.st.StartSprint(sp.ID, now.Add(-2*time.Hour), time.UTC, 10); err != nil {
+		t.Fatal(err)
+	}
+	type board struct {
+		Sprint  store.Sprint `json:"sprint"`
+		Summary struct {
+			Cost struct {
+				USD        *float64 `json:"cost_usd"`
+				Restricted bool     `json:"cost_restricted"`
+			} `json:"cost"`
+		} `json:"summary"`
+		Items []struct {
+			Key  string `json:"key"`
+			Cost struct {
+				USD        *float64 `json:"cost_usd"`
+				Restricted *bool    `json:"cost_restricted"`
+			} `json:"cost"`
+			Agent string `json:"agent"`
+		} `json:"items"`
+	}
+
+	rr := e.do("GET", "/api/sprint", nil, caio, true)
+	wantErr(t, rr, 200, "")
+	b := jsonOf[board](t, rr)
+	if b.Sprint.ID != sp.ID || len(b.Items) != 1 || b.Items[0].Key != key || b.Items[0].Agent != "claude" {
+		t.Fatalf("board = %s", rr.Body)
+	}
+	if c := b.Items[0].Cost; c.USD != nil || c.Restricted == nil || !*c.Restricted {
+		t.Fatalf("custo do item vazou para o Caio: %s", rr.Body)
+	}
+	if c := b.Summary.Cost; c.USD == nil || *c.USD != 1.5 || c.Restricted {
+		t.Fatalf("total do sprint para o Caio: %s", rr.Body)
+	}
+	raw := rr.Body.String()
+	for _, frag := range []string{`"cost":{"cost_usd":null,"cost_restricted":true}`, `"stale_max_s":`, `"days_kind":"faltam"`} {
+		if !strings.Contains(raw, frag) {
+			t.Fatalf("falta %s em %s", frag, raw)
+		}
+	}
+
+	b = jsonOf[board](t, e.mem("GET", "/api/sprint", nil))
+	if c := b.Items[0].Cost; c.USD == nil || *c.USD != 1.5 || *c.Restricted {
+		t.Fatalf("custo do item para o Beto (dono) = %+v", c)
+	}
 }

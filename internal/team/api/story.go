@@ -90,3 +90,26 @@ func (s *server) checkCriterion(w http.ResponseWriter, r *http.Request, me store
 	}
 	writeJSON(w, http.StatusOK, c)
 }
+
+// sprintBoard devolve o board do sprint ativo já calculado. Sem sprint ativo,
+// 204 com o número do planejado em X-Sprint-Planejado (se houver).
+func (s *server) sprintBoard(w http.ResponseWriter, r *http.Request, me store.Member) {
+	b, err := s.st.SprintBoard(scrumMember(me), s.can, s.deps.Now(), s.deps.StaleAfter)
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	if b == nil {
+		planned, err := s.st.Sprints("planejado")
+		if err != nil {
+			fail(w, err, "")
+			return
+		}
+		if len(planned) > 0 {
+			w.Header().Set("X-Sprint-Planejado", strconv.Itoa(planned[0].Number))
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeJSON(w, http.StatusOK, b)
+}
