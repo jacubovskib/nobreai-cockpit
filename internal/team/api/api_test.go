@@ -301,11 +301,13 @@ func TestApproveReturn_Rules(t *testing.T) {
 	e := novoEnv(t)
 	e.novoCard("a")
 	wantErr(t, e.mem("POST", "/api/cards/PRD-1/approve", nil), 409, "o card não está em Revisão")
-	wantErr(t, e.mem("POST", "/api/cards/PRD-1/return", map[string]string{"question": "x"}), 409, "o card não está em Revisão")
-	wantErr(t, e.mem("POST", "/api/cards/PRD-1/return", map[string]string{"question": "  "}), 400, "explique por que está devolvendo")
+	// Devolver card (não item) usa um card do dispositivo; o item vai para ReturnItem.
+	dev, _ := e.cardComCusto(domain.EmAndamento, nil)
+	wantErr(t, e.mem("POST", "/api/cards/"+dev+"/return", map[string]string{"question": "x"}), 409, "o card não está em Revisão")
+	wantErr(t, e.mem("POST", "/api/cards/"+dev+"/return", map[string]string{"question": "  "}), 400, "explique por que está devolvendo")
 
-	e.st.SetColumn("PRD-1", domain.Revisao)
-	rr := e.mem("POST", "/api/cards/PRD-1/return", map[string]string{"question": "Falta o teste"})
+	e.st.SetColumn(dev, domain.Revisao)
+	rr := e.mem("POST", "/api/cards/"+dev+"/return", map[string]string{"question": "Falta o teste"})
 	if rr.Code != 200 {
 		t.Fatalf("return: %d %s", rr.Code, rr.Body)
 	}
@@ -585,7 +587,13 @@ func TestCanceledCardApproveReturn(t *testing.T) {
 		t.Fatalf("cancel: %d %s", rr.Code, rr.Body)
 	}
 	wantErr(t, e.mem("POST", "/api/cards/"+c.Key+"/approve", nil), 409, "o card foi cancelado")
-	wantErr(t, e.mem("POST", "/api/cards/"+c.Key+"/return", map[string]string{"question": "por quê?"}), 409, "o card foi cancelado")
+	// Devolver card (não item): um card do dispositivo, cancelado pelo store
+	// (a rota de cancelar recusa card sincronizado).
+	dev, _ := e.cardComCusto(domain.Revisao, nil)
+	if _, err := e.st.Cancel(dev, e.membro.ID, "web", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, e.mem("POST", "/api/cards/"+dev+"/return", map[string]string{"question": "por quê?"}), 409, "o card foi cancelado")
 }
 
 func TestPatchProjectPartial(t *testing.T) {
@@ -617,7 +625,7 @@ func TestTextLimits(t *testing.T) {
 	e.novoCard("x")
 	wantErr(t, e.mem("PATCH", "/api/cards/PRD-2", map[string]any{"done_when": longo(4001)}), 400, "critério de pronto: no máximo 4000 caracteres")
 	wantErr(t, e.mem("POST", "/api/cards/PRD-2/questions", map[string]any{"text": longo(2001), "addressed_to": "dev"}), 400, "pergunta: no máximo 2000 caracteres")
-	wantErr(t, e.mem("POST", "/api/cards/PRD-2/return", map[string]any{"question": longo(2001)}), 400, "pergunta: no máximo 2000 caracteres")
+	wantErr(t, e.mem("POST", "/api/cards/PRD-2/return", map[string]any{"reason": longo(2001)}), 400, "pergunta: no máximo 2000 caracteres")
 	wantErr(t, e.mem("POST", "/api/questions/1/answer", map[string]any{"answer": longo(2001)}), 400, "resposta: no máximo 2000 caracteres")
 	wantErr(t, e.adm("POST", "/api/projects", map[string]string{"name": longo(121), "repo_url": "github.com/a/b"}), 400, "nome do projeto: no máximo 120 caracteres")
 	wantErr(t, e.adm("POST", "/api/projects", map[string]string{"name": "n", "repo_url": "github.com/a/" + longo(501)}), 400, "URL do repositório: no máximo 500 caracteres")

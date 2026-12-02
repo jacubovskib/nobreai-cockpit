@@ -328,3 +328,249 @@ func TestPatchCard_ItemTrazidoEditaProdutoPelaWeb(t *testing.T) {
 		t.Fatalf("retrato desfez: %+v", got)
 	}
 }
+
+// implDe cria um card do dispositivo, liga ao item hist em at e põe na coluna col.
+func implDe(t *testing.T, s *Store, d Device, m Member, p Project, hist Card, id int64, col domain.Column, at time.Time) Card {
+	t.Helper()
+	c := avulso(t, s, d, m, p, id)
+	if _, err := s.LinkStory(c.Key, hist.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	colunaSQL(t, s, c.ID, col)
+	return c
+}
+
+// marcaTodos marca por SQL todos os critérios do card.
+func marcaTodos(t *testing.T, s *Store, cardID, by int64) {
+	t.Helper()
+	if _, err := s.DB.Exec(`UPDATE criteria SET checked_at = ?, checked_by = ?, checked_origin = 'web' WHERE card_id = ?`,
+		fmtTime(t0), by, cardID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAccept_ExigeCriterios(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	hist := item(t, s, m, "a", "b", "c")
+	if _, err := s.DB.Exec(`UPDATE criteria SET checked_at = ?, checked_by = ? WHERE card_id = ? AND text = 'a'`, fmtTime(t0), m.ID, hist.ID); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(time.Hour)
+	_, err := s.Accept(hist.Key, m.ID, "web", at)
+	querErro(t, err, ErrConflict, "marque os 2 critérios que faltam antes de aceitar")
+	if c, _ := s.Card(hist.Key); c.AcceptedAt != nil {
+		t.Fatalf("aceitou com critério desmarcado: %+v", c)
+	}
+	marcaTodos(t, s, hist.ID, m.ID)
+	got, err := s.Accept(hist.Key, m.ID, "web", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AcceptedAt == nil || !got.AcceptedAt.Equal(at) || got.AcceptedBy == nil || *got.AcceptedBy != m.ID {
+		t.Fatalf("item = %+v", got)
+	}
+	if ch := mudancas(t, s, hist.ID)["accepted"]; ch.Old != "" || ch.New == "" || ch.Origin != "web" || ch.MemberID != m.ID || !ch.At.Equal(at) {
+		t.Fatalf("mudança = %+v", ch)
+	}
+	// Sem critério nenhum, aceita (N = 0).
+	vazio := item(t, s, m)
+	if got, err := s.Accept(vazio.Key, m.ID, "web", at); err != nil || got.AcceptedAt == nil {
+		t.Fatalf("sem critérios: %+v %v", got, err)
+	}
+}
+
+func TestAccept_AprovaCardsEmRevisao(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	hist := item(t, s, m)
+	a := implDe(t, s, d, m, p, hist, 1, domain.Revisao, t0.Add(2*time.Hour))
+	b := implDe(t, s, d, m, p, hist, 2, domain.Revisao, t0.Add(2*time.Hour))
+	c := implDe(t, s, d, m, p, hist, 3, domain.EmAndamento, t0.Add(2*time.Hour))
+	x := implDe(t, s, d, m, p, hist, 4, domain.Revisao, t0.Add(2*time.Hour))
+	if _, err := s.Cancel(x.Key, m.ID, "web", t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(3 * time.Hour)
+	if _, err := s.Accept(hist.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []Card{a, b} {
+		if col := colunaDe(t, s, k.Key); col != domain.Concluido {
+			t.Fatalf("%s: coluna = %s", k.Key, col)
+		}
+		if mv := moveFrom(t, s, k.ID); mv != "revisao" {
+			t.Fatalf("%s: server_move_from = %q", k.Key, mv)
+		}
+		if ch := mudancas(t, s, k.ID)["column"]; ch.Old != "revisao" || ch.New != "concluido" || ch.Origin != "web" || !ch.At.Equal(at) {
+			t.Fatalf("%s: mudança = %+v", k.Key, ch)
+		}
+	}
+	if col := colunaDe(t, s, c.Key); col != domain.EmAndamento {
+		t.Fatalf("em andamento mudou: %s", col)
+	}
+	if col := colunaDe(t, s, x.Key); col != domain.Revisao {
+		t.Fatalf("cancelado mudou: %s", col)
+	}
+
+	// P2: o item trazido do avulso é o próprio card de implementação.
+	tr := avulso(t, s, d, m, p, 5)
+	if _, err := s.BringToBacklog(tr.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	colunaSQL(t, s, tr.ID, domain.Revisao)
+	marcaTodos(t, s, tr.ID, m.ID)
+	got, err := s.Accept(tr.Key, m.ID, "web", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Column != domain.Concluido || got.AcceptedAt == nil {
+		t.Fatalf("trazido = %+v", got)
+	}
+}
+
+func TestAccept_ItemAceitoOuCancelado409(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	at := t0.Add(time.Hour)
+	hist := item(t, s, m)
+	if _, err := s.Accept(hist.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Accept(hist.Key, m.ID, "web", at)
+	querErro(t, err, ErrConflict, "só dá para aceitar item aberto")
+
+	cc := item(t, s, m)
+	if _, err := s.Cancel(cc.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Accept(cc.Key, m.ID, "web", at)
+	querErro(t, err, ErrConflict, "só dá para aceitar item aberto")
+
+	// Card que não é item.
+	outro := item(t, s, m)
+	impl := implDe(t, s, d, m, p, outro, 1, domain.Revisao, at)
+	_, err = s.Accept(impl.Key, m.ID, "web", at)
+	querErro(t, err, ErrConflict, "só dá para aceitar item aberto")
+
+	if _, err := s.Accept("PRD-99", m.ID, "web", at); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("inexistente: %v", err)
+	}
+}
+
+func TestReopen_SoNoSprintAtivo(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	at := t0.Add(time.Hour)
+	const msg = "só dá para reabrir item aceito no sprint ativo"
+
+	// Aceito fora de sprint.
+	solto := item(t, s, m)
+	if _, err := s.Accept(solto.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.Reopen(solto.Key, m.ID, "web", at)
+	querErro(t, err, ErrConflict, msg)
+
+	// Aceito num sprint planejado.
+	sp := planejar(t, s, m)
+	hist := item(t, s, m)
+	if err := s.PutSprintItem(sp.ID, hist.Key, m.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	// Ainda não aceito.
+	_, err = s.Reopen(hist.Key, m.ID, "web", at)
+	querErro(t, err, ErrConflict, msg)
+	if _, err := s.Accept(hist.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Reopen(hist.Key, m.ID, "web", at)
+	querErro(t, err, ErrConflict, msg)
+
+	// Com o sprint ativo, reabre.
+	if _, err := s.StartSprint(sp.ID, at, time.UTC, 10); err != nil {
+		t.Fatal(err)
+	}
+	reab := at.Add(time.Hour)
+	got, err := s.Reopen(hist.Key, m.ID, "web", reab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AcceptedAt != nil || got.AcceptedBy != nil {
+		t.Fatalf("item = %+v", got)
+	}
+	if ch := mudancas(t, s, hist.ID)["accepted"]; ch.Old == "" || ch.New != "" || ch.Origin != "web" || !ch.At.Equal(reab) {
+		t.Fatalf("mudança = %+v", ch)
+	}
+	// Reabrir de novo: já não está aceito.
+	_, err = s.Reopen(hist.Key, m.ID, "web", reab)
+	querErro(t, err, ErrConflict, msg)
+}
+
+func TestReturnItem_PerguntaNoMaisRecenteEDevolveTodos(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	hist := item(t, s, m)
+	// a tem id menor, mas a última mudança mais nova: é o mais recente.
+	a := avulso(t, s, d, m, p, 1)
+	b := avulso(t, s, d, m, p, 2)
+	if _, err := s.LinkStory(b.Key, hist.Key, m.ID, "web", t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LinkStory(a.Key, hist.Key, m.ID, "web", t0.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	colunaSQL(t, s, a.ID, domain.Revisao)
+	colunaSQL(t, s, b.ID, domain.Revisao)
+	c := implDe(t, s, d, m, p, hist, 3, domain.Concluido, t0.Add(time.Hour))
+
+	at := t0.Add(4 * time.Hour)
+	if _, _, err := s.ReturnItem(hist.Key, "  ", m.ID, "web", at); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("motivo vazio: %v", err)
+	}
+	got, q, err := s.ReturnItem(hist.Key, "  falta o teste  ", m.ID, "web", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Key != hist.Key {
+		t.Fatalf("card = %+v", got)
+	}
+	if q.CardID != a.ID || q.Text != "falta o teste" || q.AddressedTo != "dev" || q.AskedBySide != "product" || q.Origin != "web" {
+		t.Fatalf("pergunta = %+v", q)
+	}
+	if qs, _ := s.Questions(b.ID); len(qs) != 0 {
+		t.Fatalf("perguntas em b = %+v", qs)
+	}
+	for _, k := range []Card{a, b} {
+		if col := colunaDe(t, s, k.Key); col != domain.Pausado {
+			t.Fatalf("%s: coluna = %s", k.Key, col)
+		}
+		if mv := moveFrom(t, s, k.ID); mv != "revisao" {
+			t.Fatalf("%s: server_move_from = %q", k.Key, mv)
+		}
+		if ch := mudancas(t, s, k.ID)["column"]; ch.Old != "revisao" || ch.New != "pausado" || ch.Origin != "web" {
+			t.Fatalf("%s: mudança = %+v", k.Key, ch)
+		}
+	}
+	if col := colunaDe(t, s, c.Key); col != domain.Concluido {
+		t.Fatalf("concluído mudou: %s", col)
+	}
+
+	// Fora de revisão (agora há cards pausados): recusa.
+	const msg = "só dá para devolver item em revisão"
+	_, _, err = s.ReturnItem(hist.Key, "de novo", m.ID, "web", at)
+	querErro(t, err, ErrConflict, msg)
+
+	// Estado revisao só com cards concluídos: nada a devolver, recusa igual.
+	so := item(t, s, m)
+	implDe(t, s, d, m, p, so, 4, domain.Concluido, at)
+	_, _, err = s.ReturnItem(so.Key, "motivo", m.ID, "web", at)
+	querErro(t, err, ErrConflict, msg)
+
+	// Card que não é item.
+	_, _, err = s.ReturnItem(a.Key, "motivo", m.ID, "web", at)
+	querErro(t, err, ErrConflict, msg)
+}

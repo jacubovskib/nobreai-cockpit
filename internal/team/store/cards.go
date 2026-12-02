@@ -722,16 +722,7 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
-		if err := epicMoveTx(tx, c, domain.Concluido); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(domain.Concluido), c.ID); err != nil {
-			return err
-		}
-		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Concluido), origin, at); err != nil {
-			return err
-		}
-		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
+		if err := leaveReviewTx(tx, c, domain.Concluido, by, origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)
@@ -740,18 +731,45 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 	return out, err
 }
 
-// Return devolve de revisao para pausado com uma pergunta ao dev (obrigatória).
-func (s *Store) Return(key, question string, by int64, origin string, at time.Time) (Card, Question, error) {
+// leaveReviewTx tira de revisao o card c (que quem chama conferiu) para to:
+// concluido (aprovar) ou pausado (devolver). Grava server_move_from, o
+// card_changes "column" e recalcula o épico.
+func leaveReviewTx(tx *sql.Tx, c Card, to domain.Column, by int64, origin string, at time.Time) error {
+	// O épico da web segue as filhas e nunca pausa (P3): devolver um épico recusa.
+	if err := epicMoveTx(tx, c, to); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(to), c.ID); err != nil {
+		return err
+	}
+	if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(to), origin, at); err != nil {
+		return err
+	}
+	return recalcEpicTx(tx, c.ParentID, by, origin, at)
+}
+
+// cleanQuestion apara a pergunta da devolução e recusa vazia ou longa demais.
+func cleanQuestion(question string) (string, error) {
 	question = strings.TrimSpace(question)
 	if question == "" {
-		return Card{}, Question{}, fmt.Errorf("%w: a pergunta não pode ser vazia", ErrInvalid)
+		return "", fmt.Errorf("%w: a pergunta não pode ser vazia", ErrInvalid)
 	}
 	if err := checkMax("pergunta", question, MaxQuestion); err != nil {
+		return "", err
+	}
+	return question, nil
+}
+
+// Return devolve de revisao para pausado com uma pergunta ao dev (obrigatória).
+// O item segue a regra dele (ReturnItem); a rota escolhe.
+func (s *Store) Return(key, question string, by int64, origin string, at time.Time) (Card, Question, error) {
+	question, err := cleanQuestion(question)
+	if err != nil {
 		return Card{}, Question{}, err
 	}
 	var out Card
 	var q Question
-	err := s.tx(func(tx *sql.Tx) error {
+	err = s.tx(func(tx *sql.Tx) error {
 		c, err := cardByKey(tx, key)
 		if err != nil {
 			return err
@@ -759,21 +777,12 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
-		// Devolver leva a Pausado, e o épico nunca pausa (P3).
-		if err := epicMoveTx(tx, c, domain.Pausado); err != nil {
-			return err
-		}
+		// Se o épico recusar em leaveReviewTx, a transação desfaz a pergunta.
 		q, err = addQuestion(tx, c.ID, by, question, origin, "product", "dev", at)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(domain.Pausado), c.ID); err != nil {
-			return err
-		}
-		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Pausado), origin, at); err != nil {
-			return err
-		}
-		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
+		if err := leaveReviewTx(tx, c, domain.Pausado, by, origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)

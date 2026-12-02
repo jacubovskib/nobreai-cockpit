@@ -391,10 +391,16 @@ func (s *server) returnCard(w http.ResponseWriter, r *http.Request, me store.Mem
 	if !s.allow(w, me, scrum.Devolver, scrum.Alvo{}) {
 		return
 	}
+	// question num card; reason num item (ReturnItem).
 	var in struct {
 		Question string `json:"question"`
+		Reason   string `json:"reason"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if cur, err := s.st.Card(r.PathValue("key")); err == nil && cur.IsItem {
+		s.returnItem(w, r, me, in.Reason)
 		return
 	}
 	if strings.TrimSpace(in.Question) == "" {

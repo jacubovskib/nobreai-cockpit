@@ -122,3 +122,111 @@ func TestRotas_ItemTrazidoEditaPrioridade(t *testing.T) {
 	}
 	wantErr(t, e.adm("PATCH", "/api/cards/"+key, map[string]any{"type": "epico"}), 409, "um card do dev não vira épico")
 }
+
+func TestRotasItem_Politica(t *testing.T) {
+	var padroes []string
+	for _, rt := range rotasCamada {
+		padroes = append(padroes, rt.padrao)
+	}
+	for _, p := range []string{"POST /api/cards/{key}/accept", "POST /api/cards/{key}/reopen", "POST /api/cards/{key}/return"} {
+		if !slices.Contains(padroes, p) {
+			t.Fatalf("%s fora de rotasCamada", p)
+		}
+	}
+	for rota, a := range map[string]scrum.Action{"accept": scrum.Aceitar, "reopen": scrum.Reabrir, "return": scrum.Devolver} {
+		e := novoEnvDeps(t, recusaSo(a))
+		it := e.novoItem("Item")
+		wantErr(t, e.adm("POST", "/api/cards/"+it.Key+"/"+rota, map[string]any{"reason": "x"}), 403, "recusado: "+string(a))
+	}
+}
+
+func TestRotasItem_CustoFiltradoNaResposta(t *testing.T) {
+	e := novoEnv(t)
+	caio := e.terceiro()
+	key, _ := e.cardComCusto(domain.Revisao, f64(1.5))
+	wantErr(t, e.adm("POST", "/api/cards/"+key+"/backlog", nil), 200, "")
+	c, err := e.st.Card(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	sp, err := e.st.PlanSprint(store.SprintInput{Goal: "meta"}, e.membro.ID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.PutSprintItem(sp.ID, key, e.membro.ID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.StartSprint(sp.ID, now, time.UTC, 10); err != nil {
+		t.Fatal(err)
+	}
+
+	// Devolver: motivo obrigatório, pergunta ao dev, card filtrado.
+	wantErr(t, e.do("POST", "/api/cards/"+key+"/return", map[string]any{"reason": "  "}, caio, true), 400, "explique por que está devolvendo")
+	rr := e.do("POST", "/api/cards/"+key+"/return", map[string]any{"reason": "falta o teste"}, caio, true)
+	wantErr(t, rr, 200, "")
+	env := jsonOf[struct {
+		Card     cardJSON       `json:"card"`
+		Question store.Question `json:"question"`
+	}](t, rr)
+	env.Card.vazou(t, "return")
+	if env.Question.CardID != c.ID || env.Question.AddressedTo != "dev" || env.Question.Text != "falta o teste" {
+		t.Fatalf("pergunta = %+v", env.Question)
+	}
+	wantErr(t, e.do("POST", "/api/cards/"+key+"/return", map[string]any{"reason": "de novo"}, caio, true), 409, "só dá para devolver item em revisão")
+
+	// Aceitar: 409 dos critérios com a frase, depois aceita e filtra.
+	if err := e.st.SetColumn(key, domain.Revisao); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, e.do("POST", "/api/cards/"+key+"/accept", nil, caio, true), 409, "marque os 1 critérios que faltam antes de aceitar")
+	if _, err := e.st.DB.Exec(`UPDATE criteria SET checked_at = ?, checked_by = ? WHERE card_id = ?`,
+		now.UTC().Format(time.RFC3339Nano), e.membro.ID, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	rr = e.do("POST", "/api/cards/"+key+"/accept", nil, caio, true)
+	wantErr(t, rr, 200, "")
+	jsonOf[cardJSON](t, rr).vazou(t, "accept")
+	if got := jsonOf[store.Card](t, rr); got.AcceptedAt == nil || got.Column != domain.Concluido {
+		t.Fatalf("aceito = %+v", got)
+	}
+	wantErr(t, e.do("POST", "/api/cards/"+key+"/accept", nil, caio, true), 409, "só dá para aceitar item aberto")
+
+	// Reabrir: filtrado, aceite limpo.
+	rr = e.do("POST", "/api/cards/"+key+"/reopen", nil, caio, true)
+	wantErr(t, rr, 200, "")
+	jsonOf[cardJSON](t, rr).vazou(t, "reopen")
+	if got := jsonOf[store.Card](t, rr); got.AcceptedAt != nil {
+		t.Fatalf("reaberto = %+v", got)
+	}
+	wantErr(t, e.do("POST", "/api/cards/"+key+"/reopen", nil, caio, true), 409, "só dá para reabrir item aceito no sprint ativo")
+
+	// Origem web nas mudanças.
+	d := jsonOf[detalheItem](t, e.adm("GET", "/api/cards/"+key, nil))
+	var n int
+	for _, ch := range d.Changes {
+		if ch.Field == "accepted" {
+			n++
+			if ch.Origin != "web" {
+				t.Fatalf("mudança = %+v", ch)
+			}
+		}
+	}
+	if n != 2 {
+		t.Fatalf("mudanças = %+v", d.Changes)
+	}
+}
+
+func TestRotasItem_ReturnDeCardSegueComoHoje(t *testing.T) {
+	e := novoEnv(t)
+	// Card que não é item continua pedindo question.
+	key, _ := e.cardComCusto(domain.Revisao, nil)
+	wantErr(t, e.adm("POST", "/api/cards/"+key+"/return", map[string]any{"reason": "x"}), 400, "explique por que está devolvendo")
+	rr := e.adm("POST", "/api/cards/"+key+"/return", map[string]any{"question": "por quê?"})
+	wantErr(t, rr, 200, "")
+	if got := jsonOf[struct {
+		Card store.Card `json:"card"`
+	}](t, rr); got.Card.Column != domain.Pausado {
+		t.Fatalf("card = %+v", got.Card)
+	}
+}

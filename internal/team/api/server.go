@@ -77,6 +77,8 @@ var rotasCamada = []rotaCamada{
 	{"POST /api/cards/{key}/return", (*server).returnCard},
 	{"POST /api/cards/{key}/cancel", (*server).cancel},
 	{"POST /api/cards/{key}/backlog", (*server).bringToBacklog},
+	{"POST /api/cards/{key}/accept", (*server).accept},
+	{"POST /api/cards/{key}/reopen", (*server).reopen},
 	{"PUT /api/settings", (*server).putSettings},
 	{"POST /api/sprints", (*server).planSprint},
 	{"PATCH /api/sprints/{id}", (*server).patchSprint},
