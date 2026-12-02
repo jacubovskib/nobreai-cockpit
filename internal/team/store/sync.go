@@ -108,7 +108,7 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		if cur, err = cardByKey(tx, cur.Key); err != nil {
 			return err
 		}
-		if err := applyProductClass(tx, cur, dev, member, snap, at); err != nil {
+		if err := applyProductClass(tx, cur, member, snap, !found, at); err != nil {
 			return err
 		}
 		// Coluna (card novo já nasce na coluna do retrato).
@@ -298,21 +298,18 @@ func updateProduct(tx *sql.Tx, cur Card, member Member, snap syncproto.Snapshot,
 // applyProductClass aplica tipo, épico, prioridade, pontos e labels do retrato.
 // O retrato é o dono desses campos: não passa pela regra de dono da web. Campo
 // ausente não muda nada, valor inválido mantém o atual e valor igual não grava.
+// Card novo (isNew) recebe os valores sem histórico, como no CreateCard.
 // cur precisa vir de cardByKey (com as labels).
-func applyProductClass(tx *sql.Tx, cur Card, dev Device, member Member, snap syncproto.Snapshot, at time.Time) error {
+func applyProductClass(tx *sql.Tx, cur Card, member Member, snap syncproto.Snapshot, isNew bool, at time.Time) error {
 	add := func(field, old, new string) error {
+		if isNew {
+			return nil
+		}
 		_, err := addChange(tx, cur.ID, member.ID, field, old, new, originSync, at)
 		return err
 	}
 	typ := cur.Type
-	filhas := 0
-	if snap.Type != nil && cur.Type == string(domain.TypeEpico) {
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM cards WHERE parent_id = ? AND canceled_at IS NULL`, cur.ID).Scan(&filhas); err != nil {
-			return err
-		}
-	}
-	// Épico com filhas vivas não vira outro tipo.
-	if snap.Type != nil && *snap.Type != cur.Type && domain.ValidType(domain.CardType(*snap.Type)) && filhas == 0 {
+	if snap.Type != nil && *snap.Type != cur.Type && domain.ValidType(domain.CardType(*snap.Type)) {
 		typ = *snap.Type
 		if _, err := tx.Exec(`UPDATE cards SET type = ? WHERE id = ?`, typ, cur.ID); err != nil {
 			return err
@@ -347,8 +344,9 @@ func applyProductClass(tx *sql.Tx, cur Card, dev Device, member Member, snap syn
 			}
 		}
 	}
-	// Épico: um card épico não tem pai; os demais só entram em épico vivo do
-	// mesmo dispositivo (senão ficam sem épico, nunca com erro).
+	// Épico: um card épico não tem pai; os demais só entram em épico vivo de um
+	// dispositivo do mesmo membro, revogado ou não: no login novo a filha pode
+	// ser adotada antes do épico (senão ficam sem épico, nunca com erro).
 	var parent *int64
 	switch {
 	case typ == string(domain.TypeEpico):
@@ -356,8 +354,9 @@ func applyProductClass(tx *sql.Tx, cur Card, dev Device, member Member, snap syn
 		parent = cur.ParentID
 	case *snap.EpicKey != "":
 		var id int64
-		err := tx.QueryRow(`SELECT id FROM cards WHERE key = ? AND type = 'epico' AND canceled_at IS NULL AND owner_device_id = ? AND id <> ?`,
-			*snap.EpicKey, dev.ID, cur.ID).Scan(&id)
+		err := tx.QueryRow(`SELECT id FROM cards WHERE key = ? AND type = 'epico' AND canceled_at IS NULL
+ AND owner_device_id IN (SELECT id FROM devices WHERE member_id = ?) AND id <> ?`,
+			*snap.EpicKey, member.ID, cur.ID).Scan(&id)
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
