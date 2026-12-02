@@ -37,7 +37,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func novoEnv(t *testing.T) *env {
+func novoEnv(t *testing.T) *env { return novoEnvDeps(t, nil) }
+
+// novoEnvDeps é novoEnv com a chance de ajustar os Deps antes do New.
+func novoEnvDeps(t *testing.T, ajusta func(*Deps)) *env {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "team.db"))
 	if err != nil {
@@ -64,7 +67,11 @@ func novoEnv(t *testing.T) *env {
 		"team.html":     {Data: []byte("<html>time-spa</html>")},
 		"assets/app.js": {Data: []byte("console.log(1)")},
 	}
-	e.h = New(st, a, Deps{Now: now, PublicURL: "https://time.example.com", Static: static})
+	deps := Deps{Now: now, PublicURL: "https://time.example.com", Static: static}
+	if ajusta != nil {
+		ajusta(&deps)
+	}
+	e.h = New(st, a, deps)
 	e.adminC = e.login("admin@x.com")
 	e.membroC = e.login("m@x.com")
 	return e
@@ -188,7 +195,7 @@ func TestAdminOnly(t *testing.T) {
 	wantErr(t, e.mem("DELETE", "/api/members/x", nil), 403, "")
 	wantErr(t, e.mem("POST", "/api/projects", map[string]string{"name": "a", "repo_url": "github.com/a/b"}), 403, "")
 	wantErr(t, e.mem("PATCH", "/api/projects/1", map[string]string{"name": "a", "repo_url": "github.com/a/b"}), 403, "")
-	wantErr(t, e.mem("PUT", "/api/settings", map[string]string{"name": "T", "key_prefix": "ABC"}), 403, "")
+	wantErr(t, e.mem("PUT", "/api/settings", map[string]string{"name": "T", "key_prefix": "ABC"}), 403, "só administradores podem configurar o time")
 }
 
 func TestMemberReads(t *testing.T) {

@@ -1,6 +1,7 @@
 import { render } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { Action } from './types'
 
 type Out = { status?: number; body?: unknown; text?: string }
 // O handler pode devolver uma Promise para segurar a resposta (veja gate).
@@ -45,11 +46,16 @@ export function wrap(ui: React.ReactNode, at = '/') {
 }
 
 export const field = (value: string) => ({ value, updated_at: '2026-11-18T10:00:00Z', updated_by: 1, origin: 'web' })
-export const ana = { id: 1, email: 'ana@x.com', name: 'Ana', role: 'admin', created_at: '2026-11-01T00:00:00Z', removed_at: null }
-export const beto = { id: 2, email: 'beto@x.com', name: 'Beto', role: 'membro', created_at: '2026-11-01T00:00:00Z', removed_at: null }
+export const CAN_MEMBRO: Action[] = [
+  'planejar_sprint', 'editar_sprint', 'iniciar_sprint', 'encerrar_sprint', 'editar_backlog', 'editar_criterios', 'marcar_criterio',
+  'estimar', 'pedir_estimativa', 'aceitar', 'devolver', 'reabrir', 'cancelar', 'editar_epico', 'editar_marcos',
+]
+export const CAN_ADMIN: Action[] = [...CAN_MEMBRO, 'configurar_time']
+export const ana = { id: 1, email: 'ana@x.com', name: 'Ana', role: 'admin', created_at: '2026-11-01T00:00:00Z', removed_at: null, can: CAN_ADMIN }
+export const beto = { id: 2, email: 'beto@x.com', name: 'Beto', role: 'membro', created_at: '2026-11-01T00:00:00Z', removed_at: null, can: CAN_MEMBRO }
 export const dev = {
   where_stopped: '', where_stopped_at: null, how_to_test: '', branch: '', pause_reason: '', blocked_by: '', handoff_incomplete: false,
-  decisions: [], files: [], todos: [], sessions: [], cost_usd: null, last_seen: null,
+  decisions: [], files: [], todos: [], sessions: [], cost_usd: null, cost_restricted: false, last_seen: null,
 }
 export const card = (o: object = {}) => ({
   id: 1, key: 'PRD-1', project_id: 1, title: field('Login social'), goal: field('Entrar com Google'), done_when: field('Fluxo testado'),

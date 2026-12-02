@@ -18,6 +18,12 @@ function routes(extra: Record<string, unknown> = {}) {
 }
 
 describe('Board do time', () => {
+  it('custo restrito aparece como aviso, sem valor', async () => {
+    mockFetch(routes({ 'GET /api/cards': [card({ dev: { ...card().dev, cost_restricted: true } })] }))
+    wrap(<Board />)
+    expect(await screen.findByText('custo visível só ao dono e ao admin')).toBeInTheDocument()
+    expect(screen.queryByText(/US\$/)).toBeNull()
+  })
   it('mostra as cinco colunas na ordem', async () => {
     mockFetch(routes())
     wrap(<Board />)

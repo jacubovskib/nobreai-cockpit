@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"
+	"github.com/nobretech/nobreai-cockpit/internal/team/scrum"
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
@@ -30,6 +31,8 @@ type Deps struct {
 	// StaleAfter: sem notícia do dispositivo por esse tempo, o card
 	// sincronizado aparece como parado (--stale-after). Zero vale 10 minutos.
 	StaleAfter time.Duration
+	// Can é a política da camada Scrum; nil vale scrum.Can. Os testes trocam.
+	Can scrum.Policy
 }
 
 const (
@@ -41,6 +44,38 @@ type server struct {
 	st   *store.Store
 	auth *auth.Auth
 	deps Deps
+	can  scrum.Policy
+}
+
+func scrumMember(m store.Member) scrum.Member {
+	return scrum.Member{ID: m.ID, Role: m.Role}
+}
+
+// allow responde 403 com a frase da política e devolve false quando ela recusa.
+func (s *server) allow(w http.ResponseWriter, me store.Member, a scrum.Action, alvo scrum.Alvo) bool {
+	if err := s.can(scrumMember(me), a, alvo); err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
+		return false
+	}
+	return true
+}
+
+type rotaCamada struct {
+	padrao string
+	h      func(*server, http.ResponseWriter, *http.Request, store.Member)
+}
+
+// rotasCamada: rotas da camada que mudam estado; só esta tabela as registra,
+// sempre embrulhadas por s.member. Ficam fora, porque não estão na lista
+// fechada da R9: POST /api/cards/{key}/questions, POST /api/questions/{id}/answer,
+// POST /api/markdown/parse e POST /api/device/approve.
+var rotasCamada = []rotaCamada{
+	{"POST /api/cards", (*server).createCard},
+	{"PATCH /api/cards/{key}", (*server).patchCard},
+	{"POST /api/cards/{key}/approve", (*server).approve},
+	{"POST /api/cards/{key}/return", (*server).returnCard},
+	{"POST /api/cards/{key}/cancel", (*server).cancel},
+	{"PUT /api/settings", (*server).putSettings},
 }
 
 type ctxHandler func(w http.ResponseWriter, r *http.Request, me store.Member)
@@ -53,8 +88,11 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	if deps.StaleAfter <= 0 {
 		deps.StaleAfter = 10 * time.Minute
 	}
+	if deps.Can == nil {
+		deps.Can = scrum.Can
+	}
 	deps.PublicURL = strings.TrimRight(deps.PublicURL, "/")
-	s := &server{st: st, auth: a, deps: deps}
+	s := &server{st: st, auth: a, deps: deps, can: deps.Can}
 	mux := http.NewServeMux()
 
 	// Públicas.
@@ -73,12 +111,7 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/projects", s.member(s.projects))
 	mux.HandleFunc("GET /api/settings", s.member(s.settings))
 	mux.HandleFunc("GET /api/cards", s.member(s.listCards))
-	mux.HandleFunc("POST /api/cards", s.member(s.createCard))
 	mux.HandleFunc("GET /api/cards/{key}", s.member(s.getCard))
-	mux.HandleFunc("PATCH /api/cards/{key}", s.member(s.patchCard))
-	mux.HandleFunc("POST /api/cards/{key}/approve", s.member(s.approve))
-	mux.HandleFunc("POST /api/cards/{key}/return", s.member(s.returnCard))
-	mux.HandleFunc("POST /api/cards/{key}/cancel", s.member(s.cancel))
 	mux.HandleFunc("POST /api/cards/{key}/questions", s.member(s.ask))
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.member(s.answer))
 	mux.HandleFunc("GET /api/cards/{key}/markdown", s.member(s.markdown))
@@ -98,9 +131,14 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/members/{id}", s.admin(s.removeMember))
 	mux.HandleFunc("POST /api/projects", s.admin(s.createProject))
 	mux.HandleFunc("PATCH /api/projects/{id}", s.admin(s.patchProject))
-	mux.HandleFunc("PUT /api/settings", s.admin(s.putSettings))
 	mux.HandleFunc("GET /api/devices", s.admin(s.listDevices))
 	mux.HandleFunc("POST /api/devices/{id}/revoke", s.admin(s.revokeDevice))
+
+	for _, rt := range rotasCamada {
+		mux.HandleFunc(rt.padrao, s.member(func(w http.ResponseWriter, r *http.Request, me store.Member) {
+			rt.h(s, w, r, me)
+		}))
+	}
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "rota não encontrada")

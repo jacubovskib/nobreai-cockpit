@@ -25,6 +25,18 @@ const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
     .map((c) => JSON.parse((c[1] as RequestInit).body as string))
 
 describe('CardPage', () => {
+  it('custo restrito no bloco Do dev e sessão sem tokens', async () => {
+    const sessao = {
+      agent: 'claude', model: 'opus', started_at: '2026-11-18T09:00:00Z', ended_at: '2026-11-18T10:00:00Z', duration_s: 3600,
+      input: null, output: null, cache_read: null, cache_write: null, cost_usd: null, cost_restricted: true,
+    }
+    const c = card({ dev: { ...card().dev, cost_restricted: true, sessions: [sessao] } })
+    mockFetch(base({ 'GET /api/cards/PRD-1': detail(c) }))
+    wrap(ui, '/card/PRD-1')
+    expect(await screen.findByText('Custo: custo visível só ao dono e ao admin')).toBeInTheDocument()
+    expect(screen.queryByText(/tokens/)).toBeNull()
+    expect(screen.queryByText(/US\$/)).toBeNull()
+  })
   it('salva só o campo alterado', async () => {
     const f = mockFetch(base({ 'PATCH /api/cards/PRD-1': { card: card(), changes: [] } }))
     wrap(ui, '/card/PRD-1')

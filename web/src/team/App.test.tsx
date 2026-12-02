@@ -1,11 +1,22 @@
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { App } from './App'
-import { ana, mockFetch, wrap } from './testutil'
+import { CAN_MEMBRO, ana, beto, mockFetch, wrap } from './testutil'
 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('App', () => {
+  it('link Time aparece por can, não por papel', async () => {
+    const rotas = { 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] }
+    mockFetch({ ...rotas, 'GET /api/me': { ...beto, can: [...CAN_MEMBRO, 'configurar_time'] } })
+    const a = wrap(<App />, '/')
+    expect(await screen.findByRole('link', { name: 'Time' })).toBeInTheDocument()
+    a.unmount()
+    mockFetch({ ...rotas, 'GET /api/me': beto })
+    wrap(<App />, '/')
+    await screen.findByRole('heading', { name: 'Board' })
+    expect(screen.queryByRole('link', { name: 'Time' })).toBeNull()
+  })
   it('logado em /login vai para o board', async () => {
     mockFetch({ 'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [] })
     wrap(<App />, '/login')

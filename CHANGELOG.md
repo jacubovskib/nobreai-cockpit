@@ -18,6 +18,19 @@ Como escrever:
 
 ## Ainda não lançado
 
+### Correções
+
+- No servidor do time, membros deixam de ver custo e tokens dos cards dos
+  outros: só o dono do card e o admin veem, e a tela mostra "custo visível
+  só ao dono e ao admin". (NAC-53)
+
+### Atenção ao atualizar
+
+- No servidor do time, a configuração (e o link "Time") passa a valer pela
+  permissão `configurar_time`, que por padrão é só dos administradores, então
+  nada muda para quem já usa. O `GET /api/me` ganha o campo `can`, com as
+  ações permitidas. (NAC-53)
+
 ## v0.3.0 — 2026-12-01
 
 ### Novidades

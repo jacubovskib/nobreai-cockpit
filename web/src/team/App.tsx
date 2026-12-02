@@ -11,7 +11,7 @@ import { Device } from './pages/Device'
 import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
 import { ResetPassword } from './pages/ResetPassword'
-import { btn, voltaPara } from './ui'
+import { btn, pode, voltaPara } from './ui'
 
 function Shell() {
   const me = useMe()
@@ -39,7 +39,7 @@ function Shell() {
         <strong style={{ marginRight: 8 }}>NobreAI Cockpit · time</strong>
         <NavLink to="/" end style={link}>Board</NavLink>
         <NavLink to="/novo" style={link}>Novo card</NavLink>
-        {me.data.role === 'admin' && <NavLink to="/time" style={link}>Time</NavLink>}
+        {(me.data.role === 'admin' || pode(me.data, 'configurar_time')) && <NavLink to="/time" style={link}>Time</NavLink>}
         <span style={{ marginLeft: 'auto', color: 'var(--text-2)' }}>{me.data.name}</span>
         <button type="button" style={btn} onClick={logout}>Sair</button>
         {logoutError && <span role="alert" style={{ color: 'var(--err)', fontSize: 13 }}>{logoutError}</span>}

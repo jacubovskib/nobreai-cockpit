@@ -1,4 +1,8 @@
 import type { CSSProperties } from 'react'
+import type { Action, Me } from './types'
+
+export const CUSTO_RESTRITO = 'custo visível só ao dono e ao admin'
+export const pode = (me: Me | undefined, a: Action) => !!me?.can?.includes(a)
 
 // Estilos compartilhados das telas do time (mesmos tokens do Cockpit local).
 export const panel: CSSProperties = {
