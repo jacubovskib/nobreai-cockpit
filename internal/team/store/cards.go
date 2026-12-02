@@ -64,6 +64,7 @@ type Card struct {
 	BacklogBy    *int64     `json:"backlog_by"`
 	BacklogRank  *float64   `json:"backlog_rank"`
 	StoryID      *int64     `json:"story_id"`
+	StoryKey     string     `json:"story_key"` // chave do time do item ligado; "" = nenhum
 	AcceptedAt   *time.Time `json:"accepted_at"`
 	AcceptedBy   *int64     `json:"accepted_by"`
 	CreatedVia   string     `json:"created_via"`
@@ -144,6 +145,7 @@ type CardPatch struct {
 	ProjectID             **int64 // &nil = sem projeto (só em item)
 	EpicColor             *string
 	TargetSprint          **int
+	StoryKey              *string // "" = desliga (só por produto)
 }
 
 const cardCols = `id, key, project_id,
@@ -155,14 +157,14 @@ const cardCols = `id, key, project_id,
  (SELECT last_seen_at FROM devices WHERE devices.id = cards.owner_device_id),
  (SELECT member_id FROM devices WHERE devices.id = cards.owner_device_id),
  type, parent_id, (SELECT p.key FROM cards p WHERE p.id = cards.parent_id), priority, points,
- backlog_at, backlog_by, backlog_rank, story_id, accepted_at, accepted_by, created_via, epic_color, target_sprint, local_key`
+ backlog_at, backlog_by, backlog_rank, story_id, (SELECT s.key FROM cards s WHERE s.id = cards.story_id), accepted_at, accepted_by, created_via, epic_color, target_sprint, local_key`
 
 func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 	var c Card
 	var titleAt, goalAt, doneAt, createdAt, devJSON, col string
 	var assignee, assignedBy, ownerMember, parent, project sql.NullInt64
 	var backlogBy, story, acceptedBy, target sql.NullInt64
-	var parentKey, backlogAt, acceptedAt sql.NullString
+	var parentKey, storyKey, backlogAt, acceptedAt sql.NullString
 	var points, rank sql.NullFloat64
 	var assignedAt, canceledAt, stoppedAt, lastSeen sql.NullString
 	if err := sc.Scan(&c.ID, &c.Key, &project,
@@ -172,11 +174,12 @@ func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 		&assignee, &assignedBy, &assignedAt, &col, &c.CreatedBy, &c.CreatedOrigin, &createdAt, &canceledAt, &devJSON,
 		&c.Synced, &c.Live, &stoppedAt, &lastSeen, &ownerMember,
 		&c.Type, &parent, &parentKey, &c.Priority, &points,
-		&backlogAt, &backlogBy, &rank, &story, &acceptedAt, &acceptedBy, &c.CreatedVia, &c.EpicColor, &target, &c.LocalKey); err != nil {
+		&backlogAt, &backlogBy, &rank, &story, &storyKey, &acceptedAt, &acceptedBy, &c.CreatedVia, &c.EpicColor, &target, &c.LocalKey); err != nil {
 		return Card{}, mapErr(err)
 	}
 	c.ProjectID = ptrInt(project)
 	c.BacklogAt, c.BacklogBy, c.StoryID = parseTimePtr(backlogAt), ptrInt(backlogBy), ptrInt(story)
+	c.StoryKey = storyKey.String
 	c.AcceptedAt, c.AcceptedBy = parseTimePtr(acceptedAt), ptrInt(acceptedBy)
 	if rank.Valid {
 		c.BacklogRank = &rank.Float64
@@ -688,6 +691,17 @@ func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at t
 			return err
 		}
 		changes = append(changes, chs...)
+		if p.StoryKey != nil {
+			// Relê o card: o patch pode ter trocado o tipo antes da ligação.
+			if c, err = cardByKey(tx, key); err != nil {
+				return err
+			}
+			chs, err = linkStoryTx(tx, c, *p.StoryKey, by, origin, at)
+			if err != nil {
+				return err
+			}
+			changes = append(changes, chs...)
+		}
 		out, err = cardByKey(tx, key)
 		return err
 	})

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -227,15 +228,24 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		ProjectID    json.RawMessage `json:"project_id"`
 		EpicColor    *string         `json:"epic_color"`
 		TargetSprint json.RawMessage `json:"target_sprint"`
+		StoryKey     *string         `json:"story_key"` // "" = desliga
 	}
 	// O corpo e o card são lidos antes do allow só para saber as ações; quem decide é o allow.
 	if !decode(w, r, &in) {
 		return
 	}
-	for _, acao := range s.acoesDoPatch(r.PathValue("key"), in.Type, in.Points != nil,
-		in.EpicColor != nil || in.TargetSprint != nil,
-		in.Title != nil || in.Goal != nil || in.DoneWhen != nil || in.AssigneeID != nil || in.Type != nil ||
-			in.ParentID != nil || in.Priority != nil || in.Labels != nil || in.ProjectID != nil) {
+	pontos, epico := in.Points != nil, in.EpicColor != nil || in.TargetSprint != nil
+	outros := in.Title != nil || in.Goal != nil || in.DoneWhen != nil || in.AssigneeID != nil || in.Type != nil ||
+		in.ParentID != nil || in.Priority != nil || in.Labels != nil || in.ProjectID != nil
+	// Ligar a uma história pede editar_backlog, junto das ações dos outros campos.
+	acoes := []scrum.Action{scrum.EditarBacklog}
+	if pontos || epico || outros || in.StoryKey == nil {
+		acoes = s.acoesDoPatch(r.PathValue("key"), in.Type, pontos, epico, outros)
+		if in.StoryKey != nil && !slices.Contains(acoes, scrum.EditarBacklog) {
+			acoes = append(acoes, scrum.EditarBacklog)
+		}
+	}
+	for _, acao := range acoes {
 		if !s.allow(w, me, acao, scrum.Alvo{}) {
 			return
 		}
@@ -248,7 +258,7 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		return
 	}
 	p := store.CardPatch{Title: in.Title, Goal: in.Goal, DoneWhen: in.DoneWhen,
-		Type: in.Type, Priority: in.Priority, Labels: in.Labels, EpicColor: in.EpicColor}
+		Type: in.Type, Priority: in.Priority, Labels: in.Labels, EpicColor: in.EpicColor, StoryKey: in.StoryKey}
 	if in.ProjectID != nil {
 		var id *int64
 		if err := json.Unmarshal(in.ProjectID, &id); err != nil {

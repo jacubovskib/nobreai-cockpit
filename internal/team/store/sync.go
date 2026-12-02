@@ -34,6 +34,8 @@ func validColumn(c domain.Column) bool {
 //   - coluna: o servidor só mantém a dele (aprovar ou devolver) enquanto o
 //     retrato ainda traz a coluna de onde ele moveu;
 //   - campos do dev, `live` e a chave local: o retrato manda;
+//   - num item (avulso trazido para o backlog), tipo, épico, prioridade,
+//     pontos, labels e o pronto quando são de produto: o retrato não muda;
 //   - atividade: mudança de coluna, do total do plano e do onde parei entra no
 //     histórico com a hora local, limitada à hora de chegada (clampAt);
 //   - perguntas: entram uma vez (por id local); a resposta local só preenche
@@ -321,8 +323,20 @@ func createFromSnapshot(tx *sql.Tx, dev Device, member Member, localID int64, sn
 	return cardByKey(tx, key)
 }
 
-// updateProduct aplica os campos de produto do retrato mais novos que os atuais.
+// itemDoProduto diz se o card do dispositivo virou item: tipo, épico,
+// prioridade, pontos, labels e o pronto quando (critérios) passam a ser de
+// produto, e o retrato deixa de mandar neles.
+func itemDoProduto(c Card) bool {
+	return c.IsItem && c.OwnerMemberID != nil
+}
+
+// updateProduct aplica os campos de produto do retrato mais novos que os
+// atuais. Num item, o pronto quando do retrato é ignorado (virou critérios).
 func updateProduct(tx *sql.Tx, cur Card, member Member, snap syncproto.Snapshot, at time.Time) error {
+	doneWhen := snap.DoneWhen
+	if itemDoProduto(cur) {
+		doneWhen = nil
+	}
 	for _, f := range []struct {
 		name string
 		cur  Field
@@ -330,7 +344,7 @@ func updateProduct(tx *sql.Tx, cur Card, member Member, snap syncproto.Snapshot,
 	}{
 		{"title", cur.Title, snap.Title},
 		{"goal", cur.Goal, snap.Goal},
-		{"done_when", cur.DoneWhen, snap.DoneWhen},
+		{"done_when", cur.DoneWhen, doneWhen},
 	} {
 		if f.val == nil || !f.val.At.After(f.cur.UpdatedAt) || f.val.Value == f.cur.Value {
 			continue
@@ -351,8 +365,11 @@ func updateProduct(tx *sql.Tx, cur Card, member Member, snap syncproto.Snapshot,
 // O retrato é o dono desses campos: não passa pela regra de dono da web. Campo
 // ausente não muda nada, valor inválido mantém o atual e valor igual não grava.
 // Card novo (isNew) recebe os valores sem histórico, como no CreateCard.
-// cur precisa vir de cardByKey (com as labels).
+// cur precisa vir de cardByKey (com as labels). Num item, nada muda.
 func applyProductClass(tx *sql.Tx, cur Card, member Member, snap syncproto.Snapshot, isNew bool, at time.Time) error {
+	if itemDoProduto(cur) {
+		return nil
+	}
 	add := func(field, old, new string) error {
 		if isNew {
 			return nil

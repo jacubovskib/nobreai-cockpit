@@ -1,0 +1,22 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/nobretech/nobreai-cockpit/internal/team/scrum"
+	"github.com/nobretech/nobreai-cockpit/internal/team/store"
+)
+
+// bringToBacklog traz o card avulso de um dispositivo para o fim do backlog (R1).
+func (s *server) bringToBacklog(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.EditarBacklog, scrum.Alvo{}) {
+		return
+	}
+	c, err := s.st.BringToBacklog(r.PathValue("key"), me.ID, origem, s.deps.Now())
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	s.filtraCusto(me, &c)
+	writeJSON(w, http.StatusOK, c)
+}
