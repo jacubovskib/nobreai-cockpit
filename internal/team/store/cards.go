@@ -904,22 +904,66 @@ func checkItemPatch(c Card, p CardPatch) error {
 			return errEscolhaProjeto
 		}
 	}
+	// Projeto nulo só em item: o item que vira épico precisa de projeto.
+	newProject := c.ProjectID
+	if p.ProjectID != nil {
+		newProject = *p.ProjectID
+	}
+	if newType == string(domain.TypeEpico) && newProject == nil {
+		return errEscolhaProjeto
+	}
 	return nil
 }
 
-// applyScrumPatchTx grava projeto, cor e meta do épico que mudam. Só o projeto
-// entra em card_changes (spec, "Histórico").
+// errItemNoSprint recusa virar épico com o item num sprint aberto.
+var errItemNoSprint = fmt.Errorf("%w: tire o item do sprint antes de virar épico", ErrConflict)
+
+// applyScrumPatchTx grava projeto, cor e meta do épico que mudam, e mantém a
+// R1 na troca de tipo de um card da web: o item que vira épico sai do backlog,
+// e o épico que vira outro tipo nasce item no fim. Projeto e backlog entram em
+// card_changes (spec, "Histórico").
 func applyScrumPatchTx(tx *sql.Tx, c Card, p CardPatch, by int64, origin string, at time.Time) ([]Change, error) {
 	var changes []Change
+	add := func(field, old, new string) error {
+		ch, err := addChange(tx, c.ID, by, field, old, new, origin, at)
+		if err == nil {
+			changes = append(changes, ch)
+		}
+		return err
+	}
+	if p.Type != nil && *p.Type != c.Type && c.OwnerMemberID == nil {
+		toEpic := *p.Type == string(domain.TypeEpico)
+		switch {
+		case toEpic && c.IsItem:
+			var n int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM sprint_items WHERE card_id = ? AND removed_at IS NULL`, c.ID).Scan(&n); err != nil {
+				return nil, err
+			}
+			if n > 0 {
+				return nil, errItemNoSprint
+			}
+			if _, err := tx.Exec(`UPDATE cards SET backlog_at = NULL, backlog_by = NULL, backlog_rank = NULL WHERE id = ?`, c.ID); err != nil {
+				return nil, err
+			}
+			if err := add("backlog", "backlog", ""); err != nil {
+				return nil, err
+			}
+		case !toEpic && c.Type == string(domain.TypeEpico) && c.CanceledAt == nil && c.StoryID == nil && c.BacklogAt == nil:
+			if err := intoBacklogTx(tx, c.ID, by, at); err != nil {
+				return nil, err
+			}
+			if err := add("backlog", "", "backlog"); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if p.ProjectID != nil && idStr(*p.ProjectID) != idStr(c.ProjectID) {
 		if _, err := tx.Exec(`UPDATE cards SET project_id = ? WHERE id = ?`, *p.ProjectID, c.ID); err != nil {
 			return nil, mapErr(err)
 		}
-		ch, err := addChange(tx, c.ID, by, "project_id", idStr(c.ProjectID), idStr(*p.ProjectID), origin, at)
-		if err != nil {
+		if err := add("project_id", idStr(c.ProjectID), idStr(*p.ProjectID)); err != nil {
 			return nil, err
 		}
-		changes = append(changes, ch)
 	}
 	if p.EpicColor != nil && *p.EpicColor != c.EpicColor {
 		if _, err := tx.Exec(`UPDATE cards SET epic_color = ? WHERE id = ?`, *p.EpicColor, c.ID); err != nil {

@@ -268,3 +268,64 @@ func TestPatchCard_ItemProjetoECorEMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPatchCard_TrocaDeTipoMantemR1(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	primeiro := item(t, s, m)
+	c := item(t, s, m, "a")
+	// Épico precisa de projeto.
+	if _, _, err := s.PatchCard(c.Key, CardPatch{Type: sp("epico")}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) || !strings.HasSuffix(err.Error(), "escolha um projeto") {
+		t.Fatalf("épico sem projeto: %v", err)
+	}
+	got, chs, err := s.PatchCard(c.Key, CardPatch{Type: sp("epico"), ProjectID: &[]*int64{&p.ID}[0]}, m.ID, "web", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.IsItem || got.BacklogAt != nil || got.BacklogBy != nil || got.BacklogRank != nil {
+		t.Fatalf("épico ainda é item: %+v", got)
+	}
+	var bk *Change
+	for i := range chs {
+		if chs[i].Field == "backlog" {
+			bk = &chs[i]
+		}
+	}
+	if bk == nil || bk.Old != "backlog" || bk.New != "" {
+		t.Fatalf("mudanças = %+v", chs)
+	}
+	// Os critérios ficam no banco.
+	var n int
+	s.DB.QueryRow(`SELECT COUNT(*) FROM criteria WHERE card_id = ? AND removed_at IS NULL`, c.ID).Scan(&n)
+	if n != 1 {
+		t.Fatalf("critérios = %d", n)
+	}
+
+	// Épico que vira história nasce item no fim do backlog.
+	t1 := t0.Add(time.Hour)
+	got, chs, err = s.PatchCard(c.Key, CardPatch{Type: sp("historia")}, m.ID, "web", t1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.IsItem || got.BacklogAt == nil || !got.BacklogAt.Equal(t1) || got.BacklogBy == nil || *got.BacklogBy != m.ID ||
+		got.BacklogRank == nil || *got.BacklogRank != *primeiro.BacklogRank+1 {
+		t.Fatalf("item = %+v", got)
+	}
+	if last := chs[len(chs)-1]; last.Field != "backlog" || last.Old != "" || last.New != "backlog" {
+		t.Fatalf("mudanças = %+v", chs)
+	}
+
+	// Item num sprint aberto não vira épico, e nada muda.
+	execOK(t, s.DB, `INSERT INTO sprints(id, number, name, state, created_at, created_by) VALUES (1, 1, 'Sprint 1', 'ativo', ?, ?)`, fmtTime(t0), m.ID)
+	execOK(t, s.DB, `INSERT INTO sprint_items(sprint_id, card_id, added_at, added_by) VALUES (1, ?, ?, ?)`, primeiro.ID, fmtTime(t0), m.ID)
+	antes, _ := s.Changes(primeiro.ID)
+	_, _, err = s.PatchCard(primeiro.Key, CardPatch{Type: sp("epico"), Title: sp("novo"), ProjectID: &[]*int64{&p.ID}[0]}, m.ID, "web", t1)
+	if !errors.Is(err, ErrConflict) || !strings.HasSuffix(err.Error(), "tire o item do sprint antes de virar épico") {
+		t.Fatalf("err = %v", err)
+	}
+	agora, _ := s.Card(primeiro.Key)
+	depois, _ := s.Changes(primeiro.ID)
+	if agora.Type != "historia" || agora.Title.Value != "Item" || !agora.IsItem || len(depois) != len(antes) {
+		t.Fatalf("mudou: %+v %+v", agora, depois)
+	}
+}
