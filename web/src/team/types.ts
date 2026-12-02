@@ -167,7 +167,44 @@ export interface Criterion {
   note: string
 }
 
-export interface Sprint { id: number; number: number; name: string; state: 'planejado' | 'ativo' | 'encerrado' }
+export interface Sprint {
+  id: number; number: number; name: string; goal?: string; state: 'planejado' | 'ativo' | 'encerrado'
+  start_date?: string; end_date?: string
+}
+
+export interface ReadyState {
+  ready: boolean
+  text: string
+  tone: 'verde' | 'cinza' | 'amarela'
+  checks: { label: string; ok: boolean }[]
+}
+
+// Linha do Backlog (GET /api/backlog).
+export interface BacklogRow {
+  key: string
+  type: CardType
+  title: string
+  goal: string
+  epic: { key: string; title: string; color: string } | null
+  points: number | null
+  assignee_id: number | null
+  project_id: number | null
+  ready: ReadyState
+  created_by: number
+  created_origin: string
+  created_via: string
+  backlog_by: number | null
+  owner_name: string
+}
+
+export interface BacklogView {
+  planned: { sprint: Sprint; items: BacklogRow[] } | null
+  active: { number: number } | null
+  backlog: BacklogRow[]
+  summary: { count: number; points: number; ready: number }
+  origins: string[]
+  velocity: number | null
+}
 
 export interface CardDetail {
   card: Card

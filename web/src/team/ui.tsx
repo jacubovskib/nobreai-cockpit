@@ -167,3 +167,9 @@ export function ClassFields({ draft, onChange, epics, show = {} }: {
     </>
   )
 }
+
+// Paleta de cores dos épicos (nomes fixos; o servidor aceita só estes).
+export const CORES: { nome: string; tom: string }[] = [
+  { nome: 'azul', tom: '#4a7fd4' }, { nome: 'verde', tom: '#3fa66b' }, { nome: 'roxo', tom: '#8b62d1' }, { nome: 'laranja', tom: '#d98a3d' },
+  { nome: 'rosa', tom: '#d1629b' }, { nome: 'ciano', tom: '#3aa7b8' }, { nome: 'amarelo', tom: '#c9b03a' }, { nome: 'cinza', tom: '#8a8f98' },
+]
