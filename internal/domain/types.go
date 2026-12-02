@@ -89,6 +89,9 @@ type Session struct {
 	// ParentSessionID é o id da sessão principal quando esta é a sessão filha
 	// de outro processo vivo na mesma conversa ("" na principal).
 	ParentSessionID string `json:"parent_session_id"`
+	// ActiveS é o tempo, em segundos, em que o agente trabalhou: a soma dos
+	// turnos, do prompt do usuário ao fim do turno; nil = nenhum turno fechado.
+	ActiveS *int64 `json:"active_s"`
 }
 
 // SeenConfig é o retrato da configuração visto por uma sessão.

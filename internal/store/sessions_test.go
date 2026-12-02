@@ -472,3 +472,69 @@ func TestSessionWorktree(t *testing.T) {
 		t.Fatalf("sessão inexistente: %v", err)
 	}
 }
+
+func TestTurnStartECloseOpenTurn(t *testing.T) {
+	s := newTestStore(t)
+	h10 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	x := newSession("claude:t", 10)
+	if err := s.StartSession(x); err != nil {
+		t.Fatal(err)
+	}
+	active := func() *int64 {
+		t.Helper()
+		got, err := s.GetSession(x.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.ActiveS
+	}
+	// Sem turno aberto não grava nada: continua nil.
+	if err := s.CloseOpenTurn(x.ID, h10); err != nil {
+		t.Fatal(err)
+	}
+	if a := active(); a != nil {
+		t.Fatalf("sem turno: active_s = %d", *a)
+	}
+	// Dois turnos somam.
+	if err := s.TurnStart(x.ID, h10); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseOpenTurn(x.ID, h10.Add(90*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TurnStart(x.ID, h10.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseOpenTurn(x.ID, h10.Add(6*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if a := active(); a == nil || *a != 150 {
+		t.Fatalf("active_s = %v, quer 150", a)
+	}
+	// Fechar de novo não soma.
+	if err := s.CloseOpenTurn(x.ID, h10.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// Fim antes do início (relógio) soma zero.
+	if err := s.TurnStart(x.ID, h10.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CloseOpenTurn(x.ID, h10.Add(9*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if a := active(); a == nil || *a != 150 {
+		t.Fatalf("active_s = %v, quer 150", a)
+	}
+	// A lista do card também lê o tempo ativo.
+	c := seedCard(t, s, domain.Backlog)
+	if _, err := s.DB.Exec(`UPDATE sessions SET card_id=? WHERE id=?`, c.ID, x.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.SessionsForCard(c.ID)
+	if err != nil || len(list) != 1 || list[0].ActiveS == nil || *list[0].ActiveS != 150 {
+		t.Fatalf("SessionsForCard = %+v, %v", list, err)
+	}
+	if err := s.TurnStart("claude:nada", h10); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("TurnStart sem sessão = %v", err)
+	}
+}

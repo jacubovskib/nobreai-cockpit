@@ -19,7 +19,7 @@ var ErrCardBusy = errors.New("card já tem uma sessão viva")
 // existindo (pid_dead_at marca o início da carência após o PID sumir).
 const liveCond = `ended_at IS NULL AND pid_dead_at IS NULL`
 
-const sessionCols = `id, agent, provider_session_id, card_id, project_id, pid, cwd, branch, git_head, model, transcript_path, full_capture, started_at, last_event_at, ended_at, end_reason, pid_dead_at, worktree, worktree_linked, seen_config, parent_session_id`
+const sessionCols = `id, agent, provider_session_id, card_id, project_id, pid, cwd, branch, git_head, model, transcript_path, full_capture, started_at, last_event_at, ended_at, end_reason, pid_dead_at, worktree, worktree_linked, seen_config, parent_session_id, active_s`
 
 func scanSession(sc interface{ Scan(...any) error }) (domain.Session, error) {
 	var x domain.Session
@@ -27,11 +27,15 @@ func scanSession(sc interface{ Scan(...any) error }) (domain.Session, error) {
 	var started, last string
 	var ended, dead sql.NullString
 	var seen string
+	var active sql.NullInt64
 	err := sc.Scan(&x.ID, &x.Agent, &x.ProviderSessionID, &cardID, &projectID, &x.PID, &x.Cwd, &x.Branch,
 		&x.GitHead, &x.Model, &x.TranscriptPath, &x.FullCapture, &started, &last, &ended, &x.EndReason, &dead,
-		&x.Worktree, &x.WorktreeLinked, &seen, &x.ParentSessionID)
+		&x.Worktree, &x.WorktreeLinked, &seen, &x.ParentSessionID, &active)
 	if err != nil {
 		return x, err
+	}
+	if active.Valid {
+		x.ActiveS = &active.Int64
 	}
 	if seen != "" {
 		var sc domain.SeenConfig
@@ -180,6 +184,42 @@ func (s *Store) TouchSession(id string, at time.Time) error {
 		return err
 	}
 	return requireAffected(res)
+}
+
+// TurnStart abre o turno do agente na sessão: o usuário mandou um prompt em
+// at. Um turno que já estava aberto é trocado (quem chama fecha antes).
+func (s *Store) TurnStart(sessionID string, at time.Time) error {
+	res, err := s.DB.Exec(`UPDATE sessions SET turn_started_at=? WHERE id=?`, fmtTime(at), sessionID)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
+// CloseOpenTurn fecha o turno aberto da sessão em at: soma ao active_s os
+// segundos desde o início do turno (nunca negativos) e limpa o início. Sem
+// turno aberto, não faz nada. A conta fica em Go; a escrita só vale se o
+// turno ainda é o mesmo, para dois hooks juntos não somarem duas vezes.
+func (s *Store) CloseOpenTurn(sessionID string, at time.Time) error {
+	var started sql.NullString
+	err := s.DB.QueryRow(`SELECT turn_started_at FROM sessions WHERE id=?`, sessionID).Scan(&started)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil || !started.Valid {
+		return err
+	}
+	from, err := time.Parse(time.RFC3339Nano, started.String)
+	if err != nil {
+		return err
+	}
+	secs := int64(at.Sub(from) / time.Second)
+	if secs < 0 {
+		secs = 0
+	}
+	_, err = s.DB.Exec(`UPDATE sessions SET active_s=COALESCE(active_s,0)+?, turn_started_at=NULL
+		WHERE id=? AND turn_started_at=?`, secs, sessionID, started.String)
+	return err
 }
 
 // MarkPIDDead registra que o PID da sessão sumiu. Só grava na primeira vez:

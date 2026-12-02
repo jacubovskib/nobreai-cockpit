@@ -161,6 +161,10 @@ func (c *Core) apply(sess domain.Session, ev Event) (Reply, error) {
 		c.Event(sess.ID, domain.EvSessionStart, map[string]any{"source": ev.Source}, ev.At)
 		return c.sessionStart(sess, ev)
 	case Prompt:
+		// O prompt abre o turno do agente, com ou sem captura completa.
+		if err := c.st.TurnStart(sess.ID, ev.At); err != nil {
+			log.Printf("sessão %s: abrir turno: %v", sess.ID, err)
+		}
 		r := Reply{Context: []string{c.promptNote(sess, ev), c.noticeText(sess, ev), c.ContextWarning(sess, ev)}}
 		if sess.FullCapture {
 			c.Event(sess.ID, domain.EvPrompt, map[string]any{"text": ev.Prompt}, ev.At)
@@ -179,6 +183,10 @@ func (c *Core) apply(sess domain.Session, ev Event) (Reply, error) {
 		return r, err
 	case TurnEnd:
 		r, err := c.turnEnd(sess, ev)
+		// Turno segurado pelo Cockpit: o agente continua e o turno segue aberto.
+		if r.HoldTurn == nil {
+			c.closeTurn(sess.ID, ev.At)
+		}
 		c.ingest(sess, ev)
 		return r, err
 	case Ended:
