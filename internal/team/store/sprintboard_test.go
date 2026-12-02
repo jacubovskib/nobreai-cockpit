@@ -1,6 +1,8 @@
 package store
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +88,11 @@ func TestSprintBoard_ResumoEColunas(t *testing.T) {
 	}
 	implDe(t, s, d, m, p, revisao, 1, domain.Revisao, t0.Add(30*time.Minute))
 	planejado := planejar(t, s, m)
+	ep := webCard(t, s, m, p, "Checkout", "epico")
+	if _, err := s.DB.Exec(`UPDATE cards SET epic_color = 'azul' WHERE id = ?`, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	noEpico(t, s, m, revisao.Key, &ep.ID)
 
 	b := quadro(t, s, adminDe(m), t0.Add(2*time.Hour))
 	if b.Sprint.ID != sp.ID || b.TeamName == "" || b.Planned == nil || b.Planned.Number != planejado.Number {
@@ -104,6 +111,12 @@ func TestSprintBoard_ResumoEColunas(t *testing.T) {
 	if it[revisao.Key].State != scrum.StateRevisao || it[revisao.Key].Signal.Kind != "aguardando_aceite" {
 		t.Fatalf("revisão = %+v", it[revisao.Key])
 	}
+	if r := it[revisao.Key]; r.EpicKey != ep.Key || r.EpicTitle != "Checkout" || r.EpicColor != "azul" {
+		t.Fatalf("épico = %q %q %q", r.EpicKey, r.EpicTitle, r.EpicColor)
+	}
+	if r := it[aceito.Key]; r.EpicKey != "" || r.EpicTitle != "" || r.EpicColor != "" {
+		t.Fatalf("sem épico = %+v", r)
+	}
 	if it[semPts.Key].State != scrum.StateAFazer || it[semPts.Key].Signal.Kind != "aberto" || it[semPts.Key].Points != nil {
 		t.Fatalf("sem pontos = %+v", it[semPts.Key])
 	}
@@ -113,6 +126,27 @@ func TestSprintBoard_ResumoEColunas(t *testing.T) {
 	}
 	if b.Attention.ProductQuestions != 0 || b.Attention.StaleCards != 0 || b.Attention.StaleMax != nil {
 		t.Fatalf("atenção = %+v", b.Attention)
+	}
+
+	// Hoje é no fuso do time: 01:00 UTC de 20 nov ainda é 19 nov em São Paulo.
+	cfg, err := s.TeamConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	madrugada := time.Date(2026, 11, 20, 1, 0, 0, 0, time.UTC)
+	cfg.Timezone = "UTC"
+	if err := s.SetTeamConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if b := quadro(t, s, adminDe(m), madrugada); b.Days != 8 {
+		t.Fatalf("dias em UTC = %d", b.Days)
+	}
+	cfg.Timezone = "America/Sao_Paulo"
+	if err := s.SetTeamConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if b := quadro(t, s, adminDe(m), madrugada); b.Days != 9 || b.DaysKind != "faltam" {
+		t.Fatalf("dias no fuso = %d %s", b.Days, b.DaysKind)
 	}
 }
 
@@ -146,6 +180,15 @@ func TestSprintBoard_Atencao(t *testing.T) {
 	if b.Attention.ProductQuestions != 1 || b.Attention.StaleCards != 1 ||
 		b.Attention.StaleMax == nil || *b.Attention.StaleMax != 3*time.Hour {
 		t.Fatalf("atenção = %+v", b.Attention)
+	}
+	raw, err := json.Marshal(b.Attention)
+	if err != nil || !strings.Contains(string(raw), `"stale_max_s":10800`) {
+		t.Fatalf("json da atenção = %s, %v", raw, err)
+	}
+	var volta SprintAttention
+	if err := json.Unmarshal(raw, &volta); err != nil || volta.StaleMax == nil || *volta.StaleMax != 3*time.Hour ||
+		volta.StaleCards != 1 || volta.ProductQuestions != 1 {
+		t.Fatalf("ida e volta = %+v, %v", volta, err)
 	}
 	it := porChave(b)
 	if it[h1.Key].ProductQuestions != 1 || it[h2.Key].ProductQuestions != 0 {
