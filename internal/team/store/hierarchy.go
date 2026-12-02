@@ -96,7 +96,7 @@ func checkHierarchyTx(tx querier, card domain.Card, oldType domain.CardType, par
 		err := tx.QueryRow(`SELECT type, owner_device_id IS NOT NULL, canceled_at IS NOT NULL FROM cards WHERE id = ?`, *parentID).
 			Scan(&typ, &parentFromDevice, &parentCanceled)
 		if err == sql.ErrNoRows {
-			return fmt.Errorf("%w: épico %d não encontrado", ErrNotFound, *parentID)
+			return fmt.Errorf("%w: épico não encontrado", ErrInvalid)
 		}
 		if err != nil {
 			return err
@@ -175,10 +175,18 @@ func recalcEpicTx(tx *sql.Tx, epicID *int64, by int64, origin string, at time.Ti
 	return err
 }
 
-// epicMoveTx valida a mudança manual de coluna de um card épico
-// (domain.EpicManualMove); card que não é épico passa.
+// epicMoveTx valida a mudança manual de coluna de um épico da web
+// (domain.EpicManualMove, P3); card que não é épico ou épico do dispositivo
+// passa: a coluna dele vem do retrato.
 func epicMoveTx(tx querier, c Card, to domain.Column) error {
 	if c.Type != string(domain.TypeEpico) {
+		return nil
+	}
+	var fromDevice bool
+	if err := tx.QueryRow(`SELECT owner_device_id IS NOT NULL FROM cards WHERE id = ?`, c.ID).Scan(&fromDevice); err != nil {
+		return mapErr(err)
+	}
+	if fromDevice {
 		return nil
 	}
 	cols, err := childColumns(tx, c.ID)

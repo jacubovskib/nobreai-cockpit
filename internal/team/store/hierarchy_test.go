@@ -215,6 +215,7 @@ func TestPatch_ValidacaoDoDominio(t *testing.T) {
 		{"deixar de ser épico", e.Key, CardPatch{Type: sp("tarefa")}, ErrInvalid, "remova as 2 filhas do épico antes"},
 		{"pai do dispositivo", c.Key, CardPatch{ParentID: ptr(ed.ID)}, ErrConflict, "este épico vem do dev; só cards do dev entram nele"},
 		{"épico cancelado", c.Key, CardPatch{ParentID: ptr(ec.ID)}, ErrInvalid, "o épico está cancelado"},
+		{"épico inexistente", c.Key, CardPatch{ParentID: ptr(9999)}, ErrInvalid, "épico não encontrado"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := s.PatchCard(tc.key, tc.patch, m.ID, "web", t0)
@@ -237,6 +238,11 @@ func TestPatch_ValidacaoDoDominio(t *testing.T) {
 	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", ParentID: &ec.ID}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) ||
 		!strings.Contains(err.Error(), "o épico está cancelado") {
 		t.Fatalf("criar no épico cancelado: %v", err)
+	}
+	nenhum := int64(9999)
+	if _, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "x", ParentID: &nenhum}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) ||
+		!strings.Contains(err.Error(), "épico não encontrado") {
+		t.Fatalf("criar em épico inexistente: %v", err)
 	}
 	// a filha que já estava no épico depois cancelado continua editável
 	if _, err := s.Cancel(e.Key, m.ID, "web", t0); err != nil {
@@ -440,5 +446,59 @@ func TestEpicoDaWeb_FilhaCanceladaNaoConta(t *testing.T) {
 	}
 	if col := colunaDe(t, s, e.Key); col != domain.Revisao {
 		t.Fatalf("depois de cancelar: %s", col)
+	}
+}
+
+// Card criado pela web: os campos entram sem histórico; a mudança seguinte grava.
+func TestCriarPelaWeb_SemHistoricoDosCampos(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	e := webCard(t, s, m, p, "Épico", "epico")
+	c, err := s.CreateCard(NewCard{ProjectID: p.ID, Title: "C", Type: "historia", Priority: "alta", Points: fp(2),
+		Labels: []string{"a"}, ParentID: &e.ID}, m.ID, "web", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	campos := []string{"type", "priority", "points", "labels", "parent_id"}
+	ch := mudancas(t, s, c.ID)
+	for _, f := range campos {
+		if _, ok := ch[f]; ok {
+			t.Fatalf("gravou %s na criação: %+v", f, ch[f])
+		}
+	}
+	var nada *int64
+	if _, _, err := s.PatchCard(c.Key, CardPatch{Type: sp("bug"), Priority: sp("baixa"),
+		Points: func() **float64 { v := fp(3); return &v }(), Labels: &[]string{"b"}, ParentID: &nada}, m.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	ch = mudancas(t, s, c.ID)
+	for _, f := range campos {
+		if _, ok := ch[f]; !ok {
+			t.Fatalf("mudança de %s sem histórico: %+v", f, ch)
+		}
+	}
+}
+
+// P3 vale só para o épico da web: o épico do dispositivo segue o retrato e
+// aprova e devolve como qualquer card.
+func TestEpicoDoDispositivo_AprovarEDevolver(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	mk := func(id int64) Card {
+		ep := retrato(p, domain.Revisao)
+		ep.Type = sp("epico")
+		e := envia(t, s, d, m, id, ep, t0)
+		fi := retrato(p, domain.Backlog)
+		fi.EpicKey = sp(e.Key)
+		envia(t, s, d, m, id+100, fi, t0)
+		return e
+	}
+	e1, e2 := mk(1), mk(2)
+	if got, _, err := s.Return(e1.Key, "por quê?", m.ID, "web", t0); err != nil || got.Column != domain.Pausado {
+		t.Fatalf("devolver épico do dispositivo: %s %v", got.Column, err)
+	}
+	if got, err := s.Approve(e2.Key, m.ID, "web", t0); err != nil || got.Column != domain.Concluido {
+		t.Fatalf("aprovar épico do dispositivo com filha pendente: %s %v", got.Column, err)
 	}
 }

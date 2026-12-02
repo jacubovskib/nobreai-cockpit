@@ -160,4 +160,7 @@ func TestCampos_ValidacaoVira400(t *testing.T) {
 	c := e.cardWeb(nil2())
 	wantErr(t, e.adm("PATCH", "/api/cards/"+c.Key, map[string]any{"priority": "urgente"}), 400, "")
 	wantErr(t, e.adm("PATCH", "/api/cards/"+c.Key, map[string]any{"points": -1}), 400, "")
+	wantErr(t, e.adm("PATCH", "/api/cards/"+c.Key, map[string]any{"parent_id": 9999}), 400, "épico não encontrado")
+	wantErr(t, e.adm("POST", "/api/cards", map[string]any{"project_id": e.proj.ID, "title": "X", "parent_id": 9999}), 400,
+		"épico não encontrado")
 }
