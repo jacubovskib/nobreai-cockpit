@@ -1,15 +1,20 @@
 package api
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/store"
 )
 
 // O "PO Beto" é o membro não admin do env (Beto, papel membro).
-// O relógio do env é 2026-11-19 10:00Z, que em São Paulo é 07:00 do mesmo dia.
+// O relógio é 2026-12-01 02:00Z, que em São Paulo ainda é 30/11 23:00: prova que as datas
+// do sprint saem no fuso do time e não em UTC.
 func TestFatia1_MontaEIniciaSprint1(t *testing.T) {
-	e := novoEnv(t)
+	e := novoEnvDeps(t, func(d *Deps) {
+		d.Now = func() time.Time { return time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC) }
+	})
 
 	// 1. O admin grava a configuração do time.
 	rr := e.adm("PUT", "/api/settings", map[string]any{"name": "Time", "key_prefix": "TIME", "po_member_id": e.membro.ID,
@@ -49,15 +54,17 @@ func TestFatia1_MontaEIniciaSprint1(t *testing.T) {
 	}
 
 	// 4. Planeja o sprint, move A e B e inicia.
-	if rr := e.mem("POST", "/api/sprints", map[string]any{"goal": "login"}); rr.Code != 201 {
+	rr = e.mem("POST", "/api/sprints", map[string]any{"goal": "login"})
+	if rr.Code != 201 {
 		t.Fatalf("planejar: %d %s", rr.Code, rr.Body)
 	}
+	sprintID := jsonOf[store.Sprint](t, rr).ID
 	for _, k := range []string{a.Key, b.Key} {
-		if rr := e.mem("POST", "/api/backlog/move", map[string]any{"key": k, "sprint_id": 1}); rr.Code != 204 {
+		if rr := e.mem("POST", "/api/backlog/move", map[string]any{"key": k, "sprint_id": sprintID}); rr.Code != 204 {
 			t.Fatalf("mover %s: %d %s", k, rr.Code, rr.Body)
 		}
 	}
-	if rr := e.mem("POST", "/api/sprints/1/start", nil); rr.Code != 200 {
+	if rr := e.mem("POST", fmt.Sprintf("/api/sprints/%d/start", sprintID), nil); rr.Code != 200 {
 		t.Fatalf("iniciar: %d %s", rr.Code, rr.Body)
 	}
 
@@ -67,7 +74,7 @@ func TestFatia1_MontaEIniciaSprint1(t *testing.T) {
 		t.Fatalf("ativos = %+v", ativos)
 	}
 	sp := ativos[0]
-	if sp.Number != 1 || *sp.CommittedPoints != 8 || sp.StartDate != "2026-11-19" || sp.EndDate != "2026-12-02" {
+	if sp.Number != 1 || *sp.CommittedPoints != 8 || sp.StartDate != "2026-11-30" || sp.EndDate != "2026-12-13" {
 		t.Fatalf("sprint = %+v", sp)
 	}
 	v = jsonOf[store.BacklogView](t, e.mem("GET", "/api/backlog", nil))
