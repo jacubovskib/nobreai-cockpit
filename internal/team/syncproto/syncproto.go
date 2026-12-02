@@ -27,6 +27,9 @@ const (
 	MaxListItems = 200  // itens de cada lista (decisões, arquivos, pendências, sessões, perguntas)
 )
 
+// MaxPlanTasks é o teto de tarefas do plano de um card.
+const MaxPlanTasks = MaxListItems
+
 // MaxSnapshotBytes é o teto do corpo de um envio de card. Cobre o pior caso:
 // todas as listas cheias e todo texto no limite, com cada caractere virando 6
 // bytes no JSON (\u003c, \u0001). Ver TestMaxSnapshotBytesCobreOPiorCaso.
@@ -63,6 +66,10 @@ type Question struct {
 	LocalID int64  `json:"local_id"`
 	Text    string `json:"text"`
 	Answer  string `json:"answer"`
+	// Campos novos, todos opcionais: um nobred antigo não manda.
+	AddressedTo string     `json:"addressed_to,omitempty"` // "" = dev
+	AskedAt     *time.Time `json:"asked_at,omitempty"`
+	AnsweredAt  *time.Time `json:"answered_at,omitempty"`
 }
 
 // Session resume uma sessão. Ponteiros nil nos tokens e no custo significam
@@ -78,6 +85,22 @@ type Session struct {
 	CacheRead  *int64     `json:"cache_read"`
 	CacheWrite *int64     `json:"cache_write"`
 	CostUSD    *float64   `json:"cost_usd"`
+	ActiveS    *int64     `json:"active_s,omitempty"` // nil = não medido
+}
+
+// PlanTask é uma tarefa do plano do card.
+type PlanTask struct {
+	N      int    `json:"n"`
+	Title  string `json:"title"`  // até MaxTitle
+	Status string `json:"status"` // a_fazer | andamento | revisao | concluida
+}
+
+// Plan é o plano do card: contagem e tarefas.
+type Plan struct {
+	Done  int        `json:"done"`
+	Total int        `json:"total"`
+	Risk  string     `json:"risk,omitempty"` // baixo | medio | alto | ""
+	Tasks []PlanTask `json:"tasks"`
 }
 
 // Dev são os campos cujo dono é o nobred do dispositivo dono do card.
@@ -94,6 +117,7 @@ type Dev struct {
 	Todos             []Todo     `json:"todos"`
 	Sessions          []Session  `json:"sessions"`
 	CostUSD           *float64   `json:"cost_usd"`
+	Plan              *Plan      `json:"plan,omitempty"` // nil = card sem plano
 }
 
 // Snapshot é o retrato de um card local. Title, Goal e DoneWhen nil = não
@@ -118,6 +142,8 @@ type Snapshot struct {
 	Priority *string   `json:"priority,omitempty"`
 	Points   OptPoints `json:"points,omitzero"`
 	Labels   *[]string `json:"labels,omitempty"`
+	// ColumnAt é a hora local em que o card entrou na coluna atual.
+	ColumnAt *time.Time `json:"column_at,omitempty"`
 }
 
 // OptPoints distingue pontos ausentes, null ("sem pontos") e número no JSON.

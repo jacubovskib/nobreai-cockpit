@@ -31,14 +31,20 @@ func TestMaxSnapshotBytesCobreOPiorCaso(t *testing.T) {
 	s := Snapshot{ProjectID: 1, LocalKey: txt(20), TeamKey: txt(20),
 		Title: pf(MaxTitle), Goal: pf(MaxText), DoneWhen: pf(MaxText), Column: "fazendo",
 		Dev: Dev{WhereStopped: txt(MaxText), WhereStoppedAt: &now, HowToTest: txt(MaxText),
-			Branch: txt(MaxShort), PauseReason: txt(MaxShort), BlockedBy: txt(MaxShort), CostUSD: &cost}}
+			Branch: txt(MaxShort), PauseReason: txt(MaxShort), BlockedBy: txt(MaxShort), CostUSD: &cost,
+			Plan: &Plan{Done: 1 << 40, Total: 1 << 40, Risk: txt(MaxShort)}},
+		ColumnAt: &now}
+	for i := range MaxPlanTasks {
+		s.Dev.Plan.Tasks = append(s.Dev.Plan.Tasks, PlanTask{N: 1<<40 + i, Title: txt(MaxTitle), Status: txt(MaxShort)})
+	}
 	for range MaxListItems {
 		s.Dev.Decisions = append(s.Dev.Decisions, Decision{What: txt(MaxText), Why: txt(MaxText), At: now})
 		s.Dev.Files = append(s.Dev.Files, File{Path: txt(MaxPath), Lines: txt(MaxLines), Why: txt(MaxText)})
 		s.Dev.Todos = append(s.Dev.Todos, Todo{Text: txt(MaxText), Done: true})
 		s.Dev.Sessions = append(s.Dev.Sessions, Session{Agent: txt(MaxLabel), Model: txt(MaxLabel),
-			StartedAt: now, EndedAt: &now, DurationS: 1 << 40, Input: &n, Output: &n, CacheRead: &n, CacheWrite: &n, CostUSD: &cost})
-		s.Questions = append(s.Questions, Question{LocalID: 1 << 40, Text: txt(MaxQuestion), Answer: txt(MaxQuestion)})
+			StartedAt: now, EndedAt: &now, DurationS: 1 << 40, Input: &n, Output: &n, CacheRead: &n, CacheWrite: &n, CostUSD: &cost, ActiveS: &n})
+		s.Questions = append(s.Questions, Question{LocalID: 1 << 40, Text: txt(MaxQuestion), Answer: txt(MaxQuestion),
+			AddressedTo: txt(MaxShort), AskedAt: &now, AnsweredAt: &now})
 	}
 	raw, err := json.Marshal(s)
 	if err != nil {
@@ -48,6 +54,41 @@ func TestMaxSnapshotBytesCobreOPiorCaso(t *testing.T) {
 		t.Fatalf("pior caso = %d bytes, teto = %d", len(raw), MaxSnapshotBytes)
 	}
 	t.Logf("pior caso = %.1f MiB de %d MiB", float64(len(raw))/(1<<20), MaxSnapshotBytes>>20)
+}
+
+func TestSnapshot_CamposNovosOmitidosQuandoVazios(t *testing.T) {
+	s := Snapshot{ProjectID: 1, LocalKey: "k", Column: "fazendo",
+		Dev:       Dev{Sessions: []Session{{Agent: "a"}}},
+		Questions: []Question{{LocalID: 1, Text: "?"}}}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, campo := range []string{`"plan"`, `"active_s"`, `"addressed_to"`, `"asked_at"`, `"answered_at"`, `"column_at"`} {
+		if strings.Contains(string(raw), campo) {
+			t.Errorf("%s não deveria sair: %s", campo, raw)
+		}
+	}
+}
+
+func TestSnapshot_RetratoAntigoDecodifica(t *testing.T) {
+	antigo := `{"project_id":1,"local_key":"k","column":"fazendo","live":false,
+		"dev":{"where_stopped":"","where_stopped_at":null,"how_to_test":"","branch":"","pause_reason":"","blocked_by":"",
+		"handoff_incomplete":false,"decisions":[],"files":[],"todos":[],
+		"sessions":[{"agent":"a","model":"m","started_at":"2026-01-01T00:00:00Z","ended_at":null,"duration_s":5,
+		"input":null,"output":null,"cache_read":null,"cache_write":null,"cost_usd":null}],"cost_usd":null},
+		"questions":[{"local_id":1,"text":"?","answer":""}]}`
+	var s Snapshot
+	if err := json.Unmarshal([]byte(antigo), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Dev.Plan != nil || s.Dev.Sessions[0].ActiveS != nil || s.ColumnAt != nil {
+		t.Errorf("campos novos deveriam ser nil: %+v", s)
+	}
+	q := s.Questions[0]
+	if q.AddressedTo != "" || q.AskedAt != nil || q.AnsweredAt != nil {
+		t.Errorf("pergunta antiga: %+v", q)
+	}
 }
 
 func TestNormalizeServerURL(t *testing.T) {
