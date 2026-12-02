@@ -5,7 +5,10 @@ import { errText, teamApi, teamFetch } from '../api'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
 import { cardDetailQuery, useMembers } from '../queries'
 import { COLUMNS, LIMITS, type Card, type CardDetail, type DevSession, type Member, type Question } from '../types'
-import { CUSTO_RESTRITO, ErrorLine, SOON_2B, SyncNotice, btn, btnPrimary, duration, input, label, panel, usd, when } from '../ui'
+import {
+  ClassFields, CUSTO_RESTRITO, ErrorLine, PRIORITY_LABEL, SOON_2B, SyncNotice, TYPE_ICON, TYPE_LABEL, VEM_DO_DEV, btn, btnPrimary,
+  doDispositivo, draftOf, duration, input, label, panel, parsePoints, splitLabels, usd, useEpics, when,
+} from '../ui'
 
 type Names = Record<string, Member>
 const nameOf = (names: Names, id: number | null | undefined) => (id == null ? 'alguém' : names[String(id)]?.name ?? `membro ${id}`)
@@ -77,6 +80,74 @@ function Assignee({ card, names }: { card: Card; names: Names }) {
       {card.synced && <span id="f-resp-aviso" style={{ fontSize: 12, color: 'var(--text-2)' }}>{SOON_2B}</span>}
       <ErrorLine text={error} />
     </div>
+  )
+}
+
+// Tipo, prioridade, pontos, labels e épico (NAC-88). Card do dispositivo é só leitura.
+function Classification({ card }: { card: Card }) {
+  const qc = useQueryClient()
+  const doDev = doDispositivo(card)
+  const epics = useEpics(card.project_id, card.key)
+  const base = draftOf(card)
+  const [draft, setDraft] = useState(base)
+  const [error, setError] = useState('')
+  const save = useMutation({
+    mutationFn: () => {
+      const body: Record<string, unknown> = {}
+      if (draft.type !== base.type) body.type = draft.type
+      if (draft.priority !== base.priority) body.priority = draft.priority
+      if (draft.points.trim() !== base.points) {
+        const n = parsePoints(draft.points)
+        if (n !== null && (!Number.isFinite(n) || n < 0)) throw new Error('pontos precisa ser um número maior ou igual a zero')
+        body.points = n
+      }
+      if (splitLabels(draft.labels).join(' ') !== splitLabels(base.labels).join(' ')) body.labels = splitLabels(draft.labels)
+      if (draft.type !== 'epico' && draft.epic !== base.epic) body.parent_id = draft.epic === '' ? null : Number(draft.epic)
+      return teamApi(`/api/cards/${card.key}`, { method: 'PATCH', body })
+    },
+    onSuccess: () => { setError(''); qc.invalidateQueries({ queryKey: ['card', card.key] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
+    onError: (e) => setError(errText(e)),
+  })
+  return (
+    <section style={panel} aria-label="Classificação">
+      <h2 style={{ fontSize: 15 }}>Classificação</h2>
+      {doDev ? (
+        <>
+          <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', fontSize: 13.5 }}>
+            <dt style={label}>Tipo</dt><dd style={{ margin: 0 }}>{TYPE_ICON[card.type]} {TYPE_LABEL[card.type]}</dd>
+            <dt style={label}>Prioridade</dt><dd style={{ margin: 0 }}>{PRIORITY_LABEL[card.priority]}</dd>
+            <dt style={label}>Pontos</dt><dd style={{ margin: 0 }}>{card.points == null ? 'sem pontos' : card.points.toLocaleString('pt-BR')}</dd>
+            <dt style={label}>Labels</dt><dd style={{ margin: 0 }}>{(card.labels ?? []).join(', ') || 'sem labels'}</dd>
+            <dt style={label}>Épico</dt>
+            <dd style={{ margin: 0 }}>{card.parent_key ? <Link to={`/card/${card.parent_key}`}>{card.parent_key}</Link> : 'sem épico'}</dd>
+          </dl>
+          <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{VEM_DO_DEV}</span>
+        </>
+      ) : (
+        <>
+          <ClassFields draft={draft} onChange={setDraft} epics={epics} />
+          {card.parent_key && <span style={{ fontSize: 12 }}>Épico atual: <Link to={`/card/${card.parent_key}`}>{card.parent_key}</Link></span>}
+          <ErrorLine text={error} />
+          <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={save.isPending}
+            onClick={() => { setError(''); save.mutate() }}>Salvar classificação</button>
+        </>
+      )}
+      {card.type === 'epico' && (
+        <div>
+          <h3 style={{ fontSize: 13.5, margin: '0 0 6px' }}>Filhas</h3>
+          {(card.children ?? []).length === 0 ? <span style={{ fontSize: 13, color: 'var(--text-2)' }}>sem filhas</span> : (
+            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5 }}>
+              {(card.children ?? []).map((ch) => (
+                <li key={ch.key}>
+                  <Link to={`/card/${ch.key}`}>{ch.key}</Link> {ch.title} · {COLUMNS.find((c) => c.id === ch.column)?.label ?? ch.column}
+                  {ch.points != null && <> · {ch.points.toLocaleString('pt-BR')} pts</>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -456,6 +527,7 @@ export function CardPage() {
         <CopyMarkdown cardKey={card.key} />
         <Cancel card={card} />
       </section>
+      <Classification key={`${card.type}|${card.priority}|${card.points}|${card.parent_id}|${(card.labels ?? []).join()}`} card={card} />
       {card.column === 'revisao' && !card.canceled_at && <ReviewActions card={card} />}
       <DevSection card={card} />
       <Questions detail={detail} />

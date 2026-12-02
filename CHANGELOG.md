@@ -18,6 +18,12 @@ Como escrever:
 
 ## Ainda não lançado
 
+### Novidades
+
+- O servidor do time passa a ter tipo, épico, prioridade, pontos e labels nos
+  cards: nos cards criados na web você edita, e nos cards do dev eles vêm do
+  Cockpit dele. (NAC-88)
+
 ### Correções
 
 - No servidor do time, membros deixam de ver custo e tokens dos cards dos

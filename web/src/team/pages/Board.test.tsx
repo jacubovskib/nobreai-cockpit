@@ -115,4 +115,13 @@ describe('Board do time', () => {
     wrap(<Board />)
     expect(await screen.findByText('US$ 1,23')).toBeInTheDocument()
   })
+  it('cartão mostra tipo, prioridade, pontos e labels', async () => {
+    const a = card({ id: 1, key: 'PRD-1', type: 'historia', priority: 'alta', points: 3, labels: ['ux'] })
+    const b = card({ id: 2, key: 'PRD-2', title: { ...card().title, value: 'Outro' } })
+    mockFetch(routes({ 'GET /api/cards': [a, b] }))
+    wrap(<Board />)
+    const art = await screen.findByRole('article', { name: /PRD-1/ })
+    for (const t of ['História', 'Alta', '3', 'ux']) expect(within(art).getByText(t)).toBeInTheDocument()
+    expect(screen.queryByText('Média')).toBeNull()
+  })
 })

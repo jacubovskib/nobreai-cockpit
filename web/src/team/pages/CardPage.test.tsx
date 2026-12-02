@@ -389,4 +389,33 @@ describe('CardPage', () => {
     wrap(ui, '/card/PRD-1')
     expect(await screen.findByRole('note')).toHaveTextContent('O Cockpit do dev ainda não recebe os cards: a sincronização chega na próxima etapa.')
   })
+  describe('classificação (NAC-88)', () => {
+    it('card da web edita a classificação', async () => {
+      const f = mockFetch(base({ 'PATCH /api/cards/PRD-1': { body: card() } }))
+      wrap(ui, '/card/PRD-1')
+      await userEvent.selectOptions(await screen.findByLabelText('Prioridade'), 'alta')
+      await userEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
+      await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ priority: 'alta' }]))
+    })
+    it('card do dev mostra a classificação só leitura', async () => {
+      mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ synced: true, priority: 'alta' })) }))
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByText('vem do dev; muda no Cockpit dele')).toBeInTheDocument()
+      expect(screen.queryByRole('combobox', { name: 'Prioridade' })).toBeNull()
+    })
+    it('épico lista as filhas', async () => {
+      const filha = { key: 'PRD-5', title: 'Tela de login', column: 'backlog', points: 2 }
+      mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ type: 'epico', children: [filha] })) }))
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByText('PRD-5')).toBeInTheDocument()
+      expect(screen.getByText(/Tela de login/)).toBeInTheDocument()
+    })
+    it('erro 409 aparece', async () => {
+      mockFetch(base({ 'PATCH /api/cards/PRD-1': () => ({ status: 409, body: { error: 'a coluna do épico segue as filhas' } }) }))
+      wrap(ui, '/card/PRD-1')
+      await userEvent.selectOptions(await screen.findByLabelText('Prioridade'), 'baixa')
+      await userEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
+      expect(await screen.findByText('a coluna do épico segue as filhas')).toBeInTheDocument()
+    })
+  })
 })

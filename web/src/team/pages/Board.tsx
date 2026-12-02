@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
 import { useMembers, useProjects, useSettings } from '../queries'
 import { COLUMNS, type Card, type Column } from '../types'
-import { CUSTO_RESTRITO, SyncNotice, input, label, usd } from '../ui'
+import { CUSTO_RESTRITO, PRIORITY_LABEL, SyncNotice, TYPE_ICON, TYPE_LABEL, input, label, usd } from '../ui'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -40,6 +40,12 @@ function BoardCard({ card, memberName, project, staleAfterMin, now }: {
       <Link to={`/card/${card.key}`} style={{ fontSize: 14.5, fontWeight: 500, color: 'var(--text)', textDecoration: 'none', lineHeight: 1.35 }}>
         {card.title.value}
       </Link>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)' }}>
+        <span><span aria-hidden="true">{TYPE_ICON[card.type]}</span> {TYPE_LABEL[card.type]}</span>
+        {card.priority !== 'media' && <span>{PRIORITY_LABEL[card.priority]}</span>}
+        {card.points != null && <span className="badge" title="pontos">{card.points.toLocaleString('pt-BR')}</span>}
+        {(card.labels ?? []).map((l) => <span key={l} className="badge">{l}</span>)}
+      </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', fontSize: 12, color: 'var(--text-2)', paddingTop: 6, borderTop: '1px solid var(--border)' }}>
         <span>{memberName ?? 'sem responsável'}</span>
         <span>{card.dev.last_seen ? `notícia do dev em ${new Date(card.dev.last_seen).toLocaleDateString('pt-BR')}` : 'sem notícia do dev'}</span>
