@@ -201,7 +201,8 @@ func (s *Store) PatchSprint(id int64, p SprintPatch) (Sprint, error) {
 }
 
 // StartSprint inicia o sprint planejado: grava as datas no fuso do time e
-// congela o comprometido (soma dos pontos atuais, nulo vale 0).
+// congela o comprometido (soma dos pontos atuais, nulo vale 0). Item cancelado
+// não conta, mesmo com a linha ainda aberta.
 func (s *Store) StartSprint(id int64, at time.Time, loc *time.Location, days int) (Sprint, error) {
 	var sp Sprint
 	err := s.tx(func(tx *sql.Tx) error {
@@ -224,10 +225,11 @@ func (s *Store) StartSprint(id int64, at time.Time, loc *time.Location, days int
 		var unest int
 		if err := tx.QueryRow(`SELECT COALESCE(SUM(COALESCE(c.points, 0)), 0), COALESCE(SUM(c.points IS NULL), 0)
  FROM sprint_items i JOIN cards c ON c.id = i.card_id
- WHERE i.sprint_id = ? AND i.removed_at IS NULL`, id).Scan(&points, &unest); err != nil {
+ WHERE i.sprint_id = ? AND i.removed_at IS NULL AND c.canceled_at IS NULL`, id).Scan(&points, &unest); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE sprint_items SET committed = 1 WHERE sprint_id = ? AND removed_at IS NULL`, id); err != nil {
+		if _, err := tx.Exec(`UPDATE sprint_items SET committed = 1 WHERE sprint_id = ? AND removed_at IS NULL
+ AND card_id IN (SELECT id FROM cards WHERE canceled_at IS NULL)`, id); err != nil {
 			return err
 		}
 		start, end := scrum.SprintDates(at, loc, days)
@@ -289,6 +291,11 @@ func (s *Store) RemoveSprintItem(sprintID int64, key string, by int64, at time.T
 // leaveSprintTx fecha a linha aberta do item no sprint (motivo "backlog") sem
 // mexer no rank: sprint encerrado é ErrConflict; item fora do sprint, ErrNotFound.
 func leaveSprintTx(tx *sql.Tx, sprintID, cardID, by int64, at time.Time) (Sprint, error) {
+	return closeSprintRowTx(tx, sprintID, cardID, by, "backlog", at)
+}
+
+// closeSprintRowTx fecha a linha aberta do item no sprint com o motivo dado.
+func closeSprintRowTx(tx *sql.Tx, sprintID, cardID, by int64, reason string, at time.Time) (Sprint, error) {
 	sp, err := sprintByID(tx, sprintID)
 	if err != nil {
 		return Sprint{}, err
@@ -296,8 +303,8 @@ func leaveSprintTx(tx *sql.Tx, sprintID, cardID, by int64, at time.Time) (Sprint
 	if sp.State == "encerrado" {
 		return Sprint{}, fmt.Errorf("%w: o sprint já foi encerrado", ErrConflict)
 	}
-	res, err := tx.Exec(`UPDATE sprint_items SET removed_at = ?, removed_by = ?, removed_reason = 'backlog'
- WHERE sprint_id = ? AND card_id = ? AND removed_at IS NULL`, fmtTime(at), by, sprintID, cardID)
+	res, err := tx.Exec(`UPDATE sprint_items SET removed_at = ?, removed_by = ?, removed_reason = ?
+ WHERE sprint_id = ? AND card_id = ? AND removed_at IS NULL`, fmtTime(at), by, reason, sprintID, cardID)
 	if err != nil {
 		return Sprint{}, err
 	}

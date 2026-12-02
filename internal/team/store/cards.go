@@ -791,6 +791,22 @@ func (s *Store) Cancel(key string, by int64, origin string, at time.Time) (Card,
 		if _, err := addChange(tx, c.ID, by, "canceled", "", "true", origin, at); err != nil {
 			return err
 		}
+		// Item cancelado num sprint aberto sai do escopo (R6).
+		var sprintID int64
+		err = tx.QueryRow(`SELECT i.sprint_id FROM sprint_items i JOIN sprints s ON s.id = i.sprint_id
+ WHERE i.card_id = ? AND i.removed_at IS NULL AND s.state <> 'encerrado'`, c.ID).Scan(&sprintID)
+		switch {
+		case err == nil:
+			sp, err := closeSprintRowTx(tx, sprintID, c.ID, by, "cancelado", at)
+			if err != nil {
+				return err
+			}
+			if _, err := addChange(tx, c.ID, by, "sprint", strconv.Itoa(sp.Number), "", origin, at); err != nil {
+				return err
+			}
+		case err != sql.ErrNoRows:
+			return err
+		}
 		// A filha cancelada deixa de contar na coluna do épico.
 		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
 			return err

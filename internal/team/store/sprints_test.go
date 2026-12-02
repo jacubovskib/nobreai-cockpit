@@ -233,3 +233,63 @@ func TestRemoveSprintItem_VoltaAoTopo(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCancel_ItemNoSprintSaiDoEscopo(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	sp := planejar(t, s, m)
+	tres, cinco := 3.0, 5.0
+	a, b := itemPts(t, s, m, &tres), itemPts(t, s, m, &cinco)
+	for _, c := range []Card{a, b} {
+		if err := s.PutSprintItem(sp.ID, c.Key, m.ID, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := t0.Add(time.Hour)
+	if _, err := s.Cancel(b.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	var reason, rem string
+	var by int64
+	s.DB.QueryRow(`SELECT removed_reason, removed_by, removed_at FROM sprint_items WHERE card_id = ?`, b.ID).Scan(&reason, &by, &rem)
+	if reason != "cancelado" || by != m.ID || rem != fmtTime(at) {
+		t.Fatalf("linha = %q %d %q", reason, by, rem)
+	}
+	chs, _ := s.Changes(b.ID)
+	achou := false
+	for _, ch := range chs {
+		achou = achou || (ch.Field == "sprint" && ch.Old == "1" && ch.New == "" && ch.Origin == "web")
+	}
+	if !achou {
+		t.Fatalf("mudanças = %+v", chs)
+	}
+	got, err := s.StartSprint(sp.ID, at, time.UTC, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CommittedPoints == nil || *got.CommittedPoints != 3 {
+		t.Fatalf("comprometido = %v", got.CommittedPoints)
+	}
+}
+
+func TestStartSprint_IgnoraCancelado(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	sp := planejar(t, s, m)
+	tres := 3.0
+	a, b := itemPts(t, s, m, &tres), itemPts(t, s, m, nil)
+	for _, c := range []Card{a, b} {
+		if err := s.PutSprintItem(sp.ID, c.Key, m.ID, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Linha aberta de um item cancelado por fora do Cancel (dado antigo).
+	s.DB.Exec(`UPDATE cards SET canceled_at = ? WHERE id = ?`, fmtTime(t0), b.ID)
+	got, err := s.StartSprint(sp.ID, t0, time.UTC, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CommittedPoints == nil || *got.CommittedPoints != 3 || got.CommittedUnestimated == nil || *got.CommittedUnestimated != 0 {
+		t.Fatalf("sprint = %+v", got)
+	}
+}
