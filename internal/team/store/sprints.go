@@ -265,20 +265,9 @@ func (s *Store) RemoveSprintItem(sprintID int64, key string, by int64, at time.T
 		if err != nil {
 			return err
 		}
-		sp, err := sprintByID(tx, sprintID)
+		sp, err := leaveSprintTx(tx, sprintID, c.ID, by, at)
 		if err != nil {
 			return err
-		}
-		if sp.State == "encerrado" {
-			return fmt.Errorf("%w: o sprint já foi encerrado", ErrConflict)
-		}
-		res, err := tx.Exec(`UPDATE sprint_items SET removed_at = ?, removed_by = ?, removed_reason = 'backlog'
- WHERE sprint_id = ? AND card_id = ? AND removed_at IS NULL`, fmtTime(at), by, sprintID, c.ID)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrNotFound
 		}
 		var min sql.NullFloat64
 		if err := tx.QueryRow(`SELECT MIN(backlog_rank) FROM cards
@@ -295,4 +284,25 @@ func (s *Store) RemoveSprintItem(sprintID int64, key string, by int64, at time.T
 		_, err = addChange(tx, c.ID, by, "sprint", strconv.Itoa(sp.Number), "", "web", at)
 		return err
 	})
+}
+
+// leaveSprintTx fecha a linha aberta do item no sprint (motivo "backlog") sem
+// mexer no rank: sprint encerrado é ErrConflict; item fora do sprint, ErrNotFound.
+func leaveSprintTx(tx *sql.Tx, sprintID, cardID, by int64, at time.Time) (Sprint, error) {
+	sp, err := sprintByID(tx, sprintID)
+	if err != nil {
+		return Sprint{}, err
+	}
+	if sp.State == "encerrado" {
+		return Sprint{}, fmt.Errorf("%w: o sprint já foi encerrado", ErrConflict)
+	}
+	res, err := tx.Exec(`UPDATE sprint_items SET removed_at = ?, removed_by = ?, removed_reason = 'backlog'
+ WHERE sprint_id = ? AND card_id = ? AND removed_at IS NULL`, fmtTime(at), by, sprintID, cardID)
+	if err != nil {
+		return Sprint{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Sprint{}, ErrNotFound
+	}
+	return sp, nil
 }
