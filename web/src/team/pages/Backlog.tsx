@@ -95,7 +95,8 @@ export function Backlog() {
     return (
       <div
         key={r.key} role="article" aria-label={r.key} draggable={podeMover} className="team-backlog-row"
-        aria-current={sel === r.key ? 'true' : undefined}
+        tabIndex={0} aria-current={sel === r.key ? 'true' : undefined}
+        onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setSel(r.key) } }}
         onDragStart={(e) => { setArrastando(r.key); if (e.dataTransfer) { e.dataTransfer.setData('text/plain', r.key); e.dataTransfer.effectAllowed = 'move' } }}
         onDragOver={(e) => { if (podeMover) e.preventDefault() }}
         onDrop={(e) => { e.preventDefault(); e.stopPropagation(); soltar(b, r.key) }}

@@ -40,6 +40,7 @@
   padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); position: relative;
 }
 .team-backlog-row[aria-current='true'] { border-color: var(--claude); }
+.team-backlog-row:focus-visible { outline: 2px solid #6b8fd6; outline-offset: 2px; }
 .team-backlog-meta { display: contents; }
 .team-backlog-acoes { grid-column: 7; }
 @media (max-width: 759px) {
