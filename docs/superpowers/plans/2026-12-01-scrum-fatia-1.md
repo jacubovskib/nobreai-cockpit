@@ -1148,7 +1148,7 @@ func (s *Store) MoveItem(m Move, by int64, at time.Time) error
 
 ## Decisões deste plano
 
-Cada uma é uma decisão do agente, e o usuário pode mudar.
+Cada uma é uma decisão do agente, e o usuário pode mudar. P1, P6 e P10 foram aprovadas pelo usuário em 2026-12-02.
 
 - **P1.** `POST /api/cards/{key}/approve` passa pela ação `aceitar`. A lista fechada da R9 não tem "aprovar", e aprovar a revisão de um card é uma decisão de produto da mesma família do aceite. Hoje qualquer membro pode, então o comportamento não muda.
 - **P2.** `cost_restricted` vai no card (`dev.cost_restricted`) e em cada sessão (`sessions[].cost_restricted`). A sessão chega pelo tipo `store.SessionView`, sem tocar no `syncproto`.
