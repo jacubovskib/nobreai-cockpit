@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +15,8 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
@@ -33,6 +34,7 @@ type termEnv struct {
 	srv *httptest.Server
 	mgr *pty.Manager
 	hub *Hub
+	st  *store.Store
 }
 
 func newTermEnv(t *testing.T, bin string) *termEnv {
@@ -54,7 +56,7 @@ func newTermEnvOpts(t *testing.T, bin string, opts pty.Options) *termEnv {
 	srv := httptest.NewServer(New(st, Deps{Hub: hub, Terminals: mgr,
 		Agents: agents.New(&binAdapter{bin: bin})}))
 	t.Cleanup(srv.Close)
-	return &termEnv{srv: srv, mgr: mgr, hub: hub}
+	return &termEnv{srv: srv, mgr: mgr, hub: hub, st: st}
 }
 
 func (e *termEnv) create(t *testing.T, body map[string]any) (*http.Response, pty.Info) {
@@ -655,5 +657,294 @@ func TestTerminalEnvDropsDaemonNobreVarsAndSetsColorterm(t *testing.T) {
 	out := run(map[string]any{"resume_key": "NAC-5", "env": map[string]string{"COLORTERM": "24bit", "LANG": "pt_BR.UTF-8"}})
 	if !strings.Contains(out, "R=[NAC-5] P=[] C=[24bit] L=[pt_BR.UTF-8]") {
 		t.Fatalf("saída = %q", out)
+	}
+}
+
+// drainWS lê até o fechamento e devolve a saída binária concatenada e a
+// última mensagem de texto.
+func drainWS(t *testing.T, c *websocket.Conn) (string, string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var out strings.Builder
+	var lastText string
+	for {
+		typ, data, err := c.Read(ctx)
+		if err != nil {
+			if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+				t.Fatalf("fechamento = %v", err)
+			}
+			return out.String(), lastText
+		}
+		if typ == websocket.MessageBinary {
+			out.Write(data)
+		} else {
+			lastText = string(data)
+		}
+	}
+}
+
+func TestTerminalWSBatchDeliversAllOutputThenExit(t *testing.T) {
+	const exitMsg = `{"type":"exit","code":0,"reason":"agent"}`
+	script := "printf um; sleep 0.15; printf dois; sleep 0.15; printf tres"
+	var got [2]string
+	for i, query := range []string{"", "?batch=1"} {
+		e := newTermEnv(t, "/bin/sh")
+		_, info := e.create(t, map[string]any{"args": []string{"-c", script}})
+		c, _, err := e.dial(t, info.ID, query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, last := drainWS(t, c)
+		if last != exitMsg {
+			t.Fatalf("query %q: última mensagem = %q", query, last)
+		}
+		got[i] = out
+	}
+	if got[0] != "umdoistres" || got[1] != got[0] {
+		t.Fatalf("sem batch = %q, com batch = %q", got[0], got[1])
+	}
+}
+
+// drainWSCounts é como drainWS, mas também conta as mensagens binárias.
+func drainWSCounts(t *testing.T, c *websocket.Conn) (out string, binMsgs int, last string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var sb strings.Builder
+	for {
+		typ, data, err := c.Read(ctx)
+		if err != nil {
+			if websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+				t.Fatalf("fechamento = %v", err)
+			}
+			return sb.String(), binMsgs, last
+		}
+		if typ == websocket.MessageBinary {
+			sb.Write(data)
+			binMsgs++
+		} else {
+			last = string(data)
+		}
+	}
+}
+
+// Rajada sem pausas: quem assiste com ?batch=1 recebe os mesmos bytes em
+// menos mensagens binárias, e o exit vem por último nos dois casos.
+func TestTerminalWSBatchCoalescesBurst(t *testing.T) {
+	const exitMsg = `{"type":"exit","code":0,"reason":"agent"}`
+	// A pausa inicial dá tempo de o cliente assistir antes da rajada (sem
+	// ela o snapshot entregaria tudo numa mensagem só).
+	script := "sleep 0.5; i=0; while [ $i -lt 400 ]; do echo linha$i; i=$((i+1)); done"
+	var outs [2]string
+	var msgs [2]int
+	for i, query := range []string{"", "?batch=1"} {
+		e := newTermEnv(t, "/bin/sh")
+		_, info := e.create(t, map[string]any{"args": []string{"-c", script}})
+		c, _, err := e.dial(t, info.ID, query, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var last string
+		outs[i], msgs[i], last = drainWSCounts(t, c)
+		if last != exitMsg {
+			t.Fatalf("query %q: última mensagem = %q", query, last)
+		}
+	}
+	if !strings.Contains(outs[0], "linha399") || outs[1] != outs[0] {
+		t.Fatalf("bytes diferem: sem batch %d, com batch %d", len(outs[0]), len(outs[1]))
+	}
+	if msgs[1] >= msgs[0] {
+		t.Fatalf("mensagens binárias: sem batch %d, com batch %d (queria menos)", msgs[0], msgs[1])
+	}
+	t.Logf("mensagens binárias: sem batch %d, com batch %d", msgs[0], msgs[1])
+}
+
+func (e *termEnv) postInput(t *testing.T, id string, body any, ct string) int {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/terminals/"+id+"/input", bytes.NewReader(b))
+	if ct != "" {
+		req.Header.Set("Content-Type", ct)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestTerminalInputWrites(t *testing.T) {
+	e := newTermEnvOpts(t, "/bin/cat", pty.Options{PasteSettle: time.Millisecond})
+	_, info := e.create(t, map[string]any{"args": []string{"-v"}, "cols": 90, "rows": 25})
+	c, _, err := e.dial(t, info.ID, "?readonly=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// O ESC do texto sai (o cat -v mostraria ^[); os marcadores do Submit ficam.
+	if code := e.postInput(t, info.ID, map[string]any{"text": "oi\x1b[31m\r\nmundo\x1b\n"}, "application/json"); code != http.StatusNoContent {
+		t.Fatalf("status = %d", code)
+	}
+	out, _ := readUntil(t, c, func(o string) bool { return strings.Contains(o, "mundo^[[201~") })
+	if !strings.Contains(out, "^[[200~oi[31m") || !strings.Contains(out, "mundo^[[201~") || strings.Contains(out, "mundo^[^[") {
+		t.Fatalf("saída = %q", out)
+	}
+	if got := mustTerm(t, e, info.ID).Info(); got.Cols != 90 || got.Rows != 25 {
+		t.Fatalf("tamanho mudou: %dx%d", got.Cols, got.Rows)
+	}
+}
+
+func TestTerminalInputValidation(t *testing.T) {
+	e := newTermEnvOpts(t, "/bin/cat", pty.Options{PasteSettle: time.Millisecond})
+	_, info := e.create(t, map[string]any{"args": []string{"-v"}})
+	js := "application/json"
+	if code := e.postInput(t, info.ID, map[string]any{"text": "\n\n"}, js); code != http.StatusBadRequest {
+		t.Errorf("vazio: %d", code)
+	}
+	if code := e.postInput(t, "nao-existe", map[string]any{"text": "x"}, js); code != http.StatusNotFound {
+		t.Errorf("inexistente: %d", code)
+	}
+	if code := e.postInput(t, info.ID, map[string]any{"text": strings.Repeat("a", pty.MaxInput+1)}, js); code != http.StatusRequestEntityTooLarge {
+		t.Errorf("grande: %d", code)
+	}
+	if code := e.postInput(t, info.ID, map[string]any{"text": "x"}, ""); code != http.StatusUnsupportedMediaType {
+		t.Errorf("sem content-type: %d", code)
+	}
+	tm := mustTerm(t, e, info.ID)
+	if err := e.mgr.Kill(info.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-tm.Done()
+	if code := e.postInput(t, info.ID, map[string]any{"text": "x"}, js); code != http.StatusConflict {
+		t.Errorf("encerrado: %d", code)
+	}
+}
+
+func TestTerminalInputMarksPromptUsed(t *testing.T) {
+	e := newTermEnvOpts(t, "/bin/cat", pty.Options{PasteSettle: time.Millisecond})
+	if _, err := e.st.CreatePrompt(domain.Prompt{Name: "Revisar", Slug: "revisar", Body: "revise", Agents: []string{}}); err != nil {
+		t.Fatal(err)
+	}
+	_, info := e.create(t, map[string]any{"args": []string{"-v"}})
+	js := "application/json"
+	uses := func() int {
+		p, err := e.st.GetPrompt("revisar")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Uses
+	}
+	if code := e.postInput(t, info.ID, map[string]any{"text": "oi", "prompt": "revisar"}, js); code != http.StatusNoContent || uses() != 1 {
+		t.Fatalf("status=%d uses=%d", code, uses())
+	}
+	if code := e.postInput(t, info.ID, map[string]any{"text": "oi", "prompt": "fantasma"}, js); code != http.StatusNoContent {
+		t.Fatalf("slug inexistente: %d", code)
+	}
+	tm := mustTerm(t, e, info.ID)
+	if err := e.mgr.Kill(info.ID); err != nil {
+		t.Fatal(err)
+	}
+	<-tm.Done()
+	if code := e.postInput(t, info.ID, map[string]any{"text": "oi", "prompt": "revisar"}, js); code != http.StatusConflict || uses() != 1 {
+		t.Fatalf("encerrado: status=%d uses=%d", code, uses())
+	}
+}
+
+func TestCreateTerminalTitle(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	resp, info := e.create(t, map[string]any{"title": "  Revisar PR  "})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if l := e.mgr.List(); len(l) != 1 || l[0].Title != "Revisar PR" || info.Title != "Revisar PR" {
+		t.Fatalf("título = %+v / %q", l, info.Title)
+	}
+}
+
+func TestCreateTerminalTitleBlankIsDefault(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	resp, info := e.create(t, map[string]any{"title": "   "})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if info.Title != info.Agent {
+		t.Fatalf("título = %q, quero o automático %q", info.Title, info.Agent)
+	}
+}
+
+func TestCreateTerminalTitleInvalid(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	for _, title := range []string{"a\nb", strings.Repeat("é", 81)} {
+		resp, _ := e.create(t, map[string]any{"title": title})
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%q: status %d", title, resp.StatusCode)
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"title": "a\nb", "dir": t.TempDir()})
+	resp, err := http.Post(e.srv.URL+"/api/terminals", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]string
+	json.NewDecoder(resp.Body).Decode(&out)
+	resp.Body.Close()
+	if !strings.Contains(out["error"], "título inválido") {
+		t.Fatalf("erro = %v", out)
+	}
+	if resp, _ := e.create(t, map[string]any{"title": strings.Repeat("é", 80)}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("80 runas: status %d", resp.StatusCode)
+	}
+}
+
+func (e *termEnv) del(t *testing.T, id, query string) int {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodDelete, e.srv.URL+"/api/terminals/"+id+query, nil)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestDeleteTerminalRemove(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	_, info := e.create(t, map[string]any{})
+	ch, cancel := e.hub.Subscribe()
+	defer cancel()
+	if c := e.del(t, info.ID, "?remove=1"); c != http.StatusNoContent {
+		t.Fatalf("status %d", c)
+	}
+	resp, err := http.Get(e.srv.URL + "/api/terminals")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []pty.Info
+	json.NewDecoder(resp.Body).Decode(&list)
+	resp.Body.Close()
+	for _, i := range list {
+		if i.ID == info.ID {
+			t.Fatalf("terminal %s continua na lista", info.ID)
+		}
+	}
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case k := <-ch:
+			if k == "terminals" {
+				return
+			}
+		case <-timeout:
+			t.Fatal("não publicou terminals")
+		}
+	}
+}
+
+func TestDeleteTerminalRemoveUnknown(t *testing.T) {
+	e := newTermEnv(t, "/bin/cat")
+	if c := e.del(t, "t-naoexiste", "?remove=1"); c != http.StatusNotFound {
+		t.Fatalf("status %d", c)
 	}
 }

@@ -90,7 +90,7 @@ func (s *server) continuePreview(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	c, err := s.st.GetCard(r.PathValue("key"))
+	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 	if err != nil {
 		writeStoreError(w, err, msgCardNotFound)
 		return
@@ -110,7 +110,7 @@ func (s *server) continueCard(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	s.continueKey(w, r.PathValue("key"), in)
+	s.continueKey(w, s.localKey(r.PathValue("key")), in)
 }
 
 // continueInput é o corpo do Continuar.
@@ -119,6 +119,8 @@ type continueInput struct {
 	Mode       string `json:"mode"`
 	PromptSlug string `json:"prompt_slug"`
 	Force      bool   `json:"force"`
+	// Title só vale no modo background (título do terminal); vazio = automático.
+	Title string `json:"title"`
 }
 
 // continuePlan é tudo o que o Continuar decide antes de abrir o agente.
@@ -138,6 +140,12 @@ type continuePlan struct {
 // continueKey é o núcleo do Continuar: valida, abre o agente do card key e
 // responde em w.
 func (s *server) continueKey(w http.ResponseWriter, key string, in continueInput) {
+	title, ok := cleanTitle(in.Title)
+	if !ok {
+		writeError(w, http.StatusBadRequest, msgTitleInvalid)
+		return
+	}
+	in.Title = title
 	pl, ok := s.prepareContinue(w, key, in, true)
 	if !ok {
 		return
@@ -146,8 +154,8 @@ func (s *server) continueKey(w http.ResponseWriter, key string, in continueInput
 }
 
 // prepareContinue faz as validações do Continuar que não têm efeito colateral
-// (agente, modo, terminal, projeto, sessão viva se checkLive, prompt, argv e
-// árvore suja). Em erro já respondeu e devolve false.
+// (agente, modo, terminal, projeto, sessão viva se checkLive, prompt, argv,
+// árvore suja e vaga no gerenciador de terminais). Em erro já respondeu e devolve false.
 func (s *server) prepareContinue(w http.ResponseWriter, key string, in continueInput, checkLive bool) (continuePlan, bool) {
 	var none continuePlan
 	if in.Agent == "" {
@@ -259,6 +267,13 @@ func (s *server) prepareContinue(w http.ResponseWriter, key string, in continueI
 		writeError(w, http.StatusConflict, msgDirtyTree)
 		return none, false
 	}
+	// Gerenciador cheio: recusa já com o erro do Start, antes do checkout (e,
+	// no recomeço, antes de desligar o card). Não fecha a corrida com outro
+	// Start, mas tira o caso comum.
+	if background && s.deps.Terminals.Full() {
+		writeError(w, http.StatusConflict, pty.ErrTooMany.Error())
+		return none, false
+	}
 	return continuePlan{in: in, c: c, p: p, background: background, argv: argv, dir: dir,
 		inWorktree: inWorktree, skipCheckout: skipCheckout, path: path, usedSlug: usedSlug}, true
 }
@@ -279,7 +294,7 @@ func (s *server) runContinue(w http.ResponseWriter, pl continuePlan, errSuffix s
 	if background {
 		tm, err := s.startTerminal(pty.StartSpec{
 			Argv: argv, Dir: dir, Env: setEnv(s.terminalEnv(path), "NOBRE_RESUME", c.Key),
-			CardKey: c.Key, Agent: in.Agent, Origin: termOriginPlatform,
+			CardKey: c.Key, Agent: in.Agent, Origin: termOriginPlatform, Title: in.Title,
 		})
 		switch {
 		case errors.Is(err, pty.ErrTooMany):

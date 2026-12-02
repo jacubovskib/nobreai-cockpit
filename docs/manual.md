@@ -14,6 +14,7 @@ no [README](../README.md).
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
 - [Atualizar](#atualizar)
 - [Onde ficam os arquivos](#onde-ficam-os-arquivos)
+- [Servidor do time](#servidor-do-time)
 - [Desinstalar](#desinstalar)
 - [Desenvolvimento](#desenvolvimento)
 - [Problemas comuns](#problemas-comuns)
@@ -155,7 +156,8 @@ O script faz, em ordem:
 1. descobre o sistema (macOS ou Linux) e a arquitetura (arm64 ou amd64);
 2. baixa o pacote da release e o `checksums.txt`;
 3. confere o sha256 e para se não bater;
-4. instala `nobre` e `nobred` em `~/.local/bin`;
+4. instala `nobre` e `nobred` em `~/.local/bin` (o pacote também traz o `nobre-team`, o
+   [servidor do time](#servidor-do-time), que o script não instala);
 5. acrescenta `~/.local/bin` ao PATH do seu shell de login, se faltar;
 6. roda `nobre setup`: hooks, skill e serviço de usuário;
 7. se o nobred que responde depois do setup está em outra versão, reinicia o serviço;
@@ -188,9 +190,9 @@ make setup     # compila, instala em ~/.local/bin e configura tudo
 
 O `make setup` faz, em ordem:
 
-1. `make build`: compila a interface web (`pnpm`) e os binários `nobre` e
-   `nobred`, com a interface embutida.
-2. `make install`: copia os binários para `~/.local/bin`.
+1. `make build`: compila a interface web (`pnpm`) e os binários `nobre`,
+   `nobred` e `nobre-team` (o servidor do time), com a interface embutida.
+2. `make install`: copia os três binários para `~/.local/bin`.
 3. Roda `~/.local/bin/nobre setup`, que:
    - instala os hooks e a status line no `~/.claude/settings.json`, depois de
      gravar um backup `settings.json.bak-<data>` ao lado. O arquivo é regravado
@@ -331,9 +333,13 @@ nobre project scan --nao-sugerir apps/old,packages/x      # recusa pastas relati
 Grupo com pasta: uma pasta que não é repositório git (por exemplo `~/workspace/clientes`, com vários repositórios dentro) também pode virar um grupo.
 
 ```sh
-nobre project add ~/workspace/clientes                   # pasta sem git: cadastra um grupo com pasta, se achar repositórios dentro dela
+nobre project add ~/workspace/clientes                   # pasta sem git: cadastra um grupo com pasta e liga a ele os repositórios que achar dentro dela
+nobre project add ~/workspace/clientes --sem-filhos      # só o grupo; os repositórios ficam como sugestão
 ```
 
+- `nobre start` e `nobre card add` criam o card no projeto da pasta onde o comando rodou: o projeto cadastrado mais específico que a contém. Numa sessão aberta na pasta do grupo (ou numa pasta-mãe sem cadastro), rode o comando dentro do repositório filho para o card nascer nele, com o branch de lá. Se a pasta do comando não tem projeto, vale o projeto da sessão.
+- Os repositórios do grupo são ligados sem `--pai`: `nobre project add` na pasta do grupo liga os que achar (de novo, acrescenta os novos); `nobre project add <repositório>` dentro do grupo liga só ele; e `nobre start` ou `nobre card add` rodado dentro de um repositório do grupo ainda não cadastrado o liga na hora, a menos que você o tenha recusado em "Não sugerir estes". Fora de um grupo cadastrado, nada é cadastrado sozinho.
+- `nobre start` numa sessão sem projeto (aberta numa pasta sem cadastro) liga a sessão ao projeto do card, com a captura dele.
 - O grupo com pasta não usa git: não tem branch, worktree nem base. Ele aceita cards (o grupo sem pasta continua recusando) e aparece em Worktrees só como cabeçalho, com os repositórios dos filhos abaixo.
 - Na Configuração, "Adicionar projeto" abre o seletor de pasta. Escolha a pasta e o Cockpit varre os sub-projetos (repositório, monorepo ou grupo) e cadastra tudo de uma vez, com os sub-projetos que você marcar. "Varrer de novo" repete a varredura numa pasta já cadastrada.
 - Na página do projeto principal, a linha "geral" da tabela "Por app" mostra `(raiz)`: é o que caiu no principal e não em um app.
@@ -363,7 +369,7 @@ Comandos de administração:
 
 | Comando | O que faz |
 |---|---|
-| `nobre project add [caminho] [--name <nome>] [--pai <id\|pasta>]` | Cadastra um repositório (ou um app de monorepo, com `--pai`). Numa pasta que não é git e tem repositórios dentro, cadastra um grupo com pasta (não aceita `--pai`) |
+| `nobre project add [caminho] [--name <nome>] [--pai <id\|pasta>] [--sem-filhos]` | Cadastra um repositório (ou um app de monorepo, com `--pai`). Numa pasta que não é git e tem repositórios dentro, cadastra um grupo com pasta e liga a ele os repositórios que achar (`--sem-filhos` cadastra só o grupo; não aceita `--pai`). Um repositório dentro de um grupo com pasta é ligado ao grupo sem `--pai` |
 | `nobre project pai <projeto> <pai\|--nenhum>` | Liga ou desliga um projeto de um pai |
 | `nobre project grupo "<nome>"` | Cria um grupo de repositórios |
 | `nobre app <nome>` / `nobre app --geral` | Põe o card no app do monorepo, ou no principal |
@@ -388,8 +394,9 @@ procurado em `NOBRE_ADDR` (padrão `127.0.0.1:7420`).
 | `make check` | Confere go, node, pnpm, git, curl, systemd (ou launchd), claude ou kiro-cli e o `PATH` |
 | `make setup` | Compila, instala e configura (primeira instalação) |
 | `make setup-dry-run` | Mostra o que o setup mudaria, sem gravar nada |
-| `make build` | Compila `./nobre` e `./nobred` com a interface embutida |
-| `make install` | Copia os binários para `$(BINDIR)` (padrão `~/.local/bin`) sem reiniciar o daemon |
+| `make build` | Compila `./nobre`, `./nobred` e `./nobre-team` com a interface embutida |
+| `make build-team` | Compila só o `./nobre-team` |
+| `make install` | Copia `nobre`, `nobred` e `nobre-team` para `$(BINDIR)` (padrão `~/.local/bin`) sem reiniciar o daemon |
 | `make update` | Reinstala e reinicia o daemon |
 | `make restart` | Reinicia o daemon |
 | `make status` | Mostra o serviço e se a API responde |
@@ -461,6 +468,48 @@ Só é preciso rodar `make setup` de novo se a skill ou os hooks mudarem (o
 
 Para fazer backup dos seus dados, copie o `cockpit.db` com o daemon parado.
 
+## Servidor do time
+
+O `nobre-team` é um servidor separado do `nobred`, para o time compartilhar
+cards (login por e-mail e senha, convites por link). Ele escuta em HTTP; rode-o
+atrás de um proxy reverso com HTTPS (Caddy, nginx) e informe a URL pública.
+
+O binário vem nos pacotes da release (`nobreai-cockpit_<versão>_<sistema>_<arq>.tar.gz`, ao lado
+do `nobre` e do `nobred`) e é instalado em `~/.local/bin` pelo `make install`; o `install.sh` não o
+instala. Para compilar só ele, `make build-team` gera `./nobre-team` no clone.
+
+```bash
+# escuta em 127.0.0.1:7430 (padrão); o proxy na mesma máquina conecta por 127.0.0.1
+nobre-team serve --public-url https://time.exemplo.com --trusted-proxy 127.0.0.1
+# escutando em [::1], o proxy conecta por ::1
+nobre-team serve --public-url https://time.exemplo.com --addr '[::1]:7430' --trusted-proxy ::1
+```
+
+O banco fica em `$XDG_DATA_HOME/nobre-team/team.db` (`--db` muda; `--addr` muda a porta).
+Com `--public-url` sem `https://` o cookie de sessão não leva `Secure` (o servidor avisa no log se
+escutar fora do loopback). O `invite` precisa usar o mesmo `--db` do `serve`.
+
+Atrás do proxy, informe em `--trusted-proxy` o endereço por onde ele conecta (IPs ou CIDRs
+separados por vírgula). Com o proxy na mesma máquina, é o endereço de loopback da escuta: o
+`127.0.0.1` do `--addr` padrão, ou `::1` se a escuta for em `[::1]`. Assim o IP do cliente vem do
+`X-Forwarded-For` e os limites de login valem por cliente; sem isso, todos dividem o limite do IP
+do proxy. Quando a URL é https e a escuta é loopback, o `serve` avisa no log se falta a opção ou se
+ela não cobre o endereço da escuta, com o valor a usar.
+
+Além do limite por IP, há um limite global de tentativas de login, somando todas as origens
+(rajada de 300, cinco por segundo). Quando ele se esgota, o `serve` avisa no log (no máximo uma
+vez por minuto) e, até recarregar, só entra quem já entrou daquele IP (login certo, convite aceito
+ou link de redefinição usado de lá); os outros recebem "muitas tentativas". Para quem ficou barrado
+num IP novo, a saída é um link de redefinição: `nobre-team reset-password --public-url ... --email
+x@y` no servidor, que abre a sessão e torna aquele IP conhecido.
+
+O primeiro admin nasce de um convite criado na linha de comando:
+
+```bash
+nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
+# imprime https://time.exemplo.com/convite/<token> (vale 7 dias, uso único)
+```
+
 ## Desinstalar
 
 Quem instalou pelo script:
@@ -478,7 +527,8 @@ make uninstall
 ```
 
 O `make uninstall` roda `nobre setup --remover` e depois apaga os binários de
-`~/.local/bin`. O `--remover` desfaz o setup na ordem certa:
+`~/.local/bin`: `nobre`, `nobred` e também o `nobre-team`. O `--remover` desfaz o
+setup na ordem certa:
 
 1. tira os hooks do Cockpit do `~/.claude/settings.json` e devolve a status
    line original, mantendo os hooks e as configurações de outras ferramentas
@@ -487,6 +537,11 @@ O `make uninstall` roda `nobre setup --remover` e depois apaga os binários de
 3. para o `nobred` e apaga a unidade do systemd.
 
 O banco em `~/.local/share/nobreai-cockpit/` fica, caso você queira guardá-lo.
+
+O setup não conhece o servidor do time: se você criou um serviço próprio para o
+`nobre-team` (unidade do systemd, LaunchAgent), pare e remova esse serviço antes do
+`make uninstall`, que só apaga o binário. O banco do time
+(`$XDG_DATA_HOME/nobre-team/team.db`, ou o `--db` que você usou) também fica.
 Depois, reinicie as sessões do Claude Code que estiverem abertas: cada sessão
 guarda os hooks de quando começou e continuaria chamando o `nobre` apagado.
 
@@ -496,16 +551,26 @@ guarda os hooks de quando começou e continuaria chamando o `nobre` apagado.
 go run ./cmd/nobred          # daemon em :7420 (use NOBRE_ADDR para outra porta)
 pnpm -C web dev              # Vite em :5173, com proxy de /api para o daemon
 make test                    # go vet, go test e vitest
-make dist                    # empacota os binários de macOS e Linux em dist/
+make dist                    # empacota nobre, nobred e nobre-team de macOS e Linux em dist/
 make test-install            # testa o install.sh com binários falsos
+make test-release-notes      # testa a extração das notas do CHANGELOG.md
 ```
 
-Para publicar uma versão, crie e envie a tag. O CI roda os testes, empacota
-com `make dist` e publica a release com os pacotes e o `checksums.txt`:
+Para publicar uma versão:
+
+1. No `CHANGELOG.md`, troque `## Ainda não lançado` por `## v0.X.Y — AAAA-MM-DD`
+   e abra um `## Ainda não lançado` vazio acima. Confira o texto com
+   `sh scripts/release-notes.sh v0.X.Y`.
+2. Faça o commit no `main`, crie e envie a tag:
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
+
+O CI usa a seção da tag como notas da release (e falha se ela não existir),
+roda os testes, empacota com `make dist` e publica os pacotes e o
+`checksums.txt`. Durante o trabalho, anote as mudanças em **Ainda não
+lançado**; o começo do `CHANGELOG.md` explica os grupos.
 
 Estrutura:
 
@@ -513,6 +578,8 @@ Estrutura:
 |---|---|
 | `cmd/nobre` | CLI, hooks, setup, `nobre run` e status line |
 | `cmd/nobred` | Daemon |
+| `cmd/nobre-team` | Servidor do time |
+| `internal/team` | Banco, login, API e markdown do servidor do time |
 | `internal/adapter/claude` | Adaptador do Claude Code: hooks, skill, ingestão dos transcripts |
 | `internal/api` | API HTTP, stream SSE e WebSocket dos terminais |
 | `internal/board` | Regras do kanban e reconciliação |

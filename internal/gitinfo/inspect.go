@@ -1,6 +1,7 @@
 package gitinfo
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -215,4 +216,31 @@ func (Exec) OrphanCommits(dir string) ([]Commit, int, bool, error) {
 		commits = append(commits, Commit{Hash: f[0], Subject: f[1], Author: f[2], At: at})
 	}
 	return commits, total, rebase, nil
+}
+
+// ErrNoRemote indica um repositório sem nenhum remote.
+var ErrNoRemote = errors.New("repositório sem remote")
+
+// RemoteURL devolve a URL do remote do repositório em dir: o origin; sem ele,
+// o primeiro de `git remote`; sem nenhum, ErrNoRemote.
+func RemoteURL(dir string) (string, error) {
+	if out, err := gitRO(dir, "remote", "get-url", "origin"); err == nil {
+		if u := strings.TrimSpace(out); u != "" {
+			return u, nil
+		}
+	}
+	names, err := gitRO(dir, "remote")
+	if err != nil {
+		return "", err
+	}
+	for _, n := range strings.Fields(names) {
+		out, err := gitRO(dir, "remote", "get-url", n)
+		if err != nil {
+			return "", err
+		}
+		if u := strings.TrimSpace(out); u != "" {
+			return u, nil
+		}
+	}
+	return "", ErrNoRemote
 }

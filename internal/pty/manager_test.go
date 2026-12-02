@@ -199,6 +199,26 @@ func TestMaxLive(t *testing.T) {
 	}
 }
 
+// Full diz se o Start recusaria por limite; encerrados não contam.
+func TestFull(t *testing.T) {
+	m := NewManager(Options{MaxLive: 1})
+	defer m.Close()
+	if m.Full() {
+		t.Fatal("vazio não está cheio")
+	}
+	tm, err := m.Start(sh("sleep 0.2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m.Full() {
+		t.Fatal("deveria estar cheio com 1 de 1")
+	}
+	waitDone(t, tm)
+	if m.Full() {
+		t.Fatal("encerrado não conta como vivo")
+	}
+}
+
 func TestEndedDoesNotCountAsLive(t *testing.T) {
 	m := NewManager(Options{MaxLive: 1})
 	defer m.Close()
@@ -357,6 +377,83 @@ func TestResizeAfterEndReturnsErrEnded(t *testing.T) {
 	tm, _ := m.Start(sh("true"))
 	waitDone(t, tm)
 	if err := tm.Resize(10, 10); err != ErrEnded {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestStartUsesGivenTitle(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	spec := sh("exit 0")
+	spec.Title, spec.CardKey = "Revisar PR", "NAC-7"
+	tm, err := m.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tm.Info().Title; got != "Revisar PR" {
+		t.Fatalf("título = %q", got)
+	}
+}
+
+func TestStartDefaultTitleWhenEmpty(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	spec := sh("exit 0")
+	spec.CardKey = "NAC-7"
+	tm, err := m.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tm.Info().Title; got != "NAC-7" {
+		t.Fatalf("título = %q", got)
+	}
+}
+
+func TestRemoveLiveKillsAndDrops(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	tm, err := m.Start(sh("sleep 30"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := tm.Info().ID
+	if err := m.Remove(id); err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range m.List() {
+		if in.ID == id {
+			t.Fatal("terminal removido ainda aparece em List")
+		}
+	}
+	if _, ok := m.Get(id); ok {
+		t.Fatal("Get ainda acha o terminal removido")
+	}
+	select {
+	case <-tm.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("processo não morreu")
+	}
+	if got := tm.Info().EndReason; got != EndKilled {
+		t.Fatalf("motivo = %q, quero %q", got, EndKilled)
+	}
+}
+
+func TestRemoveEndedDrops(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	tm, _ := m.Start(sh("true"))
+	waitDone(t, tm)
+	if err := m.Remove(tm.Info().ID); err != nil {
+		t.Fatal(err)
+	}
+	if l := m.List(); len(l) != 0 {
+		t.Fatalf("List = %v, quero vazio", l)
+	}
+}
+
+func TestRemoveUnknown(t *testing.T) {
+	m := NewManager(Options{})
+	if err := m.Remove("x"); err != ErrNotFound {
 		t.Fatalf("err = %v", err)
 	}
 }

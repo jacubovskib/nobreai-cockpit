@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { patch } from '../api/client'
 import { useCard, useLimits, useProjects, useSettings } from '../api/queries'
@@ -51,6 +51,13 @@ export function CardPage() {
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['card', key] }), qc.invalidateQueries({ queryKey: ['cards'] })]),
   })
 
+  // Âncora na URL (ex.: #cont-t, vinda de "Continuar" no board): rola até ela quando o card carrega.
+  const { hash } = useLocation()
+  const loaded = !!card.data
+  useEffect(() => {
+    if (loaded && hash.length > 1) document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: 'start' })
+  }, [loaded, hash])
+
   if (card.isLoading) return <p className="placeholder">Carregando…</p>
   if (card.error instanceof ApiError && card.error.status === 404) {
     return (
@@ -83,7 +90,9 @@ export function CardPage() {
       </nav>
       <header style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span className="mono" style={muted}>{c.key}</span>
+          <span className="mono" style={muted}>{c.team_key ?? c.key}</span>
+          {c.team_key && <span style={{ ...muted, opacity: 0.7 }}>· {c.key}</span>}
+          {c.team_key && <span className="badge">do time</span>}
           <StatusBadge column={c.column} live={!!c.live} />
           {cardMarks(c, c.readiness.ready).map((m) => <span key={m} className="badge">{m}</span>)}
           {c.branch_merged_at && c.column !== 'concluido' && <span className="badge">branch integrada</span>}

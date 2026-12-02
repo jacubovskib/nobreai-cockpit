@@ -98,3 +98,34 @@ func TestForCardIncludesEpicAndChildren(t *testing.T) {
 		t.Fatalf("épico: %v\n%s", err, out)
 	}
 }
+
+func TestResume_CabecalhoComChaveDoTime(t *testing.T) {
+	c := domain.Card{Key: "NAC-35", Title: "OAuth"}
+	md := BuildWith(c, "", domain.Content{}, nil, nil, "", Family{TeamKey: "PRD-3"})
+	if !strings.HasPrefix(md, "# PRD-3 · OAuth (NAC-35)\n") {
+		t.Fatalf("cabeçalho: %q", strings.SplitN(md, "\n", 2)[0])
+	}
+	md = BuildWith(c, "", domain.Content{}, nil, nil, "", Family{})
+	if !strings.HasPrefix(md, "# NAC-35 · OAuth\n") {
+		t.Fatalf("sem chave do time: %q", strings.SplitN(md, "\n", 2)[0])
+	}
+
+	// ForCard lê a chave do time do banco
+	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	p, _ := st.CreateProject("api", "/w/api")
+	card, _ := st.CreateCard(domain.Card{Title: "OAuth", ProjectID: p.ID})
+	if err := st.MarkPushed(card.ID, 0, "PRD-3", store.TeamCardState{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ForCard(st, nil, card, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "# PRD-3 · OAuth (" + card.Key + ")\n"; !strings.HasPrefix(got, want) {
+		t.Fatalf("ForCard: %q", strings.SplitN(got, "\n", 2)[0])
+	}
+}

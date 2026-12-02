@@ -40,8 +40,13 @@ Funciona com o **Claude Code** e o **Kiro** (kiro-cli 3.1 ou mais novo), em
 **Linux com systemd** e **macOS**. Um daemon local (`nobred`) escuta só em
 `127.0.0.1`, guarda tudo num banco SQLite e serve a interface web.
 
+Para times, o **servidor do time** (`nobre-team`) roda à parte: o `nobred` de
+cada dev sobe os cards dos projetos ligados, e o time acompanha o board dos
+agentes, o backlog e o planejamento do sprint pela web.
+
 Próximos passos: integração com o **Jira** (em construção), depois e-mail,
-Slack, Teams e Trello, e o lado de produto (backlog, sprint, roadmap).
+Slack, Teams e Trello, e o resto do lado de produto (sprint ativo, roadmap e
+relatórios).
 
 ## Começo rápido
 
@@ -70,6 +75,7 @@ comando `nobre`, atualização, desinstalação e problemas comuns estão em
 | Entender as peças (daemon, hooks, skill, board) | [Como funciona](docs/manual.md#como-funciona) |
 | Instalar e configurar | [Instalação](docs/manual.md#instalação) e [Primeiros passos](docs/manual.md#primeiros-passos) |
 | Comandos do `nobre` e do `make` | [Referência](docs/manual.md#referência-do-comando-nobre) |
+| Montar o servidor do time | [Servidor do time](docs/manual.md#servidor-do-time) |
 | Atualizar ou remover | [Atualizar](docs/manual.md#atualizar) e [Desinstalar](docs/manual.md#desinstalar) |
 | Contribuir | [Desenvolvimento](docs/manual.md#desenvolvimento) |
 | Algo não funciona | [Problemas comuns](docs/manual.md#problemas-comuns) |

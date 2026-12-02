@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { get } from './client'
+import { del, get } from './client'
 
 // Espelha pty.Info do daemon (snake_case).
 export interface TerminalInfo {
@@ -26,6 +26,13 @@ export const isLive = (t: TerminalInfo) => !t.ended_at
 export const useTerminals = () =>
   useQuery({ queryKey: ['terminals'], queryFn: () => get<TerminalInfo[]>('/api/terminals'), retry: false })
 
+// customTitle: o título que o usuário deu; o automático (card ou agente) vira ''.
+export const customTitle = (t: TerminalInfo): string =>
+  t.title && t.title !== t.card_key && t.title !== t.agent ? t.title : ''
+
+// removeTerminal: encerra (se vivo) e tira o terminal da lista.
+export const removeTerminal = (id: string) => del<void>(`/api/terminals/${encodeURIComponent(id)}?remove=1`)
+
 const startedMs = (t: TerminalInfo) => Date.parse(t.started_at) || 0
 
 // forCard: terminais do card, mais novo primeiro.
@@ -33,7 +40,10 @@ export const forCard = (list: TerminalInfo[] | undefined, key: string) =>
   (list ?? []).filter((t) => t.card_key === key).sort((a, b) => startedMs(b) - startedMs(a))
 
 // wsUrl monta ws(s)://host/api/terminals/{id}/ws a partir de window.location.
-export function wsUrl(id: string, readonly: boolean, loc: Pick<Location, 'protocol' | 'host'> = window.location) {
+// batch pede ao daemon a saída agrupada em janelas de 100 ms (só para quem
+// assiste: quem digita quer o eco na hora).
+export function wsUrl(id: string, readonly: boolean, loc: Pick<Location, 'protocol' | 'host'> = window.location, batch = false) {
   const proto = loc.protocol === 'https:' ? 'wss:' : 'ws:'
-  return `${proto}//${loc.host}/api/terminals/${encodeURIComponent(id)}/ws${readonly ? '?readonly=1' : ''}`
+  const q = [readonly && 'readonly=1', batch && 'batch=1'].filter(Boolean).join('&')
+  return `${proto}//${loc.host}/api/terminals/${encodeURIComponent(id)}/ws${q ? `?${q}` : ''}`
 }

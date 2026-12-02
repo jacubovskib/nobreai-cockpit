@@ -45,7 +45,7 @@ Agente (use dentro de uma sessão de agente):
   nobre status                                            mostra o card e a prontidão do handoff
 
 Administração:
-  nobre project add [path] [--name <nome>]                cadastra um projeto (padrão: diretório atual)
+  nobre project add [path] [--name <nome>] [--sem-filhos] cadastra um projeto (padrão: diretório atual); numa pasta de repositórios, o grupo e os repositórios dentro dela (--sem-filhos: só o grupo)
   nobre project scan [path]                               levanta branches, planos, sessões e cards do projeto (só leitura)
   nobre project base <branch> [path]                      define o branch base do projeto
   nobre project list                                      lista os projetos
@@ -53,6 +53,11 @@ Administração:
   nobre prompt use <slug> [--card KEY]                    imprime o prompt preenchido e marca o uso
   nobre prompt save --name <n> --tag <t>                  salva um prompt (corpo pelo stdin)
   nobre run <agente> [args...]                            roda o agente com o terminal visível na plataforma (Ctrl+] solta)
+  nobre team login <url>                                  entra no servidor do time (abre o navegador para confirmar o código)
+  nobre team logout                                       sai do servidor do time
+  nobre team link [path] [--sim]                          liga o projeto ao projeto do time e sobe os cards abertos (--sim: sem perguntar)
+  nobre team unlink [path]                                desliga o projeto do time
+  nobre team status                                       mostra o servidor, a fila e os projetos ligados
   nobre ui                                                abre o Cockpit no navegador
   nobre version                                           mostra a versão do nobre e do nobred
   nobre setup [--dry-run] [--sem-statusline]              instala hooks, skill e status line do Claude Code e ativa o daemon
@@ -164,6 +169,8 @@ func (c *cli) run(args []string) int {
 		err = c.project(rest)
 	case "prompt":
 		err = c.prompt(rest)
+	case "team":
+		err = c.team(rest)
 	case "ui":
 		err = c.ui()
 	case "setup":

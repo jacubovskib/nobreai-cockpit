@@ -29,6 +29,8 @@ const maxChildrenListed = 10
 // Family é a família do card: o épico pai (se houver) e as filhas (se o card
 // for um épico).
 type Family struct {
+	// TeamKey é a chave do card no servidor do time ("" = não subiu).
+	TeamKey  string
 	Epic     *domain.Card
 	Children []domain.Card
 }
@@ -37,7 +39,11 @@ type Family struct {
 // (só quando fogem do padrão), o épico pai logo após o cabeçalho e as filhas.
 func BuildWith(c domain.Card, project string, ct domain.Content, sessions []domain.Session, totals []store.Total, diffStat string, fam Family) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s · %s\n", c.Key, c.Title)
+	if fam.TeamKey != "" {
+		fmt.Fprintf(&b, "# %s · %s (%s)\n", fam.TeamKey, c.Title, c.Key)
+	} else {
+		fmt.Fprintf(&b, "# %s · %s\n", c.Key, c.Title)
+	}
 	if e := fam.Epic; e != nil {
 		line := fmt.Sprintf("Épico: %s · %s", e.Key, e.Title)
 		if g := firstLine(e.Goal); g != "" {

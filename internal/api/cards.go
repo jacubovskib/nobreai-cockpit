@@ -97,9 +97,14 @@ func (s *server) listCards(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "")
 		return
 	}
+	teamKeys, err := s.st.TeamKeys()
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
 	out := make([]CardSummary, 0, len(cards))
 	for _, c := range cards {
-		sum, err := s.cardSummary(c, byCard)
+		sum, err := s.cardSummary(c, byCard, teamKeys)
 		if err != nil {
 			writeStoreError(w, err, "")
 			return
@@ -167,7 +172,7 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) getCard(w http.ResponseWriter, r *http.Request) {
-	c, err := s.st.GetCard(r.PathValue("key"))
+	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 	if err != nil {
 		writeStoreError(w, err, msgCardNotFound)
 		return
@@ -195,7 +200,7 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	c, err := s.st.GetCard(r.PathValue("key"))
+	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 	if err != nil {
 		writeStoreError(w, err, msgCardNotFound)
 		return
@@ -218,7 +223,7 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.BlockedBy != nil {
-		key := normKey(*in.BlockedBy)
+		key := s.localKey(*in.BlockedBy)
 		if key != "" {
 			if key == normKey(c.Key) {
 				writeError(w, http.StatusBadRequest, "um card não pode bloquear a si mesmo")
@@ -375,7 +380,7 @@ func (s *server) attachCard(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	key := r.PathValue("key")
+	key := s.localKey(r.PathValue("key"))
 	if in.SessionID == "" {
 		writeError(w, http.StatusBadRequest, "session_id obrigatório")
 		return
@@ -393,7 +398,7 @@ func (s *server) attachCard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) cardResume(w http.ResponseWriter, r *http.Request) {
-	c, err := s.st.GetCard(r.PathValue("key"))
+	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 	if err != nil {
 		writeStoreError(w, err, msgCardNotFound)
 		return

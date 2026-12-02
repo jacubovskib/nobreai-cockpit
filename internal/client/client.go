@@ -19,6 +19,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/proc"
+	"github.com/nobretech/nobreai-cockpit/internal/teamsync"
 	"github.com/nobretech/nobreai-cockpit/internal/workspaces"
 )
 
@@ -222,11 +223,30 @@ func (f CardFields) body() map[string]any {
 	return b
 }
 
-// Start cria um card e liga a sessão a ele.
-func (c *Client) Start(ctx context.Context, title, goal, doneWhen string, f CardFields) (domain.Card, error) {
-	var card domain.Card
+// CreatedCard é o card criado por nobre start ou nobre card add. ProjectLabel
+// vem preenchido quando o projeto não é o da sessão; LinkedRepo e LinkedGroup,
+// quando o comando cadastrou o repositório no grupo (LinkedDir é o nome da
+// pasta, se o projeto entrou com outro nome); LinkRefused é o repositório que
+// o grupo LinkedGroup recusou (o card ficou no grupo).
+type CreatedCard struct {
+	domain.Card
+	ProjectLabel string `json:"project_label"`
+	LinkedRepo   string `json:"linked_repo"`
+	LinkedGroup  string `json:"linked_group"`
+	LinkedDir    string `json:"linked_dir"`
+	LinkRefused  string `json:"link_refused"`
+}
+
+// Start cria um card e liga a sessão a ele. cwd é a pasta onde o comando
+// rodou (o daemon escolhe o projeto por ela); vazio não vai no corpo e vale o
+// projeto da sessão.
+func (c *Client) Start(ctx context.Context, title, goal, doneWhen, cwd string, f CardFields) (CreatedCard, error) {
+	var card CreatedCard
 	body := f.body()
 	body["title"], body["goal"], body["done_when"] = title, goal, doneWhen
+	if cwd != "" {
+		body["cwd"] = cwd
+	}
 	err := c.Do(ctx, "POST", "/api/me/start", body, &card)
 	return card, err
 }
@@ -339,10 +359,12 @@ func (c *Client) AddGroup(ctx context.Context, name string) (AddedProject, error
 
 // FolderScan espelha GET /api/fs/scan: o que a pasta é e os repositórios dentro.
 type FolderScan struct {
-	Path        string `json:"path"`
-	Git         bool   `json:"git"`
-	Kind        string `json:"kind"`
-	Name        string `json:"name"`
+	Path string `json:"path"`
+	Git  bool   `json:"git"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+	// Registered é o projeto já cadastrado nessa pasta (nil se não há).
+	Registered  *domain.Project `json:"registered"`
 	Suggestions []struct {
 		workspaces.Suggestion
 		Registered *domain.Project `json:"registered"`
@@ -363,11 +385,24 @@ type BatchResult struct {
 	Moved    Moved            `json:"moved"`
 }
 
-// ProjectsBatch cadastra o principal de path (grupo, se a pasta não é git)
-// sem filhos; é o que o nobre project add faz numa pasta de repositórios.
-func (c *Client) ProjectsBatch(ctx context.Context, name, path string) (BatchResult, error) {
+// BatchChild é um filho do lote: a pasta e o nome. AutoName, sem nome, deixa
+// o daemon usar o da pasta e trocá-lo por um distinto se já existe no grupo
+// (o daemon antigo ignora o campo e recusa o lote com nome repetido).
+type BatchChild struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	AutoName bool   `json:"auto_name,omitempty"`
+}
+
+// ProjectsBatch cadastra o principal de path (grupo, se a pasta não é git; o
+// que já existe é reaproveitado) e liga os filhos; é o que o nobre project add
+// faz numa pasta de repositórios.
+func (c *Client) ProjectsBatch(ctx context.Context, name, path string, children []BatchChild) (BatchResult, error) {
 	var r BatchResult
-	err := c.Do(ctx, "POST", "/api/projects/batch", map[string]any{"name": name, "path": path, "children": []any{}}, &r)
+	if children == nil {
+		children = []BatchChild{}
+	}
+	err := c.Do(ctx, "POST", "/api/projects/batch", map[string]any{"name": name, "path": path, "children": children}, &r)
 	return r, err
 }
 
@@ -442,9 +477,10 @@ func (c *Client) DismissSuggestions(ctx context.Context, id int64, rels []string
 	return c.Do(ctx, "POST", "/api/projects/"+strconv.FormatInt(id, 10)+"/suggestions/dismiss", map[string][]string{"rels": rels}, nil)
 }
 
-// AddCard cria um card no projeto da sessão sem ligar a sessão a ele.
-func (c *Client) AddCard(ctx context.Context, in map[string]string, f CardFields) (domain.Card, error) {
-	var card domain.Card
+// AddCard cria um card sem ligar a sessão a ele: no projeto da pasta
+// in["cwd"] (onde o comando rodou), se ela veio; senão, no da sessão.
+func (c *Client) AddCard(ctx context.Context, in map[string]string, f CardFields) (CreatedCard, error) {
+	var card CreatedCard
 	body := f.body()
 	for k, v := range in {
 		body[k] = v
@@ -480,6 +516,12 @@ type AddedProject struct {
 	Reassigned  int                     `json:"reassigned"`
 	Moved       Moved                   `json:"moved"`
 	Suggestions []workspaces.Suggestion `json:"suggestions"`
+	// AttachedTo é o grupo a que o daemon ligou o projeto por conta própria
+	// (a pasta fica dentro da pasta do grupo e nenhum pai foi informado).
+	AttachedTo string `json:"attached_to"`
+	// NotAttached é o grupo da pasta a que o projeto não foi ligado porque o
+	// nome escolhido já existe nele.
+	NotAttached string `json:"not_attached"`
 }
 
 // RememberResult é a memória gravada por `nobre lembrar` e as parecidas que já existiam.
@@ -511,4 +553,82 @@ func (c *Client) Memories(ctx context.Context, term string) ([]SessionMemory, er
 	var out []SessionMemory
 	err := c.Do(ctx, "GET", "/api/me/memories?q="+url.QueryEscape(term), nil, &out)
 	return out, err
+}
+
+// TeamTimeout é o prazo das chamadas /api/team*: o nobred conversa com o
+// servidor do time (até 15 s) antes de responder.
+const TeamTimeout = 20 * time.Second
+
+// teamClient devolve uma cópia com o prazo maior das rotas do time.
+func (c *Client) teamClient() *Client {
+	cc := *c
+	cc.hc = &http.Client{Timeout: TeamTimeout}
+	return &cc
+}
+
+// TeamLink é um projeto ligado ao time, como o /api/team devolve.
+type TeamLink struct {
+	ProjectID       int64     `json:"project_id"`
+	TeamProjectID   int64     `json:"team_project_id"`
+	TeamProjectName string    `json:"team_project_name"`
+	RepoURL         string    `json:"repo_url"`
+	LinkedAt        time.Time `json:"linked_at"`
+}
+
+// TeamStatusResp é a resposta de GET /api/team.
+type TeamStatusResp struct {
+	Status    teamsync.Status `json:"status"`
+	Links     []TeamLink      `json:"links"`
+	ShareCost bool            `json:"share_cost"`
+}
+
+// TeamLinkPreview é a prévia de POST /api/team/link sem confirmação.
+type TeamLinkPreview struct {
+	ProjectName string `json:"project_name"`
+	TeamProject struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	} `json:"team_project"`
+	OpenCards int `json:"open_cards"`
+}
+
+// TeamStatus lê o estado da sincronização com o time.
+func (c *Client) TeamStatus(ctx context.Context) (TeamStatusResp, error) {
+	var r TeamStatusResp
+	err := c.teamClient().Do(ctx, "GET", "/api/team", nil, &r)
+	return r, err
+}
+
+// TeamLogin inicia o login por código no servidor do time.
+func (c *Client) TeamLogin(ctx context.Context, url string) (teamsync.LoginState, error) {
+	var r teamsync.LoginState
+	err := c.teamClient().Do(ctx, "POST", "/api/team/login", map[string]string{"url": url}, &r)
+	return r, err
+}
+
+// TeamLogout desconecta do servidor do time.
+func (c *Client) TeamLogout(ctx context.Context) error {
+	return c.teamClient().Do(ctx, "POST", "/api/team/logout", nil, nil)
+}
+
+// TeamLinkPreview pede a prévia da ligação do projeto em path.
+func (c *Client) TeamLinkPreview(ctx context.Context, path string) (TeamLinkPreview, error) {
+	var r TeamLinkPreview
+	err := c.teamClient().Do(ctx, "POST", "/api/team/link", map[string]any{"path": path}, &r)
+	return r, err
+}
+
+// TeamLink confirma a ligação e devolve quantos cards entraram na fila.
+func (c *Client) TeamLink(ctx context.Context, path string, uploadOpen bool) (int, error) {
+	var r struct {
+		Queued int `json:"queued"`
+	}
+	err := c.teamClient().Do(ctx, "POST", "/api/team/link",
+		map[string]any{"path": path, "confirm": true, "upload_open": uploadOpen}, &r)
+	return r.Queued, err
+}
+
+// TeamUnlink desliga o projeto em path do time.
+func (c *Client) TeamUnlink(ctx context.Context, path string) error {
+	return c.teamClient().Do(ctx, "POST", "/api/team/unlink", map[string]string{"path": path}, nil)
 }

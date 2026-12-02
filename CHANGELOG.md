@@ -1,0 +1,155 @@
+# Notas de versão
+
+O que muda em cada versão do NobreAI OS (Cockpit), da mais nova para a mais
+antiga. Quando uma tag `v*` é publicada, o CI copia a seção da versão para a
+página da release no GitHub (`scripts/release-notes.sh`).
+
+Como escrever:
+
+- Durante o trabalho, anote em **Ainda não lançado**, no grupo certo.
+- Escreva para quem usa: o que a pessoa ganha ou precisa fazer, não o commit.
+  Uma linha por item, com a chave do card no fim (`(NAC-12)`).
+- Grupos, nesta ordem, só os que tiverem itens: **Novidades**, **Melhorias**,
+  **Correções**, **Atenção ao atualizar** (passos manuais, migração, algo que
+  muda de comportamento) e **Experimental** (entra na versão, mas ainda não
+  está pronto para uso diário).
+- Ao lançar, troque `## Ainda não lançado` por `## v0.X.Y — AAAA-MM-DD`, abra
+  um novo `## Ainda não lançado` vazio acima e só então crie a tag.
+
+## Ainda não lançado
+
+### Novidades
+
+- O servidor do time passa a ter tipo, épico, prioridade, pontos e labels nos
+  cards: nos cards criados na web você edita, e nos cards do dev eles vêm do
+  Cockpit dele. (NAC-88)
+
+### Correções
+
+- No servidor do time, membros deixam de ver custo e tokens dos cards dos
+  outros: só o dono do card e o admin veem, e a tela mostra "custo visível
+  só ao dono e ao admin". (NAC-53)
+
+### Atenção ao atualizar
+
+- No servidor do time, a configuração (e o link "Time") passa a valer pela
+  permissão `configurar_time`, que por padrão é só dos administradores, então
+  nada muda para quem já usa. O `GET /api/me` ganha o campo `can`, com as
+  ações permitidas. (NAC-53)
+
+## v0.3.0 — 2026-12-01
+
+### Novidades
+
+- **Terminais em abas no painel.** O painel aberto ganha uma aba por
+  terminal da grade, e clicar numa aba troca o terminal grande. O × encerra
+  o agente e tira o terminal da grade e do painel, depois de pedir
+  confirmação com o nome dele. O Novo terminal pede um título, que aparece
+  na aba, no cabeçalho do painel e no tile. (NAC-79)
+- **Notas de versão.** Cada versão passa a ter notas no `CHANGELOG.md`, e a
+  página da release no GitHub mostra essas notas. (NAC-84)
+
+### Melhorias
+
+- No painel de terminais, o foco não se perde quando uma aba é fechada ou
+  some, a faixa de abas rola só o necessário para mostrar a aba ativa, e
+  um erro ao fechar um terminal some depois que o fechamento seguinte dá
+  certo. (NAC-81)
+
+### Experimental
+
+- **Servidor do time (`nobre-team`).** Um binário novo para o time, com
+  login por convite, board, página do card, novo card colando markdown e
+  administração de membros e dispositivos. Ele vem nos pacotes da release e
+  o `make install` o instala, mas o `install.sh` não. (NAC-35, NAC-91)
+- **Sincronização com o servidor do time.** Os comandos `nobre team login`,
+  `link`, `unlink`, `status` e `logout`. O `nobred` envia ao servidor os
+  cards dos projetos ligados, guarda o que não conseguiu enviar enquanto o
+  servidor está fora e para de enviar quando o dispositivo é revogado. Há
+  também a tela Configuração › Time, e os cards mostram a chave do time. O
+  fluxo completo foi testado de ponta a ponta. (NAC-35, NAC-87)
+- **Proteção do servidor do time.** Limite de tentativas de login por IP
+  (no IPv6, por /64 e /48) e um limite geral para todas as origens. Quando
+  esse limite geral se esgota, só entra quem já entrou daquele IP, e o
+  `nobre-team reset-password` libera quem ficou de fora. O `serve` avisa
+  quando roda atrás de um proxy sem `--trusted-proxy`. (NAC-35, NAC-91)
+- **Web do time.** O link de convite pode ser dispensado, e o admin não
+  consegue remover a si mesmo. Um erro antigo não reaparece quando um
+  formulário é reaberto. (NAC-88)
+
+## v0.2.0 — 2026-11-30
+
+### Novidades
+
+- **Terminais em grade.** A tela Terminais deixa de ser uma tabela e vira
+  uma grade de 1 a 3 colunas. Tem abas por projeto, chips por subprojeto e
+  os modos Simples e Detalhado, e dá para arrastar e redimensionar cada
+  terminal. O desenho usa WebGL, para seguir leve com vários agentes
+  escrevendo ao mesmo tempo. (NAC-63)
+- **Medidores no terminal.** Cada terminal mostra quanto do contexto já foi
+  usado, e o topo da tela mostra o uso do plano. O botão **Limpar e
+  continuar** pede confirmação e abre um agente novo no mesmo card, a partir
+  do "Onde parei", sem sair da grade. (NAC-63)
+- **Barra de entrada, prompts salvos e paleta.** O terminal ganha uma barra
+  de entrada, `#` chama um prompt salvo e Ctrl+K abre a paleta de comandos.
+  (NAC-63)
+- **Painel do terminal e Novo terminal.** Qualquer terminal da grade abre
+  num painel que sobe de baixo, com o terminal grande e a coluna de peças ao
+  lado. O botão Novo terminal cria um terminal pela própria página, com ou
+  sem card. (NAC-63)
+- **Tipos e hierarquia de cards.** Um card pode ser épico, história, tarefa
+  ou bug, e as filhas de um épico podem estar em projetos diferentes. A
+  coluna do épico é calculada pelas filhas, e ele mostra o progresso e o
+  custo somado. O card ganha prioridade, labels e story points, e o board
+  ganha filtros por épico, por tipo e "Esperando você". O agente classifica
+  com `nobre card set --type … --epic …`. (NAC-55)
+- **Nome NobreAI OS e board enxuto.** O nome aparece na barra lateral e no
+  título da aba. O board ganha uma faixa com o que espera por você, uma ação
+  por coluna, busca, e o mover de coluna vai para o menu ⋯. (NAC-61)
+
+### Melhorias
+
+- **Card no projeto certo dentro de um grupo.** `nobre start` e
+  `nobre card add` criam o card no projeto da pasta onde o comando rodou e
+  dizem qual é o projeto. Um repositório dentro de um grupo é ligado ao
+  grupo automaticamente. (NAC-62)
+- `nobre project add` de um grupo liga os repositórios dele. (NAC-62)
+
+### Correções
+
+- Um repositório com nome repetido dentro do grupo entra com um nome
+  distinto. Antes, ele era recusado ou sumia da saída. (NAC-62)
+- Fechar as opções de mover devolve o foco ao botão ⋯. (NAC-61)
+
+## v0.1.0 — 2026-11-25
+
+Primeira versão publicada com binários prontos para macOS e Linux. Este
+resumo foi montado depois, a partir do histórico, e lista o principal.
+
+### Novidades
+
+- **Instalação de um comando.** O `install.sh` baixa a release, confere o
+  `checksums.txt`, instala `nobre` e `nobred` e roda o setup. (NAC-52)
+- **Roda no macOS**, além do Linux. (NAC-48)
+- **Board de cards** que se mantém atualizado a partir das sessões do agente,
+  com o **Continuar**, que retoma o trabalho num terminal novo.
+- **Terminais na plataforma** e **worktrees**, incluindo excluir um worktree
+  que não está em uso. (NAC-2, NAC-3, NAC-10)
+- **Visão por projeto.** Seletor, etiquetas, página Projetos, plano dentro do
+  card e cronograma. Também sub-projetos (monorepo e grupo de repositórios).
+  (NAC-5, NAC-23, NAC-27, NAC-30)
+- **Limites do plano** na status line, no painel e em alertas. Também a
+  medição de tokens, que mostra o que enche o contexto, e o monitor de
+  contexto. (NAC-31, NAC-40, NAC-43)
+- **Memórias do agente** guardadas no Cockpit. (NAC-38)
+- **Sessão filha**, para dois processos na mesma conversa. (NAC-39)
+- **Integrações** com o Kiro e o RTK. (NAC-42, NAC-34)
+- **Saúde da integração**, com aviso às sessões abertas. (NAC-6)
+- **Configurações em vigor** e motivo da pausa do card. (NAC-4)
+- `nobre setup --remover` e `make uninstall` para desinstalar.
+
+### Correções
+
+- O daemon pega o PATH do shell de login na hora de usar, e não só ao
+  iniciar. (NAC-16)
+- O aviso de plano mostra só as edições do card atual. (NAC-50)

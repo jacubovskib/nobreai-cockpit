@@ -56,6 +56,13 @@ function wrap(ui: React.ReactNode, path = '/cards/NAC-42') {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('CardPage', () => {
+  it('mostra a chave do time e a local', async () => {
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, team_key: 'PRD-3' } })
+    wrap(<CardPage />)
+    expect(await screen.findByText('PRD-3')).toBeInTheDocument()
+    expect(screen.getByText('· NAC-42')).toBeInTheDocument()
+    expect(screen.getByText('do time')).toBeInTheDocument()
+  })
   it('mostra o documento de handoff e o painel Continuar habilitado', async () => {
     mock({ ...base, '/api/cards/NAC-42': detail })
     wrap(<CardPage />)
@@ -408,5 +415,24 @@ describe('CardPage · hierarquia', () => {
     expect(screen.getByRole('button', { name: 'Nova filha' })).toBeInTheDocument()
     expect(screen.queryByText('Prontidão')).toBeNull()
     expect(screen.queryByLabelText('Épico')).toBeNull()
+  })
+})
+
+describe('CardPage · âncora (NAC-61)', () => {
+  it('com #cont-t rola até o painel Continuar depois que o card carrega', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, live: null } })
+    wrap(<CardPage />, '/cards/NAC-42#cont-t')
+    const h = await screen.findByRole('heading', { name: 'Continuar com outro agente' })
+    await waitFor(() => expect(scroll.mock.contexts).toContain(h))
+  })
+  it('sem âncora não rola', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, live: null } })
+    wrap(<CardPage />)
+    await screen.findByRole('heading', { name: 'Continuar com outro agente' })
+    expect(scroll).not.toHaveBeenCalled()
   })
 })

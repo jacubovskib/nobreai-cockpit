@@ -361,6 +361,33 @@ func bgClaude(t *testing.T) string {
 	return p
 }
 
+// No limite de terminais o Continuar em segundo plano recusa antes do
+// checkout, com o mesmo erro do Start.
+func TestContinueBackgroundAtTerminalLimit(t *testing.T) {
+	proj := realTempDir(t)
+	g := &fakeGit{branch: "main", clean: true}
+	mgr := pty.NewManager(pty.Options{MaxLive: 1})
+	t.Cleanup(mgr.Close)
+	if _, err := mgr.Start(pty.StartSpec{Argv: []string{"cat"}}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := continueAPIWith(t, g, mgr, bgClaude(t))
+	p, _ := a.st.CreateProject("real", proj)
+	if _, err := a.st.CreateCard(domain.Card{Title: "bg", ProjectID: p.ID, Branch: "feat/y"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := a.do(t, "POST", "/api/cards/NAC-2/continue", map[string]any{"agent": "claude", "mode": "background", "prompt_slug": "nenhum"}, 0)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+	if got := decode[map[string]string](t, rec)["error"]; got != pty.ErrTooMany.Error() {
+		t.Fatalf("erro = %q", got)
+	}
+	if len(g.checkouts) != 0 {
+		t.Fatalf("checkouts = %v", g.checkouts)
+	}
+}
+
 func TestContinueBackgroundStartsTerminal(t *testing.T) {
 	proj := realTempDir(t)
 	g := &fakeGit{branch: "main", clean: true}
@@ -559,5 +586,31 @@ func TestContinuePreviewEqualsAgentArgument(t *testing.T) {
 	}
 	if rec := a.do(t, "POST", "/api/cards/"+c.Key+"/continue/preview", map[string]any{"prompt_slug": "g"}, 0); rec.Code != 422 {
 		t.Fatalf("prévia de prompt grande: %d", rec.Code)
+	}
+}
+
+func TestContinueBackgroundTitle(t *testing.T) {
+	proj := realTempDir(t)
+	g := &fakeGit{branch: "main", clean: true}
+	mgr := pty.NewManager(pty.Options{})
+	t.Cleanup(mgr.Close)
+	a, _ := continueAPIWith(t, g, mgr, bgClaude(t))
+	p, _ := a.st.CreateProject("real", proj)
+	if _, err := a.st.CreateCard(domain.Card{Title: "bg", ProjectID: p.ID, Branch: "feat/y"}); err != nil {
+		t.Fatal(err)
+	}
+	bad := a.do(t, "POST", "/api/cards/NAC-2/continue", map[string]any{"agent": "claude", "mode": "background", "prompt_slug": "nenhum", "title": "a\nb"}, 0)
+	if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "título inválido") {
+		t.Fatalf("título inválido: %d %s", bad.Code, bad.Body)
+	}
+	if len(g.checkouts) != 0 || len(mgr.List()) != 0 {
+		t.Fatalf("efeito antes da validação: checkouts=%v terminais=%d", g.checkouts, len(mgr.List()))
+	}
+	rec := a.do(t, "POST", "/api/cards/NAC-2/continue", map[string]any{"agent": "claude", "mode": "background", "prompt_slug": "nenhum", "title": " X "}, 0)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+	if l := mgr.List(); len(l) != 1 || l[0].Title != "X" {
+		t.Fatalf("terminais = %+v", l)
 	}
 }
