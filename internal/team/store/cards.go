@@ -33,21 +33,29 @@ type DevFields struct {
 
 // Card é um card do time.
 type Card struct {
-	ID            int64         `json:"id"`
-	Key           string        `json:"key"`
-	ProjectID     int64         `json:"project_id"`
-	Title         Field         `json:"title"`
-	Goal          Field         `json:"goal"`
-	DoneWhen      Field         `json:"done_when"`
-	AssigneeID    *int64        `json:"assignee_id"`
-	AssignedBy    *int64        `json:"assigned_by"`
-	AssignedAt    *time.Time    `json:"assigned_at"`
-	Column        domain.Column `json:"column"`
-	CreatedBy     int64         `json:"created_by"`
-	CreatedOrigin string        `json:"created_origin"`
-	CreatedAt     time.Time     `json:"created_at"`
-	CanceledAt    *time.Time    `json:"canceled_at"`
-	Dev           DevFields     `json:"dev"`
+	ID         int64         `json:"id"`
+	Key        string        `json:"key"`
+	ProjectID  int64         `json:"project_id"`
+	Title      Field         `json:"title"`
+	Goal       Field         `json:"goal"`
+	DoneWhen   Field         `json:"done_when"`
+	AssigneeID *int64        `json:"assignee_id"`
+	AssignedBy *int64        `json:"assigned_by"`
+	AssignedAt *time.Time    `json:"assigned_at"`
+	Column     domain.Column `json:"column"`
+	Type       string        `json:"type"`
+	ParentID   *int64        `json:"parent_id"`
+	ParentKey  string        `json:"parent_key"` // "" sem épico
+	Priority   string        `json:"priority"`
+	Points     *float64      `json:"points"`
+	Labels     []string      `json:"labels"` // nunca nil; ordem alfabética
+	// Children só vem no épico e só em Card(key); na lista fica nil.
+	Children      []Child    `json:"children,omitempty"`
+	CreatedBy     int64      `json:"created_by"`
+	CreatedOrigin string     `json:"created_origin"`
+	CreatedAt     time.Time  `json:"created_at"`
+	CanceledAt    *time.Time `json:"canceled_at"`
+	Dev           DevFields  `json:"dev"`
 
 	// OwnerMemberID é o membro do dispositivo dono (mesmo revogado); nil = card da web.
 	OwnerMemberID *int64 `json:"-"`
@@ -61,6 +69,14 @@ type Card struct {
 	// Perguntas sem resposta; preenchidos por ListCards e por GET /api/cards/{key}.
 	OpenQuestions           int `json:"open_questions"`
 	OpenQuestionsForProduct int `json:"open_questions_for_product"`
+}
+
+// Child é uma filha de um épico.
+type Child struct {
+	Key    string        `json:"key"`
+	Title  string        `json:"title"`
+	Column domain.Column `json:"column"`
+	Points *float64      `json:"points"`
 }
 
 // Change é uma mudança de campo de produto ou de responsável.
@@ -87,12 +103,23 @@ type NewCard struct {
 	ProjectID             int64
 	Title, Goal, DoneWhen string
 	AssigneeID            *int64
+	Type                  string // "" = "tarefa"
+	ParentID              *int64
+	Priority              string // "" = "media"
+	Points                *float64
+	Labels                []string
 }
 
-// CardPatch altera campos de produto. AssigneeID: nil = não muda; &nil = sem responsável.
+// CardPatch altera campos de produto. Ponteiro nil = não muda; AssigneeID
+// &nil = sem responsável, ParentID &nil = tira do épico, Points &nil = sem pontos.
 type CardPatch struct {
 	Title, Goal, DoneWhen *string
 	AssigneeID            **int64
+	Type                  *string
+	ParentID              **int64
+	Priority              *string
+	Points                **float64
+	Labels                *[]string
 }
 
 const cardCols = `id, key, project_id,
@@ -102,24 +129,33 @@ const cardCols = `id, key, project_id,
  assignee_id, assigned_by, assigned_at, col, created_by, created_origin, created_at, canceled_at, dev_json,
  (owner_device_id IS NOT NULL AND sync_stopped_at IS NULL), live, sync_stopped_at,
  (SELECT last_seen_at FROM devices WHERE devices.id = cards.owner_device_id),
- (SELECT member_id FROM devices WHERE devices.id = cards.owner_device_id)`
+ (SELECT member_id FROM devices WHERE devices.id = cards.owner_device_id),
+ type, parent_id, (SELECT p.key FROM cards p WHERE p.id = cards.parent_id), priority, points`
 
 func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 	var c Card
 	var titleAt, goalAt, doneAt, createdAt, devJSON, col string
-	var assignee, assignedBy, ownerMember sql.NullInt64
+	var assignee, assignedBy, ownerMember, parent sql.NullInt64
+	var parentKey sql.NullString
+	var points sql.NullFloat64
 	var assignedAt, canceledAt, stoppedAt, lastSeen sql.NullString
 	if err := sc.Scan(&c.ID, &c.Key, &c.ProjectID,
 		&c.Title.Value, &titleAt, &c.Title.UpdatedBy, &c.Title.Origin,
 		&c.Goal.Value, &goalAt, &c.Goal.UpdatedBy, &c.Goal.Origin,
 		&c.DoneWhen.Value, &doneAt, &c.DoneWhen.UpdatedBy, &c.DoneWhen.Origin,
 		&assignee, &assignedBy, &assignedAt, &col, &c.CreatedBy, &c.CreatedOrigin, &createdAt, &canceledAt, &devJSON,
-		&c.Synced, &c.Live, &stoppedAt, &lastSeen, &ownerMember); err != nil {
+		&c.Synced, &c.Live, &stoppedAt, &lastSeen, &ownerMember,
+		&c.Type, &parent, &parentKey, &c.Priority, &points); err != nil {
 		return Card{}, mapErr(err)
 	}
 	c.Title.UpdatedAt, c.Goal.UpdatedAt, c.DoneWhen.UpdatedAt = parseTime(titleAt), parseTime(goalAt), parseTime(doneAt)
 	c.AssigneeID, c.AssignedBy = ptrInt(assignee), ptrInt(assignedBy)
 	c.OwnerMemberID = ptrInt(ownerMember)
+	c.ParentID, c.ParentKey = ptrInt(parent), parentKey.String
+	if points.Valid {
+		c.Points = &points.Float64
+	}
+	c.Labels = []string{}
 	c.AssignedAt, c.CanceledAt = parseTimePtr(assignedAt), parseTimePtr(canceledAt)
 	c.SyncStoppedAt = parseTimePtr(stoppedAt)
 	c.Column = domain.Column(col)
@@ -151,7 +187,70 @@ func (d *DevFields) fill() {
 }
 
 func cardByKey(q querier, key string) (Card, error) {
-	return scanCard(q.QueryRow(`SELECT `+cardCols+` FROM cards WHERE key = ?`, key))
+	c, err := scanCard(q.QueryRow(`SELECT `+cardCols+` FROM cards WHERE key = ?`, key))
+	if err != nil {
+		return Card{}, err
+	}
+	labels, err := labelsOf(q, []int64{c.ID})
+	if err != nil {
+		return Card{}, err
+	}
+	if l := labels[c.ID]; l != nil {
+		c.Labels = l
+	}
+	return c, nil
+}
+
+// labelsOf devolve as labels de cada card, em ordem alfabética, numa consulta só.
+func labelsOf(q querier, ids []int64) (map[int64][]string, error) {
+	out := map[int64][]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := q.Query(`SELECT card_id, label FROM card_labels WHERE card_id IN (?`+
+		strings.Repeat(",?", len(ids)-1)+`) ORDER BY card_id, label`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var l string
+		if err := rows.Scan(&id, &l); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], l)
+	}
+	return out, rows.Err()
+}
+
+// childrenOf lista as filhas não canceladas de um épico, por id.
+func childrenOf(q querier, id int64) ([]Child, error) {
+	rows, err := q.Query(`SELECT key, title, col, points FROM cards
+ WHERE parent_id = ? AND canceled_at IS NULL ORDER BY id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Child
+	for rows.Next() {
+		var ch Child
+		var col string
+		var pts sql.NullFloat64
+		if err := rows.Scan(&ch.Key, &ch.Title, &col, &pts); err != nil {
+			return nil, err
+		}
+		ch.Column = domain.Column(col)
+		if pts.Valid {
+			ch.Points = &pts.Float64
+		}
+		out = append(out, ch)
+	}
+	return out, rows.Err()
 }
 
 // allocKey aloca a próxima chave do time (prefixo e contador) na transação.
@@ -175,9 +274,26 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 	if err := checkCardText(&in.Title, &in.Goal, &in.DoneWhen); err != nil {
 		return Card{}, err
 	}
+	if in.Type == "" {
+		in.Type = string(domain.TypeTarefa)
+	}
+	if in.Priority == "" {
+		in.Priority = string(domain.PrioMedia)
+	}
+	if err := cleanPoints(in.Points); err != nil {
+		return Card{}, err
+	}
+	labels, err := cleanLabels(in.Labels)
+	if err != nil {
+		return Card{}, err
+	}
 	var c Card
-	err := s.tx(func(tx *sql.Tx) error {
+	err = s.tx(func(tx *sql.Tx) error {
 		if err := checkAssignee(tx, in.AssigneeID); err != nil {
+			return err
+		}
+		dc := domain.Card{Type: domain.CardType(in.Type), Priority: domain.Priority(in.Priority)}
+		if err := checkHierarchyTx(tx, dc, "", in.ParentID, true); err != nil {
 			return err
 		}
 		key, err := allocKey(tx)
@@ -190,16 +306,28 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 		if in.AssigneeID != nil {
 			assignedBy, assignedAt = by, ts
 		}
-		_, err = tx.Exec(`INSERT INTO cards(key, project_id,
+		res, err := tx.Exec(`INSERT INTO cards(key, project_id,
  title, title_at, title_by, title_origin, goal, goal_at, goal_by, goal_origin,
  done_when, done_when_at, done_when_by, done_when_origin,
- assignee_id, assigned_by, assigned_at, created_by, created_origin, created_at)
- VALUES (?,?, ?,?,?,?, ?,?,?,?, ?,?,?,?, ?,?,?, ?,?,?)`,
+ assignee_id, assigned_by, assigned_at, created_by, created_origin, created_at,
+ type, parent_id, priority, points)
+ VALUES (?,?, ?,?,?,?, ?,?,?,?, ?,?,?,?, ?,?,?, ?,?,?, ?,?,?,?)`,
 			key, in.ProjectID,
 			in.Title, ts, by, origin, in.Goal, ts, by, origin, in.DoneWhen, ts, by, origin,
-			in.AssigneeID, assignedBy, assignedAt, by, origin, ts)
+			in.AssigneeID, assignedBy, assignedAt, by, origin, ts,
+			in.Type, in.ParentID, in.Priority, in.Points)
 		if err != nil {
 			return mapErr(err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if err := setLabelsTx(tx, id, labels); err != nil {
+			return err
+		}
+		if err := recalcEpicTx(tx, in.ParentID, by, origin, at); err != nil {
+			return err
 		}
 		c, err = cardByKey(tx, key)
 		return err
@@ -208,7 +336,14 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 }
 
 // Card busca um card pela chave.
-func (s *Store) Card(key string) (Card, error) { return cardByKey(s.DB, key) }
+func (s *Store) Card(key string) (Card, error) {
+	c, err := cardByKey(s.DB, key)
+	if err != nil || c.Type != "epico" {
+		return c, err
+	}
+	c.Children, err = childrenOf(s.DB, c.ID)
+	return c, err
+}
 
 // ListCards lista por coluna (ordem do board) e created_at decrescente.
 func (s *Store) ListCards(f CardFilter) ([]Card, error) {
@@ -255,6 +390,19 @@ func (s *Store) ListCards(f CardFilter) ([]Card, error) {
 		return nil, err
 	}
 	rows.Close()
+	ids := make([]int64, len(out))
+	for i := range out {
+		ids[i] = out[i].ID
+	}
+	labels, err := labelsOf(s.DB, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if l := labels[out[i].ID]; l != nil {
+			out[i].Labels = l
+		}
+	}
 	// Uma consulta agrupada para as perguntas abertas de todos os cards.
 	qrows, err := s.DB.Query(`SELECT card_id, COUNT(*), COALESCE(SUM(addressed_to = 'product'), 0)
  FROM questions WHERE answered_at IS NULL GROUP BY card_id`)
@@ -320,6 +468,19 @@ func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at t
 	if err := checkCardText(p.Title, p.Goal, p.DoneWhen); err != nil {
 		return Card{}, nil, err
 	}
+	if p.Points != nil {
+		if err := cleanPoints(*p.Points); err != nil {
+			return Card{}, nil, err
+		}
+	}
+	var labels *[]string
+	if p.Labels != nil {
+		l, err := cleanLabels(*p.Labels)
+		if err != nil {
+			return Card{}, nil, err
+		}
+		labels = &l
+	}
 	changes := []Change{}
 	var out Card
 	err := s.tx(func(tx *sql.Tx) error {
@@ -372,6 +533,12 @@ func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at t
 				changes = append(changes, ch)
 			}
 		}
+		// Recusa do dono (ErrDoDev) desfaz também o título: a transação volta inteira.
+		chs, err := applyProductTx(tx, c, diffProduct(c, p, labels), by, origin, at)
+		if err != nil {
+			return err
+		}
+		changes = append(changes, chs...)
 		out, err = cardByKey(tx, key)
 		return err
 	})
@@ -392,10 +559,16 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
+		if err := epicMoveTx(tx, c, domain.Concluido); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(domain.Concluido), c.ID); err != nil {
 			return err
 		}
 		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Concluido), origin, at); err != nil {
+			return err
+		}
+		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)
@@ -423,6 +596,10 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
+		// Devolver leva a Pausado, e o épico nunca pausa (P3).
+		if err := epicMoveTx(tx, c, domain.Pausado); err != nil {
+			return err
+		}
 		q, err = addQuestion(tx, c.ID, by, question, origin, "product", "dev", at)
 		if err != nil {
 			return err
@@ -431,6 +608,9 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 			return err
 		}
 		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Pausado), origin, at); err != nil {
+			return err
+		}
+		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)
@@ -461,6 +641,10 @@ func (s *Store) Cancel(key string, by int64, origin string, at time.Time) (Card,
 			return err
 		}
 		if _, err := addChange(tx, c.ID, by, "canceled", "", "true", origin, at); err != nil {
+			return err
+		}
+		// A filha cancelada deixa de contar na coluna do épico.
+		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
 			return err
 		}
 		out = c

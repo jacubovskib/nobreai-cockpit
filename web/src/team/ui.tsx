@@ -1,5 +1,8 @@
 import type { CSSProperties } from 'react'
-import type { Action, Me } from './types'
+import { useQuery } from '@tanstack/react-query'
+import { teamApi } from './api'
+import { useProjects } from './queries'
+import type { Action, Card, CardType, Me, Priority } from './types'
 
 export const CUSTO_RESTRITO = 'custo visível só ao dono e ao admin'
 export const pode = (me: Me | undefined, a: Action) => !!me?.can?.includes(a)
@@ -65,4 +68,85 @@ export function voltaPara(params: URLSearchParams) {
   } catch {
     return '/'
   }
+}
+
+// Classificação do card (NAC-88). Rótulos copiados do Cockpit local: a web do time não importa de fora de src/team.
+export const TYPE_LABEL: Record<CardType, string> = { epico: 'Épico', historia: 'História', tarefa: 'Tarefa', bug: 'Bug' }
+export const TYPE_ICON: Record<CardType, string> = { epico: '◆', historia: '■', tarefa: '●', bug: '▲' }
+export const PRIORITY_LABEL: Record<Priority, string> = {
+  mais_alta: 'Mais alta', alta: 'Alta', media: 'Média', baixa: 'Baixa', mais_baixa: 'Mais baixa',
+}
+export const VEM_DO_DEV = 'vem do dev; muda no Cockpit dele'
+
+// Card do dispositivo: tem (ou teve) sincronização com o Cockpit de um dev.
+export const doDispositivo = (c: Pick<Card, 'synced' | 'sync_stopped_at'>) => !!c.synced || c.sync_stopped_at != null
+
+// Labels separadas por vírgula ou espaço.
+export const splitLabels = (s: string) => s.split(/[,\s]+/).filter(Boolean)
+
+// Rascunho dos campos de classificação, como texto dos controles.
+export interface ClassDraft { type: CardType; priority: Priority; points: string; labels: string; epic: string }
+export const draftOf = (c?: Card): ClassDraft => ({
+  type: c?.type ?? 'tarefa', priority: c?.priority ?? 'media', points: c?.points == null ? '' : String(c.points),
+  labels: (c?.labels ?? []).join(', '), epic: c?.parent_id == null ? '' : String(c.parent_id),
+})
+
+// Pontos do rascunho: null = sem pontos; NaN = texto inválido.
+export const parsePoints = (s: string) => (s.trim() === '' ? null : Number(s.trim().replace(',', '.')))
+
+// Opção do seletor de épico.
+export interface EpicOption { id: number; label: string }
+
+// Épicos da web onde um card da web pode entrar: de qualquer projeto do time,
+// sem cancelados, sem concluídos e sem o próprio card. O de outro projeto leva
+// o nome do projeto no rótulo.
+export function useEpics(projectId: number | undefined, selfKey = ''): EpicOption[] {
+  const q = useQuery({ queryKey: ['cards', 'epics'], queryFn: () => teamApi<Card[]>('/api/cards') })
+  const projects = useProjects()
+  const name = (id: number) => projects.data?.find((p) => p.id === id)?.name
+  return (q.data ?? [])
+    .filter((c) => c.type === 'epico' && c.key !== selfKey && !doDispositivo(c) && !c.canceled_at && c.column !== 'concluido')
+    .map((c) => {
+      const other = c.project_id !== projectId ? name(c.project_id) : undefined
+      return { id: c.id, label: `${c.key} · ${c.title.value}${other ? ` (${other})` : ''}` }
+    })
+}
+
+// Controles de classificação de um card da web.
+export function ClassFields({ draft, onChange, epics }: { draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: EpicOption[] }) {
+  const set = (o: Partial<ClassDraft>) => onChange({ ...draft, ...o })
+  const col: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
+  return (
+    <>
+      <div style={col}>
+        <label style={label} htmlFor="c-tipo">Tipo</label>
+        <select id="c-tipo" style={input} value={draft.type} onChange={(e) => set({ type: e.target.value as CardType })}>
+          {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
+        </select>
+      </div>
+      <div style={col}>
+        <label style={label} htmlFor="c-prio">Prioridade</label>
+        <select id="c-prio" style={input} value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
+          {(Object.keys(PRIORITY_LABEL) as Priority[]).map((k) => <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>)}
+        </select>
+      </div>
+      <div style={col}>
+        <label style={label} htmlFor="c-pontos">Pontos</label>
+        <input id="c-pontos" style={input} inputMode="decimal" value={draft.points} onChange={(e) => set({ points: e.target.value })} />
+      </div>
+      <div style={col}>
+        <label style={label} htmlFor="c-labels">Labels (separadas por vírgula ou espaço)</label>
+        <input id="c-labels" style={input} value={draft.labels} onChange={(e) => set({ labels: e.target.value })} />
+      </div>
+      {draft.type !== 'epico' && (
+        <div style={col}>
+          <label style={label} htmlFor="c-epico">Épico</label>
+          <select id="c-epico" style={input} value={draft.epic} onChange={(e) => set({ epic: e.target.value })}>
+            <option value="">sem épico</option>
+            {epics.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+          </select>
+        </div>
+      )}
+    </>
+  )
 }

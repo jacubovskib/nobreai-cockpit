@@ -77,6 +77,21 @@ func BuildSnapshot(st *store.Store, cardID int64, link store.TeamLink, shareCost
 			HandoffIncomplete: c.HandoffIncomplete,
 		},
 	}
+	// Classe do card: sobe inteira a cada envio. Sem pai, ou com pai ainda sem
+	// chave do time, EpicKey vai vazio (o pai suja a filha ao ganhar a chave).
+	epic := ""
+	if c.ParentID != nil {
+		ps, err := st.TeamCard(*c.ParentID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			return snap, state, err
+		}
+		epic = ps.TeamKey
+	}
+	typ, prio := string(c.Type), string(c.Priority)
+	labels := append([]string{}, c.Labels...)
+	snap.Type, snap.EpicKey, snap.Priority, snap.Labels = &typ, &epic, &prio, &labels
+	snap.Points = syncproto.OptPoints{Set: true, Value: c.Points}
+
 	// Campos de produto: só sobem quando mudaram desde o último envio (sem
 	// envio confirmado para este dispositivo, sent é nil e todos sobem). A
 	// data é a da mudança do campo; sem registro, a do card.

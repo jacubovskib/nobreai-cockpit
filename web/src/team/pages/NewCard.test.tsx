@@ -12,6 +12,8 @@ const projs = [{ id: 1, name: 'api', repo_url: 'h/o/api', created_at: '' }, { id
 const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
   f.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method).map((c) => JSON.parse((c[1] as RequestInit).body as string))
 
+const padrao = { type: 'tarefa', priority: 'media', points: null, labels: [] }
+
 describe('NewCard', () => {
   it('sem projeto o botão Criar fica desabilitado', async () => {
     mockFetch({ 'GET /api/projects': [] })
@@ -87,7 +89,7 @@ describe('NewCard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Criar' }))
     expect(await screen.findByText('página do card')).toBeInTheDocument()
     expect(screen.getByTestId('loc')).toHaveTextContent('/card/PRD-9')
-    expect(bodies(f, 'POST')).toEqual([{ project_id: 2, title: 'Meu card', goal: 'obj', done_when: '' }])
+    expect(bodies(f, 'POST')).toEqual([{ project_id: 2, title: 'Meu card', goal: 'obj', done_when: '', ...padrao }])
   })
   it('responsável opcional vai no corpo quando escolhido', async () => {
     const f = mockFetch({
@@ -103,7 +105,7 @@ describe('NewCard', () => {
     await userEvent.type(screen.getByLabelText('Título'), 'Com dono')
     await userEvent.click(screen.getByRole('button', { name: 'Criar' }))
     expect(await screen.findByText('página do card')).toBeInTheDocument()
-    expect(bodies(f, 'POST')).toEqual([{ project_id: 1, title: 'Com dono', goal: '', done_when: '', assignee_id: 2 }])
+    expect(bodies(f, 'POST')).toEqual([{ project_id: 1, title: 'Com dono', goal: '', done_when: '', ...padrao, assignee_id: 2 }])
   })
   it('mostra o erro do servidor', async () => {
     mockFetch({ 'GET /api/projects': [projs[0]], 'POST /api/cards': () => ({ status: 400, body: { error: 'o título deve ter no máximo 200 caracteres' } }) })
@@ -111,5 +113,18 @@ describe('NewCard', () => {
     await userEvent.type(await screen.findByLabelText('Título'), 'x')
     await userEvent.click(screen.getByRole('button', { name: 'Criar' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('200 caracteres')
+  })
+  it('novo card manda tipo, prioridade, pontos e labels', async () => {
+    const f = mockFetch({ 'GET /api/projects': projs.slice(0, 1), 'GET /api/cards': [], 'POST /api/cards': { body: card() } })
+    wrap(ui, '/novo')
+    await userEvent.type(await screen.findByLabelText('Título'), 'x')
+    await waitFor(() => expect(screen.getByLabelText('Projeto')).toHaveValue('1'))
+    await userEvent.selectOptions(screen.getByLabelText('Tipo'), 'bug')
+    await userEvent.selectOptions(screen.getByLabelText('Prioridade'), 'alta')
+    await userEvent.type(screen.getByLabelText('Pontos'), '2')
+    await userEvent.type(screen.getByLabelText(/^Labels/), 'a b')
+    await userEvent.click(screen.getByRole('button', { name: 'Criar' }))
+    await waitFor(() => expect(bodies(f, 'POST')).toHaveLength(1))
+    expect(bodies(f, 'POST')[0]).toMatchObject({ type: 'bug', priority: 'alta', points: 2, labels: ['a', 'b'] })
   })
 })

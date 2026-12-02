@@ -717,3 +717,64 @@ func TestSyncer_LoginDeNovoMantemADataDosCampos(t *testing.T) {
 		t.Fatalf("título = %q, onde parei = %q, synced = %v", srv.Title.Value, srv.Dev.WhereStopped, srv.Synced)
 	}
 }
+
+func (e *syncEnv) serverCard(key string) teamstore.Card {
+	e.t.Helper()
+	c, err := e.st.Card(key)
+	must(e.t, err)
+	return c
+}
+
+func TestSyncer_FilhaAntesDoEpico(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	// A filha tem id menor: sobe primeiro, quando o épico ainda não tem chave.
+	kid := e.card("Filha")
+	epic, err := e.local.CreateCard(domain.Card{Title: "Épico", ProjectID: e.proj.ID, Type: domain.TypeEpico})
+	must(t, err)
+	kid.ParentID = &epic.ID
+	must(t, e.local.UpdateCard(kid))
+	e.tick()
+	keys, err := e.local.TeamKeys()
+	must(t, err)
+	if keys[epic.ID] == "" || keys[kid.ID] == "" {
+		t.Fatalf("chaves: %v", keys)
+	}
+	if got := e.serverCard(keys[kid.ID]).ParentKey; got != "" {
+		t.Fatalf("filha subiu antes do épico e já tem pai: %q", got)
+	}
+	if e.outbox2(kid.ID) == 0 {
+		t.Fatal("filha deveria voltar à fila quando o épico ganha chave")
+	}
+	e.clock.Add(time.Minute)
+	e.tick()
+	if got := e.serverCard(keys[kid.ID]).ParentKey; got != keys[epic.ID] {
+		t.Fatalf("parent_key = %q, quer %q", got, keys[epic.ID])
+	}
+}
+
+func (e *syncEnv) outbox2(cardID int64) int {
+	var n int
+	e.local.DB.QueryRow(`SELECT count(*) FROM team_outbox WHERE card_id=?`, cardID).Scan(&n)
+	return n
+}
+
+func TestSyncer_CamposChegamAoServidor(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Login")
+	e.tick()
+	keys, err := e.local.TeamKeys()
+	must(t, err)
+	c, err = e.local.GetCardByID(c.ID)
+	must(t, err)
+	pts := 5.0
+	c.Priority, c.Type, c.Points, c.Labels = domain.PrioMaisAlta, domain.TypeBug, &pts, []string{"b", "a"}
+	must(t, e.local.UpdateCard(c))
+	e.clock.Add(time.Minute)
+	e.tick()
+	got := e.serverCard(keys[c.ID])
+	if got.Priority != "mais_alta" || got.Type != "bug" || got.Points == nil || *got.Points != 5 || len(got.Labels) != 2 {
+		t.Fatalf("servidor: %+v", got)
+	}
+}

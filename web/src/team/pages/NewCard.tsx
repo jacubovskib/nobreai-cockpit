@@ -7,7 +7,7 @@ import { copyText } from '../clipboard'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
 import { useMembers, useProjects } from '../queries'
 import { LIMITS, type Card } from '../types'
-import { ErrorLine, btn, btnPrimary, input, label, panel } from '../ui'
+import { ClassFields, ErrorLine, btn, btnPrimary, draftOf, input, label, panel, parsePoints, splitLabels, useEpics } from '../ui'
 
 function AssistantHelp() {
   const [open, setOpen] = useState(false)
@@ -42,15 +42,22 @@ export function NewCard() {
   const [title, setTitle] = useState('')
   const [goal, setGoal] = useState('')
   const [doneWhen, setDoneWhen] = useState('')
+  const [cls, setCls] = useState(draftOf())
   const [error, setError] = useState('')
   const list = projects.data ?? []
   // Com um único projeto, ele já vem escolhido.
   const projectId = chosen !== '' ? chosen : list.length === 1 ? String(list[0].id) : ''
+  const epics = useEpics(projectId === '' ? undefined : Number(projectId))
+  const points = parsePoints(cls.points)
+  const pointsOk = points === null || (Number.isFinite(points) && points >= 0)
   const create = useMutation({
     mutationFn: () => teamApi<Card>('/api/cards', {
       method: 'POST',
       // Responsável é opcional: sem escolha, o campo nem vai.
-      body: { project_id: Number(projectId), title, goal, done_when: doneWhen, ...(assignee !== '' && { assignee_id: Number(assignee) }) },
+      body: { project_id: Number(projectId), title, goal, done_when: doneWhen,
+        type: cls.type, priority: cls.priority, points, labels: splitLabels(cls.labels),
+        ...(cls.type !== 'epico' && cls.epic !== '' && { parent_id: Number(cls.epic) }),
+        ...(assignee !== '' && { assignee_id: Number(assignee) }) },
     }),
     onSuccess: (c) => { qc.invalidateQueries({ queryKey: ['cards'] }); nav(`/card/${c.key}`) },
     onError: (e) => setError(errText(e)),
@@ -60,7 +67,7 @@ export function NewCard() {
     if (p.goal) setGoal(p.goal)
     if (p.done_when) setDoneWhen(p.done_when)
   }
-  const ready = projectId !== '' && title.trim() !== ''
+  const ready = projectId !== '' && title.trim() !== '' && pointsOk
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
       <h1 style={{ fontSize: 22 }}>Novo card</h1>
@@ -84,6 +91,8 @@ export function NewCard() {
           <option value="">sem responsável</option>
           {(members.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
+        <ClassFields draft={cls} onChange={setCls} epics={epics} />
+        {!pointsOk && <ErrorLine text="pontos precisa ser um número maior ou igual a zero" />}
         <ErrorLine text={error} />
         <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={!ready || create.isPending}
           onClick={() => { setError(''); create.mutate() }}>Criar</button>

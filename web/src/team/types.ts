@@ -1,6 +1,10 @@
 // Tipos da API do servidor do time (internal/team/store).
 export type Column = 'backlog' | 'em_andamento' | 'pausado' | 'revisao' | 'concluido'
 
+export type CardType = 'epico' | 'historia' | 'tarefa' | 'bug'
+export type Priority = 'mais_alta' | 'alta' | 'media' | 'baixa' | 'mais_baixa'
+export interface Child { key: string; title: string; column: Column; points: number | null }
+
 export const COLUMNS: { id: Column; label: string; dot: string }[] = [
   { id: 'backlog', label: 'Backlog', dot: 'var(--text-2)' },
   { id: 'em_andamento', label: 'Em andamento', dot: 'var(--claude)' },
@@ -97,6 +101,14 @@ export interface Card {
   created_by: number
   created_at: string
   canceled_at: string | null
+  // Classificação (NAC-88): nos cards do dispositivo vem do dev.
+  type: CardType
+  parent_id: number | null
+  parent_key: string
+  priority: Priority
+  points: number | null
+  labels: string[]
+  children?: Child[]
   dev: DevFields
   // Sincronização com o Cockpit do dev (plano 2a).
   synced?: boolean

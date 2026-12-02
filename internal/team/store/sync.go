@@ -104,6 +104,13 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		} else if err := updateProduct(tx, cur, member, snap, at); err != nil {
 			return err
 		}
+		// Os scans acima não leem as labels: recarrega o card antes de comparar.
+		if cur, err = cardByKey(tx, cur.Key); err != nil {
+			return err
+		}
+		if err := applyProductClass(tx, cur, member, snap, !found, at); err != nil {
+			return err
+		}
 		// Coluna (card novo já nasce na coluna do retrato).
 		if found {
 			var moveFrom string
@@ -286,6 +293,91 @@ func updateProduct(tx *sql.Tx, cur Card, member Member, snap syncproto.Snapshot,
 		}
 	}
 	return nil
+}
+
+// applyProductClass aplica tipo, épico, prioridade, pontos e labels do retrato.
+// O retrato é o dono desses campos: não passa pela regra de dono da web. Campo
+// ausente não muda nada, valor inválido mantém o atual e valor igual não grava.
+// Card novo (isNew) recebe os valores sem histórico, como no CreateCard.
+// cur precisa vir de cardByKey (com as labels).
+func applyProductClass(tx *sql.Tx, cur Card, member Member, snap syncproto.Snapshot, isNew bool, at time.Time) error {
+	add := func(field, old, new string) error {
+		if isNew {
+			return nil
+		}
+		_, err := addChange(tx, cur.ID, member.ID, field, old, new, originSync, at)
+		return err
+	}
+	typ := cur.Type
+	if snap.Type != nil && *snap.Type != cur.Type && domain.ValidType(domain.CardType(*snap.Type)) {
+		typ = *snap.Type
+		if _, err := tx.Exec(`UPDATE cards SET type = ? WHERE id = ?`, typ, cur.ID); err != nil {
+			return err
+		}
+		if err := add("type", cur.Type, typ); err != nil {
+			return err
+		}
+	}
+	if snap.Priority != nil && *snap.Priority != cur.Priority && domain.ValidPriority(domain.Priority(*snap.Priority)) {
+		if _, err := tx.Exec(`UPDATE cards SET priority = ? WHERE id = ?`, *snap.Priority, cur.ID); err != nil {
+			return err
+		}
+		if err := add("priority", cur.Priority, *snap.Priority); err != nil {
+			return err
+		}
+	}
+	if p := snap.Points; p.Set && !samePoints(p.Value, cur.Points) && cleanPoints(p.Value) == nil {
+		if _, err := tx.Exec(`UPDATE cards SET points = ? WHERE id = ?`, p.Value, cur.ID); err != nil {
+			return err
+		}
+		if err := add("points", pointsStr(cur.Points), pointsStr(p.Value)); err != nil {
+			return err
+		}
+	}
+	if snap.Labels != nil {
+		if labels, err := cleanLabels(*snap.Labels); err == nil && strings.Join(labels, ",") != strings.Join(cur.Labels, ",") {
+			if err := setLabelsTx(tx, cur.ID, labels); err != nil {
+				return err
+			}
+			if err := add("labels", strings.Join(cur.Labels, ","), strings.Join(labels, ",")); err != nil {
+				return err
+			}
+		}
+	}
+	// Épico: um card épico não tem pai; os demais só entram em épico vivo de um
+	// dispositivo do mesmo membro, revogado ou não: no login novo a filha pode
+	// ser adotada antes do épico (senão ficam sem épico, nunca com erro).
+	var parent *int64
+	switch {
+	case typ == string(domain.TypeEpico):
+	case snap.EpicKey == nil:
+		parent = cur.ParentID
+	case *snap.EpicKey != "":
+		var id int64
+		err := tx.QueryRow(`SELECT id FROM cards WHERE key = ? AND type = 'epico' AND canceled_at IS NULL
+ AND owner_device_id IN (SELECT id FROM devices WHERE member_id = ?) AND id <> ?`,
+			*snap.EpicKey, member.ID, cur.ID).Scan(&id)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if err == nil {
+			parent = &id
+		}
+	}
+	if snap.EpicKey == nil && typ != string(domain.TypeEpico) || idStr(parent) == idStr(cur.ParentID) {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE cards SET parent_id = ? WHERE id = ?`, parent, cur.ID); err != nil {
+		return err
+	}
+	newKey, err := keyOf(tx, parent)
+	if err != nil {
+		return err
+	}
+	if err := add("parent_id", cur.ParentKey, newKey); err != nil {
+		return err
+	}
+	return recalcEpicTx(tx, cur.ParentID, member.ID, originSync, at)
 }
 
 // upsertDeviceQuestion grava a pergunta do dev uma única vez (por id local) e

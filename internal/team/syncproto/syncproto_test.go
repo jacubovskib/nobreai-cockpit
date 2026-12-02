@@ -111,3 +111,30 @@ func TestServerKey(t *testing.T) {
 		t.Errorf("sem normalizar = %q", got)
 	}
 }
+
+func TestOptPoints_TresEstados(t *testing.T) {
+	var s Snapshot
+	if err := json.Unmarshal([]byte(`{}`), &s); err != nil || s.Points.Set {
+		t.Fatalf("{} = %+v, %v", s.Points, err)
+	}
+	if err := json.Unmarshal([]byte(`{"points":null}`), &s); err != nil || !s.Points.Set || s.Points.Value != nil {
+		t.Fatalf("null = %+v, %v", s.Points, err)
+	}
+	s = Snapshot{}
+	if err := json.Unmarshal([]byte(`{"points":2.5}`), &s); err != nil || !s.Points.Set || s.Points.Value == nil || *s.Points.Value != 2.5 {
+		t.Fatalf("2.5 = %+v, %v", s.Points, err)
+	}
+	b, _ := json.Marshal(Snapshot{})
+	if strings.Contains(string(b), `"points"`) {
+		t.Fatalf("points apareceu sem Set: %s", b)
+	}
+	b, _ = json.Marshal(Snapshot{Points: OptPoints{Set: true}})
+	if !strings.Contains(string(b), `"points":null`) {
+		t.Fatalf("null sumiu: %s", b)
+	}
+	v := 3.0
+	b, _ = json.Marshal(Snapshot{Points: OptPoints{Set: true, Value: &v}})
+	if !strings.Contains(string(b), `"points":3`) {
+		t.Fatalf("número sumiu: %s", b)
+	}
+}

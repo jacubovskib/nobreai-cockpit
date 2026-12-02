@@ -78,18 +78,37 @@ func (s *server) filtraCusto(me store.Member, cs ...*store.Card) {
 	store.FilterCost(scrumMember(me), s.can, cs...)
 }
 
+// conflito escolhe a mensagem do 409: a do próprio erro, quando ele traz uma
+// (ErrConflict embrulhado com texto), senão a padrão do chamador.
+func conflito(err error, padrao string) string {
+	if msg := strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": "); msg != err.Error() {
+		return msg
+	}
+	return padrao
+}
+
 func (s *server) createCard(w http.ResponseWriter, r *http.Request, me store.Member) {
-	if !s.allow(w, me, scrum.EditarBacklog, scrum.Alvo{}) {
+	var in struct {
+		ProjectID  int64    `json:"project_id"`
+		Title      string   `json:"title"`
+		Goal       string   `json:"goal"`
+		DoneWhen   string   `json:"done_when"`
+		AssigneeID *int64   `json:"assignee_id"`
+		Type       string   `json:"type"`
+		ParentID   *int64   `json:"parent_id"`
+		Priority   string   `json:"priority"`
+		Points     *float64 `json:"points"`
+		Labels     []string `json:"labels"`
+	}
+	// O corpo é lido antes do allow só para saber a ação; quem decide é o allow.
+	if !decode(w, r, &in) {
 		return
 	}
-	var in struct {
-		ProjectID  int64  `json:"project_id"`
-		Title      string `json:"title"`
-		Goal       string `json:"goal"`
-		DoneWhen   string `json:"done_when"`
-		AssigneeID *int64 `json:"assignee_id"`
+	acao := scrum.EditarBacklog
+	if in.Type == string(domain.TypeEpico) {
+		acao = scrum.EditarEpico
 	}
-	if !decode(w, r, &in) {
+	if !s.allow(w, me, acao, scrum.Alvo{}) {
 		return
 	}
 	if strings.TrimSpace(in.Title) == "" {
@@ -97,9 +116,10 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request, me store.Mem
 		return
 	}
 	c, err := s.st.CreateCard(store.NewCard{ProjectID: in.ProjectID, Title: in.Title, Goal: in.Goal,
-		DoneWhen: in.DoneWhen, AssigneeID: in.AssigneeID}, me.ID, origem, s.deps.Now())
+		DoneWhen: in.DoneWhen, AssigneeID: in.AssigneeID, Type: in.Type, ParentID: in.ParentID,
+		Priority: in.Priority, Points: in.Points, Labels: in.Labels}, me.ID, origem, s.deps.Now())
 	if err != nil {
-		fail(w, err, msgRemovido)
+		fail(w, err, conflito(err, msgRemovido))
 		return
 	}
 	s.filtraCusto(me, &c)
@@ -180,16 +200,28 @@ func (s *server) getCard(w http.ResponseWriter, r *http.Request, me store.Member
 }
 
 func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Member) {
-	if !s.allow(w, me, scrum.EditarBacklog, scrum.Alvo{}) {
-		return
-	}
 	var in struct {
 		Title      *string         `json:"title"`
 		Goal       *string         `json:"goal"`
 		DoneWhen   *string         `json:"done_when"`
 		AssigneeID json.RawMessage `json:"assignee_id"` // ausente = não mexe; null = limpa
+		Type       *string         `json:"type"`
+		ParentID   json.RawMessage `json:"parent_id"` // ausente = não mexe; null = tira do épico
+		Priority   *string         `json:"priority"`
+		Points     json.RawMessage `json:"points"` // ausente = não mexe; null = sem pontos
+		Labels     *[]string       `json:"labels"`
 	}
+	// O corpo e o card são lidos antes do allow só para saber a ação; quem decide é o allow.
 	if !decode(w, r, &in) {
+		return
+	}
+	acao := scrum.EditarBacklog
+	if in.Type != nil && *in.Type == string(domain.TypeEpico) {
+		acao = scrum.EditarEpico
+	} else if cur, err := s.st.Card(r.PathValue("key")); err == nil && cur.Type == string(domain.TypeEpico) {
+		acao = scrum.EditarEpico
+	}
+	if !s.allow(w, me, acao, scrum.Alvo{}) {
 		return
 	}
 	if in.Title != nil && strings.TrimSpace(*in.Title) == "" {
@@ -199,7 +231,24 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 	if in.AssigneeID != nil && s.cardSincronizado(w, r.PathValue("key")) {
 		return
 	}
-	p := store.CardPatch{Title: in.Title, Goal: in.Goal, DoneWhen: in.DoneWhen}
+	p := store.CardPatch{Title: in.Title, Goal: in.Goal, DoneWhen: in.DoneWhen,
+		Type: in.Type, Priority: in.Priority, Labels: in.Labels}
+	if in.ParentID != nil {
+		var id *int64
+		if err := json.Unmarshal(in.ParentID, &id); err != nil {
+			writeError(w, http.StatusBadRequest, "parent_id inválido")
+			return
+		}
+		p.ParentID = &id
+	}
+	if in.Points != nil {
+		var pts *float64
+		if err := json.Unmarshal(in.Points, &pts); err != nil {
+			writeError(w, http.StatusBadRequest, "points inválido")
+			return
+		}
+		p.Points = &pts
+	}
 	if in.AssigneeID != nil {
 		var id *int64
 		if err := json.Unmarshal(in.AssigneeID, &id); err != nil {
@@ -210,7 +259,7 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 	}
 	c, chs, err := s.st.PatchCard(r.PathValue("key"), p, me.ID, origem, s.deps.Now())
 	if err != nil {
-		fail(w, err, msgRemovido)
+		fail(w, err, conflito(err, msgRemovido))
 		return
 	}
 	s.filtraCusto(me, &c)
@@ -220,6 +269,9 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 // msgTransicao escolhe a mensagem do 409 de aprovar/devolver: card cancelado
 // ou fora de Revisão.
 func (s *server) msgTransicao(key string, err error) string {
+	if msg := conflito(err, ""); msg != "" {
+		return msg
+	}
 	if errors.Is(err, store.ErrConflict) {
 		if c, e := s.st.Card(key); e == nil && c.CanceledAt != nil {
 			return "o card foi cancelado"

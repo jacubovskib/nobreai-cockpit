@@ -731,3 +731,71 @@ func TestApagarProjetoLigadoECardSincronizado(t *testing.T) {
 		t.Fatal("ligação ficou")
 	}
 }
+
+func TestTeamOutbox_CamposDeProdutoSujam(t *testing.T) {
+	f := newTeamFixture(t)
+	id := f.cLinked.ID
+	epic, err := f.s.CreateCard(domain.Card{Title: "E", ProjectID: f.linked, Type: domain.TypeEpico})
+	must(t, err)
+	must(t, f.s.MarkPushed(id, f.rev(t, id), "PRD-1", TeamCardState{}, time.Now()))
+	must(t, f.s.MarkPushed(epic.ID, f.rev(t, epic.ID), "PRD-2", TeamCardState{}, time.Now()))
+	if f.rev(t, id) != 0 {
+		t.Fatal("fila deveria estar vazia")
+	}
+	pts := 3.0
+	steps := []struct {
+		name string
+		edit func(c *domain.Card)
+	}{
+		{"tipo", func(c *domain.Card) { c.Type = domain.TypeBug }},
+		{"prioridade", func(c *domain.Card) { c.Priority = domain.PrioAlta }},
+		{"pontos", func(c *domain.Card) { c.Points = &pts }},
+		{"épico", func(c *domain.Card) { c.ParentID = &epic.ID }},
+		{"label posta", func(c *domain.Card) { c.Labels = []string{"a"} }},
+		{"label tirada", func(c *domain.Card) { c.Labels = nil }},
+	}
+	want := int64(0)
+	for _, s := range steps {
+		c, err := f.s.GetCardByID(id)
+		must(t, err)
+		s.edit(&c)
+		must(t, f.s.UpdateCard(c))
+		want++
+		if got := f.rev(t, id); got < want {
+			t.Fatalf("%s não sujou a fila: rev=%d", s.name, got)
+		}
+		want = f.rev(t, id)
+	}
+	must(t, f.s.MarkPushed(id, f.rev(t, id), "PRD-1", TeamCardState{}, time.Now()))
+	if _, err := f.s.DB.Exec(`UPDATE cards SET updated_at='x' WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
+	if f.rev(t, id) != 0 {
+		t.Fatal("updated_at sozinho sujou")
+	}
+}
+
+func TestTeamOutbox_EpicoGanhaChaveSujaFilhas(t *testing.T) {
+	f := newTeamFixture(t)
+	epic, err := f.s.CreateCard(domain.Card{Title: "E", ProjectID: f.linked, Type: domain.TypeEpico})
+	must(t, err)
+	kid, err := f.s.CreateCard(domain.Card{Title: "F", ProjectID: f.linked, ParentID: &epic.ID})
+	must(t, err)
+	must(t, f.s.MarkPushed(kid.ID, f.rev(t, kid.ID), "PRD-3", TeamCardState{}, time.Now()))
+	if _, err := f.s.DB.Exec(`UPDATE team_cards SET team_key='' WHERE card_id=?`, epic.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.DB.Exec(`DELETE FROM team_outbox`); err != nil {
+		t.Fatal(err)
+	}
+	must(t, f.s.MarkPushed(epic.ID, 1, "PRD-9", TeamCardState{}, time.Now()))
+	if f.rev(t, kid.ID) == 0 {
+		t.Fatal("filha não foi suja")
+	}
+	// Chave que só muda de valor (ou já existia) não suja a filha.
+	must(t, f.s.MarkPushed(kid.ID, f.rev(t, kid.ID), "PRD-3", TeamCardState{}, time.Now()))
+	must(t, f.s.MarkPushed(epic.ID, 1, "PRD-9", TeamCardState{}, time.Now()))
+	if f.rev(t, kid.ID) != 0 {
+		t.Fatal("filha suja sem o épico ganhar chave")
+	}
+}

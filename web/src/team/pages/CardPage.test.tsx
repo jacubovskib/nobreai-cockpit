@@ -384,9 +384,92 @@ describe('CardPage', () => {
     expect(items[2]).toMatch(/^Ana mudou coluna em .*: Revisão → Concluído$/)
     expect(hist).not.toHaveTextContent('true')
   })
+  it('histórico dos campos de classificação em português', async () => {
+    const ch = (id: number, f: string, old: string, nw: string) => ({ id, card_id: 1, member_id: 1, field: f, old, new: nw, origin: 'web', at: '2026-11-18T12:00:00Z' })
+    mockFetch(base({
+      'GET /api/cards/PRD-1': detail(card(), [], [
+        ch(1, 'type', 'tarefa', 'historia'), ch(2, 'priority', 'media', 'mais_alta'), ch(3, 'points', '', '0.5'),
+        ch(4, 'labels', '', 'api,web'), ch(5, 'parent_id', '', 'PRD-9'),
+        ch(6, 'points', '3', ''), ch(7, 'labels', 'api', ''), ch(8, 'parent_id', 'PRD-9', ''),
+      ]),
+    }))
+    wrap(ui, '/card/PRD-1')
+    const hist = await screen.findByRole('region', { name: 'Histórico' })
+    const items = within(hist).getAllByRole('listitem').map((li) => li.textContent?.replace(/ em .*\(web\):/, ':'))
+    expect(items).toEqual([
+      'Ana mudou Épico: PRD-9 → sem épico',
+      'Ana mudou Labels: api → sem labels',
+      'Ana mudou Pontos: 3 → sem pontos',
+      'Ana mudou Épico: sem épico → PRD-9',
+      'Ana mudou Labels: sem labels → api, web',
+      'Ana mudou Pontos: sem pontos → 0,5',
+      'Ana mudou Prioridade: Média → Mais alta',
+      'Ana mudou Tipo: Tarefa → História',
+    ])
+  })
   it('avisa que o Cockpit do dev ainda não recebe os cards', async () => {
     mockFetch(base())
     wrap(ui, '/card/PRD-1')
     expect(await screen.findByRole('note')).toHaveTextContent('O Cockpit do dev ainda não recebe os cards: a sincronização chega na próxima etapa.')
+  })
+  describe('classificação (NAC-88)', () => {
+    it('card da web edita a classificação', async () => {
+      const f = mockFetch(base({ 'PATCH /api/cards/PRD-1': { body: card() } }))
+      wrap(ui, '/card/PRD-1')
+      await userEvent.selectOptions(await screen.findByLabelText('Prioridade'), 'alta')
+      await userEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
+      await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ priority: 'alta' }]))
+    })
+    it('card do dev mostra a classificação só leitura', async () => {
+      mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ synced: true, priority: 'alta' })) }))
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByText('vem do dev; muda no Cockpit dele')).toBeInTheDocument()
+      expect(screen.queryByRole('combobox', { name: 'Prioridade' })).toBeNull()
+    })
+    it('épico lista as filhas', async () => {
+      const filha = { key: 'PRD-5', title: 'Tela de login', column: 'backlog', points: 2 }
+      mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ type: 'epico', children: [filha] })) }))
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByText('PRD-5')).toBeInTheDocument()
+      expect(screen.getByText(/Tela de login/)).toBeInTheDocument()
+    })
+    it('seletor de épico: épicos da web vivos de qualquer projeto, menos o próprio card', async () => {
+      const ep = (o: object) => card({ type: 'epico', ...o })
+      mockFetch(base({
+        'GET /api/projects': [{ id: 1, name: 'api', repo_url: '', created_at: '' }, { id: 2, name: 'web', repo_url: '', created_at: '' }],
+        'GET /api/cards': [
+          ep({ id: 2, key: 'PRD-2', title: field('Mesmo projeto') }),
+          ep({ id: 3, key: 'PRD-3', title: field('Outro projeto'), project_id: 2 }),
+          ep({ id: 4, key: 'PRD-4', title: field('Concluído'), column: 'concluido' }),
+          ep({ id: 5, key: 'PRD-5', title: field('Cancelado'), canceled_at: '2026-11-18T10:00:00Z' }),
+          ep({ id: 6, key: 'PRD-6', title: field('Do dev'), synced: true }),
+          ep({ id: 1, key: 'PRD-1', title: field('Login social') }),
+          card({ id: 7, key: 'PRD-7', title: field('Tarefa') }),
+        ],
+      }))
+      wrap(ui, '/card/PRD-1')
+      const sel = await screen.findByLabelText('Épico')
+      await waitFor(() => expect(within(sel).getAllByRole('option')).toHaveLength(3))
+      await waitFor(() => expect(within(sel).getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'sem épico', 'PRD-2 · Mesmo projeto', 'PRD-3 · Outro projeto (web)',
+      ]))
+    })
+    it('épico da web em Revisão não mostra Devolver; épico do dev mostra', async () => {
+      mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ type: 'epico', column: 'revisao' })) }))
+      const { unmount } = wrap(ui, '/card/PRD-1')
+      expect(await screen.findByRole('button', { name: 'Aprovar' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Devolver' })).toBeNull()
+      unmount()
+      mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ type: 'epico', column: 'revisao', synced: true })) }))
+      wrap(ui, '/card/PRD-1')
+      expect(await screen.findByRole('button', { name: 'Devolver' })).toBeInTheDocument()
+    })
+    it('erro 409 aparece', async () => {
+      mockFetch(base({ 'PATCH /api/cards/PRD-1': () => ({ status: 409, body: { error: 'a coluna do épico segue as filhas' } }) }))
+      wrap(ui, '/card/PRD-1')
+      await userEvent.selectOptions(await screen.findByLabelText('Prioridade'), 'baixa')
+      await userEvent.click(screen.getByRole('button', { name: 'Salvar classificação' }))
+      expect(await screen.findByText('a coluna do épico segue as filhas')).toBeInTheDocument()
+    })
   })
 })

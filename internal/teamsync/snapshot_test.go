@@ -312,3 +312,38 @@ func TestBuildSnapshot_ChaveDoTimeEDataDoCampo(t *testing.T) {
 		t.Fatalf("chave %q, título %+v, quer data %v", snap.TeamKey, snap.Title, titleAt)
 	}
 }
+
+func TestBuildSnapshot_CamposDeProduto(t *testing.T) {
+	f := newSnapFixture(t)
+	epic, err := f.st.CreateCard(domain.Card{Title: "E", ProjectID: f.proj.ID, Type: domain.TypeEpico})
+	must(t, err)
+	must(t, f.st.MarkPushed(epic.ID, 1, "PRD-9", store.TeamCardState{}, time.Now()))
+	pts := 2.0
+	kid, err := f.st.CreateCard(domain.Card{Title: "F", ProjectID: f.proj.ID, Type: domain.TypeHistoria,
+		Priority: domain.PrioAlta, Points: &pts, Labels: []string{"a"}, ParentID: &epic.ID})
+	must(t, err)
+	snap, _, err := BuildSnapshot(f.st, kid.ID, f.link, true)
+	must(t, err)
+	if *snap.Type != "historia" || *snap.EpicKey != "PRD-9" || *snap.Priority != "alta" ||
+		!snap.Points.Set || *snap.Points.Value != 2 || len(*snap.Labels) != 1 || (*snap.Labels)[0] != "a" {
+		t.Fatalf("retrato: %+v", snap)
+	}
+	// Sem pai, sem pontos e sem labels: tudo vai, vazio.
+	snap, _, err = BuildSnapshot(f.st, f.card.ID, f.link, true)
+	must(t, err)
+	if *snap.EpicKey != "" || *snap.Type != "tarefa" || *snap.Priority != "media" ||
+		!snap.Points.Set || snap.Points.Value != nil || snap.Labels == nil || len(*snap.Labels) != 0 {
+		t.Fatalf("retrato sem pai: %+v", snap)
+	}
+	// Pai ainda sem chave do time: EpicKey vazio.
+	snap, _, err = BuildSnapshot(f.st, kid.ID, f.link, true)
+	must(t, err)
+	if _, err := f.st.DB.Exec(`UPDATE team_cards SET team_key='' WHERE card_id=?`, epic.ID); err != nil {
+		t.Fatal(err)
+	}
+	snap, _, err = BuildSnapshot(f.st, kid.ID, f.link, true)
+	must(t, err)
+	if *snap.EpicKey != "" {
+		t.Fatalf("pai sem chave: %q", *snap.EpicKey)
+	}
+}
