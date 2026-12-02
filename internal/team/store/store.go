@@ -3,10 +3,12 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -57,14 +59,22 @@ func Open(path string) (*Store, error) {
 // Close fecha a conexão.
 func (s *Store) Close() error { return s.DB.Close() }
 
-func (s *Store) migrate() error {
+func (s *Store) migrate() error { return s.migrateUpTo(math.MaxInt) }
+
+type migration struct {
+	version int
+	name    string
+}
+
+// noForeignKeysMarker na primeira linha pede que a migração rode sem FK
+// (reconstrução de tabela referenciada por outras).
+const noForeignKeysMarker = "-- nobre:foreign_keys=off"
+
+// migrateUpTo aplica as migrações pendentes até a versão limit (inclusive).
+func (s *Store) migrateUpTo(limit int) error {
 	entries, err := migrationsFS.ReadDir("migrations")
 	if err != nil {
 		return err
-	}
-	type migration struct {
-		version int
-		name    string
 	}
 	var ms []migration
 	for _, e := range entries {
@@ -86,12 +96,18 @@ func (s *Store) migrate() error {
 		return fmt.Errorf("ler user_version: %w", err)
 	}
 	for _, m := range ms {
-		if m.version <= current {
+		if m.version <= current || m.version > limit {
 			continue
 		}
 		body, err := migrationsFS.ReadFile("migrations/" + m.name)
 		if err != nil {
 			return err
+		}
+		if strings.HasPrefix(string(body), noForeignKeysMarker) {
+			if err := s.applyWithoutFK(m, string(body)); err != nil {
+				return err
+			}
+			continue
 		}
 		tx, err := s.DB.Begin()
 		if err != nil {
@@ -109,6 +125,56 @@ func (s *Store) migrate() error {
 			return fmt.Errorf("migração %s: %w", m.name, err)
 		}
 	}
+	return nil
+}
+
+// applyWithoutFK aplica uma migração com foreign_keys=OFF. O PRAGMA só vale
+// fora de transação, então tudo roda numa conexão dedicada: PRAGMA, BEGIN, o
+// corpo, foreign_key_check e COMMIT. Se a checagem achar violações, aborta.
+func (s *Store) applyWithoutFK(m migration, body string) (err error) {
+	ctx := context.Background()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+		return fmt.Errorf("migração %s: desligar FK: %w", m.name, err)
+	}
+	// Religa a FK em qualquer saída: a conexão volta ao pool.
+	defer func() {
+		if _, e := conn.ExecContext(ctx, `PRAGMA foreign_keys=ON`); e != nil && err == nil {
+			err = fmt.Errorf("migração %s: religar FK: %w", m.name, e)
+		}
+	}()
+	if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err != nil {
+		return fmt.Errorf("migração %s: %w", m.name, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			conn.ExecContext(ctx, `ROLLBACK`)
+		}
+	}()
+	if _, err := conn.ExecContext(ctx, body); err != nil {
+		return fmt.Errorf("migração %s: %w", m.name, err)
+	}
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", m.version)); err != nil {
+		return fmt.Errorf("migração %s: user_version: %w", m.name, err)
+	}
+	rows, err := conn.QueryContext(ctx, `PRAGMA foreign_key_check`)
+	if err != nil {
+		return fmt.Errorf("migração %s: foreign_key_check: %w", m.name, err)
+	}
+	violations := rows.Next()
+	rows.Close()
+	if violations {
+		return fmt.Errorf("migração %s: foreign_key_check encontrou violações", m.name)
+	}
+	if _, err := conn.ExecContext(ctx, `COMMIT`); err != nil {
+		return fmt.Errorf("migração %s: %w", m.name, err)
+	}
+	committed = true
 	return nil
 }
 
