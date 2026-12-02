@@ -189,7 +189,7 @@ func (s *server) getCard(w http.ResponseWriter, r *http.Request, me store.Member
 		fail(w, err, "")
 		return
 	}
-	crit, err := s.st.Criteria(c.ID)
+	crit, err := s.criteriosDoItem(c)
 	if err != nil {
 		fail(w, err, "")
 		return
@@ -322,6 +322,15 @@ func (s *server) acoesDoPatch(key string, typ *string, pontos, epico, outros boo
 		}
 	}
 	return out
+}
+
+// criteriosDoItem lista os critérios do item; fora de item, lista vazia (o
+// épico que já foi item guarda as linhas antigas no banco).
+func (s *server) criteriosDoItem(c store.Card) ([]store.Criterion, error) {
+	if !c.IsItem {
+		return []store.Criterion{}, nil
+	}
+	return s.st.Criteria(c.ID)
 }
 
 // putCriteria troca a lista de critérios do item pela do corpo, na ordem.
@@ -490,7 +499,7 @@ func (s *server) markdown(w http.ResponseWriter, r *http.Request, me store.Membe
 		fail(w, err, "")
 		return
 	}
-	crit, err := s.st.Criteria(c.ID)
+	crit, err := s.criteriosDoItem(c)
 	if err != nil {
 		fail(w, err, "")
 		return

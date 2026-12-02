@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -203,5 +204,23 @@ func TestItem_ParseDevolveCriterios(t *testing.T) {
 	rr = e.mem("POST", "/api/markdown/parse", map[string]string{"text": "# T"})
 	if m := jsonOf[map[string]any](t, rr); m["criteria"] == nil || m["points"] != nil {
 		t.Fatalf("parse = %s", rr.Body)
+	}
+}
+
+func TestItem_EpicoNaoMostraCriteriosAntigos(t *testing.T) {
+	e := novoEnv(t)
+	rr := e.adm("POST", "/api/cards", map[string]any{"title": "I", "project_id": e.proj.ID, "criteria": []string{"a"}})
+	wantErr(t, rr, 201, "")
+	c := jsonOf[store.Card](t, rr)
+	wantErr(t, e.adm("PATCH", "/api/cards/"+c.Key, map[string]any{"type": "epico"}), 200, "")
+	if cs, _ := e.st.Criteria(c.ID); len(cs) != 1 {
+		t.Fatalf("o critério devia ficar no banco: %+v", cs)
+	}
+	rr = e.adm("GET", "/api/cards/"+c.Key, nil)
+	if cs, ok := jsonOf[map[string]any](t, rr)["criteria"].([]any); !ok || len(cs) != 0 {
+		t.Fatalf("épico devia vir com criteria []: %s", rr.Body)
+	}
+	if md := e.adm("GET", "/api/cards/"+c.Key+"/markdown", nil).Body.String(); strings.Contains(md, "- [ ] a") {
+		t.Fatalf("markdown com critério antigo:\n%s", md)
 	}
 }

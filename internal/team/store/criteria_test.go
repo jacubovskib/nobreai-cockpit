@@ -329,3 +329,44 @@ func TestPatchCard_TrocaDeTipoMantemR1(t *testing.T) {
 		t.Fatalf("mudou: %+v %+v", agora, depois)
 	}
 }
+
+func TestPatchCard_DoneWhenNoEstadoFinal(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	ep, err := s.CreateCard(NewCard{ProjectID: &p.ID, Title: "E", Type: "epico", DoneWhen: " baixa sem erro "}, m.ID, "web", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// O épico que vira item não aceita pronto quando em texto.
+	if _, _, err := s.PatchCard(ep.Key, CardPatch{Type: sp("historia"), DoneWhen: sp("x")}, m.ID, "web", t0); !errors.Is(err, ErrInvalid) || !strings.HasSuffix(err.Error(), "num item, o pronto quando vira critérios de aceite") {
+		t.Fatalf("épico → item com done_when: %v", err)
+	}
+	// O texto que ele já tinha vira o primeiro critério.
+	t1 := t0.Add(time.Hour)
+	got, chs, err := s.PatchCard(ep.Key, CardPatch{Type: sp("historia")}, m.ID, "web", t1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.IsItem || got.DoneWhen.Value != "" || got.DoneWhen.UpdatedBy != m.ID || !got.DoneWhen.UpdatedAt.Equal(t1) {
+		t.Fatalf("item = %+v", got)
+	}
+	cs, _ := s.Criteria(got.ID)
+	if len(cs) != 1 || cs[0].Pos != 0 || cs[0].Text != "baixa sem erro" {
+		t.Fatalf("critérios = %+v", cs)
+	}
+	campos := map[string]Change{}
+	for _, ch := range chs {
+		campos[ch.Field] = ch
+	}
+	if ch := campos["done_when"]; ch.Old != " baixa sem erro " || ch.New != "" {
+		t.Fatalf("mudanças = %+v", chs)
+	}
+	if ch := campos["criteria"]; ch.Old != "0 critérios" || ch.New != "1 critério" {
+		t.Fatalf("mudanças = %+v", chs)
+	}
+	// O item que vira épico pode levar o pronto quando em texto.
+	got, _, err = s.PatchCard(ep.Key, CardPatch{Type: sp("epico"), DoneWhen: sp("pronto do épico")}, m.ID, "web", t1)
+	if err != nil || got.IsItem || got.DoneWhen.Value != "pronto do épico" {
+		t.Fatalf("item → épico: %+v %v", got, err)
+	}
+}

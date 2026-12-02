@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -283,9 +284,44 @@ func TestMigracaoScrum_CardsDaWebViramItens(t *testing.T) {
 	execOK(t, db, `UPDATE cards SET canceled_at = ? WHERE key = 'APP-2'`, at(40))
 	execOK(t, db, `UPDATE cards SET type = 'epico' WHERE key = 'APP-3'`)
 	execOK(t, db, `UPDATE cards SET owner_device_id = 1, local_card_id = 1 WHERE key = 'APP-6'`)
+	// Pronto quando em texto: nos itens vira o primeiro critério (D17); fora
+	// de item, fica.
+	for key, done := range map[string]string{"APP-4": " baixa o CSV ", "APP-1": "  ", "APP-3": "épico pronto", "APP-2": "cancelado", "APP-6": "do dev"} {
+		execOK(t, db, `UPDATE cards SET done_when = ? WHERE key = ?`, done, key)
+	}
 
 	if err := s.migrate(); err != nil {
 		t.Fatalf("migrar: %v", err)
+	}
+
+	crit, err := db.Query(`SELECT c.key, k.pos, k.text, k.created_at, k.removed_at IS NULL FROM criteria k JOIN cards c ON c.id = k.card_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for crit.Next() {
+		var key, text, created string
+		var pos int
+		var vivo bool
+		if err := crit.Scan(&key, &pos, &text, &created, &vivo); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s %d %q %s %v", key, pos, text, created, vivo))
+	}
+	crit.Close()
+	if len(got) != 1 || got[0] != fmt.Sprintf("APP-4 0 %q %s true", "baixa o CSV", at(10)) {
+		t.Fatalf("critérios = %v", got)
+	}
+	for key, want := range map[string]string{"APP-4": "", "APP-1": "", "APP-5": "", "APP-3": "épico pronto", "APP-2": "cancelado", "APP-6": "do dev"} {
+		var done string
+		if err := db.QueryRow(`SELECT done_when FROM cards WHERE key = ?`, key).Scan(&done); err != nil || done != want {
+			t.Errorf("%s: done_when = %q, quer %q (%v)", key, done, want, err)
+		}
+	}
+	var mudancas int
+	db.QueryRow(`SELECT COUNT(*) FROM card_changes`).Scan(&mudancas)
+	if mudancas != 0 {
+		t.Errorf("a migração não grava histórico: %d", mudancas)
 	}
 
 	want := map[string]float64{"APP-4": 1, "APP-1": 2, "APP-5": 3}

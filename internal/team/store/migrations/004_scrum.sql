@@ -150,6 +150,14 @@ CREATE TABLE criteria (
 );
 CREATE INDEX idx_criteria_card ON criteria(card_id, pos);
 
+-- O item não usa o pronto quando em texto (D17): o texto dos cards que viraram
+-- itens acima passa a ser o primeiro critério, e o campo fica vazio.
+INSERT INTO criteria (card_id, pos, text, created_at)
+  SELECT id, 0, TRIM(done_when), created_at FROM cards
+  WHERE backlog_at IS NOT NULL AND story_id IS NULL AND TRIM(done_when) <> '';
+UPDATE cards SET done_when = ''
+  WHERE backlog_at IS NOT NULL AND story_id IS NULL AND done_when <> '';
+
 -- Marcos do roadmap; o sprint do marco é calculado.
 CREATE TABLE milestones (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,

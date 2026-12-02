@@ -884,12 +884,14 @@ func checkScrumFields(via string, color *string, target **int, onlyEpic bool) er
 // card atual: pronto quando em texto (D17), cor e meta só em épico, projeto
 // nulo só em item e projeto do card do dispositivo.
 func checkItemPatch(c Card, p CardPatch) error {
-	if c.IsItem && p.DoneWhen != nil && strings.TrimSpace(*p.DoneWhen) != "" {
-		return errDoneWhenItem
-	}
 	newType := c.Type
 	if p.Type != nil {
 		newType = *p.Type
+	}
+	// D17 vale para o estado final: o item que continua item e o épico da web
+	// que vira item neste patch.
+	if willBeItem(c, newType) && p.DoneWhen != nil && strings.TrimSpace(*p.DoneWhen) != "" {
+		return errDoneWhenItem
 	}
 	if newType != string(domain.TypeEpico) {
 		if err := checkScrumFields("", p.EpicColor, p.TargetSprint, true); err != nil {
@@ -913,6 +915,58 @@ func checkItemPatch(c Card, p CardPatch) error {
 		return errEscolhaProjeto
 	}
 	return nil
+}
+
+// epicBecomesItem diz se o card é um épico da web que vira item ao trocar de
+// tipo (R1): sem dispositivo, não cancelado, sem story_id e fora do backlog.
+func epicBecomesItem(c Card, newType string) bool {
+	return c.Type == string(domain.TypeEpico) && newType != string(domain.TypeEpico) &&
+		c.OwnerMemberID == nil && c.CanceledAt == nil && c.StoryID == nil && c.BacklogAt == nil
+}
+
+// willBeItem diz se o card é item depois de um patch que deixa o tipo em newType.
+func willBeItem(c Card, newType string) bool {
+	return (c.IsItem && newType != string(domain.TypeEpico)) || epicBecomesItem(c, newType)
+}
+
+// doneWhenToCriterionTx passa o pronto quando em texto do card que acaba de
+// virar item para um critério, no fim da lista, e limpa o texto (D17). Grava
+// card_changes de done_when e de criteria.
+func doneWhenToCriterionTx(tx *sql.Tx, cardID, by int64, origin string, at time.Time) ([]Change, error) {
+	var done string
+	if err := tx.QueryRow(`SELECT done_when FROM cards WHERE id = ?`, cardID).Scan(&done); err != nil {
+		return nil, err
+	}
+	text := strings.TrimSpace(done)
+	if done == "" {
+		return nil, nil
+	}
+	ts := fmtTime(at)
+	if _, err := tx.Exec(`UPDATE cards SET done_when = '', done_when_at = ?, done_when_by = ?, done_when_origin = ? WHERE id = ?`,
+		ts, by, origin, cardID); err != nil {
+		return nil, err
+	}
+	ch, err := addChange(tx, cardID, by, "done_when", done, "", origin, at)
+	if err != nil {
+		return nil, err
+	}
+	changes := []Change{ch}
+	if text == "" {
+		return changes, nil
+	}
+	var n, next int
+	if err := tx.QueryRow(`SELECT COUNT(*), COALESCE(MAX(pos) + 1, 0) FROM criteria WHERE card_id = ? AND removed_at IS NULL`, cardID).
+		Scan(&n, &next); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`INSERT INTO criteria(card_id, pos, text, created_at) VALUES (?,?,?,?)`, cardID, next, text, ts); err != nil {
+		return nil, err
+	}
+	ch, err = addChange(tx, cardID, by, "criteria", criterios(n), criterios(n+1), origin, at)
+	if err != nil {
+		return nil, err
+	}
+	return append(changes, ch), nil
 }
 
 // errItemNoSprint recusa virar épico com o item num sprint aberto.
@@ -948,13 +1002,18 @@ func applyScrumPatchTx(tx *sql.Tx, c Card, p CardPatch, by int64, origin string,
 			if err := add("backlog", "backlog", ""); err != nil {
 				return nil, err
 			}
-		case !toEpic && c.Type == string(domain.TypeEpico) && c.CanceledAt == nil && c.StoryID == nil && c.BacklogAt == nil:
+		case epicBecomesItem(c, *p.Type):
 			if err := intoBacklogTx(tx, c.ID, by, at); err != nil {
 				return nil, err
 			}
 			if err := add("backlog", "", "backlog"); err != nil {
 				return nil, err
 			}
+			chs, err := doneWhenToCriterionTx(tx, c.ID, by, origin, at)
+			if err != nil {
+				return nil, err
+			}
+			changes = append(changes, chs...)
 		}
 	}
 	if p.ProjectID != nil && idStr(*p.ProjectID) != idStr(c.ProjectID) {
