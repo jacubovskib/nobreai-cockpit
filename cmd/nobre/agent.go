@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -252,15 +253,17 @@ func (c *cli) simple(action, what string, args []string, field string) error {
 }
 
 func (c *cli) ask(args []string) error {
-	pos, err := c.parse(flag.NewFlagSet("ask", flag.ContinueOnError), args)
+	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
+	produto := fs.Bool("produto", false, "endereça a pergunta a produto")
+	pos, err := c.parse(fs, args)
 	if err != nil {
 		return err
 	}
 	text := joinText(pos)
 	if text == "" {
-		return usagef(`uso: nobre ask "<pergunta>"`)
+		return usagef(`uso: nobre ask "<pergunta>" [--produto]`)
 	}
-	q, err := c.client().Ask(ctx(), text)
+	q, err := c.client().Ask(ctx(), text, *produto)
 	if err != nil {
 		return err
 	}
@@ -586,10 +589,11 @@ func (l *listFlag) String() string     { return strings.Join(*l, ",") }
 func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
 func (c *cli) plan(args []string) error {
-	const u = `uso: nobre plan <arquivo> --task "<título>" [--task ...]`
+	const u = `uso: nobre plan <arquivo> --task "<título>" [--task ...] [--risco baixo|medio|alto]`
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	var tasks listFlag
 	fs.Var(&tasks, "task", "título de uma tarefa do plano (repita para cada tarefa, em ordem)")
+	risco := fs.String("risco", "", "risco do plano: baixo, medio ou alto")
 	pos, err := c.parse(fs, args)
 	if err != nil {
 		return err
@@ -597,7 +601,13 @@ func (c *cli) plan(args []string) error {
 	if len(pos) != 1 || len(tasks) == 0 {
 		return usagef(u)
 	}
+	if !slices.Contains([]string{"", "baixo", "medio", "alto"}, *risco) {
+		return usagef(u)
+	}
 	body := map[string]any{"path": pos[0], "tasks": []string(tasks)}
+	if *risco != "" {
+		body["risk"] = *risco
+	}
 	var plan domain.Plan
 	if err := c.client().Do(ctx(), "POST", "/api/me/plan", body, &plan); err != nil {
 		return err

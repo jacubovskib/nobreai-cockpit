@@ -16,7 +16,7 @@ var ErrInvalid = errors.New("entrada inválida")
 
 // SetPlan registra o plano do card: o arquivo e a lista de títulos. Cada título reaproveita a primeira
 // tarefa antiga de mesmo título ainda não usada (com estado, sessão e data); os novos entram como a_fazer
-// em at; as antigas que sobram somem. A numeração segue a nova ordem, de 1 em diante.
+// em at; as antigas que sobram somem. Risco vazio mantém o risco atual do card. A numeração segue a nova ordem, de 1 em diante.
 func (s *Store) SetPlan(cardID int64, path string, titles []string, risk string, sessionID string, at time.Time) (domain.Plan, error) {
 	if len(titles) == 0 {
 		return domain.Plan{}, fmt.Errorf("%w: o plano precisa de ao menos uma tarefa", ErrInvalid)
@@ -65,6 +65,11 @@ func (s *Store) SetPlan(cardID int64, path string, titles []string, risk string,
 	for _, t := range next {
 		if _, err := tx.Exec(`INSERT INTO plan_tasks(card_id, n, title, status, session_id, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
 			cardID, t.N, t.Title, string(t.Status), t.SessionID, fmtTime(t.UpdatedAt)); err != nil {
+			return domain.Plan{}, err
+		}
+	}
+	if risk == "" { // replanejar sem --risco mantém o risco que já estava
+		if err := tx.QueryRow(`SELECT plan_risk FROM cards WHERE id = ?`, cardID).Scan(&risk); err != nil {
 			return domain.Plan{}, err
 		}
 	}

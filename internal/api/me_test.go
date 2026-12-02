@@ -1121,3 +1121,35 @@ func TestMeBranchRefusesEpic(t *testing.T) {
 		t.Fatalf("branch = %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestMeAsk_ParaProduto(t *testing.T) {
+	a := newTestAPI(t)
+	c := a.card(t)
+	a.liveSession(t, "claude:s", 4242, c.Key)
+	if rec := a.do(t, "POST", "/api/me/ask", map[string]string{"text": "escopo?", "to": "product"}, 4242); rec.Code != http.StatusCreated {
+		t.Fatalf("ask produto = %d %s", rec.Code, rec.Body)
+	}
+	if rec := a.do(t, "POST", "/api/me/ask", map[string]string{"text": "como?"}, 4242); rec.Code != http.StatusCreated {
+		t.Fatalf("ask dev = %d %s", rec.Code, rec.Body)
+	}
+	if rec := a.do(t, "POST", "/api/me/ask", map[string]string{"text": "x", "to": "outro"}, 4242); rec.Code != http.StatusBadRequest {
+		t.Fatalf("to inválido = %d %s", rec.Code, rec.Body)
+	}
+	ct, _ := a.st.CardContent(c.ID)
+	if len(ct.Questions) != 2 || ct.Questions[0].AddressedTo != "product" || ct.Questions[1].AddressedTo != "dev" {
+		t.Fatalf("questions = %+v", ct.Questions)
+	}
+}
+
+func TestMePlan_Risco(t *testing.T) {
+	a := newTestAPI(t)
+	c := a.card(t)
+	a.liveSession(t, "claude:s", 4242, c.Key)
+	rec := a.do(t, "POST", "/api/me/plan", map[string]any{"path": "docs/p.md", "tasks": []string{"A"}, "risk": "alto"}, 4242)
+	if rec.Code != http.StatusOK || decode[map[string]any](t, rec)["risk"] != "alto" {
+		t.Fatalf("plan = %d %s", rec.Code, rec.Body)
+	}
+	if rec := a.do(t, "POST", "/api/me/plan", map[string]any{"path": "docs/p.md", "tasks": []string{"A"}, "risk": "enorme"}, 4242); rec.Code != http.StatusBadRequest {
+		t.Fatalf("risco inválido = %d %s", rec.Code, rec.Body)
+	}
+}

@@ -282,10 +282,14 @@ func (c *Client) Me(ctx context.Context, action string, body any) error {
 	return c.Do(ctx, "POST", "/api/me/"+action, body, nil)
 }
 
-// Ask registra uma pergunta em aberto e devolve a pergunta criada.
-func (c *Client) Ask(ctx context.Context, text string) (domain.Question, error) {
+// Ask registra uma pergunta em aberto e devolve a pergunta criada; toProduct a endereça a produto.
+func (c *Client) Ask(ctx context.Context, text string, toProduct bool) (domain.Question, error) {
 	var q domain.Question
-	err := c.Do(ctx, "POST", "/api/me/ask", map[string]string{"text": text}, &q)
+	body := map[string]string{"text": text}
+	if toProduct {
+		body["to"] = "product"
+	}
+	err := c.Do(ctx, "POST", "/api/me/ask", body, &q)
 	return q, err
 }
 

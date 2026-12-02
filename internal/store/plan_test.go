@@ -259,3 +259,19 @@ func TestSetPlan_GravaRisco(t *testing.T) {
 		t.Fatalf("cardPlan = %+v, err = %v", got, err)
 	}
 }
+
+func TestSetPlan_RiscoVazioMantem(t *testing.T) {
+	s := newTestStore(t)
+	c := newCard(t, s)
+	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A"}, "alto", "s", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "B"}, "", "s", time.Now())
+	if err != nil || p.Risk != "alto" {
+		t.Fatalf("plan = %+v, err = %v", p, err)
+	}
+	got, err := s.cardPlan(c.ID)
+	if err != nil || got == nil || got.Risk != "alto" {
+		t.Fatalf("cardPlan = %+v, err = %v", got, err)
+	}
+}

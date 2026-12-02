@@ -90,7 +90,10 @@ func (s *server) addTodo(w http.ResponseWriter, r *http.Request, c domain.Card, 
 }
 
 func (s *server) addQuestion(w http.ResponseWriter, r *http.Request, c domain.Card, sessionID string) {
-	var in struct{ Text string }
+	var in struct {
+		Text string
+		To   string `json:"to"`
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -98,7 +101,11 @@ func (s *server) addQuestion(w http.ResponseWriter, r *http.Request, c domain.Ca
 		writeError(w, http.StatusBadRequest, "pergunta obrigatória")
 		return
 	}
-	q, err := s.st.AddQuestion(domain.Question{CardID: c.ID, Text: in.Text, SessionID: sessionID})
+	if in.To != "" && in.To != "product" {
+		writeError(w, http.StatusBadRequest, "destino inválido: use product ou deixe em branco")
+		return
+	}
+	q, err := s.st.AddQuestion(domain.Question{CardID: c.ID, Text: in.Text, SessionID: sessionID, AddressedTo: in.To})
 	if err != nil {
 		writeStoreError(w, err, "")
 		return

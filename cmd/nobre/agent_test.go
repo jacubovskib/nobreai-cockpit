@@ -29,6 +29,9 @@ func TestAgentCommandsCallAPI(t *testing.T) {
 		{[]string{"todo", "add", "falta x"}, "/api/me/todo", `{"text":"falta x"}`},
 		{[]string{"todo", "done", "5"}, "/api/me/todo-done", `{"id":5}`},
 		{[]string{"ask", "como?"}, "/api/me/ask", `{"text":"como?"}`},
+		{[]string{"ask", "--produto", "escopo?"}, "/api/me/ask", `{"text":"escopo?","to":"product"}`},
+		{[]string{"plan", "p.md", "--task", "a", "--risco", "alto"}, "/api/me/plan", `{"path":"p.md","risk":"alto","tasks":["a"]}`},
+		{[]string{"plan", "p.md", "--task", "a"}, "/api/me/plan", `{"path":"p.md","tasks":["a"]}`},
 		{[]string{"test", "rode go test"}, "/api/me/test", `{"text":"rode go test"}`},
 		{[]string{"done"}, "/api/me/done", `{"force":false}`},
 		{[]string{"done", "--force"}, "/api/me/done", `{"force":true}`},
@@ -605,5 +608,12 @@ func TestStartAndCardAddSayProjectAndLinkedRepo(t *testing.T) {
 		if r := runCLI(t, addr, "", nil, args...); !strings.HasPrefix(r.stdout, want) {
 			t.Fatalf("%v recusado: %q", args, r.stdout)
 		}
+	}
+}
+
+func TestCLI_PlanRiscoInvalido(t *testing.T) {
+	r := runCLI(t, "127.0.0.1:1", "", nil, "plan", "p.md", "--task", "a", "--risco", "enorme")
+	if r.code != 2 || r.stdout != "" || !strings.Contains(r.err, "--risco") {
+		t.Fatalf("%+v", r)
 	}
 }
