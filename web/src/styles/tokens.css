@@ -83,37 +83,3 @@ button:disabled { opacity: 0.5; cursor: not-allowed !important; }
 
 .scroll-list { scrollbar-width: thin; scrollbar-color: #3a3f4b transparent; }
 .scroll-list:focus-visible { outline: 2px solid #6b8fd6; outline-offset: 2px; border-radius: 6px; }
-
-/* Time: barra lateral (vira faixa de topo com rolagem horizontal abaixo de 760 px). */
-.team-shell { display: flex; min-height: 100vh; }
-.team-sidebar {
-  flex: 0 0 240px; width: 240px; background: var(--sidebar); border-right: 1px solid var(--border);
-  padding: 20px 14px; display: flex; flex-direction: column; gap: 24px; position: sticky; top: 0; height: 100vh; overflow-y: auto;
-}
-.team-brand { display: flex; flex-direction: column; gap: 2px; padding: 0 8px; }
-.team-sub { font-size: 12px; color: var(--text-2); }
-.team-name { font-size: 13px; margin-top: 6px; }
-.team-nav { display: flex; flex-direction: column; gap: 18px; }
-.team-section { display: flex; flex-direction: column; gap: 2px; }
-.team-sidebar a {
-  display: flex; align-items: center; min-height: 36px; padding: 0 10px; border-radius: 8px;
-  color: var(--nav-text); text-decoration: none; white-space: nowrap;
-}
-.team-sidebar a:hover { background: #181b22; color: #fff; }
-.team-sidebar a.active { background: var(--nav-active); color: #fff; font-weight: 500; }
-.team-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-2); }
-.team-me { padding: 0 10px; color: var(--text); font-size: 13px; }
-.team-conn { display: flex; align-items: center; gap: 8px; padding: 0 10px; }
-.team-count { padding: 0 10px; }
-.team-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.team-content { flex: 1 1 0; min-width: 0; }
-@media (max-width: 759px) {
-  .team-shell { flex-direction: column; }
-  .team-sidebar {
-    flex: none; width: 100%; height: auto; position: static; border-right: 0; border-bottom: 1px solid var(--border);
-    flex-direction: row; align-items: center; gap: 16px; padding: 10px 14px; overflow-x: auto; overflow-y: hidden;
-  }
-  .team-sidebar > *, .team-nav, .team-section, .team-foot { flex: none; flex-direction: row; align-items: center; gap: 10px; }
-  .team-section > span, .team-sub { display: none; }
-  .team-foot { margin-top: 0; white-space: nowrap; }
-}

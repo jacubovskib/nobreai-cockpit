@@ -94,29 +94,28 @@ export function Backlog() {
     const cor = CORES.find((c) => c.nome === r.epic?.color)?.tom ?? 'var(--text-2)'
     return (
       <div
-        key={r.key} role="article" aria-label={r.key} draggable={podeMover}
+        key={r.key} role="article" aria-label={r.key} draggable={podeMover} className="team-backlog-row"
+        aria-current={sel === r.key ? 'true' : undefined}
         onDragStart={(e) => { setArrastando(r.key); if (e.dataTransfer) { e.dataTransfer.setData('text/plain', r.key); e.dataTransfer.effectAllowed = 'move' } }}
         onDragOver={(e) => { if (podeMover) e.preventDefault() }}
         onDrop={(e) => { e.preventDefault(); e.stopPropagation(); soltar(b, r.key) }}
-        onClick={() => setSel(r.key)} onDoubleClick={() => nav(`/card/${r.key}`)}
-        style={{
-          display: 'grid', gridTemplateColumns: 'auto 1fr auto auto auto auto', gap: 12, alignItems: 'center', padding: '8px 10px',
-          border: `1px solid ${sel === r.key ? 'var(--claude)' : 'var(--border)'}`, borderRadius: 8, background: 'var(--bg)', position: 'relative',
-        }}>
+        onClick={() => setSel(r.key)} onDoubleClick={() => nav(`/card/${r.key}`)}>
         <span title={TYPE_LABEL[r.type]} aria-label={TYPE_LABEL[r.type]}>{TYPE_ICON[r.type]}</span>
         <div style={{ minWidth: 0 }}>
           <div><Link to={`/card/${r.key}`} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--text-2)', marginRight: 8 }}>{r.key}</Link>{r.title}</div>
           <div style={sub}>{origemTexto(r, porId)}</div>
         </div>
-        <span style={{ ...sub, color: r.epic ? cor : 'var(--text-2)' }}>{r.epic ? r.epic.title : ''}</span>
-        <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-          <span aria-hidden style={{ color: TOM_PRONTO[r.ready.tone] ?? 'var(--text-2)' }}>● </span>{r.ready.text}
-        </span>
-        <span style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{pts(r.points)}</span>
-        <span title={dono?.name} style={{ fontSize: 12, minWidth: 18, textAlign: 'center' }}>{dono ? dono.name.charAt(0).toUpperCase() : '–'}</span>
+        <div className="team-backlog-meta">
+          <span style={{ ...sub, color: r.epic ? cor : 'var(--text-2)' }}>{r.epic ? r.epic.title : ''}</span>
+          <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+            <span aria-hidden style={{ color: TOM_PRONTO[r.ready.tone] ?? 'var(--text-2)' }}>● </span>{r.ready.text}
+          </span>
+          <span style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{pts(r.points)}</span>
+          <span title={dono?.name} style={{ fontSize: 12, minWidth: 18, textAlign: 'center' }}>{dono ? dono.name.charAt(0).toUpperCase() : '–'}</span>
+        </div>
         {podeMover && (
           <>
-            <button type="button" style={{ ...btn, minHeight: 28, padding: '0 8px', gridColumn: 7 }} aria-label={`Ações de ${r.key}`} aria-haspopup="menu" aria-expanded={menu === r.key}
+            <button type="button" className="team-backlog-acoes" style={{ ...btn, minHeight: 28, padding: '0 8px' }} aria-label={`Ações de ${r.key}`} aria-haspopup="menu" aria-expanded={menu === r.key}
               onClick={(e) => { e.stopPropagation(); setMenu(menu === r.key ? '' : r.key) }}>⋯</button>
             {menu === r.key && (
               <div role="menu" onClick={(e) => e.stopPropagation()}
@@ -136,7 +135,7 @@ export function Backlog() {
   const capacidade = itensSprint.reduce((s, r) => s + (r.points ?? 0), 0)
   const podeNovo = podeMover || pode(me.data, 'editar_epico')
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: 16, alignItems: 'start' }}>
+    <div className="team-backlog">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
         <header style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={sub}>Produto / Backlog</span>

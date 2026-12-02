@@ -158,4 +158,12 @@ describe('Backlog', () => {
     expect(screen.queryByRole('button', { name: 'Ações de TIME-3' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Nova história' })).toBeNull()
   })
+  it('monta com as classes do layout que empilha no celular', async () => {
+    mockFetch(routes())
+    const { container } = wrap(<Backlog />)
+    const a = await screen.findByRole('article', { name: 'TIME-3' })
+    expect(container.querySelector('.team-backlog')).not.toBeNull()
+    expect(a).toHaveClass('team-backlog-row')
+    expect(a.style.gridTemplateColumns).toBe('')
+  })
 })
