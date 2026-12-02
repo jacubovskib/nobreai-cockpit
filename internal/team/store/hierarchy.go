@@ -102,20 +102,25 @@ func checkHierarchyTx(tx querier, card domain.Card, oldType domain.CardType, par
 		}
 		h.Parent = &domain.Card{ID: *parentID, Type: domain.CardType(typ)}
 	}
+	entering := true
 	if !isNew {
 		// Só as filhas vivas: são as que a tela mostra no épico.
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM cards WHERE parent_id = ? AND canceled_at IS NULL`, card.ID).
 			Scan(&h.ChildCount); err != nil {
 			return err
 		}
-		if err := tx.QueryRow(`SELECT live FROM cards WHERE id = ?`, card.ID).Scan(&h.Live); err != nil {
+		var cur sql.NullInt64
+		if err := tx.QueryRow(`SELECT live, parent_id FROM cards WHERE id = ?`, card.ID).Scan(&h.Live, &cur); err != nil {
 			return mapErr(err)
 		}
+		entering = idStr(ptrInt(cur)) != idStr(parentID)
 	}
 	if err := domain.CheckHierarchy(h); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if parentFromDevice {
+	// P1 vale para entrar no épico: a filha que já estava num épico depois
+	// adotado por um dispositivo continua editável e pode sair dele.
+	if parentFromDevice && entering {
 		return errEpicoDoDev
 	}
 	return nil

@@ -236,6 +236,27 @@ func TestPatch_ValidacaoDoDominio(t *testing.T) {
 	}
 }
 
+func TestPatch_FilhaDeEpicoAdotadoPeloDev(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "1")
+	e := webCard(t, s, m, p, "Épico", "epico")
+	c := webCard(t, s, m, p, "Filha", "")
+	noEpico(t, s, m, c.Key, &e.ID)
+	// o épico da web foi adotado por um dispositivo depois
+	if _, err := s.DB.Exec(`UPDATE cards SET owner_device_id = ? WHERE id = ?`, d.ID, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.PatchCard(c.Key, CardPatch{Priority: sp("alta")}, m.ID, "web", t0); err != nil {
+		t.Fatalf("prioridade da filha: %v", err)
+	}
+	noEpico(t, s, m, c.Key, nil)
+	_, _, err := s.PatchCard(c.Key, CardPatch{ParentID: func() **int64 { v := &e.ID; return &v }()}, m.ID, "web", t0)
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "este épico vem do dev") {
+		t.Fatalf("voltar ao épico do dev: %v", err)
+	}
+}
+
 func TestEpicoDaWeb_ColunaSegueFilhas(t *testing.T) {
 	s := novo(t)
 	m, p := base(t, s)
