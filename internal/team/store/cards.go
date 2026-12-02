@@ -103,12 +103,23 @@ type NewCard struct {
 	ProjectID             int64
 	Title, Goal, DoneWhen string
 	AssigneeID            *int64
+	Type                  string // "" = "tarefa"
+	ParentID              *int64
+	Priority              string // "" = "media"
+	Points                *float64
+	Labels                []string
 }
 
-// CardPatch altera campos de produto. AssigneeID: nil = não muda; &nil = sem responsável.
+// CardPatch altera campos de produto. Ponteiro nil = não muda; AssigneeID
+// &nil = sem responsável, ParentID &nil = tira do épico, Points &nil = sem pontos.
 type CardPatch struct {
 	Title, Goal, DoneWhen *string
 	AssigneeID            **int64
+	Type                  *string
+	ParentID              **int64
+	Priority              *string
+	Points                **float64
+	Labels                *[]string
 }
 
 const cardCols = `id, key, project_id,
@@ -263,9 +274,26 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 	if err := checkCardText(&in.Title, &in.Goal, &in.DoneWhen); err != nil {
 		return Card{}, err
 	}
+	if in.Type == "" {
+		in.Type = string(domain.TypeTarefa)
+	}
+	if in.Priority == "" {
+		in.Priority = string(domain.PrioMedia)
+	}
+	if err := cleanPoints(in.Points); err != nil {
+		return Card{}, err
+	}
+	labels, err := cleanLabels(in.Labels)
+	if err != nil {
+		return Card{}, err
+	}
 	var c Card
-	err := s.tx(func(tx *sql.Tx) error {
+	err = s.tx(func(tx *sql.Tx) error {
 		if err := checkAssignee(tx, in.AssigneeID); err != nil {
+			return err
+		}
+		dc := domain.Card{Type: domain.CardType(in.Type), Priority: domain.Priority(in.Priority)}
+		if err := checkHierarchyTx(tx, dc, "", in.ParentID, true); err != nil {
 			return err
 		}
 		key, err := allocKey(tx)
@@ -278,16 +306,28 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 		if in.AssigneeID != nil {
 			assignedBy, assignedAt = by, ts
 		}
-		_, err = tx.Exec(`INSERT INTO cards(key, project_id,
+		res, err := tx.Exec(`INSERT INTO cards(key, project_id,
  title, title_at, title_by, title_origin, goal, goal_at, goal_by, goal_origin,
  done_when, done_when_at, done_when_by, done_when_origin,
- assignee_id, assigned_by, assigned_at, created_by, created_origin, created_at)
- VALUES (?,?, ?,?,?,?, ?,?,?,?, ?,?,?,?, ?,?,?, ?,?,?)`,
+ assignee_id, assigned_by, assigned_at, created_by, created_origin, created_at,
+ type, parent_id, priority, points)
+ VALUES (?,?, ?,?,?,?, ?,?,?,?, ?,?,?,?, ?,?,?, ?,?,?, ?,?,?,?)`,
 			key, in.ProjectID,
 			in.Title, ts, by, origin, in.Goal, ts, by, origin, in.DoneWhen, ts, by, origin,
-			in.AssigneeID, assignedBy, assignedAt, by, origin, ts)
+			in.AssigneeID, assignedBy, assignedAt, by, origin, ts,
+			in.Type, in.ParentID, in.Priority, in.Points)
 		if err != nil {
 			return mapErr(err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if err := setLabelsTx(tx, id, labels); err != nil {
+			return err
+		}
+		if err := recalcEpicTx(tx, in.ParentID, by, origin, at); err != nil {
+			return err
 		}
 		c, err = cardByKey(tx, key)
 		return err
@@ -428,6 +468,19 @@ func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at t
 	if err := checkCardText(p.Title, p.Goal, p.DoneWhen); err != nil {
 		return Card{}, nil, err
 	}
+	if p.Points != nil {
+		if err := cleanPoints(*p.Points); err != nil {
+			return Card{}, nil, err
+		}
+	}
+	var labels *[]string
+	if p.Labels != nil {
+		l, err := cleanLabels(*p.Labels)
+		if err != nil {
+			return Card{}, nil, err
+		}
+		labels = &l
+	}
 	changes := []Change{}
 	var out Card
 	err := s.tx(func(tx *sql.Tx) error {
@@ -480,6 +533,12 @@ func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at t
 				changes = append(changes, ch)
 			}
 		}
+		// Recusa do dono (ErrDoDev) desfaz também o título: a transação volta inteira.
+		chs, err := applyProductTx(tx, c, diffProduct(c, p, labels), by, origin, at)
+		if err != nil {
+			return err
+		}
+		changes = append(changes, chs...)
 		out, err = cardByKey(tx, key)
 		return err
 	})
@@ -500,10 +559,16 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
+		if err := epicMoveTx(tx, c, domain.Concluido); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(domain.Concluido), c.ID); err != nil {
 			return err
 		}
 		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Concluido), origin, at); err != nil {
+			return err
+		}
+		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)
@@ -531,6 +596,10 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
+		// Devolver leva a Pausado, e o épico nunca pausa (P3).
+		if err := epicMoveTx(tx, c, domain.Pausado); err != nil {
+			return err
+		}
 		q, err = addQuestion(tx, c.ID, by, question, origin, "product", "dev", at)
 		if err != nil {
 			return err
@@ -539,6 +608,9 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 			return err
 		}
 		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Pausado), origin, at); err != nil {
+			return err
+		}
+		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)
@@ -569,6 +641,10 @@ func (s *Store) Cancel(key string, by int64, origin string, at time.Time) (Card,
 			return err
 		}
 		if _, err := addChange(tx, c.ID, by, "canceled", "", "true", origin, at); err != nil {
+			return err
+		}
+		// A filha cancelada deixa de contar na coluna do épico.
+		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
 			return err
 		}
 		out = c
