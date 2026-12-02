@@ -154,7 +154,7 @@ func TestRotasItem_CustoFiltradoNaResposta(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.PutSprintItem(sp.ID, key, e.membro.ID, now); err != nil {
+	if err := e.st.PutSprintItem(sp.ID, key, e.membro.ID, "web", now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.StartSprint(sp.ID, now, time.UTC, 10); err != nil {

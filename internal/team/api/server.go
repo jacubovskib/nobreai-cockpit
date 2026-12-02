@@ -83,6 +83,7 @@ var rotasCamada = []rotaCamada{
 	{"POST /api/sprints", (*server).planSprint},
 	{"PATCH /api/sprints/{id}", (*server).patchSprint},
 	{"POST /api/sprints/{id}/start", (*server).startSprint},
+	{"POST /api/sprints/{id}/close", (*server).closeSprint},
 	{"PUT /api/sprints/{id}/items/{key}", (*server).putSprintItem},
 	{"DELETE /api/sprints/{id}/items/{key}", (*server).removeSprintItem},
 	{"POST /api/backlog/move", (*server).moveBacklog},

@@ -88,21 +88,21 @@ func three(t *testing.T) (*Store, Member, Card, Card, Card) {
 
 func TestMoveItem_EntreVizinhos(t *testing.T) {
 	s, m, a, b, c := three(t)
-	if err := s.MoveItem(Move{Key: c.Key, AfterKey: &a.Key, BeforeKey: &b.Key}, m.ID, t0); err != nil {
+	if err := s.MoveItem(Move{Key: c.Key, AfterKey: &a.Key, BeforeKey: &b.Key}, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
 	v, _ := s.Backlog("")
 	wantKeys(t, v.Backlog, a.Key, c.Key, b.Key)
 	// só um lado: antes do primeiro, depois do último
-	if err := s.MoveItem(Move{Key: b.Key, BeforeKey: &a.Key}, m.ID, t0); err != nil {
+	if err := s.MoveItem(Move{Key: b.Key, BeforeKey: &a.Key}, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MoveItem(Move{Key: a.Key, AfterKey: &c.Key}, m.ID, t0); err != nil {
+	if err := s.MoveItem(Move{Key: a.Key, AfterKey: &c.Key}, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
 	v, _ = s.Backlog("")
 	wantKeys(t, v.Backlog, b.Key, c.Key, a.Key)
-	if err := s.MoveItem(Move{Key: b.Key}, m.ID, t0); err != nil {
+	if err := s.MoveItem(Move{Key: b.Key}, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
 	v, _ = s.Backlog("")
@@ -112,10 +112,10 @@ func TestMoveItem_EntreVizinhos(t *testing.T) {
 func TestMoveItem_ParaOSprintEDeVolta(t *testing.T) {
 	s, m, a, b, c := three(t)
 	sp := planejar(t, s, m)
-	if err := s.MoveItem(Move{Key: b.Key, SprintID: &sp.ID}, m.ID, t0); err != nil {
+	if err := s.MoveItem(Move{Key: b.Key, SprintID: &sp.ID}, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MoveItem(Move{Key: c.Key, SprintID: &sp.ID, AfterKey: &b.Key}, m.ID, t0); err != nil {
+	if err := s.MoveItem(Move{Key: c.Key, SprintID: &sp.ID, AfterKey: &b.Key}, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
 	v, _ := s.Backlog("")
@@ -124,7 +124,7 @@ func TestMoveItem_ParaOSprintEDeVolta(t *testing.T) {
 	}
 	wantKeys(t, v.Planned.Items, b.Key, c.Key)
 	wantKeys(t, v.Backlog, a.Key)
-	if err := s.MoveItem(Move{Key: c.Key, BeforeKey: &a.Key}, m.ID, t0); err != nil {
+	if err := s.MoveItem(Move{Key: c.Key, BeforeKey: &a.Key}, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
 	v, _ = s.Backlog("")
@@ -140,7 +140,7 @@ func TestMoveItem_RenumeraSemPerderOrdem(t *testing.T) {
 	var novos []string
 	for i := 0; i < 60; i++ {
 		c := item(t, s, m)
-		if err := s.MoveItem(Move{Key: c.Key, AfterKey: &a.Key, BeforeKey: &b.Key}, m.ID, t0.Add(time.Duration(i)*time.Second)); err != nil {
+		if err := s.MoveItem(Move{Key: c.Key, AfterKey: &a.Key, BeforeKey: &b.Key}, m.ID, "web", t0.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatalf("mover %d: %v", i, err)
 		}
 		novos = append([]string{c.Key}, novos...) // o último fica logo depois de A
@@ -167,18 +167,18 @@ func TestMoveItem_RenumeraSemPerderOrdem(t *testing.T) {
 func TestMoveItem_RecusaSprintAtivo(t *testing.T) {
 	s, m, a, b, _ := three(t)
 	sp := planejar(t, s, m)
-	if err := s.PutSprintItem(sp.ID, a.Key, m.ID, t0); err != nil {
+	if err := s.PutSprintItem(sp.ID, a.Key, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.StartSprint(sp.ID, t0, time.UTC, 14); err != nil {
 		t.Fatal(err)
 	}
-	err := s.MoveItem(Move{Key: a.Key, BeforeKey: &b.Key}, m.ID, t0)
+	err := s.MoveItem(Move{Key: a.Key, BeforeKey: &b.Key}, m.ID, "web", t0)
 	wantMsg(t, err, ErrConflict, "o item está no sprint ativo")
 	nova := planejar(t, s, m)
-	err = s.MoveItem(Move{Key: b.Key, SprintID: &sp.ID}, m.ID, t0)
+	err = s.MoveItem(Move{Key: b.Key, SprintID: &sp.ID}, m.ID, "web", t0)
 	wantMsg(t, err, ErrConflict, "só dá para arrastar para o sprint planejado")
-	if err := s.MoveItem(Move{Key: b.Key, SprintID: &nova.ID}, m.ID, t0); err != nil {
+	if err := s.MoveItem(Move{Key: b.Key, SprintID: &nova.ID}, m.ID, "web", t0); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := s.Backlog(""); v.Active == nil || v.Active.Number != 1 {

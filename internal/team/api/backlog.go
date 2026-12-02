@@ -24,7 +24,7 @@ func (s *server) moveBacklog(w http.ResponseWriter, r *http.Request, me store.Me
 	if !decode(w, r, &in) {
 		return
 	}
-	if err := s.st.MoveItem(in, me.ID, s.deps.Now()); err != nil {
+	if err := s.st.MoveItem(in, me.ID, origem, s.deps.Now()); err != nil {
 		fail(w, err, conflito(err, ""))
 		return
 	}

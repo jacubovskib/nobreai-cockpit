@@ -144,21 +144,27 @@ func (s *Store) PlanSprint(in SprintInput, by int64, at time.Time) (Sprint, erro
 		if n > 0 {
 			return fmt.Errorf("%w: já existe um sprint planejado", ErrConflict)
 		}
-		var num int
-		if err := tx.QueryRow(`SELECT COALESCE(MAX(number), 0) + 1 FROM sprints`).Scan(&num); err != nil {
-			return err
-		}
-		res, err := tx.Exec(`INSERT INTO sprints(number, name, goal, state, scrum_master_id, ai_budget_usd, created_at, created_by)
- VALUES (?,?,?,?,?,?,?,?)`, num, "Sprint "+strconv.Itoa(num), strings.TrimSpace(in.Goal), "planejado",
-			in.ScrumMasterID, in.AIBudgetUSD, fmtTime(at), by)
-		if err != nil {
-			return mapErr(err)
-		}
-		id, _ := res.LastInsertId()
-		sp, err = sprintByID(tx, id)
+		var err error
+		sp, err = newPlannedTx(tx, in, by, at)
 		return err
 	})
 	return sp, err
+}
+
+// newPlannedTx cria o sprint planejado com o número seguinte e o nome "Sprint N".
+func newPlannedTx(tx *sql.Tx, in SprintInput, by int64, at time.Time) (Sprint, error) {
+	var num int
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(number), 0) + 1 FROM sprints`).Scan(&num); err != nil {
+		return Sprint{}, err
+	}
+	res, err := tx.Exec(`INSERT INTO sprints(number, name, goal, state, scrum_master_id, ai_budget_usd, created_at, created_by)
+ VALUES (?,?,?,?,?,?,?,?)`, num, "Sprint "+strconv.Itoa(num), strings.TrimSpace(in.Goal), "planejado",
+		in.ScrumMasterID, in.AIBudgetUSD, fmtTime(at), by)
+	if err != nil {
+		return Sprint{}, mapErr(err)
+	}
+	id, _ := res.LastInsertId()
+	return sprintByID(tx, id)
 }
 
 // PatchSprint edita nome, meta, Scrum Master e orçamento de IA.
@@ -247,7 +253,7 @@ func (s *Store) StartSprint(id int64, at time.Time, loc *time.Location, days int
 var errSoItemAberto = fmt.Errorf("%w: só itens abertos entram num sprint", ErrInvalid)
 
 // PutSprintItem põe o item aberto (não aceito, não cancelado) no sprint.
-func (s *Store) PutSprintItem(sprintID int64, key string, by int64, at time.Time) error {
+func (s *Store) PutSprintItem(sprintID int64, key string, by int64, origin string, at time.Time) error {
 	return s.tx(func(tx *sql.Tx) error {
 		c, err := cardByKey(tx, key)
 		if err != nil {
@@ -256,12 +262,12 @@ func (s *Store) PutSprintItem(sprintID int64, key string, by int64, at time.Time
 		if !c.IsItem || c.AcceptedAt != nil || c.CanceledAt != nil {
 			return errSoItemAberto
 		}
-		return putSprintItemTx(tx, sprintID, c.ID, by, "web", at)
+		return putSprintItemTx(tx, sprintID, c.ID, by, origin, at)
 	})
 }
 
 // RemoveSprintItem tira o item do sprint e o devolve ao topo do backlog.
-func (s *Store) RemoveSprintItem(sprintID int64, key string, by int64, at time.Time) error {
+func (s *Store) RemoveSprintItem(sprintID int64, key string, by int64, origin string, at time.Time) error {
 	return s.tx(func(tx *sql.Tx) error {
 		c, err := cardByKey(tx, key)
 		if err != nil {
@@ -271,21 +277,205 @@ func (s *Store) RemoveSprintItem(sprintID int64, key string, by int64, at time.T
 		if err != nil {
 			return err
 		}
-		var min sql.NullFloat64
-		if err := tx.QueryRow(`SELECT MIN(backlog_rank) FROM cards
- WHERE backlog_at IS NOT NULL AND story_id IS NULL AND accepted_at IS NULL AND canceled_at IS NULL AND id <> ?`, c.ID).Scan(&min); err != nil {
+		if err := backlogTopTx(tx, c.ID); err != nil {
 			return err
 		}
-		rank := 1.0
-		if min.Valid {
-			rank = min.Float64 - 1
-		}
-		if _, err := tx.Exec(`UPDATE cards SET backlog_rank = ? WHERE id = ?`, rank, c.ID); err != nil {
-			return err
-		}
-		_, err = addChange(tx, c.ID, by, "sprint", strconv.Itoa(sp.Number), "", "web", at)
+		_, err = addChange(tx, c.ID, by, "sprint", strconv.Itoa(sp.Number), "", origin, at)
 		return err
 	})
+}
+
+// backlogTopTx põe o item no topo do backlog (rank abaixo do menor).
+func backlogTopTx(tx *sql.Tx, cardID int64) error {
+	var min sql.NullFloat64
+	if err := tx.QueryRow(`SELECT MIN(backlog_rank) FROM cards
+ WHERE backlog_at IS NOT NULL AND story_id IS NULL AND accepted_at IS NULL AND canceled_at IS NULL AND id <> ?`, cardID).Scan(&min); err != nil {
+		return err
+	}
+	rank := 1.0
+	if min.Valid {
+		rank = min.Float64 - 1
+	}
+	_, err := tx.Exec(`UPDATE cards SET backlog_rank = ? WHERE id = ?`, rank, cardID)
+	return err
+}
+
+// CloseChoice é o destino de um item não aceito no Encerrar.
+type CloseChoice string
+
+const (
+	CloseNext    CloseChoice = "next"    // vai para o sprint planejado
+	CloseBacklog CloseChoice = "backlog" // volta ao topo do backlog
+)
+
+var errSoAtivoEncerra = fmt.Errorf("%w: só o sprint ativo pode ser encerrado", ErrConflict)
+
+type linhaAberta struct {
+	lineID, cardID int64
+	key            string
+	points         *float64
+	acceptedAt     *time.Time
+	canceled       bool
+}
+
+// CloseSprint encerra o sprint ativo (R6, M2). O aceito sai como "entregue"; o
+// não aceito vai para o sprint planejado ("levado", padrão de quem falta em
+// items) ou para o topo do backlog ("backlog"). O planejado nasce se não houver.
+// A linha aberta de um cancelado (dado antigo) fecha como "cancelado".
+func (s *Store) CloseSprint(id int64, items map[string]CloseChoice, by int64, origin string, at time.Time) (closed Sprint, next Sprint, err error) {
+	err = s.tx(func(tx *sql.Tx) error {
+		cur, err := sprintByID(tx, id)
+		if err != nil {
+			return err
+		}
+		if cur.State != "ativo" {
+			return errSoAtivoEncerra
+		}
+		lines, err := openLinesTx(tx, id)
+		if err != nil {
+			return err
+		}
+		abertos := map[string]bool{}
+		for _, l := range lines {
+			if l.acceptedAt == nil && !l.canceled {
+				abertos[l.key] = true
+			}
+		}
+		for key, ch := range items {
+			if !abertos[key] {
+				return fmt.Errorf("%w: %s não é item aberto do sprint", ErrInvalid, key)
+			}
+			if ch != CloseNext && ch != CloseBacklog {
+				return fmt.Errorf("%w: destino inválido para %s", ErrInvalid, key)
+			}
+		}
+		delivered := 0.0
+		for _, l := range lines {
+			if l.canceled || l.acceptedAt == nil || cur.StartedAt == nil ||
+				l.acceptedAt.Before(*cur.StartedAt) || l.acceptedAt.After(at) {
+				continue
+			}
+			chs, err := pointChangesTx(tx, l.cardID)
+			if err != nil {
+				return err
+			}
+			delivered += scrum.PointsAt(chs, l.points, *l.acceptedAt)
+		}
+		var nxt Sprint
+		err = tx.QueryRow(`SELECT id FROM sprints WHERE state = 'planejado'`).Scan(&nxt.ID)
+		switch {
+		case err == sql.ErrNoRows:
+			if nxt, err = newPlannedTx(tx, SprintInput{}, by, at); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		default:
+			if nxt, err = sprintByID(tx, nxt.ID); err != nil {
+				return err
+			}
+		}
+		number, nextNumber := strconv.Itoa(cur.Number), strconv.Itoa(nxt.Number)
+		var voltam []int64 // em ordem de rank; vão ao topo de trás para frente
+		for _, l := range lines {
+			reason := "levado"
+			switch {
+			case l.canceled:
+				reason = "cancelado"
+			case l.acceptedAt != nil:
+				reason = "entregue"
+			case items[l.key] == CloseBacklog:
+				reason = "backlog"
+			}
+			if _, err := tx.Exec(`UPDATE sprint_items SET removed_at = ?, removed_by = ?, removed_reason = ? WHERE id = ?`,
+				fmtTime(at), by, reason, l.lineID); err != nil {
+				return err
+			}
+			switch reason {
+			case "levado":
+				if _, err := tx.Exec(`INSERT INTO sprint_items(sprint_id, card_id, added_at, added_by, carried_from) VALUES (?,?,?,?,?)`,
+					nxt.ID, l.cardID, fmtTime(at), by, id); err != nil {
+					return mapErr(err)
+				}
+				if _, err := addChange(tx, l.cardID, by, "sprint", number, nextNumber, origin, at); err != nil {
+					return err
+				}
+			case "backlog":
+				voltam = append(voltam, l.cardID)
+				if _, err := addChange(tx, l.cardID, by, "sprint", number, "", origin, at); err != nil {
+					return err
+				}
+			}
+		}
+		for i := len(voltam) - 1; i >= 0; i-- {
+			if err := backlogTopTx(tx, voltam[i]); err != nil {
+				return err
+			}
+		}
+		res, err := tx.Exec(`UPDATE sprints SET state = 'encerrado', ended_at = ?, delivered_points = ? WHERE id = ? AND state = 'ativo'`,
+			fmtTime(at), delivered, id)
+		if err != nil {
+			return mapErr(err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errSoAtivoEncerra
+		}
+		if closed, err = sprintByID(tx, id); err != nil {
+			return err
+		}
+		next, err = sprintByID(tx, nxt.ID)
+		return err
+	})
+	if err != nil {
+		return Sprint{}, Sprint{}, err
+	}
+	return closed, next, nil
+}
+
+// openLinesTx lê as linhas abertas do sprint, na ordem do backlog.
+func openLinesTx(tx *sql.Tx, sprintID int64) ([]linhaAberta, error) {
+	rows, err := tx.Query(`SELECT i.id, c.id, c.key, c.points, c.accepted_at, c.canceled_at IS NOT NULL
+ FROM sprint_items i JOIN cards c ON c.id = i.card_id
+ WHERE i.sprint_id = ? AND i.removed_at IS NULL ORDER BY c.backlog_rank, c.id`, sprintID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []linhaAberta
+	for rows.Next() {
+		var l linhaAberta
+		var pts sql.NullFloat64
+		var acc sql.NullString
+		if err := rows.Scan(&l.lineID, &l.cardID, &l.key, &pts, &acc, &l.canceled); err != nil {
+			return nil, err
+		}
+		if pts.Valid {
+			l.points = &pts.Float64
+		}
+		l.acceptedAt = parseTimePtr(acc)
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// pointChangesTx lê as mudanças de pontos do card, para o PointsAt.
+func pointChangesTx(tx *sql.Tx, cardID int64) ([]scrum.PointChange, error) {
+	rows, err := tx.Query(`SELECT old, new, at FROM card_changes WHERE card_id = ? AND field = 'points' ORDER BY id`, cardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []scrum.PointChange
+	for rows.Next() {
+		var c scrum.PointChange
+		var at string
+		if err := rows.Scan(&c.Old, &c.New, &at); err != nil {
+			return nil, err
+		}
+		c.At = parseTime(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // leaveSprintTx fecha a linha aberta do item no sprint (motivo "backlog") sem

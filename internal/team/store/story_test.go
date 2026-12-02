@@ -477,7 +477,7 @@ func TestReopen_SoNoSprintAtivo(t *testing.T) {
 	// Aceito num sprint planejado.
 	sp := planejar(t, s, m)
 	hist := item(t, s, m)
-	if err := s.PutSprintItem(sp.ID, hist.Key, m.ID, at); err != nil {
+	if err := s.PutSprintItem(sp.ID, hist.Key, m.ID, "web", at); err != nil {
 		t.Fatal(err)
 	}
 	// Ainda não aceito.

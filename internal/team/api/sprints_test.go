@@ -90,3 +90,38 @@ func TestSprints_FrasesDeErro(t *testing.T) {
 	e.st.DB.Exec(`UPDATE sprints SET state = 'encerrado' WHERE id = 1`)
 	wantErr(t, e.mem("PUT", "/api/sprints/1/items/"+it2.Key, nil), 409, "o sprint já foi encerrado")
 }
+
+func TestSprints_EncerrarPelaAPI(t *testing.T) {
+	e := novoEnv(t)
+	e.mem("POST", "/api/sprints", map[string]any{})
+	a, b := e.novoItem("A"), e.novoItem("B")
+	for _, c := range []store.Card{a, b} {
+		if rr := e.mem("PUT", "/api/sprints/1/items/"+c.Key, nil); rr.Code != 204 {
+			t.Fatalf("pôr %s: %d %s", c.Key, rr.Code, rr.Body)
+		}
+	}
+	wantErr(t, e.mem("POST", "/api/sprints/1/close", map[string]any{}), 409, "só o sprint ativo pode ser encerrado")
+	if rr := e.mem("POST", "/api/sprints/1/start", nil); rr.Code != 200 {
+		t.Fatalf("iniciar: %d %s", rr.Code, rr.Body)
+	}
+	wantErr(t, e.mem("POST", "/api/sprints/1/close", map[string]any{"items": map[string]string{}, "extra": 1}), 400, "")
+	wantErr(t, e.mem("POST", "/api/sprints/1/close", map[string]any{"items": map[string]string{"NAO-1": "next"}}), 400, "NAO-1 não é item aberto do sprint")
+	wantErr(t, e.mem("POST", "/api/sprints/1/close", map[string]any{"items": map[string]string{a.Key: "x"}}), 400, "destino inválido para "+a.Key)
+	wantErr(t, e.mem("POST", "/api/sprints/99/close", map[string]any{}), 404, "")
+	rr := e.mem("POST", "/api/sprints/1/close", map[string]any{"items": map[string]string{b.Key: "backlog"}})
+	if rr.Code != 200 {
+		t.Fatalf("encerrar: %d %s", rr.Code, rr.Body)
+	}
+	got := jsonOf[map[string]store.Sprint](t, rr)
+	if got["closed"].State != "encerrado" || got["closed"].DeliveredPoints == nil || got["next"].Number != 2 || got["next"].State != "planejado" {
+		t.Fatalf("resposta = %s", rr.Body)
+	}
+	wantErr(t, e.mem("POST", "/api/sprints/1/close", map[string]any{}), 409, "só o sprint ativo pode ser encerrado")
+	for _, c := range []store.Card{a, b} {
+		chs, _ := e.st.Changes(c.ID)
+		last := chs[len(chs)-1]
+		if last.Field != "sprint" || last.Old != "1" || last.Origin != "web" {
+			t.Fatalf("%s: mudanças = %+v", c.Key, chs)
+		}
+	}
+}
