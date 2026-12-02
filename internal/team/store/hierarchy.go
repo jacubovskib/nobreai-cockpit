@@ -15,6 +15,9 @@ import (
 // ErrDoDev recusa mudar os campos de produto de um card do dispositivo.
 var ErrDoDev = fmt.Errorf("%w: tipo, épico, prioridade, pontos e labels deste card vêm do dev", ErrConflict)
 
+// errDevNaoViraEpico recusa transformar em épico, pela web, um item do dispositivo.
+var errDevNaoViraEpico = fmt.Errorf("%w: um card do dev não vira épico", ErrConflict)
+
 // errEpicoDoDev recusa pôr um card da web num épico do dispositivo (P1): o
 // retrato sobrescreveria a coluna que o servidor recalcula.
 var errEpicoDoDev = fmt.Errorf("%w: este épico vem do dev; só cards do dev entram nele", ErrConflict)
@@ -243,6 +246,11 @@ func applyProductTx(tx *sql.Tx, c Card, d productPatch, by int64, origin string,
 	// que são de produto.
 	if c.OwnerMemberID != nil && !c.IsItem {
 		return nil, ErrDoDev
+	}
+	// O item do dev que virasse épico sairia do backlog e o retrato do dono
+	// desfaria o tipo: pela web, ele nunca vira épico.
+	if c.OwnerMemberID != nil && d.typ != nil && *d.typ == string(domain.TypeEpico) {
+		return nil, errDevNaoViraEpico
 	}
 	newType, newPrio, newParent := c.Type, c.Priority, c.ParentID
 	if d.typ != nil {

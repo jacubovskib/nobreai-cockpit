@@ -96,6 +96,11 @@ func TestRotas_LigarETrazer(t *testing.T) {
 	// Desliga com "".
 	rr = e.adm("PATCH", "/api/cards/"+k2, map[string]any{"story_key": ""})
 	wantErr(t, rr, 200, "")
+	if d := jsonOf[struct {
+		Card store.Card `json:"card"`
+	}](t, rr); d.Card.StoryKey != "" || d.Card.StoryID != nil {
+		t.Fatalf("desligado = %+v", d.Card)
+	}
 
 	// Recusas: item (400) e item inexistente (409 com a frase da R3).
 	wantErr(t, e.adm("PATCH", "/api/cards/"+k1, map[string]any{"story_key": hist.Key}), 400, "um item não pode ser ligado a uma história")
@@ -115,4 +120,5 @@ func TestRotas_ItemTrazidoEditaPrioridade(t *testing.T) {
 	if got.Card.Priority != "alta" {
 		t.Fatalf("card = %+v", got.Card)
 	}
+	wantErr(t, e.adm("PATCH", "/api/cards/"+key, map[string]any{"type": "epico"}), 409, "um card do dev não vira épico")
 }

@@ -314,6 +314,12 @@ func TestPatchCard_ItemTrazidoEditaProdutoPelaWeb(t *testing.T) {
 	if err != nil || got.Type != "bug" || !got.IsItem {
 		t.Fatalf("tipo: %+v %v", got, err)
 	}
+	// Mas não vira épico: a troca recusa e o card fica no backlog.
+	_, _, err = s.PatchCard(c.Key, CardPatch{Type: sp("epico")}, m.ID, "web", at.Add(3*time.Minute))
+	querErro(t, err, ErrConflict, "um card do dev não vira épico")
+	if got, _ := s.Card(c.Key); got.Type != "bug" || !got.IsItem || got.BacklogAt == nil || got.BacklogRank == nil {
+		t.Fatalf("depois do épico recusado: %+v", got)
+	}
 	// E o próximo retrato não desfaz.
 	snap := retrato(p, domain.EmAndamento)
 	snap.Type, snap.Priority, snap.Points = sp("tarefa"), sp("baixa"), pts(2)
