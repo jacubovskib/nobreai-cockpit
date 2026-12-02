@@ -40,8 +40,16 @@ func TestDevFields_SessoesComMarca(t *testing.T) {
 	if n := strings.Count(string(raw), `"sessions"`); n != 1 {
 		t.Fatalf(`"sessions" aparece %d vezes: %s`, n, raw)
 	}
-	if !strings.Contains(string(raw), `"cost_restricted":false`) {
-		t.Fatalf("sem a marca na sessão: %s", raw)
+	var dec struct {
+		Dev struct {
+			Sessions []map[string]any `json:"sessions"`
+		} `json:"dev"`
+	}
+	if err := json.Unmarshal(raw, &dec); err != nil || len(dec.Dev.Sessions) != 1 {
+		t.Fatalf("decodifica: %v: %s", err, raw)
+	}
+	if v, ok := dec.Dev.Sessions[0]["cost_restricted"]; !ok || v != false {
+		t.Fatalf("sem a marca false na sessão: %s", raw)
 	}
 }
 

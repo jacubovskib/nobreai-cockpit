@@ -61,7 +61,7 @@ type cardJSON struct {
 			CacheRead      *int64   `json:"cache_read"`
 			CacheWrite     *int64   `json:"cache_write"`
 			CostUSD        *float64 `json:"cost_usd"`
-			CostRestricted bool     `json:"cost_restricted"`
+			CostRestricted *bool    `json:"cost_restricted"` // ponteiro: a chave tem de existir
 		} `json:"sessions"`
 	} `json:"dev"`
 }
@@ -95,7 +95,7 @@ func (cj cardJSON) vazou(t *testing.T, onde string) {
 		t.Fatalf("%s: dev = %+v", onde, cj.Dev)
 	}
 	x := cj.Dev.Sessions[0]
-	if x.Input != nil || x.Output != nil || x.CacheRead != nil || x.CacheWrite != nil || x.CostUSD != nil || !x.CostRestricted {
+	if x.Input != nil || x.Output != nil || x.CacheRead != nil || x.CacheWrite != nil || x.CostUSD != nil || x.CostRestricted == nil || !*x.CostRestricted {
 		t.Fatalf("%s: sessão = %+v", onde, x)
 	}
 }
@@ -107,7 +107,7 @@ func TestCusto_DonoEAdminVeem(t *testing.T) {
 		for _, cj := range e.cardsDe(c, key) {
 			s := cj.Dev.Sessions
 			if cj.Dev.CostUSD == nil || *cj.Dev.CostUSD != 1.5 || cj.Dev.CostRestricted ||
-				len(s) != 1 || s[0].Input == nil || *s[0].Input != 10 || s[0].CostRestricted {
+				len(s) != 1 || s[0].Input == nil || *s[0].Input != 10 || s[0].CostRestricted == nil || *s[0].CostRestricted {
 				t.Fatalf("%s: dev = %+v", nome, cj.Dev)
 			}
 		}
@@ -143,7 +143,7 @@ func TestCusto_NaoCompartilhadoSemMarca(t *testing.T) {
 		t.Fatalf("push: %d %s", rr.Code, rr.Body)
 	}
 	for _, cj := range e.cardsDe(e.membroC, key) {
-		if cj.Dev.CostUSD != nil || cj.Dev.CostRestricted || cj.Dev.Sessions[0].CostRestricted || cj.Dev.Sessions[0].Input != nil {
+		if cj.Dev.CostUSD != nil || cj.Dev.CostRestricted || cj.Dev.Sessions[0].CostRestricted == nil || *cj.Dev.Sessions[0].CostRestricted || cj.Dev.Sessions[0].Input != nil {
 			t.Fatalf("dev = %+v", cj.Dev)
 		}
 	}

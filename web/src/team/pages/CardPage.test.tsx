@@ -35,6 +35,7 @@ describe('CardPage', () => {
     wrap(ui, '/card/PRD-1')
     expect(await screen.findByText('Custo: custo visível só ao dono e ao admin')).toBeInTheDocument()
     expect(screen.queryByText(/tokens/)).toBeNull()
+    expect(screen.queryByText(/US\$/)).toBeNull()
   })
   it('salva só o campo alterado', async () => {
     const f = mockFetch(base({ 'PATCH /api/cards/PRD-1': { card: card(), changes: [] } }))
