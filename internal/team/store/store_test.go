@@ -491,3 +491,22 @@ func TestListCards_OpenQuestionCounts(t *testing.T) {
 		}
 	}
 }
+
+func TestTeamConfig_PadraoEGrava(t *testing.T) {
+	s := novo(t)
+	c, err := s.TeamConfig()
+	if err != nil || c.POMemberID != nil || c.Timezone != "America/Sao_Paulo" || c.SprintDays != 14 || c.ForecastMode != "nenhuma" {
+		t.Fatalf("padrão = %+v %v", c, err)
+	}
+	c.Timezone, c.SprintDays = "America/Manaus", 7
+	if err := s.SetTeamConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.TeamConfig(); g.Timezone != "America/Manaus" || g.SprintDays != 7 {
+		t.Fatalf("gravou %+v", g)
+	}
+	c.SprintDays = 99
+	if err := s.SetTeamConfig(c); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+}

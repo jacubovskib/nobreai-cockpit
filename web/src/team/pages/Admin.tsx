@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
 import { copyText } from '../clipboard'
-import { useMe, useMembers, useProjects } from '../queries'
+import { useMe, useMembers, useProjects, useSettings } from '../queries'
+import type { TeamSettings } from '../queries'
 import type { Device, Member, Project } from '../types'
 import { ErrorLine, btn, btnPrimary, input, label, panel, pode, when } from '../ui'
 
@@ -196,24 +197,41 @@ function Devices() {
   )
 }
 
-function SettingsForm({ initial }: { initial: { name: string; key_prefix: string } }) {
+function SettingsForm({ initial }: { initial: TeamSettings }) {
   const qc = useQueryClient()
+  const members = useMembers()
   const [name, setName] = useState(initial.name)
   const [prefix, setPrefix] = useState(initial.key_prefix)
+  const [po, setPo] = useState(initial.po_member_id ?? null)
+  const [tz, setTz] = useState(initial.timezone ?? 'America/Sao_Paulo')
+  const [days, setDays] = useState(String(initial.sprint_days ?? 14))
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
+  const edit = <T,>(set: (v: T) => void) => (v: T) => { set(v); setSaved(false) }
   const save = useMutation({
-    mutationFn: () => teamApi('/api/settings', { method: 'PUT', body: { name, key_prefix: prefix } }),
+    mutationFn: () => teamApi('/api/settings', {
+      method: 'PUT',
+      body: { name, key_prefix: prefix, po_member_id: po, timezone: tz, sprint_days: Number(days) },
+    }),
     onSuccess: () => { setError(''); setSaved(true); qc.invalidateQueries({ queryKey: ['settings'] }) },
     onError: (e) => { setSaved(false); setError(errText(e)) },
   })
   return (
-    <section style={panel} aria-label="Configurações do time">
-      <h2 style={{ fontSize: 15 }}>Configurações do time</h2>
+    <section style={panel} aria-label="Configuração do time">
+      <h2 style={{ fontSize: 15 }}>Configuração do time</h2>
       <label style={label} htmlFor="s-nome">Nome do time</label>
-      <input id="s-nome" style={input} value={name} onChange={(e) => { setName(e.target.value); setSaved(false) }} />
+      <input id="s-nome" style={input} value={name} onChange={(e) => edit(setName)(e.target.value)} />
       <label style={label} htmlFor="s-prefixo">Prefixo das chaves</label>
-      <input id="s-prefixo" style={input} maxLength={6} value={prefix} onChange={(e) => { setPrefix(e.target.value); setSaved(false) }} />
+      <input id="s-prefixo" style={input} maxLength={6} value={prefix} onChange={(e) => edit(setPrefix)(e.target.value)} />
+      <label style={label} htmlFor="s-po">PO</label>
+      <select id="s-po" style={input} value={po ?? ''} onChange={(e) => edit(setPo)(e.target.value === '' ? null : Number(e.target.value))}>
+        <option value="">sem PO</option>
+        {(members.data ?? []).filter((m) => !m.removed_at).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+      </select>
+      <label style={label} htmlFor="s-fuso">Fuso do time</label>
+      <input id="s-fuso" style={input} value={tz} onChange={(e) => edit(setTz)(e.target.value)} />
+      <label style={label} htmlFor="s-dias">Duração do sprint (dias)</label>
+      <input id="s-dias" type="number" min={1} max={60} style={input} value={days} onChange={(e) => edit(setDays)(e.target.value)} />
       <ErrorLine text={error} />
       <div style={row}>
         <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={save.isPending} onClick={() => save.mutate()}>Salvar configurações</button>
@@ -224,7 +242,7 @@ function SettingsForm({ initial }: { initial: { name: string; key_prefix: string
 }
 
 function Settings() {
-  const q = useQuery({ queryKey: ['settings'], queryFn: () => teamApi<{ name: string; key_prefix: string }>('/api/settings') })
+  const q = useSettings()
   if (q.isPending) return <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
   if (q.isError) return <ErrorLine text={errText(q.error)} />
   return <SettingsForm initial={q.data} />

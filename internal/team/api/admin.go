@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -40,8 +41,15 @@ func (s *server) settings(w http.ResponseWriter, r *http.Request, me store.Membe
 		fail(w, err, "")
 		return
 	}
+	cfg, err := s.st.TeamConfig()
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"name": name, "key_prefix": prefix,
-		"stale_after_min": int(s.deps.StaleAfter / time.Minute)})
+		"stale_after_min": int(s.deps.StaleAfter / time.Minute),
+		"po_member_id":    cfg.POMemberID, "timezone": cfg.Timezone,
+		"sprint_days": cfg.SprintDays, "forecast_mode": cfg.ForecastMode})
 }
 
 func (s *server) putSettings(w http.ResponseWriter, r *http.Request, me store.Member) {
@@ -51,6 +59,10 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request, me store.Me
 	var in struct {
 		Name      string `json:"name"`
 		KeyPrefix string `json:"key_prefix"`
+		// po_member_id: ausente não mexe, null limpa.
+		POMemberID json.RawMessage `json:"po_member_id"`
+		Timezone   *string         `json:"timezone"`
+		SprintDays *int            `json:"sprint_days"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -68,11 +80,44 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request, me store.Me
 		writeError(w, http.StatusBadRequest, "o nome do time não pode ser vazio")
 		return
 	}
+	cfg, err := s.st.TeamConfig()
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	if in.POMemberID != nil {
+		if string(in.POMemberID) == "null" {
+			cfg.POMemberID = nil
+		} else {
+			var id int64
+			if err := json.Unmarshal(in.POMemberID, &id); err != nil {
+				writeError(w, http.StatusBadRequest, "po_member_id inválido")
+				return
+			}
+			cfg.POMemberID = &id
+		}
+	}
+	if in.Timezone != nil {
+		cfg.Timezone = *in.Timezone
+	}
+	if in.SprintDays != nil {
+		cfg.SprintDays = *in.SprintDays
+	}
+	// Valida tudo antes de gravar, para uma recusa não deixar o nome salvo pela metade.
+	if err := s.st.ValidateTeamConfig(cfg); err != nil {
+		fail(w, err, "")
+		return
+	}
 	if err := s.st.SetSettings(in.Name, in.KeyPrefix); err != nil {
 		fail(w, err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"name": in.Name, "key_prefix": in.KeyPrefix})
+	if err := s.st.SetTeamConfig(cfg); err != nil {
+		fail(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"name": in.Name, "key_prefix": in.KeyPrefix,
+		"po_member_id": cfg.POMemberID, "timezone": cfg.Timezone, "sprint_days": cfg.SprintDays})
 }
 
 func (s *server) invite(w http.ResponseWriter, r *http.Request, me store.Member) {

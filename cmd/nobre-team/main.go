@@ -19,6 +19,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // o fuso do time funciona sem zoneinfo no sistema
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/api"
 	"github.com/nobretech/nobreai-cockpit/internal/team/auth"

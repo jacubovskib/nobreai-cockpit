@@ -989,3 +989,67 @@ func TestSettings_RecusaPrefixoNAC(t *testing.T) {
 		t.Fatalf("PRD = %d %s", rr.Code, rr.Body)
 	}
 }
+
+func TestSettings_ConfigDoTime(t *testing.T) {
+	e := novoEnv(t)
+	g := jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != nil || g["timezone"] != "America/Sao_Paulo" || g["sprint_days"] != float64(14) || g["forecast_mode"] != "nenhuma" {
+		t.Fatalf("padrão = %v", g)
+	}
+	rr := e.adm("PUT", "/api/settings", map[string]any{"name": "T", "key_prefix": "ABC",
+		"po_member_id": e.membro.ID, "timezone": "America/Manaus", "sprint_days": 10})
+	if rr.Code != 200 {
+		t.Fatalf("put: %d %s", rr.Code, rr.Body)
+	}
+	g = jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != float64(e.membro.ID) || g["timezone"] != "America/Manaus" || g["sprint_days"] != float64(10) {
+		t.Fatalf("config = %v", g)
+	}
+	// ausente não mexe
+	e.adm("PUT", "/api/settings", map[string]any{"name": "T2", "key_prefix": "ABC"})
+	g = jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != float64(e.membro.ID) || g["timezone"] != "America/Manaus" || g["sprint_days"] != float64(10) || g["name"] != "T2" {
+		t.Fatalf("ausente mexeu: %v", g)
+	}
+	// null limpa o PO
+	if rr := e.adm("PUT", "/api/settings", map[string]any{"name": "T2", "key_prefix": "ABC", "po_member_id": nil}); rr.Code != 200 {
+		t.Fatalf("null: %d %s", rr.Code, rr.Body)
+	}
+	g = jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != nil || g["timezone"] != "America/Manaus" {
+		t.Fatalf("após null = %v", g)
+	}
+}
+
+func TestSettings_ConfigInvalida(t *testing.T) {
+	e := novoEnv(t)
+	put := func(extra map[string]any) *httptest.ResponseRecorder {
+		b := map[string]any{"name": "Novo nome", "key_prefix": "ABC"}
+		for k, v := range extra {
+			b[k] = v
+		}
+		return e.adm("PUT", "/api/settings", b)
+	}
+	wantErr(t, put(map[string]any{"timezone": "Marte/Olympus"}), 400, "fuso inválido")
+	wantErr(t, put(map[string]any{"sprint_days": 0}), 400, "a duração do sprint deve ser de 1 a 60 dias")
+	wantErr(t, put(map[string]any{"sprint_days": 61}), 400, "a duração do sprint deve ser de 1 a 60 dias")
+	wantErr(t, put(map[string]any{"po_member_id": 9999}), 400, "esse membro foi removido e não pode ser PO")
+	hash, _ := auth.HashPassword("senha-segura-1")
+	m, err := e.st.CreateMember("c@x.com", "Cris", "membro", hash, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RemoveMember(m.ID, e.admin.ID, "web", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, put(map[string]any{"po_member_id": m.ID}), 400, "esse membro foi removido e não pode ser PO")
+	// recusa não grava nada
+	if g := jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil)); g["name"] == "Novo nome" {
+		t.Fatalf("gravou pela metade: %v", g)
+	}
+}
+
+func TestSettings_ForecastModeRecusado(t *testing.T) {
+	e := novoEnv(t)
+	wantErr(t, e.adm("PUT", "/api/settings", map[string]any{"name": "T", "key_prefix": "ABC", "forecast_mode": "pontos"}), 400, "JSON inválido")
+}

@@ -265,3 +265,53 @@ func (s *Store) SetSettings(name, keyPrefix string) error {
 	_, err := s.DB.Exec(`UPDATE settings SET name = ?, key_prefix = ? WHERE id = 1`, name, keyPrefix)
 	return err
 }
+
+// TeamConfig é a configuração Scrum do time (tabela settings).
+type TeamConfig struct {
+	POMemberID   *int64 `json:"po_member_id"`
+	Timezone     string `json:"timezone"`
+	SprintDays   int    `json:"sprint_days"`
+	ForecastMode string `json:"forecast_mode"`
+}
+
+// TeamConfig devolve o PO, o fuso, a duração do sprint e o modo de previsão.
+func (s *Store) TeamConfig() (TeamConfig, error) {
+	var c TeamConfig
+	var po sql.NullInt64
+	err := s.DB.QueryRow(`SELECT po_member_id, timezone, sprint_days, forecast_mode FROM settings WHERE id = 1`).
+		Scan(&po, &c.Timezone, &c.SprintDays, &c.ForecastMode)
+	if po.Valid {
+		c.POMemberID = &po.Int64
+	}
+	return c, err
+}
+
+// ValidateTeamConfig confere fuso, duração (1 a 60 dias) e PO (membro ativo), sem gravar.
+func (s *Store) ValidateTeamConfig(c TeamConfig) error {
+	if _, err := time.LoadLocation(c.Timezone); err != nil || c.Timezone == "" {
+		return fmt.Errorf("%w: fuso inválido", ErrInvalid)
+	}
+	if c.SprintDays < 1 || c.SprintDays > 60 {
+		return fmt.Errorf("%w: a duração do sprint deve ser de 1 a 60 dias", ErrInvalid)
+	}
+	if c.POMemberID != nil {
+		var n int
+		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM members WHERE id = ? AND removed_at IS NULL`, *c.POMemberID).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("%w: esse membro foi removido e não pode ser PO", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+// SetTeamConfig valida e grava a configuração Scrum do time.
+func (s *Store) SetTeamConfig(c TeamConfig) error {
+	if err := s.ValidateTeamConfig(c); err != nil {
+		return err
+	}
+	_, err := s.DB.Exec(`UPDATE settings SET po_member_id = ?, timezone = ?, sprint_days = ?, forecast_mode = ? WHERE id = 1`,
+		c.POMemberID, c.Timezone, c.SprintDays, c.ForecastMode)
+	return err
+}

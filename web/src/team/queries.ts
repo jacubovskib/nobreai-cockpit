@@ -13,6 +13,7 @@ export const cardDetailQuery = (key: string) => ({
   queryFn: () => teamApi<CardDetail>(`/api/cards/${encodeURIComponent(key)}`),
 })
 
-// Configurações do time; stale_after_min vale para o aviso "sem notícia" do board.
-export interface TeamSettings { name: string; key_prefix: string; stale_after_min?: number }
+// Configuração do time; stale_after_min vale para o aviso "sem notícia" do board.
+export interface TeamSettings { name: string; key_prefix: string; stale_after_min?: number
+  po_member_id?: number | null; timezone?: string; sprint_days?: number; forecast_mode?: string }
 export const useSettings = () => useQuery({ queryKey: ['settings'], queryFn: () => teamApi<TeamSettings>('/api/settings'), retry: false })
