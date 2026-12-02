@@ -104,10 +104,12 @@ time no Cockpit, com duas diferenças em relação a um Jira:
 - **Previsão sem base.** Exemplos: modo AI-first mostrando sprint antes de haver
   cards medidos suficientes; tempo de espera por pessoas "estimado" sem as horas
   das perguntas e da revisão. A tela diz "sem histórico ainda" (R4, M9).
-- **O custo somado de outra pessoa chegar a quem não é admin** pela tabela por
-  pessoa, pela API de relatórios ou pelo `get_report` do MCP. O filtro é do
-  servidor, não da tela (U4). O custo de card e de item continua visível a
-  todos (D47; veja a pergunta aberta 1).
+- **O custo de outra pessoa chegar a quem não é admin**, por qualquer caminho:
+  custo ou tokens de card e de sessão (Board dos agentes, página do card,
+  `GET /api/cards`), custo do item, cards parecidos da estimativa, tabela por
+  pessoa, `GET /api/reports`, MCP, ou um total que só tem uma pessoa dentro. O
+  filtro é do servidor, pela política (R9), não da tela (U4, U6). A única
+  exceção é o total do sprint, que vai para todos (D53).
 - **Texto de produto virar ordem para um agente sem um humano no meio.** Isso
   vale para o critério de aceite, a resposta e o pedido de estimativa. É o
   anti-objetivo do NAC-35.
@@ -176,7 +178,8 @@ time no Cockpit, com duas diferenças em relação a um Jira:
 - **Custo visível a todos.** Qualquer membro vê o custo de cada card e de cada
   sessão, de qualquer dev: no board (`web/src/team/pages/Board.tsx:53`) e na
   página do card (`web/src/team/pages/CardPage.tsx:98-128`). `GET /api/cards`
-  devolve `dev.cost_usd` e o custo das sessões sem filtro.
+  devolve `dev.cost_usd` e o custo das sessões sem filtro. Isso muda na fatia
+  1 (U6).
 - **Web do time** (`web/src/team`, entrada `web/team.html`).
   - Navegação no topo com Board, Novo card e Time (`web/src/team/App.tsx:38-46`).
     As rotas são `/`, `/card/:key`, `/novo`, `/time` e `/dispositivo`
@@ -403,8 +406,9 @@ que passa no filtro) e uma dica fixa:
   - o agente da sessão mais recente entre os cards de implementação, com a cor
     do agente (Claude Code, Codex, Kiro). Fica oculto se não houver sessão;
   - o custo do item (M5, custo do item), sem casas decimais acima de US$ 100.
-    Fica visível a todos, como o custo do card no NAC-35 (D47; veja a pergunta
-    aberta 1).
+    Quem não é admin só vê o custo do item quando todos os cards de
+    implementação dele são seus. Senão, o servidor manda o custo restrito e o
+    cartão não mostra valor (U6, D51).
 - **Linha de sinal:** bolinha e texto. A primeira regra que vale decide:
 
 | situação | texto | bolinha |
@@ -505,7 +509,9 @@ somam pontos.
 - **Sugestão do agente** (fatia 5), quando existe sugestão pendente:
   - "Sugestão do Claude Code de Bruno" (agente e membro);
   - o texto da sugestão: pontos, cards parecidos com dias e custo, e a quebra
-    sugerida;
+    sugerida. Os cards parecidos são do histórico local de quem estimou, então
+    o custo deles é dessa pessoa: quem não é admin nem é quem estimou vê os
+    dias sem o custo (U6);
   - os botões **Quebrar em N**, que só aparece se a sugestão traz quebra, e
     **Aceitar X pts**.
   - Sem sugestão, o bloco mostra "Pedir estimativa ao agente do responsável".
@@ -603,7 +609,9 @@ somam pontos.
    - "Onde parei:", quando há.
    - "Plano · 2 de 4 tarefas" com barra segmentada (uma parte por tarefa,
      preenchida as concluídas), quando há plano.
-   - Agente, membro dono, "N sessões" e custo.
+   - Agente, membro dono, "N sessões" e custo. O custo só aparece para o dono
+     do card e para o admin; para os outros, "custo visível só ao dono e ao
+     admin" (U6).
    - Card bloqueado mostra "0 sessões · bloqueado por NAC-61".
    - A chave leva à página do card de implementação no servidor
      (`/card/:teamKey`). A chave do time aparece no `title` do link.
@@ -624,15 +632,18 @@ somam pontos.
    - Nota: "O markdown leva história, critérios, decisões e perguntas abertas.
      Cole no ChatGPT, Gemini ou qualquer assistente."
 3. **Esforço até agora** (somado de todos os cards de implementação):
-   - Custo de IA: custo do item (M5).
+   - Custo de IA: custo do item (M5), com a mesma regra do cartão do sprint:
+     restrito para quem não é admin, salvo se todos os cards são seus (D51).
    - Tempo em sessão: soma de `duration_s` das sessões. Quando todas as sessões
      trazem `active_s` (fatia 2), a linha se divide em "agente trabalhando X ·
      parado esperando o dev Y" (M9).
    - Tokens: soma de entrada, saída, escrita e leitura de cache das sessões que
      compartilham tokens. É a mesma conta da página do card local
-     (`web/src/pages/CardPage.tsx:80`) (D9).
+     (`web/src/pages/CardPage.tsx:80`) (D9). Os tokens seguem a regra do custo,
+     porque o custo sai deles pelo preço do modelo (D52).
    - "Média de N pts": média do custo dos itens aceitos com os mesmos pontos (M6).
-     Fica oculto com menos de 3 itens comparáveis.
+     Fica oculto com menos de 3 itens comparáveis e segue a regra de total
+     com poucas pessoas (D53).
 4. **O que produto vê:** texto fixo do mock. "Sobe para o servidor do time:
    título, onde parei, plano, decisões, perguntas e custo. Prompts, transcript,
    comandos e código ficam na máquina do dev."
@@ -729,7 +740,9 @@ Com "a definir" ou "sem histórico ainda", essas linhas não valem.
   - **Histórias:** "9 de 11 prontas" (itens aceitos de itens não cancelados);
   - **Pontos:** "36 de 44" (pontos aceitos de pontos estimados). Sem nenhum
     ponto, aparece "sem estimativa";
-  - **Custo de IA:** soma do custo dos itens (M5);
+  - **Custo de IA:** soma do custo dos itens (M5). É total do time e vai para
+    todos, salvo quando revelaria o custo de uma pessoa (D53): aí aparece
+    "restrito: custo de poucas pessoas";
   - **Previsão:** "Sprint 15" (média) com "faixa 15–16" embaixo. Aparece
     "concluído", "a definir", "sem histórico ainda" (só `ai_first`) ou, no
     modo `nenhuma`, "sem previsão" (R4).
@@ -822,6 +835,8 @@ Com "a definir" ou "sem histórico ainda", essas linhas não valem.
   - a linha "Time" mostra o custo total do sprint para todos;
   - quem decide é o servidor: a resposta de `GET /api/reports` já chega sem o
     custo das outras pessoas (R9, M8). A tela não esconde nada sozinha.
+  - Os indicadores seguem a mesma política: "Custo de IA por ponto" é total do
+    time e fica restrito quando revelaria o custo de uma pessoa (D53).
 - Regras de cada coluna em M8.
 - Membro sem sessão (o PO no mock):
   - "Agentes" mostra os assistentes por onde ele escreveu (por exemplo "Claude e
@@ -1228,7 +1243,8 @@ exceções abaixo. Depois, o papel por membro entra trocando só essa função.
   ```
 
   `Member` traz id e papel (`admin`/`membro`). `Alvo` traz o que a decisão
-  precisa saber do objeto, por exemplo o membro dono de um custo. O erro já
+  precisa saber do objeto, por exemplo os membros donos de um custo e o tipo
+  do custo. O erro já
   vem com a frase curta em português que a rota devolve. O servidor da API
   guarda a função num campo (padrão `scrum.Can`), para o teste poder trocá-la.
 - **Ações** (lista fechada):
@@ -1241,11 +1257,23 @@ exceções abaixo. Depois, o papel por membro entra trocando só essa função.
   - aceite: `aceitar`, `devolver`, `reabrir`, `cancelar`;
   - roadmap: `editar_epico`, `editar_marcos`;
   - time: `configurar_time` (PO, fuso, duração do sprint, modo de previsão);
-  - custo: `ver_custo_de` (alvo: o membro dono do custo).
+  - custo: `ver_custo` (alvo: os membros donos do custo e o tipo: card ou
+    sessão, item, total do time, total do sprint).
 - **Regra de hoje:**
   - qualquer membro pode todas as ações, menos as duas abaixo;
   - `configurar_time`: só admin;
-  - `ver_custo_de`: o admin vê de todos; o membro vê só o próprio (U4).
+  - `ver_custo` (U4, U6):
+
+    | tipo do custo | admin | quem não é admin vê quando |
+    |---|---|---|
+    | card ou sessão (custo e tokens), cards parecidos da estimativa | sempre | é o dono |
+    | item | sempre | todos os cards do item são seus (D51) |
+    | linha da tabela por pessoa | sempre | a linha é a sua |
+    | total do time: épico, custo por ponto, média de N pts | sempre | é o único dono, ou há pelo menos 2 donos além dele (D53) |
+    | total do sprint (bloco do sprint e linha "Time") | sempre | sempre (U4, D53) |
+
+    O dono de um card é o membro do dispositivo dono (`owner_device_id`).
+    Card criado na web, sem dispositivo, não tem custo.
 - **Como as rotas usam.** Cada rota da camada chama `s.allow(w, me, ação,
   alvo)` antes de mexer em qualquer coisa. Nas rotas, `s.allow` é o único
   lugar que chama a política. Se ela recusa, a rota devolve 403
@@ -1259,13 +1287,18 @@ exceções abaixo. Depois, o papel por membro entra trocando só essa função.
     `POST /api/cards` (`editar_backlog`), `PATCH /api/cards/{key}`
     (`editar_backlog`, ou `estimar` quando muda pontos), `approve`, `return`
     e `cancel`.
-- **Como o custo usa.** O filtro de custo por pessoa (M8) chama
-  `Can(me, ver_custo_de, dono)` para cada pessoa da resposta. O que não pode
-  ser visto sai como `cost_usd: null` com `cost_restricted: true`, diferente de
-  `null` sem marca, que quer dizer "não compartilhado" (D46).
+- **Como o custo usa.** Toda resposta que leva custo passa, no store, por um
+  filtro só, que chama `Can(me, ver_custo, alvo)` para cada valor: cards e
+  sessões de `GET /api/cards` e `GET /api/cards/{key}` (as rotas do NAC-35),
+  `GET /api/sprint`, `GET /api/cards/{key}/story`, `GET /api/backlog`
+  (sugestão de estimativa), `GET /api/roadmap`, `GET /api/reports`,
+  `review.md` e as ferramentas MCP. O que não pode ser visto sai como
+  `cost_usd: null` com `cost_restricted: true`, e os tokens como `null`,
+  diferente de `null` sem marca, que quer dizer "não compartilhado" (D46).
 - **Como as telas usam.** `GET /api/me` ganha `can`: a lista de ações sem alvo
   que o membro pode fazer. As telas mostram ou desabilitam botões só por essa
-  lista e nunca olham papel. O que depende de alvo (custo) já chega filtrado.
+  lista e nunca olham papel. O que depende de alvo (custo) já chega filtrado,
+  e a tela só desenha `cost_restricted`.
 - **Agente e MCP.** A rota do dispositivo que marca critério (fatia 4) e a de
   estimativa (fatia 5) chamam `Can` com o membro dono do dispositivo. As
   ferramentas MCP (fatia 6) chamam `Can` com o membro do OAuth.
@@ -1368,10 +1401,15 @@ Para todas as métricas:
   - itens com custo parcial ficam fora do numerador e do denominador, com a nota
     "N itens com custo não compartilhado ficaram fora";
   - o indicador mostra o último sprint encerrado.
-- **Quem vê.** O custo total do sprint e o custo por ponto são do time, e
-  todos os membros veem (U4). O custo de cada pessoa só aparece na tabela por
-  pessoa, com o filtro da M8. O custo do card e do item segue como no NAC-35,
-  visível a todos (D47; veja a pergunta aberta 1).
+- **Quem vê** (R9, `ver_custo`):
+  - custo de card e de sessão: o dono e o admin (U6);
+  - custo do item: o admin, e quem é dono de todos os cards do item (D51);
+  - custo por ponto do sprint e custo do épico: todos, salvo quando o total
+    revelaria o custo de uma pessoa (D53);
+  - custo total do sprint: todos (U4, D53).
+  - O valor restrito chega como `cost_usd: null` com `cost_restricted: true`
+    (D46). As contas da M5 usam sempre os valores completos; o filtro só age
+    na saída.
 - **Fontes:** `dev_json` (existe), `cards.story_id` (novo) e `sprint_items`
   (novo).
 
@@ -1379,6 +1417,7 @@ Para todas as métricas:
 
 - A média de `custo(i)` dos itens aceitos nos sprints da janela com
   `pontos_i(accepted_at_i) = N` e sem custo parcial.
+- É total do time: segue a regra de poucas pessoas (D53).
 - Fica oculta com menos de 3 itens.
 
 **M7. Resposta de produto**
@@ -1402,8 +1441,8 @@ Para todas as métricas:
   cards de implementação de itens de `s` cujo dispositivo dono é de `p`.
 - **Agentes:** os agentes distintos dessas sessões, em nome de exibição.
 - **Custo de IA:** como M5, filtrado pelas sessões de `p`. Visível só se
-  `Can(me, ver_custo_de, p)` aceita (R9): o admin vê todas as linhas, o membro
-  vê só a própria. Nas outras, o servidor manda `cost_usd: null` com
+  `Can(me, ver_custo, linha de p)` aceita (R9): o admin vê todas as linhas, o
+  membro vê só a própria. Nas outras, o servidor manda `cost_usd: null` com
   `cost_restricted: true` (U4, D46).
 - **Última notícia:**
   - "ao vivo agora" se algum card de implementação de `p` está ao vivo;
@@ -1413,11 +1452,14 @@ Para todas as métricas:
     contando os itens criados e as respostas dadas por `p` na janela de `s`.
 - **Linha "Time":** somas de Pts entregues, Em andamento, Sessões e Custo de IA.
   O custo da linha "Time" é o custo total do sprint (M5) e vai para todos,
-  mesmo quando o custo de alguma linha está restrito.
-- **Onde o filtro acontece.** No store, ao montar o relatório para o membro que
-  pede. `GET /api/reports`, a ferramenta MCP `get_report` (fatia 6) e qualquer
-  outra saída do relatório usam a mesma montagem. A exportação da review (R8)
-  não tem custo por pessoa.
+  mesmo quando o custo de alguma linha está restrito. Num sprint com só duas
+  pessoas com custo, o total menos o próprio revela o da outra; isso é aceito
+  porque a U4 manda mostrar o total do sprint a todos (D53).
+- **Onde o filtro acontece.** No store, ao montar a resposta para o membro que
+  pede, pelo filtro único da R9. `GET /api/reports`, a ferramenta MCP
+  `get_report` (fatia 6) e qualquer outra saída do relatório usam a mesma
+  montagem. A exportação da review (R8) não tem custo por pessoa, e o custo
+  por ponto dela segue a D53.
 
 **M9. Tempo por card** (modo `ai_first`, fatia 7; os dados começam a subir na
 fatia 2)
@@ -1495,7 +1537,8 @@ hoje. Toda rota que muda estado chama a política (R9) antes de agir e devolve
 | `POST /api/sprints/{id}/start` | R6 Iniciar |
 | `POST /api/sprints/{id}/close` | R6 Encerrar; corpo `{items: {"<KEY>": "next" \| "backlog"}}` |
 | `PUT /api/sprints/{id}/items/{key}` / `DELETE …` | pôr ou tirar item |
-| `GET /api/sprint` | o board do sprint ativo já calculado: sprint, itens com estado, sinal, custo, agente, resumo e atenção. 204 sem sprint ativo |
+| `GET /api/cards` · `GET /api/cards/{key}` | (NAC-35) passam a filtrar `dev.cost_usd`, o custo e os tokens de cada sessão pela política: quem não é admin recebe `cost_restricted` nos cards de outros membros (U6, fatia 1) |
+| `GET /api/sprint` | o board do sprint ativo já calculado: sprint, itens com estado, sinal, custo (filtrado, D51), agente, resumo e atenção. 204 sem sprint ativo |
 | `GET /api/backlog` | sprint planejado com itens, backlog ordenado com estado de pronto, origem e sugestão pendente, contagem de propostas |
 | `POST /api/backlog/move` | `{key, before_key?, after_key?, sprint_id?}`: ordena e move entre backlog e sprint planejado |
 | `GET /api/cards/{key}/story` | a página da história: item, critérios, cards de implementação resumidos, perguntas, atividade, esforço |
@@ -1508,7 +1551,7 @@ hoje. Toda rota que muda estado chama a política (R9) antes de agir e devolve
 | `POST /api/estimates/{id}/accept` · `split` · `dismiss` | decisão sobre a sugestão (fatia 5) |
 | `GET /api/roadmap` | modo de previsão, colunas, épicos com estado, percentual, início, fim, previsão e faixa (ou "a definir", "sem histórico ainda", "sem previsão"), marcos. No `ai_first`, também `a`, `cap`, a espera por pessoas em partes e a lista "o que adianta" de cada épico (R4b) |
 | `POST /api/milestones` · `PATCH`/`DELETE /api/milestones/{id}` | marcos e seus épicos |
-| `GET /api/reports?sprint={id}` | indicadores, burndown, velocidade, tabela por pessoa. O custo de cada pessoa já vem filtrado para quem pede (M8, U4) |
+| `GET /api/reports?sprint={id}` | indicadores, burndown, velocidade, tabela por pessoa. O custo de cada pessoa e os totais já vêm filtrados para quem pede (M8, D53) |
 | `GET /api/sprints/{id}/review.md` | R8, `text/markdown` |
 | `GET /api/team-status` | rodapé: membros e dispositivos sincronizados |
 | `PUT /api/settings` | ganha `po_member_id`, `timezone`, `sprint_days` e `forecast_mode`; passa pela ação `configurar_time` (hoje, só admin) |
@@ -1600,7 +1643,8 @@ Fica fora do NAC-89: tudo de sprint, backlog, roadmap e relatório.
 - ferramentas novas, só leitura: `get_sprint`, `list_backlog`, `get_roadmap` e
   `get_report`;
 - cada ferramenta que muda estado chamando a política (R9) com o membro do
-  OAuth, e `get_report` devolvendo o custo por pessoa já filtrado (M8).
+  OAuth, e toda ferramenta que devolve custo (`get_sprint`, `get_report`,
+  leitura de card) usando o mesmo filtro de custo (R9).
 
 Fica fora do NAC-90: qualquer cálculo ou regra de permissão própria (as
 ferramentas chamam o mesmo store e a mesma política).
@@ -1698,6 +1742,12 @@ Cada fatia é entregável e testável sozinha. A ordem é de dependência, sem d
    - Planejar e Iniciar sprint.
    - Política de permissão num ponto único (R9), `can` em `GET /api/me` e o
      teste que recusa tudo e confere o 403 de cada rota.
+   - **Filtro de custo nas telas do NAC-35 que já existem** (U6): o filtro
+     único da R9 em `GET /api/cards` e `GET /api/cards/{key}`, e o Board dos
+     agentes e a página do card mostrando "custo visível só ao dono e ao
+     admin" quando chega `cost_restricted`. Como fecha um vazamento que existe
+     hoje, este item pode sair antes do resto da fatia, sem esperar o NAC-88
+     (D54).
    - Configuração do time com PO, fuso e duração.
    - "Novo épico" com cor e meta.
    - **Pronto quando** dá para montar o Sprint 1 com itens prontos e iniciá-lo.
@@ -1708,6 +1758,8 @@ Cada fatia é entregável e testável sozinha. A ordem é de dependência, sem d
    - Página da história com critérios marcáveis por membro, perguntas,
      atividade (R7), cards de implementação, esforço e "Levar para um agente".
    - Aceitar, Devolver, Reabrir e Encerrar sprint.
+   - Custo do item e dos cards de implementação no board do sprint e na
+     história, já pelo filtro da R9 (D51).
    - No lado dev: `local_key` gravado, plano no retrato, `nobre ask --produto`
      com `AddressedTo` e `AskedAt` (se o NAC-89 ainda não trouxe).
    - Coleta para a previsão AI-first, para o histórico começar a juntar cedo:
@@ -1720,8 +1772,8 @@ Cada fatia é entregável e testável sozinha. A ordem é de dependência, sem d
      reais ligados a itens, e os retratos chegam com `active_s`, as horas
      locais e o risco.
 3. **Relatórios e roadmap.** Depende da fatia 2.
-   - M1 a M8, a tela Relatórios (com o custo por pessoa filtrado no servidor) e
-     a exportação para a review.
+   - M1 a M8, a tela Relatórios (com o custo por pessoa e os totais filtrados
+     no servidor, D53) e a exportação para a review.
    - Tela Roadmap com marcos (R5) e os modos `nenhuma` (padrão, R4c) e
      `pontos` (R4a). O modo entra na configuração do time.
    - **Pronto quando**, com um sprint encerrado, os números da tela batem com
@@ -1729,7 +1781,8 @@ Cada fatia é entregável e testável sozinha. A ordem é de dependência, sem d
      reproduzem os indicadores do mock que fecham: velocidade 31,
      previsibilidade 97% e ideal 20,4 no 5º de 11 dias úteis. Outro teste
      confere que um membro que não é admin recebe de `GET /api/reports` só o
-     próprio custo e o total do time.
+     próprio custo, o total do sprint e os totais com pelo menos 2 donos além
+     dele.
 4. **Ponte com a descida.** Depende do NAC-89 e da fatia 2.
    - "Projetar implementação" cria o card ligado (`StoryKey`).
    - "chegou no Cockpit", resposta entregue e critérios no pacote de retomada.
@@ -1740,7 +1793,8 @@ Cada fatia é entregável e testável sozinha. A ordem é de dependência, sem d
    - "Pedir estimativa", prompt `estimar-historia` e `nobre team estimar <KEY>
      --pontos N --motivo "…" [--parecido NAC-21:2d:11.0 …] [--quebra
      "título=3" …]`.
-   - Sugestão no backlog ("agente: 5 pts") e no painel.
+   - Sugestão no backlog ("agente: 5 pts") e no painel, com o custo dos cards
+     parecidos só para quem estimou e para o admin (U6).
    - Aceitar, Quebrar e Descartar.
    - Filtro "Propostas dos devs", com `nobre team propor` marcando um card
      avulso como proposta.
@@ -1763,7 +1817,8 @@ Cada fatia é entregável e testável sozinha. A ordem é de dependência, sem d
 
 ## Decisões do usuário em 2026-12-01
 
-Respostas às cinco perguntas abertas da primeira versão desta spec.
+Respostas às cinco perguntas abertas da primeira versão desta spec (U1 a U5)
+e à pergunta que surgiu ao aplicá-las (U6).
 
 - **U1. Datas.** A data é opcional. Sprint futuro pode ficar sem data nenhuma.
   Vale o padrão da spec: data obrigatória só em sprint que já começou, e
@@ -1787,24 +1842,16 @@ Respostas às cinco perguntas abertas da primeira versão desta spec.
   sprint continua sendo a unidade de exibição. O padrão e a ordem de
   construção são decisões do agente (D34, D35).
 
+- **U6. Custo de cards e sessões de outros membros.** Para quem não é admin,
+  o servidor não entrega o custo dos cards nem das sessões de outros membros.
+  Cada membro vê o custo dos próprios cards e sessões; o admin vê tudo; os
+  totais agregados (sprint, épico) continuam visíveis para todos. A filtragem é
+  feita no servidor, pela política única (R9), não só na tela. Resposta à
+  pergunta aberta sobre o custo de card e de item.
+
 ## Perguntas abertas
 
-1. **O custo do card e do item continua visível a todos?** A U4 restringe o
-   custo por pessoa. Mas o NAC-35 já mostra a qualquer membro o custo de cada
-   card e de cada sessão (`Board.tsx:53`, `CardPage.tsx:98-128`), e cada card de
-   implementação tem um dono só. Então dá para remontar a soma por pessoa
-   somando os cards. Esta spec também mostra o custo do item no cartão do
-   sprint e em "Esforço até agora", e o custo dos cards parecidos na sugestão
-   de estimativa.
-   - **Padrão nesta spec (D47):** o filtro vale só para o custo somado por
-     pessoa (tabela por pessoa e API de relatórios). O custo de card, de item e
-     de épico segue visível a todos, como hoje.
-   - **Alternativa:** o servidor também esconde de quem não é admin o custo das
-     sessões e dos cards de outros membros. Isso muda o Board dos agentes e a
-     página do card do NAC-35. O custo do item vira "restrito" quando algum
-     card dele é de outra pessoa, e a sugestão de estimativa perde o custo dos
-     cards parecidos. O total do sprint, o custo por ponto e o custo do épico
-     continuam para todos.
+Nenhuma.
 
 ## Decisões do redator
 
@@ -1950,10 +1997,11 @@ usuário de 2026-12-01. Cada uma é **decisão do agente, o usuário pode mudar*
   nunca olham papel (R9).
 - **D46. Custo restrito tem marca própria.** `cost_usd: null` com
   `cost_restricted: true` quer dizer "você não pode ver". `null` sem marca
-  continua querendo dizer "o dev não compartilhou".
-- **D47. O filtro de custo vale para o custo por pessoa.** A tabela por pessoa
-  e a API de relatórios filtram. O custo de card, item e épico segue como no
-  NAC-35, visível a todos. A alternativa é a pergunta aberta 1.
+  continua querendo dizer "o dev não compartilhou". Vale para card, sessão,
+  item, cards parecidos, linha da tabela por pessoa e totais.
+- **D47. Substituída pela U6.** A primeira versão deixava o custo de card e
+  de item visível a todos. O usuário decidiu esconder (U6); as regras estão em
+  R9, M5 e D51 a D54.
 - **D48. Fim da barra e marco sem previsão.** No modo `nenhuma`, a barra do
   épico vai até o maior sprint (encerrado, ativo ou planejado) em que algum
   item dele está ou esteve, e o chip do marco fica no maior fim de barra entre
@@ -1966,3 +2014,28 @@ usuário de 2026-12-01. Cada uma é **decisão do agente, o usuário pode mudar*
 - **D50. Sem campo de data no sprint planejado.** A U1 foi lida como "sprint
   futuro não tem data": não há campo opcional de data no sprint planejado. As
   datas nascem no Iniciar.
+
+As decisões abaixo foram tomadas pelo agente ao aplicar a U6. Cada uma é
+**decisão do agente, o usuário pode mudar**.
+
+- **D51. Custo do item segue o card.** O item quase sempre tem um ou dois
+  cards de implementação, então o custo dele é, na prática, o custo de uma
+  pessoa. Quem não é admin só vê o custo do item quando todos os cards dele são
+  seus. Não há "soma parcial do que é meu": ela confundiria com o custo do
+  item inteiro.
+- **D52. Tokens seguem o custo.** O custo sai dos tokens pelo preço público do
+  modelo. Esconder só o custo e mostrar os tokens não esconderia nada. Os
+  tokens de cards e sessões de outros membros chegam nulos para quem não é
+  admin, junto com `cost_restricted`.
+- **D53. Total com poucas pessoas.** Um total do time (custo do épico, custo
+  por ponto, média de N pts) vai para quem não é admin só se ele é o único dono
+  do custo ou se há pelo menos 2 donos além dele. Com 1 dono além dele, o total
+  menos o próprio custo revelaria o da outra pessoa; aí o valor chega restrito
+  com "restrito: custo de poucas pessoas". O **total do sprint** é exceção: vai
+  sempre para todos, porque a U4 manda. Num sprint com só duas pessoas com
+  custo, isso revela o custo da outra a quem subtrair o próprio. Fica
+  registrado como risco aceito.
+- **D54. O filtro nas telas do NAC-35 vai na fatia 1, e pode sair antes.** O
+  vazamento já existe hoje no Board dos agentes e na página do card. O filtro
+  nessas rotas não depende do NAC-88, então pode ser entregue sozinho, como
+  primeiro pedaço da fatia 1.
