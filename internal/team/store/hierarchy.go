@@ -239,8 +239,9 @@ func applyProductTx(tx *sql.Tx, c Card, d productPatch, by int64, origin string,
 	if !d.any() {
 		return nil, nil
 	}
-	// Card do dispositivo: o retrato manda nesses campos.
-	if c.OwnerMemberID != nil {
+	// Card do dispositivo: o retrato manda nesses campos, salvo no item, em
+	// que são de produto.
+	if c.OwnerMemberID != nil && !c.IsItem {
 		return nil, ErrDoDev
 	}
 	newType, newPrio, newParent := c.Type, c.Priority, c.ParentID

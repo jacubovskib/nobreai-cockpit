@@ -151,7 +151,8 @@ func TestPatch_CardDoDispositivoRecusa(t *testing.T) {
 	m, p := base(t, s)
 	d := dispositivo(t, s, m, "1")
 	c := webCard(t, s, m, p, "Card", "")
-	if _, err := s.DB.Exec(`UPDATE cards SET owner_device_id = ? WHERE id = ?`, d.ID, c.ID); err != nil {
+	// Card avulso do dispositivo: dono e fora do backlog (o item trazido é de produto).
+	if _, err := s.DB.Exec(`UPDATE cards SET owner_device_id = ?, backlog_at = NULL, backlog_by = NULL, backlog_rank = NULL WHERE id = ?`, d.ID, c.ID); err != nil {
 		t.Fatal(err)
 	}
 	_, _, err := s.PatchCard(c.Key, CardPatch{Priority: sp("alta"), Title: sp("Outro")}, m.ID, "web", t0)

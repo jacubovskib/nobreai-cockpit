@@ -1004,7 +1004,7 @@ func doneWhenToCriterionTx(tx *sql.Tx, cardID, by int64, origin string, at time.
 var errItemNoSprint = fmt.Errorf("%w: tire o item do sprint antes de virar épico", ErrConflict)
 
 // applyScrumPatchTx grava projeto, cor e meta do épico que mudam, e mantém a
-// R1 na troca de tipo de um card da web: o item que vira épico sai do backlog,
+// R1 na troca de tipo de um card da web ou de um item: o item que vira épico sai do backlog,
 // e o épico que vira outro tipo nasce item no fim. Projeto e backlog entram em
 // card_changes (spec, "Histórico").
 func applyScrumPatchTx(tx *sql.Tx, c Card, p CardPatch, by int64, origin string, at time.Time) ([]Change, error) {
@@ -1016,7 +1016,7 @@ func applyScrumPatchTx(tx *sql.Tx, c Card, p CardPatch, by int64, origin string,
 		}
 		return err
 	}
-	if p.Type != nil && *p.Type != c.Type && c.OwnerMemberID == nil {
+	if p.Type != nil && *p.Type != c.Type && (c.OwnerMemberID == nil || c.IsItem) {
 		toEpic := *p.Type == string(domain.TypeEpico)
 		switch {
 		case toEpic && c.IsItem:

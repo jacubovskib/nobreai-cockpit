@@ -276,3 +276,49 @@ func TestApplySnapshot_ItemTrazidoMantemProduto(t *testing.T) {
 		}
 	}
 }
+
+func TestPatchCard_ItemTrazidoEditaProdutoPelaWeb(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	c := avulso(t, s, d, m, p, 1)
+	at := t0.Add(2 * time.Hour)
+
+	// Antes de trazer, o card do dispositivo recusa.
+	if _, _, err := s.PatchCard(c.Key, CardPatch{Priority: sp("alta")}, m.ID, "web", at); !errors.Is(err, ErrDoDev) {
+		t.Fatalf("avulso: %v", err)
+	}
+	if _, err := s.BringToBacklog(c.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	oito := 8.0
+	pp := &oito
+	got, chs, err := s.PatchCard(c.Key, CardPatch{Priority: sp("alta"), Points: &pp, Labels: labelsP("z", "a")}, m.ID, "web", at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Priority != "alta" || got.Points == nil || *got.Points != 8 || len(got.Labels) != 2 || got.Labels[0] != "a" {
+		t.Fatalf("card = %+v", got)
+	}
+	campos := map[string]Change{}
+	for _, ch := range chs {
+		campos[ch.Field] = ch
+	}
+	for _, f := range []string{"priority", "points", "labels"} {
+		if ch, ok := campos[f]; !ok || ch.Origin != "web" || ch.MemberID != m.ID {
+			t.Fatalf("%s: mudanças = %+v", f, chs)
+		}
+	}
+	// Troca de tipo também vale no item.
+	got, _, err = s.PatchCard(c.Key, CardPatch{Type: sp("bug")}, m.ID, "web", at.Add(2*time.Minute))
+	if err != nil || got.Type != "bug" || !got.IsItem {
+		t.Fatalf("tipo: %+v %v", got, err)
+	}
+	// E o próximo retrato não desfaz.
+	snap := retrato(p, domain.EmAndamento)
+	snap.Type, snap.Priority, snap.Points = sp("tarefa"), sp("baixa"), pts(2)
+	got = envia(t, s, d, m, 1, snap, at.Add(time.Hour))
+	if got.Type != "bug" || got.Priority != "alta" || *got.Points != 8 {
+		t.Fatalf("retrato desfez: %+v", got)
+	}
+}

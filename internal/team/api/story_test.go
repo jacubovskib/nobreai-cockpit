@@ -101,3 +101,18 @@ func TestRotas_LigarETrazer(t *testing.T) {
 	wantErr(t, e.adm("PATCH", "/api/cards/"+k1, map[string]any{"story_key": hist.Key}), 400, "um item não pode ser ligado a uma história")
 	wantErr(t, e.adm("PATCH", "/api/cards/"+k2, map[string]any{"story_key": "PRD-99"}), 409, "o item PRD-99 não existe no servidor do time")
 }
+
+func TestRotas_ItemTrazidoEditaPrioridade(t *testing.T) {
+	e := novoEnv(t)
+	key, _ := e.cardComCusto(domain.EmAndamento, nil)
+	wantErr(t, e.adm("PATCH", "/api/cards/"+key, map[string]any{"priority": "alta"}), 409, msgDoDev)
+	wantErr(t, e.adm("POST", "/api/cards/"+key+"/backlog", nil), 200, "")
+	rr := e.adm("PATCH", "/api/cards/"+key, map[string]any{"priority": "alta"})
+	wantErr(t, rr, 200, "")
+	got := jsonOf[struct {
+		Card store.Card `json:"card"`
+	}](t, rr)
+	if got.Card.Priority != "alta" {
+		t.Fatalf("card = %+v", got.Card)
+	}
+}
