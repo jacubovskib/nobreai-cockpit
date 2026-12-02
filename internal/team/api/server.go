@@ -77,6 +77,11 @@ var rotasCamada = []rotaCamada{
 	{"POST /api/cards/{key}/return", (*server).returnCard},
 	{"POST /api/cards/{key}/cancel", (*server).cancel},
 	{"PUT /api/settings", (*server).putSettings},
+	{"POST /api/sprints", (*server).planSprint},
+	{"PATCH /api/sprints/{id}", (*server).patchSprint},
+	{"POST /api/sprints/{id}/start", (*server).startSprint},
+	{"PUT /api/sprints/{id}/items/{key}", (*server).putSprintItem},
+	{"DELETE /api/sprints/{id}/items/{key}", (*server).removeSprintItem},
 }
 
 type ctxHandler func(w http.ResponseWriter, r *http.Request, me store.Member)
@@ -112,6 +117,7 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/projects", s.member(s.projects))
 	mux.HandleFunc("GET /api/settings", s.member(s.settings))
 	mux.HandleFunc("GET /api/cards", s.member(s.listCards))
+	mux.HandleFunc("GET /api/sprints", s.member(s.listSprints))
 	mux.HandleFunc("GET /api/cards/{key}", s.member(s.getCard))
 	mux.HandleFunc("POST /api/cards/{key}/questions", s.member(s.ask))
 	mux.HandleFunc("POST /api/questions/{id}/answer", s.member(s.answer))
