@@ -1051,6 +1051,31 @@ func TestSettings_ConfigInvalida(t *testing.T) {
 	}
 }
 
+func TestSettings_SemPODepoisDeRemover(t *testing.T) {
+	e := novoEnv(t)
+	if rr := e.adm("PUT", "/api/settings", map[string]any{"name": "T", "key_prefix": "ABC", "po_member_id": e.membro.ID}); rr.Code != 200 {
+		t.Fatalf("put: %d %s", rr.Code, rr.Body)
+	}
+	if rr := e.adm("DELETE", "/api/members/"+itoa(e.membro.ID), nil); rr.Code/100 != 2 {
+		t.Fatalf("remover: %d %s", rr.Code, rr.Body)
+	}
+	if rr := e.adm("PUT", "/api/settings", map[string]any{"name": "Time novo", "key_prefix": "ABC"}); rr.Code != 200 {
+		t.Fatalf("salvar sem PO: %d %s", rr.Code, rr.Body)
+	}
+	g := jsonOf[map[string]any](t, e.adm("GET", "/api/settings", nil))
+	if g["po_member_id"] != nil || g["name"] != "Time novo" {
+		t.Fatalf("config = %v", g)
+	}
+	// PO removido gravado antes da correção: salvar sem po_member_id não trava.
+	hash, _ := auth.HashPassword("senha-segura-1")
+	m, _ := e.st.CreateMember("c@x.com", "Cris", "membro", hash, time.Now())
+	e.st.DB.Exec(`UPDATE settings SET po_member_id = ? WHERE id = 1`, m.ID)
+	e.st.DB.Exec(`UPDATE members SET removed_at = '2026-01-01T00:00:00.000000000Z' WHERE id = ?`, m.ID)
+	if rr := e.adm("PUT", "/api/settings", map[string]any{"name": "Time 3", "key_prefix": "ABC"}); rr.Code != 200 {
+		t.Fatalf("salvar com PO antigo: %d %s", rr.Code, rr.Body)
+	}
+}
+
 func TestSettings_ForecastModeRecusado(t *testing.T) {
 	e := novoEnv(t)
 	wantErr(t, e.adm("PUT", "/api/settings", map[string]any{"name": "T", "key_prefix": "ABC", "forecast_mode": "pontos"}), 400, "JSON inválido")

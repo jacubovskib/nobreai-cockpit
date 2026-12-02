@@ -286,7 +286,8 @@ func (s *Store) TeamConfig() (TeamConfig, error) {
 	return c, err
 }
 
-// ValidateTeamConfig confere fuso, duração (1 a 60 dias) e PO (membro ativo), sem gravar.
+// ValidateTeamConfig confere fuso, duração (1 a 60 dias) e PO, sem gravar. O PO
+// só é conferido (membro ativo) quando muda: manter o gravado nunca trava o salvar.
 func (s *Store) ValidateTeamConfig(c TeamConfig) error {
 	if _, err := time.LoadLocation(c.Timezone); err != nil || c.Timezone == "" {
 		return fmt.Errorf("%w: fuso inválido", ErrInvalid)
@@ -294,7 +295,11 @@ func (s *Store) ValidateTeamConfig(c TeamConfig) error {
 	if c.SprintDays < 1 || c.SprintDays > 60 {
 		return fmt.Errorf("%w: a duração do sprint deve ser de 1 a 60 dias", ErrInvalid)
 	}
-	if c.POMemberID != nil {
+	var cur sql.NullInt64
+	if err := s.DB.QueryRow(`SELECT po_member_id FROM settings WHERE id = 1`).Scan(&cur); err != nil {
+		return err
+	}
+	if c.POMemberID != nil && !(cur.Valid && cur.Int64 == *c.POMemberID) {
 		var n int
 		if err := s.DB.QueryRow(`SELECT COUNT(*) FROM members WHERE id = ? AND removed_at IS NULL`, *c.POMemberID).Scan(&n); err != nil {
 			return err

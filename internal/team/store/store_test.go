@@ -511,3 +511,43 @@ func TestTeamConfig_PadraoEGrava(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestRemoveMember_LimpaOPO(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	b, _ := s.CreateMember("po@x.com", "PO", "membro", "h", t0)
+	c, _ := s.TeamConfig()
+	c.POMemberID = &b.ID
+	if err := s.SetTeamConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveMember(b.ID, m.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.TeamConfig(); g.POMemberID != nil {
+		t.Fatalf("PO ficou = %d", *g.POMemberID)
+	}
+}
+
+func TestSetTeamConfig_POGravadoNaoRevalida(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	b, _ := s.CreateMember("po@x.com", "PO", "membro", "h", t0)
+	// PO antigo removido sem passar pelo RemoveMember (dado de antes da correção).
+	s.DB.Exec(`UPDATE settings SET po_member_id = ? WHERE id = 1`, b.ID)
+	s.DB.Exec(`UPDATE members SET removed_at = ? WHERE id = ?`, fmtTime(t0), b.ID)
+	c, _ := s.TeamConfig()
+	c.SprintDays = 7
+	if err := s.SetTeamConfig(c); err != nil {
+		t.Fatalf("manter o PO gravado: %v", err)
+	}
+	// Escolher de novo um removido continua recusado.
+	c.POMemberID = &m.ID
+	if err := s.SetTeamConfig(c); err != nil {
+		t.Fatal(err)
+	}
+	c.POMemberID = &b.ID
+	if err := s.SetTeamConfig(c); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v", err)
+	}
+}

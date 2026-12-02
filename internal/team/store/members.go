@@ -81,7 +81,8 @@ func (s *Store) ListMembers() ([]Member, error) {
 // card ganha uma mudança de responsável em card_changes, feita por `by` com a
 // origem dada), revoga os dispositivos (os cards deles param de sincronizar), apaga as sessões de login e os IPs conhecidos dele e anula os
 // convites pendentes criados por ele ou endereçados ao e-mail dele (vencem em
-// `at`) e os links de redefinição de senha. Remover o único admin ativo → ErrConflict.
+// `at`) e os links de redefinição de senha. Se era o PO, o time fica sem PO.
+// Remover o único admin ativo → ErrConflict.
 func (s *Store) RemoveMember(id, by int64, origin string, at time.Time) error {
 	return s.tx(func(tx *sql.Tx) error {
 		var role, email string
@@ -132,6 +133,10 @@ func (s *Store) RemoveMember(id, by int64, origin string, at time.Time) error {
 			if _, err := addChange(tx, c, by, "assignee_id", old, "", origin, at); err != nil {
 				return mapErr(err)
 			}
+		}
+		// O PO removido deixa o time sem PO, para a configuração seguir salvável.
+		if _, err := tx.Exec(`UPDATE settings SET po_member_id = NULL WHERE id = 1 AND po_member_id = ?`, id); err != nil {
+			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM login_sessions WHERE member_id = ?`, id); err != nil {
 			return err

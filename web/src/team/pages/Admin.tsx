@@ -203,6 +203,9 @@ function SettingsForm({ initial }: { initial: TeamSettings }) {
   const [name, setName] = useState(initial.name)
   const [prefix, setPrefix] = useState(initial.key_prefix)
   const [po, setPo] = useState(initial.po_member_id ?? null)
+  const ativos = (members.data ?? []).filter((m) => !m.removed_at)
+  // PO gravado que saiu do time vale "sem PO", como o select já mostra.
+  const poAtivo = members.data && !ativos.some((m) => m.id === po) ? null : po
   const [tz, setTz] = useState(initial.timezone ?? 'America/Sao_Paulo')
   const [days, setDays] = useState(String(initial.sprint_days ?? 14))
   const [error, setError] = useState('')
@@ -211,7 +214,7 @@ function SettingsForm({ initial }: { initial: TeamSettings }) {
   const save = useMutation({
     mutationFn: () => teamApi('/api/settings', {
       method: 'PUT',
-      body: { name, key_prefix: prefix, po_member_id: po, timezone: tz, sprint_days: Number(days) },
+      body: { name, key_prefix: prefix, po_member_id: poAtivo, timezone: tz, sprint_days: Number(days) },
     }),
     onSuccess: () => { setError(''); setSaved(true); qc.invalidateQueries({ queryKey: ['settings'] }) },
     onError: (e) => { setSaved(false); setError(errText(e)) },
@@ -224,9 +227,9 @@ function SettingsForm({ initial }: { initial: TeamSettings }) {
       <label style={label} htmlFor="s-prefixo">Prefixo das chaves</label>
       <input id="s-prefixo" style={input} maxLength={6} value={prefix} onChange={(e) => edit(setPrefix)(e.target.value)} />
       <label style={label} htmlFor="s-po">PO</label>
-      <select id="s-po" style={input} value={po ?? ''} onChange={(e) => edit(setPo)(e.target.value === '' ? null : Number(e.target.value))}>
+      <select id="s-po" style={input} value={poAtivo ?? ''} onChange={(e) => edit(setPo)(e.target.value === '' ? null : Number(e.target.value))}>
         <option value="">sem PO</option>
-        {(members.data ?? []).filter((m) => !m.removed_at).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        {ativos.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>
       <label style={label} htmlFor="s-fuso">Fuso do time</label>
       <input id="s-fuso" style={input} value={tz} onChange={(e) => edit(setTz)(e.target.value)} />

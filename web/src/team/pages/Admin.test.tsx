@@ -189,6 +189,20 @@ describe('Admin', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Salvar configurações' }))
     await waitFor(() => expect(bodies(f, 'PUT')[0]).toEqual({ name: 'Time X', key_prefix: 'PRD', po_member_id: 2, timezone: 'America/Manaus', sprint_days: 10 }))
   })
+  it('PO removido começa em "sem PO" e salvar manda null', async () => {
+    const cris = { ...beto, id: 9, name: 'Cris', removed_at: '2026-11-01T00:00:00Z' }
+    const f = mockFetch(base({
+      'GET /api/members': [ana, beto, cris],
+      'GET /api/settings': { name: 'Time X', key_prefix: 'PRD', po_member_id: 9, timezone: 'America/Sao_Paulo', sprint_days: 14, forecast_mode: 'nenhuma' },
+      'PUT /api/settings': (init: RequestInit | undefined) => ({ body: JSON.parse(init!.body as string) }),
+    }))
+    wrap(<Admin />)
+    const po = await screen.findByLabelText('PO')
+    await waitFor(() => expect(within(po).getByRole('option', { name: 'Beto' })).toBeInTheDocument())
+    expect(po).toHaveValue('')
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar configurações' }))
+    await waitFor(() => expect(bodies(f, 'PUT')[0]).toEqual({ name: 'Time X', key_prefix: 'PRD', po_member_id: null, timezone: 'America/Sao_Paulo', sprint_days: 14 }))
+  })
   it('membro com configurar_time vê só a configuração do time', async () => {
     mockFetch(base({ 'GET /api/me': { ...beto, can: [...CAN_MEMBRO, 'configurar_time'] } }))
     wrap(<Admin />)
