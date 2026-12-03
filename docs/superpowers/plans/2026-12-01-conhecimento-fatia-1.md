@@ -38,32 +38,30 @@ merge de uma parte pode acontecer antes da seguinte.
 | E. Web | 16–19 | telas do Second Brain |
 | Final | 20 | teste de vazamento, ponta a ponta e `make test` |
 
-**Dois portões com o usuário.** A Tarefa 1 (API do Confluence) e a Tarefa 15
-(Kiro sem tela) só rodam **com o usuário presente**. Um subagente
-implementador para nesses pontos e devolve ao controlador, que fala com o
-usuário. Nenhuma outra tarefa chama o Confluence real, o `claude` ou o
-`kiro-cli`. As Tarefas 2 a 7 não dependem da API e podem rodar antes do
-portão 1. Da Tarefa 8 em diante, tudo espera o portão 1, porque o cliente e o
-Confluence simulado usam as respostas gravadas nele.
+**Um portão, uma conferência adiada.** A Tarefa 1 não chama o Confluence
+real: monta as respostas pela documentação e deixa o script de conferência
+para quando houver conta (decisão do usuário em 2026-12-03). A Tarefa 15 (Kiro
+sem tela) é rodada pelo controlador, com o aval do usuário para gastar
+créditos do Kiro. Nenhuma outra tarefa chama o Confluence real, o `claude` ou
+o `kiro-cli`.
 
 ## Global Constraints
 
 - **Proibido nas tarefas e nos testes:** executar `claude`, `claude -p`,
   `claude mcp …`, `kiro-cli` ou qualquer CLI de IA, criar sessões no Cockpit
-  real, ou chamar o Confluence real. A exceção são os portões das Tarefas 1 e
-  15, com o usuário. Os testes usam o executor falso, scripts de mentira em
+  real, ou chamar o Confluence real. A exceção é o portão da Tarefa 15, rodado
+  pelo controlador com o aval do usuário; o `claude -p` real nunca roda. Os testes usam o executor falso, scripts de mentira em
   `t.TempDir()` e `httptest`.
 - **Dados de teste sintéticos:** site `exemplo.atlassian.net`, espaços `ENG` e
   `OPS`, e-mail `pessoa@exemplo.com`. A Tarefa 1 grava a forma das respostas,
   nunca conteúdo, site ou conta reais.
-- **Migração `025_knowledge.sql`.** Regra: o número é o maior do `main` mais 1
-  na hora de implementar. Hoje o `main` termina na `024_team_sync`, e a `025`
-  está reservada pelo plano do Jira (branch `feat/jira-fatia-1`, não
-  integrado). Se o Jira entrar no `main` antes, esta vira `026` e os testes de
-  `user_version` sobem um. Se esta entrar antes, o Jira renumera. Nunca deixe
-  buraco nem número repetido: `migrateUpTo` (`internal/store/store.go`) pula
-  toda versão menor ou igual ao `user_version` do banco, e a migração perdida
-  não roda nunca.
+- **Migração `027_knowledge.sql`.** Regra: o número é o maior do `main` mais 1
+  na hora de implementar. Hoje o `main` termina na `026_scrum_coleta` (a `025`
+  é a `025_team_campos_produto`), então esta é a `027`. O Jira (branch
+  `feat/jira-fatia-1`, não integrado) renumera para a seguinte quando entrar.
+  Nunca deixe buraco nem número repetido: `migrateUpTo`
+  (`internal/store/store.go`) pula toda versão menor ou igual ao
+  `user_version` do banco, e a migração perdida não roda nunca.
 - **Nada sai pelo servidor do time:** nenhuma tabela `knowledge_*` tem gatilho
   `team_*`, e nenhuma rota do time lê essas tabelas.
 - **Credencial** em `$XDG_CONFIG_HOME/nobreai-cockpit/confluence.json`
@@ -154,7 +152,7 @@ Confluence simulado usam as respostas gravadas nele.
 
 ## Achados da Tarefa 1
 
-> Preenchido pela Tarefa 1, com o usuário. A Tarefa 4 pode começar pelo
+> Preenchido pela Tarefa 1, pela documentação (sem conta ainda; conferir com `scripts/conferir-confluence.sh`). A Tarefa 4 pode começar pelo
 > formato provisório (ADF), porque o leitor é isolado e há uma contingência
 > para `storage`. As Tarefas 8 em diante esperam esta tabela preenchida e as
 > respostas gravadas.
@@ -172,41 +170,70 @@ Confluence simulado usam as respostas gravadas nele.
 
 ## Parte A — Fundação
 
-### Task 1: Verificação da API do Confluence com o usuário (portão)
+### Task 1: Respostas da documentação do Confluence e conferência ao vivo pronta
 
-> **Portão.** Só com o usuário presente, com uma conta de teste do Confluence
-> Cloud e um API token que ele mesmo digita. O implementador subagente **para
-> aqui** e devolve ao controlador. Nenhum `claude` ou `kiro-cli` roda nesta
-> tarefa.
+> **Mudança de 2026-12-03 (decisão do usuário):** ainda não há conta da
+> Atlassian. O portão vira conferência adiada. A fatia é construída com
+> respostas montadas a partir da documentação pública da Atlassian, e esta
+> tarefa entrega o teste que confere tudo contra um site real quando houver
+> conta. Nenhum Confluence real é chamado nesta tarefa nem em teste nenhum
+> que rode por padrão.
 
 **Files:**
 - Modify: este plano, seção "Achados da Tarefa 1"
 - Create: `internal/knowledge/confluence/testdata/` com `page.json`,
-  `page_v2.json` (versão maior), `search.json`, `search_page2.json`,
-  `account.json`, `spaces.json` e `429.txt` (cabeçalhos)
+  `page_v2.json` (mesma página, versão maior), `search.json`,
+  `search_page2.json`, `account.json`, `spaces.json` e `429.txt` (cabeçalhos)
+- Create: `internal/knowledge/confluence/live_test.go` (build tag
+  `confluence_live`), `scripts/conferir-confluence.sh`
 
-- [ ] **Step 1: Montar o roteiro com o usuário.** O usuário guarda site, e-mail
-  e token em variáveis do shell dele (`read -s TOKEN`). O implementador só
-  mostra os `curl -u "$EMAIL:$TOKEN"` a rodar, um por item da tabela, e nunca
-  vê nem registra o token.
-- [ ] **Step 2: Rodar os itens 1 a 6** numa página e num espaço de teste que o
-  usuário escolher. Para o item 5, só ler a documentação ou os cabeçalhos de
-  uma resposta normal (`X-RateLimit-*`, se houver). Não forçar 429.
-- [ ] **Step 3: Gravar as respostas em `testdata/`, anonimizadas.** Troque o
-  site por `exemplo.atlassian.net`, os ids por números pequenos, os títulos e
-  o texto por texto sintético, e a conta por `Pessoa Exemplo`. Mantenha
-  exatamente a forma: nomes de campo, aninhamento e tipos.
-- [ ] **Step 4: Preencher a coluna "Achado" da tabela,** com o caminho exato e
-  os nomes de campo exatos. O que não der para confirmar fica escrito "não
-  confirmado", junto com a escolha feita.
-- [ ] **Step 5: Se o corpo ADF não estiver disponível** e só houver `storage`
-  (XHTML), anote isso. A Tarefa 4 troca o leitor (veja a contingência lá).
+- [ ] **Step 1: Ler a documentação, agora (não de memória).** Use a
+  documentação pública da Atlassian para cada item da tabela: Confluence Cloud
+  REST API v2 (`GET /wiki/api/v2/pages/{id}`, `GET /wiki/api/v2/spaces`), REST
+  API v1 (`GET /wiki/rest/api/content/search` com CQL, `GET
+  /wiki/rest/api/user/current`), a página de limites de taxa e o formato do
+  link curto `/wiki/x/…`. Guarde a URL da página usada em cada item.
+- [ ] **Step 2: Montar as respostas em `testdata/`** com a forma da
+  documentação (nomes de campo, aninhamento e tipos exatos dos exemplos e
+  esquemas) e conteúdo sintético: site `exemplo.atlassian.net`, ids pequenos,
+  títulos e textos inventados, conta `Pessoa Exemplo`. O corpo de `page.json`
+  vem em `atlas_doc_format` (ADF dentro de string), como a documentação mostra.
+  Se a documentação não deixar claro se ADF vem nesse endpoint, monte em ADF e
+  anote; a contingência `storage` da Tarefa 4 continua valendo.
+- [ ] **Step 3: Preencher a coluna "Achado"** com o caminho exato, os nomes de
+  campo exatos e, em cada linha, "da documentação, não conferido ao vivo" e a
+  URL. O que a documentação não responder fica "não confirmado", com a escolha
+  feita.
+- [ ] **Step 4: Escrever a conferência ao vivo.** `live_test.go`, com
+  `//go:build confluence_live`, lê `CONFLUENCE_SITE`, `CONFLUENCE_EMAIL` e
+  `CONFLUENCE_TOKEN`, mais `CONFLUENCE_PAGE` (id de uma página de teste) e
+  `CONFLUENCE_SPACE` (chave). Para os itens 1, 2, 3 e 6 ele faz a requisição
+  real e compara a **forma** da resposta com o arquivo de `testdata/`: cada
+  caminho de campo que o decodificador usa existe e tem o mesmo tipo JSON.
+  Para o item 4, se `CONFLUENCE_SHORT` vier, confere que o `Location` dá o id.
+  O item 5 só registra os cabeçalhos `Retry-After`/`X-RateLimit-*` que vierem.
+  A saída lista cada item como `ok`, `diferente: <caminho> (<tipo esperado> ≠
+  <tipo achado>)` ou `ausente: <caminho>`, e nunca imprime o token, o
+  cabeçalho `Authorization` nem o corpo das páginas. Sem as variáveis, o teste
+  se pula com `t.Skip`. Um teste comum (sem tag) cobre a função que compara as
+  formas (`TestShapeDiff`), com dois JSON sintéticos.
+- [ ] **Step 5: Escrever `scripts/conferir-confluence.sh`.** Pede site,
+  e-mail, id da página, chave do espaço e, opcional, um link curto, e lê o
+  token com `read -rs` (nada vai para o histórico nem para a tela). Exporta as
+  variáveis só para o `go test -tags confluence_live -run TestLive -count=1 -v
+  ./internal/knowledge/confluence/` e termina dizendo o que fazer se algo vier
+  `diferente` ou `ausente`: ajustar o decodificador e o `testdata/` e rodar de
+  novo. `bash -n` passa. Não rode o script.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add docs/superpowers/plans/2026-12-01-conhecimento-fatia-1.md internal/knowledge/confluence/testdata/
-git commit -m "docs(plano): achados da API do Confluence e respostas gravadas anonimizadas (NAC-78)"
+git add docs/superpowers/plans/2026-12-01-conhecimento-fatia-1.md internal/knowledge/confluence/ scripts/conferir-confluence.sh
+git commit -m "docs(plano): respostas do Confluence pela documentação e conferência ao vivo pronta (NAC-78)"
 ```
+
+> Tarefas 1 a 7 na Parte A. Da Tarefa 8 em diante o decodificador e o
+> simulado seguem estes arquivos; quando o usuário rodar o script e algo vier
+> diferente, a correção é no decodificador e no `testdata/`.
 
 ---
 
@@ -276,11 +303,11 @@ git commit -m "feat(agentcore): hooks vindos da pasta do conhecimento não criam
 
 ---
 
-### Task 3: Migração 025, domínio, configuração e registros
+### Task 3: Migração 027, domínio, configuração e registros
 
 **Files:**
-- Create: `internal/store/migrations/025_knowledge.sql`, `internal/domain/knowledge.go`, `internal/store/knowledge_log.go`
-- Modify: `internal/domain/readiness.go` (`Settings` e `DefaultSettings`), `internal/api/config.go` (validação), `internal/store/store_test.go` (`user_version` 25)
+- Create: `internal/store/migrations/027_knowledge.sql`, `internal/domain/knowledge.go`, `internal/store/knowledge_log.go`
+- Modify: `internal/domain/readiness.go` (`Settings` e `DefaultSettings`), `internal/api/config.go` (validação), `internal/store/store_test.go` (`user_version` 27)
 - Test: `internal/store/knowledge_log_test.go`, `internal/api/config_test.go` (casos novos)
 
 **Interfaces:**
@@ -311,7 +338,7 @@ git commit -m "feat(agentcore): hooks vindos da pasta do conhecimento não criam
 
 - [ ] **Step 1: Escrever os testes**
 
-- `store_test.go`: o `user_version` esperado passa de 24 para 25.
+- `store_test.go`: o `user_version` esperado passa de 26 para 27.
 - `TestKnowledgeTablesNoTeamTriggers`: `SELECT name FROM sqlite_master WHERE type='trigger' AND sql LIKE '%knowledge_%'` volta vazio.
 - `TestKnowledgeFTS5Available`: inserir em `knowledge_fts` com `rowid=7` e achar com `MATCH 'acao*'` o texto "Ação" (o `remove_diacritics` funciona).
 - `TestInterestUniqueGlobal`: duas linhas iguais com `project_id NULL` dão erro de UNIQUE.
@@ -340,7 +367,7 @@ Expected: PASS
 
 ```bash
 git add internal/store/ internal/domain/ internal/api/config.go internal/api/config_test.go
-git commit -m "feat(store): migração 025 da curadoria, registros de varredura e pergunta e configuração do Second Brain (NAC-78)"
+git commit -m "feat(store): migração 027 da curadoria, registros de varredura e pergunta e configuração do Second Brain (NAC-78)"
 ```
 
 ---
@@ -1140,9 +1167,9 @@ git commit -m "feat(knowledge): ida à fonte quando a curadoria tem pouco e rota
 
 ---
 
-### Task 15: Verificação do Kiro sem tela com o usuário (portão)
+### Task 15: Verificação do Kiro sem tela (portão, rodado pelo controlador)
 
-> **Portão.** Só com o aval do usuário, porque gasta créditos do Kiro. O
+> **Portão.** Gasta créditos do Kiro; o usuário deu o aval em 2026-12-03, e quem roda é o controlador. O
 > implementador subagente **para aqui** e devolve ao controlador. Nenhum
 > `claude` roda nesta tarefa.
 
@@ -1437,7 +1464,17 @@ real.
 
 - [ ] **Step 5: Conferir os 10 objetivos e a lista "O que seria um fracasso" da spec,** um por um, no relatório: cada item com o teste ou o passo do roteiro que o prova.
 
-- [ ] **Step 6: Suíte inteira**
+- [ ] **Step 6: CHANGELOG e manual.** Em `CHANGELOG.md`, "Ainda não
+  lançado": o Second Brain (`/conhecimento`), a base marcada, o agendador, a
+  pergunta, `nobre blocos`, `nobre conhecimento` e `{{bloco.N}}`; e, em
+  "Atenção ao atualizar", a migração local 027 e **que o cliente do
+  Confluence ainda não rodou contra um site real** (montado pela documentação;
+  rode `scripts/conferir-confluence.sh` antes de confiar). Em `docs/manual.md`,
+  os comandos novos na referência e uma seção curta do Second Brain com o
+  mesmo aviso e o script. Commit `docs: Second Brain no CHANGELOG e no manual
+  (NAC-78)`.
+
+- [ ] **Step 7: Suíte inteira**
 
 Run: `make test`
 Expected: PASS (go vet, Go, web, `install.sh` e notas de versão)
