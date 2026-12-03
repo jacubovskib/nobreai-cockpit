@@ -584,15 +584,13 @@ type packInput struct {
 	ProjectID *int64  `json:"project_id"`
 }
 
-// read lê o pacote; o nome é obrigatório. Em caso de erro já respondeu.
+// read lê o pacote, com o nome sem espaços nas pontas. Em caso de erro já
+// respondeu.
 func (in *packInput) read(w http.ResponseWriter, r *http.Request) bool {
 	if !readJSON(w, r, in) {
 		return false
 	}
-	if in.Name = strings.TrimSpace(in.Name); in.Name == "" {
-		writeError(w, http.StatusBadRequest, "nome obrigatório")
-		return false
-	}
+	in.Name = strings.TrimSpace(in.Name)
 	return true
 }
 
@@ -623,7 +621,8 @@ func (s *server) verified(ids []int64) (in []domain.KnowledgeBlock, excluded []i
 
 // knowledgeRender é o "Ver o que o agente lê" e o tamanho do pacote: o texto
 // montado (blocks.Pack) só com os Verificados, os tokens estimados e os ids
-// que ficaram de fora. Só lê o store: funciona no modo demo.
+// que ficaram de fora. O nome pode vir vazio (a tela o edita e pede o
+// tamanho a cada mudança). Só lê o store: funciona no modo demo.
 func (s *server) knowledgeRender(w http.ResponseWriter, r *http.Request) {
 	var in packInput
 	if !in.read(w, r) {
@@ -650,6 +649,10 @@ func (s *server) knowledgeRender(w http.ResponseWriter, r *http.Request) {
 func (s *server) knowledgeSavePrompt(w http.ResponseWriter, r *http.Request) {
 	var in packInput
 	if !in.read(w, r) {
+		return
+	}
+	if in.Name == "" {
+		writeError(w, http.StatusBadRequest, "nome obrigatório")
 		return
 	}
 	bs, _, err := s.verified(in.BlockIDs)

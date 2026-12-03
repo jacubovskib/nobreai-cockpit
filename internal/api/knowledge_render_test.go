@@ -118,7 +118,10 @@ func TestKnowledgeRenderExcludes(t *testing.T) {
 		!strings.Contains(rec.Body.String(), `"excluded":[]`) {
 		t.Fatalf("sem blocos: %d %s", rec.Code, rec.Body)
 	}
-	if rec := a.req(t, "POST", "/api/knowledge/render", map[string]any{"name": "  ", "block_ids": []int64{s.a}}); rec.Code != 400 {
+	// O nome pode vir vazio: o tamanho continua respondendo enquanto a tela
+	// o edita.
+	rec = a.req(t, "POST", "/api/knowledge/render", map[string]any{"name": "  ", "block_ids": []int64{s.a}})
+	if got := decode[knowledgeRenderJSON](t, rec); rec.Code != 200 || got.Text != blocks.Pack("", []blocks.Cite{store.CiteOf(vb[s.a])}) {
 		t.Fatalf("sem nome: %d %s", rec.Code, rec.Body)
 	}
 }
