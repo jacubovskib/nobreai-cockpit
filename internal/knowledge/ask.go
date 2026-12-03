@@ -421,6 +421,9 @@ func (a *Asker) wantSource(job askJob) bool {
 	if job.onlyVerified || a.Source == nil || (!job.forceSource && (!job.goToSource || len(job.hits) >= sourceMinHits)) {
 		return false
 	}
+	if TextCQL(blocks.Terms(job.question)) == "" {
+		return false // só símbolos: não há o que buscar no Confluence
+	}
 	c, err := a.St.GetKnowledgeConnection()
 	if err != nil {
 		a.logf("conhecimento: lendo a conexão: %v", err)
@@ -464,7 +467,7 @@ func (a *Asker) goToSource(ctx context.Context, ask *domain.KnowledgeAsk, job *a
 		a.refuseConn(cr)
 		a.logf("conhecimento: pergunta %d: o Confluence recusou o token na ida à fonte; a resposta usa só a curadoria", ask.ID)
 	case err != nil:
-		a.logf("conhecimento: pergunta %d, ida à fonte: %s", ask.ID, a.clean(err.Error()))
+		a.logf("conhecimento: pergunta %d, ida à fonte: %s", ask.ID, scrubText(err.Error(), cr))
 	}
 	hits, err := a.St.SearchKnowledge(job.query)
 	if err != nil {
@@ -533,7 +536,7 @@ func (a *Asker) readSource(ctx context.Context, askID int64, src Source, cr Cred
 		case errors.Is(err, ErrAuth), errors.Is(err, ErrTransient), errors.As(err, &rl):
 			return applied, err
 		case errors.As(err, &gone), errors.As(err, &rq):
-			a.logf("conhecimento: pergunta %d, página %s: %s", askID, ref.ID, a.clean(err.Error()))
+			a.logf("conhecimento: pergunta %d, página %s: %s", askID, ref.ID, scrubText(err.Error(), cr))
 			continue
 		case err != nil:
 			return applied, err

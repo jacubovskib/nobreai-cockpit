@@ -257,6 +257,19 @@ func TestNoSourceWhenOnlyVerified(t *testing.T) {
 	}
 }
 
+// Pergunta só de símbolos não tem o que buscar: nem com ForceSource ela é
+// marcada como ida à fonte.
+func TestNoSourceWithoutWords(t *testing.T) {
+	e := newSweepEnv(t)
+	a, _ := e.asker()
+	if got := e.ask(a, knowledge.AskRequest{Question: "??? !!!", AllScopes: true, ForceSource: true}); got.WentToSource || got.Status != "pronta" {
+		t.Fatalf("pergunta = %+v", got)
+	}
+	if reqs := e.f.Requests(); len(reqs) != 0 {
+		t.Fatalf("o Confluence recebeu %q", reqs)
+	}
+}
+
 func TestNoSourceWhenSettingOff(t *testing.T) {
 	e := newSweepEnv(t)
 	a, _ := e.asker()
