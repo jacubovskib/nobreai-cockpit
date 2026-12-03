@@ -338,3 +338,14 @@ func TestBlocksByIDOnlyForWeb(t *testing.T) {
 		t.Fatalf("BlocksByID chamado %d vezes em knowledge.go; só a rota GET /api/knowledge/asks/{id}", n)
 	}
 }
+
+// A pergunta feita com o Cockpit encerrando dá 503, não 500.
+func TestAskRouteClosing(t *testing.T) {
+	a := newKnowledgeAPI(t)
+	as := a.withAsker(t, &askRunner{})
+	as.Close()
+	rec := a.req(t, "POST", "/api/knowledge/asks", map[string]any{"question": "pagamento"})
+	if rec.Code != 503 || decode[map[string]string](t, rec)["error"] != "o Cockpit está encerrando" {
+		t.Fatalf("encerrando: %d %s", rec.Code, rec.Body)
+	}
+}

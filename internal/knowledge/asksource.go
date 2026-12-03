@@ -6,6 +6,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
+	"github.com/nobretech/nobreai-cockpit/internal/memory"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
@@ -22,8 +23,10 @@ func (a *Asker) wantSource(job askJob) bool {
 	if job.onlyVerified || a.Source == nil || (!job.forceSource && (!job.goToSource || len(job.hits) >= sourceMinHits)) {
 		return false
 	}
-	if TextCQL(blocks.Terms(job.question)) == "" {
-		return false // só símbolos: não há o que buscar no Confluence
+	if !memory.Significant(job.question) {
+		// Só símbolos ou só palavras vazias ("de a o"): não há o que buscar
+		// no site inteiro.
+		return false
 	}
 	c, err := a.St.GetKnowledgeConnection()
 	if err != nil {
@@ -153,7 +156,7 @@ func (a *Asker) readSource(ctx context.Context, askID int64, src Source, cr Cred
 		}
 		ins, origin := coveredBy(interests, sourceID, ref.ID, space)
 		if _, _, err := a.St.ApplyPage(store.PageInput{
-			SourceID: sourceID, ExternalID: ref.ID, Title: p.Title, SpaceKey: p.SpaceKey, URL: p.URL,
+			SourceID: sourceID, ExternalID: ref.ID, Title: p.Title, SpaceKey: space, URL: p.URL,
 			Version: p.Version, ModifiedAt: p.ModifiedAt, Blocks: bs, Truncated: truncated,
 			InterestIDs: ins, Origin: origin,
 		}, a.now()); err != nil {

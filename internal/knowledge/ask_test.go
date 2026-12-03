@@ -940,7 +940,8 @@ func TestAskCancelAfterRunBeforeDecision(t *testing.T) {
 // busca de texto.
 type stubSource struct {
 	Source
-	searches atomic.Int32
+	searches    atomic.Int32
+	noPageSpace bool // a leitura da página vem sem a chave do espaço
 }
 
 func (s *stubSource) Search(ctx context.Context, cql, cursor string) (SearchPage, error) {
@@ -950,7 +951,11 @@ func (s *stubSource) Search(ctx context.Context, cql, cursor string) (SearchPage
 
 func (s *stubSource) Page(ctx context.Context, id string) (Page, error) {
 	body := `{"version":1,"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"rodizio de plantao achado"}]}]}`
-	return Page{PageRef: PageRef{ID: id, Title: "Achada", SpaceKey: "OPS", Version: 1, ModifiedAt: time.Now()},
+	space := "OPS"
+	if s.noPageSpace {
+		space = ""
+	}
+	return Page{PageRef: PageRef{ID: id, Title: "Achada", SpaceKey: space, Version: 1, ModifiedAt: time.Now()},
 		URL: "https://exemplo.atlassian.net/wiki/spaces/OPS/pages/" + id, Body: []byte(body)}, nil
 }
 
@@ -996,5 +1001,31 @@ func TestStoreHasNoUnverifiedReader(t *testing.T) {
 	typ := reflect.TypeOf((*Store)(nil)).Elem()
 	if _, ok := typ.MethodByName("BlocksByID"); ok {
 		t.Fatal("knowledge.Store expõe BlocksByID, que ignora a regra Verificado")
+	}
+}
+
+// Se a leitura vem sem a chave do espaço, vale a da busca: a mesma que
+// decidiu a cobertura vai para o documento.
+func TestSourceSpaceKeyFallback(t *testing.T) {
+	e := newAskEnv(t)
+	src := &stubSource{noPageSpace: true}
+	e.a.Source = func() (Source, Creds, error) {
+		return src, Creds{Site: "https://exemplo.atlassian.net", Email: "pessoa@exemplo.com", Token: "tok-x"}, nil
+	}
+	if err := e.st.PutKnowledgeConnection(domain.KnowledgeConnection{Site: "https://exemplo.atlassian.net", State: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	in, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: e.src, Kind: "espaco", Value: "OPS"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask, _ := e.start(AskRequest{Question: "rodizio de plantao", AllScopes: true})
+	e.wait(ask.ID)
+	docs, err := e.st.ListDocuments(store.DocFilter{AllScopes: true})
+	if err != nil || len(docs) != 1 {
+		t.Fatalf("documentos = %+v, %v", docs, err)
+	}
+	if d := docs[0]; d.SpaceKey != "OPS" || d.Status != domain.DocVerificado || d.Origin != "base" {
+		t.Fatalf("documento = %+v (item %d)", d, in.ID)
 	}
 }

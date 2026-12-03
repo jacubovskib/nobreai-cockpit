@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
@@ -29,19 +30,24 @@ var citeFirst = regexp.MustCompile(`(?m)^\[(b\d+)\]`)
 type srcRunner struct {
 	mu      sync.Mutex
 	prompts []string
+	answer  string // "" = "Resposta [1]."
 }
 
 func (r *srcRunner) Run(ctx context.Context, argv []string, dir string, env []string) ([]byte, []byte, int, error) {
 	prompt := argv[slices.Index(argv, "-p")+1]
 	r.mu.Lock()
 	r.prompts = append(r.prompts, prompt)
+	answer := r.answer
 	r.mu.Unlock()
+	if answer == "" {
+		answer = "Resposta [1]."
+	}
 	id := ""
 	if m := citeFirst.FindStringSubmatch(prompt); m != nil {
 		id = m[1]
 	}
 	return []byte(`{"is_error":false,"modelUsage":{"m":{"inputTokens":10,"outputTokens":5}},"structured_output":` +
-		`{"situacao":"ok","resposta":"Resposta [1].","citacoes":[{"n":1,"bloco":"` + id + `"}]}}`), nil, 0, nil
+		`{"situacao":"ok","resposta":"` + answer + `","citacoes":[{"n":1,"bloco":"` + id + `"}]}}`), nil, 0, nil
 }
 
 func (r *srcRunner) all() []string {
@@ -456,5 +462,90 @@ func TestSourceCancelSkipsAgent(t *testing.T) {
 	}
 	if n := len(run.all()); n != 0 {
 		t.Fatalf("o agente rodou %d vez(es) depois do cancelamento", n)
+	}
+}
+
+// O aviso do token recusado cabe nos 4.000 caracteres: a resposta é cortada
+// antes dele.
+func TestSourceAuthNoticeFitsLimit(t *testing.T) {
+	e := newSweepEnv(t)
+	a, run := e.asker()
+	run.answer = strings.Repeat("a", 3996) + " [1]."
+	e.space("ENG")
+	e.fakePage("1", "Guia", "ENG", "O rodizio de plantao muda toda semana.")
+	e.sweepOnce("")
+	e.setConn("ok")
+	e.f.Auth(sEmail, "outro-token")
+	got := e.ask(a, knowledge.AskRequest{Question: "rodizio de plantao", AllScopes: true})
+	if n := utf8.RuneCountInString(got.Answer); got.Status != "pronta" || n != 4000 || !strings.HasSuffix(got.Answer, "\n\n"+msgSourceAuth) {
+		t.Fatalf("resposta com %d caracteres: %+v", n, got.Status)
+	}
+}
+
+// Página recusada que a busca da ida à fonte devolve não é lida de novo e
+// continua recusada.
+func TestSourceSkipsRefusedPage(t *testing.T) {
+	e := newSweepEnv(t)
+	a, _ := e.asker()
+	e.fakePage("50", "Escala", "OPS", "rodizio de plantao")
+	e.ask(a, knowledge.AskRequest{Question: "rodizio de plantao", AllScopes: true})
+	d := e.doc("50")
+	if err := e.st.ReviewDocument(d.ID, "recusar", nil, t0); err != nil {
+		t.Fatal(err)
+	}
+	reads := e.f.PageReads()
+	if got := e.ask(a, knowledge.AskRequest{Question: "rodizio de plantao", AllScopes: true}); !got.WentToSource || got.Status != "pronta" {
+		t.Fatalf("pergunta = %+v", got)
+	}
+	if n := e.f.PageReads(); n != reads {
+		t.Fatalf("a recusada foi lida de novo: %d leituras, antes %d", n, reads)
+	}
+	if got, _, _, err := e.st.GetDocument(d.ID); err != nil || got.Status != domain.DocRecusado {
+		t.Fatalf("a recusada = %+v, %v", got, err)
+	}
+}
+
+// Um 429 durante a ida à fonte encerra a leitura: a pergunta responde com a
+// curadoria, sem erro, e a conexão fica como estava.
+func TestSourceRateLimitStops(t *testing.T) {
+	e := newSweepEnv(t)
+	a, _ := e.asker()
+	for _, id := range []string{"50", "51", "52"} {
+		e.fakePage(id, "Escala "+id, "OPS", "rodizio de plantao")
+	}
+	var once sync.Once
+	e.setOnPage(func(string) { once.Do(func() { e.f.FailNext(429, 30*time.Second) }) })
+	got := e.ask(a, knowledge.AskRequest{Question: "rodizio de plantao", AllScopes: true})
+	if got.Status != "pronta" || got.Error != "" || !got.WentToSource {
+		t.Fatalf("pergunta = %+v", got)
+	}
+	pageGets := 0
+	for _, r := range e.f.Requests() {
+		if strings.HasPrefix(r, "GET /wiki/api/v2/pages/") {
+			pageGets++
+		}
+	}
+	if pageGets != 1 {
+		t.Fatalf("leituras de página depois do 429: %d, quero só a que falhou", pageGets)
+	}
+	if c := e.conn(); c.State != "ok" {
+		t.Fatalf("conexão = %+v", c)
+	}
+	if n := len(e.docs()); n != 0 {
+		t.Fatalf("documentos = %d", n)
+	}
+}
+
+// Pergunta só de palavras vazias ("de a o") não vai à fonte, nem com
+// ForceSource: buscaria o site inteiro por elas.
+func TestNoSourceOnlyStopwords(t *testing.T) {
+	e := newSweepEnv(t)
+	a, _ := e.asker()
+	e.fakePage("50", "De a o", "OPS", "de a o")
+	if got := e.ask(a, knowledge.AskRequest{Question: "de a o", AllScopes: true, ForceSource: true}); got.WentToSource || got.Status != "pronta" {
+		t.Fatalf("pergunta = %+v", got)
+	}
+	if reqs := e.f.Requests(); len(reqs) != 0 {
+		t.Fatalf("o Confluence recebeu %q", reqs)
 	}
 }

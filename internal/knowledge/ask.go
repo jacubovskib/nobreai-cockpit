@@ -97,7 +97,8 @@ const (
 var (
 	errAskCanceled = errors.New("pergunta cancelada")
 	errAskStopped  = errors.New(stoppedMessage)
-	errAskClosed   = errors.New("o Cockpit está encerrando")
+	// ErrAskClosed é a pergunta feita com o daemon encerrando (503 na API).
+	ErrAskClosed = errors.New("o Cockpit está encerrando")
 )
 
 // ChooseAgent escolhe quem responde pela configuração (auto, claude ou kiro)
@@ -232,7 +233,7 @@ func (a *Asker) Start(ctx context.Context, req AskRequest) (domain.KnowledgeAsk,
 // duas perguntas nunca passam juntas pela conferência.
 func (a *Asker) startLocked(q string, req AskRequest, job askJob) (domain.KnowledgeAsk, []domain.KnowledgeBlock, error) {
 	if a.closed {
-		return domain.KnowledgeAsk{}, nil, errAskClosed
+		return domain.KnowledgeAsk{}, nil, ErrAskClosed
 	}
 	if a.cur != nil {
 		return domain.KnowledgeAsk{}, nil, ErrAskRunning
@@ -301,7 +302,9 @@ func (a *Asker) run(ctx context.Context, r *askRun, ask domain.KnowledgeAsk, job
 	if refused && ask.Status == askReady && ask.Answer != "" {
 		// A resposta vazia é "sem citação" (a página não a mostra): o aviso
 		// não a transforma em resposta. A conexão já diz "token recusado".
-		ask.Answer += "\n\n" + msgSourceAuth
+		// A resposta é cortada antes, para o total caber nos 4.000.
+		notice := "\n\n" + msgSourceAuth
+		ask.Answer = cutRunes(ask.Answer, maxAnswerRunes-utf8.RuneCountInString(notice)) + notice
 	}
 	// O fim é decidido com a trava. Um Cancel que chegou antes (mesmo depois
 	// de o agente responder) vence; um que chega depois não muda nada e

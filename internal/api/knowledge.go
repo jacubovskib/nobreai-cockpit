@@ -94,6 +94,8 @@ func writeKnowledgeError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusPreconditionFailed, msgNoLogin)
 	case errors.Is(err, knowledge.ErrNoCreds):
 		writeError(w, http.StatusPreconditionFailed, err.Error()) // arquivo aberto ou ilegível: o motivo
+	case errors.Is(err, knowledge.ErrAskClosed):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, knowledge.ErrNoAgent):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	case errors.Is(err, store.ErrInterestExists), errors.Is(err, store.ErrDocChanged), errors.Is(err, knowledge.ErrAskRunning):

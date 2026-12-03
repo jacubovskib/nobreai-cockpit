@@ -82,6 +82,18 @@ func jaccard(wa, wb map[string]bool) float64 {
 // usadas na similaridade; quem compara muitas vezes calcula uma vez só.
 func Words(s string) map[string]bool { return wordSet(s) }
 
+// Significant diz se o texto tem ao menos uma palavra que não é vazia. Words
+// cai nas palavras vazias quando só há delas; quem não deve buscar por elas
+// (a ida à fonte de uma pergunta) confere aqui antes.
+func Significant(s string) bool {
+	for _, w := range strings.Fields(Normalize(s)) {
+		if !stopwords[w] {
+			return true
+		}
+	}
+	return false
+}
+
 // stopwords são palavras vazias do português ignoradas na similaridade; sem
 // isso "antes do commit" x "antes de commitar" ficaria abaixo do limiar 0,6.
 var stopwords = map[string]bool{
