@@ -588,13 +588,14 @@ type packInput struct {
 	ProjectID *int64  `json:"project_id"`
 }
 
-// read lê o pacote, com o nome sem espaços nas pontas. Em caso de erro já
+// read lê o pacote, com o nome numa linha só (os espaços e quebras de linha
+// viram um espaço): ele vai ao cabeçalho "Contexto:". Em caso de erro já
 // respondeu.
 func (in *packInput) read(w http.ResponseWriter, r *http.Request) bool {
 	if !readJSON(w, r, in) {
 		return false
 	}
-	in.Name = strings.TrimSpace(in.Name)
+	in.Name = strings.Join(strings.Fields(in.Name), " ")
 	return true
 }
 

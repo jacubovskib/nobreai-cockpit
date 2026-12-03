@@ -217,3 +217,96 @@ func TestSaveAsPromptSlugSuffix(t *testing.T) {
 		t.Fatal("um pedido recusado gravou o prompt")
 	}
 }
+
+// Continuar e o render com card mandam o texto ao agente do card: um bloco de
+// outro projeto é "não está disponível"; o global entra. Sem card (a prévia
+// do usuário), os dois entram.
+func TestPromptRenderBlockVarCardScope(t *testing.T) {
+	a := newKnowledgeAPI(t)
+	card := a.card(t) // projeto api
+	other, err := a.st.CreateProject("outro", "/w/outro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := a.blockIDs(t, a.seed(t, a.space(t, "ENG", nil).ID, "1", "Global", 1, "bloco global"))[0]
+	o := a.blockIDs(t, a.seed(t, a.space(t, "OPS", &other.ID).ID, "2", "Do outro", 1, "bloco do outro projeto"))[0]
+	body := ref(g) + "\n" + ref(o)
+	if rec := a.req(t, "POST", "/api/prompts", map[string]any{"name": "Escopo", "slug": "escopo", "body": body}); rec.Code != 201 {
+		t.Fatalf("criar: %d %s", rec.Code, rec.Body)
+	}
+	scoped := a.lineOf(t, g) + "\n(bloco " + strconv.FormatInt(o, 10) + " não está disponível)"
+
+	rec := a.req(t, "POST", "/api/cards/"+card.Key+"/continue/preview", map[string]any{"prompt_slug": "escopo"})
+	if got := decode[map[string]string](t, rec)["text"]; rec.Code != 200 || got != scoped {
+		t.Fatalf("Continuar: %d %q\nquero %q", rec.Code, got, scoped)
+	}
+	rec = a.req(t, "POST", "/api/prompts/escopo/render", map[string]any{"card": card.Key})
+	if got := decode[map[string]string](t, rec)["text"]; got != scoped {
+		t.Fatalf("render com card = %q", got)
+	}
+	rec = a.req(t, "POST", "/api/prompts/escopo/render", map[string]any{})
+	if got := decode[map[string]string](t, rec)["text"]; got != a.lineOf(t, g)+"\n"+a.lineOf(t, o) {
+		t.Fatalf("prévia sem card = %q", got)
+	}
+}
+
+// Página recusada (Curadoria "tirar"): o bloco é "não está disponível".
+func TestPromptRenderBlockVarRefused(t *testing.T) {
+	a := newKnowledgeAPI(t)
+	doc := a.seed(t, a.space(t, "ENG", nil).ID, "1", "Recusada", 1, "delta recusado")
+	id := a.blockIDs(t, doc)[0]
+	if rec := a.req(t, "POST", "/api/knowledge/documents/"+strconv.FormatInt(doc, 10)+"/review", map[string]any{"action": "tirar"}); rec.Code != 200 {
+		t.Fatalf("tirar: %d %s", rec.Code, rec.Body)
+	}
+	rec := a.req(t, "POST", "/api/prompts/render", map[string]any{"body": ref(id)})
+	if got := decode[map[string]string](t, rec)["text"]; got != "(bloco "+strconv.FormatInt(id, 10)+" não está disponível)" {
+		t.Fatalf("recusada = %q", got)
+	}
+	got := decode[knowledgeRenderJSON](t, a.req(t, "POST", "/api/knowledge/render", map[string]any{"name": "P", "block_ids": []int64{id}}))
+	if strings.Contains(got.Text, "delta") || !reflect.DeepEqual(got.Excluded, []int64{id}) {
+		t.Fatalf("render do pacote = %+v", got)
+	}
+}
+
+// Um {{card.id}} no texto, no título ou na seção do bloco entra como está:
+// o valor de uma variável nunca é lido de novo como modelo.
+func TestPromptRenderBlockVarLiteral(t *testing.T) {
+	a := newKnowledgeAPI(t)
+	card := a.card(t)
+	it := a.space(t, "ENG", nil)
+	src, err := a.st.EnsureKnowledgeSource("https://exemplo.atlassian.net", testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := "use {{card.id}} no commit"
+	doc, _, err := a.st.ApplyPage(store.PageInput{SourceID: src, ExternalID: "9", Title: "Guia {{card.id}}", SpaceKey: "ENG",
+		URL: "https://exemplo.atlassian.net/wiki/spaces/ENG/pages/9", Version: 1, ModifiedAt: testNow,
+		Blocks:      []blocks.Block{{SectionPath: "Seção {{card.id}}", SectionN: 1, Ordinal: 0, Text: tx, Hash: blocks.Hash(tx)}},
+		InterestIDs: []int64{it.ID}, Origin: "base"}, testNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := a.blockIDs(t, doc)[0]
+	rec := a.req(t, "POST", "/api/prompts/render", map[string]any{"card": card.Key, "body": "{{card.id}} " + ref(id)})
+	got := decode[map[string]string](t, rec)["text"]
+	want := card.Key + " " + a.lineOf(t, id)
+	if rec.Code != 200 || got != want || strings.Count(got, "{{card.id}}") != 3 {
+		t.Fatalf("literal: %d %q\nquero %q", rec.Code, got, want)
+	}
+}
+
+// O nome do pacote vai ao cabeçalho numa linha só, no render e no prompt salvo.
+func TestKnowledgeRenderNameOneLine(t *testing.T) {
+	a := newKnowledgeAPI(t)
+	s := newRenderScene(t, a)
+	name := "Plano\n\nde  pagamentos\r\n"
+	got := decode[knowledgeRenderJSON](t, a.req(t, "POST", "/api/knowledge/render", map[string]any{"name": name, "block_ids": []int64{s.a}}))
+	header := strings.SplitN(got.Text, "\n", 2)[0]
+	if header+"\n" != blocks.Pack("Plano de pagamentos", nil) {
+		t.Fatalf("render: cabeçalho = %q", header)
+	}
+	p := a.saveAsPrompt(t, map[string]any{"name": name, "block_ids": []int64{s.a}})
+	if p.Body != blocks.Pack("Plano de pagamentos", nil)+ref(s.a)+"\n" || p.Name != "Plano de pagamentos" {
+		t.Fatalf("salvo = %+v", p)
+	}
+}

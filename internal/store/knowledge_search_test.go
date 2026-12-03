@@ -715,7 +715,7 @@ func TestBlockVars(t *testing.T) {
 	n := func(id int64) string { return fmt.Sprint(id) }
 	body := "{{bloco." + n(fx.a) + "}} {{ bloco.0" + n(fx.b) + " }} {{bloco." + n(fx.c) + "}} {{bloco." + n(fx.eco) + "}}" +
 		" {{bloco." + n(fx.f) + "}} {{bloco.9999}} {{bloco.99999999999999999999}} {{card.id}}"
-	v, err := fx.e.s.BlockVars(body)
+	v, err := fx.e.s.BlockVars(body, BlockRule{AllScopes: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,63 @@ func TestBlockVars(t *testing.T) {
 	if !reflect.DeepEqual(map[string]string(v), want) {
 		t.Fatalf("BlockVars =\n%v\nquero\n%v", v, want)
 	}
-	if v, err := fx.e.s.BlockVars("sem blocos {{card.id}}"); err != nil || len(v) != 0 {
+	if v, err := fx.e.s.BlockVars("sem blocos {{card.id}}", BlockRule{AllScopes: true}); err != nil || len(v) != 0 {
 		t.Fatalf("sem refs = %v, %v", v, err)
+	}
+}
+
+// TestBlockVarsScope: no texto que vai ao agente pelo card, só o escopo do
+// projeto do card (CardBlockRule). Um bloco de outro projeto, Verificado ou
+// em revisão, é "não está disponível", como um inexistente.
+func TestBlockVarsScope(t *testing.T) {
+	e := newKEnv(t)
+	p, _ := e.s.CreateProject("app", "/w/app")
+	q, _ := e.s.CreateProject("solo", "/w/solo")
+	global := e.interest(nil, "espaco", "ENG")
+	ofP := e.interest(&p.ID, "espaco", "PRJ")
+	gDoc := e.apply(e.input("G", 1, "Global", kBlocks("bloco global"), "base", global.ID), kNow, ApplyNovo)
+	pDoc := e.apply(e.input("P", 1, "De P", kBlocks("bloco de p"), "base", ofP.ID), kNow, ApplyNovo)
+	rDoc := e.apply(e.input("R", 1, "Revisão de P", kBlocks("bloco r"), "base", ofP.ID), kNow, ApplyNovo)
+	e.apply(e.input("R", 2, "Revisão de P nova", kBlocks("bloco r novo"), "base", ofP.ID), kNow, ApplyParaRevisar)
+	first := func(doc int64) domain.KnowledgeBlock {
+		_, cur, _ := e.doc(doc)
+		return cur[0]
+	}
+	g, pb, r := first(gDoc), first(pDoc), first(rDoc)
+	n := func(id int64) string { return fmt.Sprint(id) }
+	body := "{{bloco." + n(g.ID) + "}} {{bloco." + n(pb.ID) + "}} {{bloco." + n(r.ID) + "}}"
+	gLine := blocks.Line(CiteOf(g))
+	off := func(id int64) string { return "(bloco " + n(id) + " não está disponível)" }
+	review := "(bloco " + n(r.ID) + " fora: em revisão no Second Brain)"
+
+	for _, tc := range []struct {
+		what string
+		pid  int64
+		want []string // g, pb, r
+	}{
+		{"card de P", p.ID, []string{gLine, blocks.Line(CiteOf(pb)), review}},
+		{"card de Q", q.ID, []string{gLine, off(pb.ID), off(r.ID)}},
+		{"card sem projeto", 0, []string{gLine, off(pb.ID), off(r.ID)}},
+	} {
+		rule, err := e.s.CardBlockRule(tc.pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := e.s.BlockVars(body, rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := []string{v["bloco."+n(g.ID)], v["bloco."+n(pb.ID)], v["bloco."+n(r.ID)]}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s =\n%q\nquero\n%q", tc.what, got, tc.want)
+		}
+	}
+	// Sem escopo (a prévia do usuário), o de P vale.
+	v, err := e.s.BlockVars(body, BlockRule{AllScopes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v["bloco."+n(pb.ID)] != blocks.Line(CiteOf(pb)) || v["bloco."+n(r.ID)] != review {
+		t.Fatalf("sem escopo = %v", v)
 	}
 }

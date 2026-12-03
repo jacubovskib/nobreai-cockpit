@@ -11,6 +11,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/memory"
 	"github.com/nobretech/nobreai-cockpit/internal/prompts"
 	"github.com/nobretech/nobreai-cockpit/internal/resume"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
 const msgPromptNotFound = "prompt não encontrado"
@@ -202,9 +203,12 @@ func (s *server) renderBody(w http.ResponseWriter, body, cardKey string) (string
 
 // renderCardBody é renderBody com a escolha de montar o pacote de retomada;
 // sem ele, {{card.pacote}} vira vazio. Os {{bloco.N}} vêm do store
-// (BlockVars), com ou sem card.
+// (BlockVars): com card, no escopo do projeto do card; sem card, sem escopo.
 func (s *server) renderCardBody(w http.ResponseWriter, body, cardKey string, withPackage bool) (string, bool) {
 	vars := prompts.Vars{}
+	// Sem card, é a prévia do usuário: os blocos sem escopo. Com card, o texto
+	// vai ao agente do card (Continuar): só o escopo do projeto dele.
+	rule := store.BlockRule{AllScopes: true}
 	if cardKey != "" {
 		c, err := s.st.GetCard(cardKey)
 		if err != nil {
@@ -224,8 +228,12 @@ func (s *server) renderCardBody(w http.ResponseWriter, body, cardKey string, wit
 			}
 		}
 		vars = resume.Vars(d.Card, d.Content, pkg, d.Readiness)
+		if rule, err = s.st.CardBlockRule(c.ProjectID); err != nil {
+			writeStoreError(w, err, "")
+			return "", false
+		}
 	}
-	bv, err := s.st.BlockVars(body)
+	bv, err := s.st.BlockVars(body, rule)
 	if err != nil {
 		writeStoreError(w, err, "")
 		return "", false

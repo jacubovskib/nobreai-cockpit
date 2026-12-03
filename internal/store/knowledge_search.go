@@ -201,21 +201,33 @@ const (
 )
 
 // BlockStates diz o estado de cada id pedido: verificado, revisao ou
-// indisponivel. Todo id pedido tem um valor.
+// indisponivel. Todo id pedido tem um valor. Sem escopo (a web).
 func (s *Store) BlockStates(ids []int64) (map[int64]string, error) {
+	return s.blockStates(ids, BlockRule{AllScopes: true})
+}
+
+// blockStates é o BlockStates no escopo da regra (AllScopes, ProjectIDs; o
+// IncludeReview não conta): um bloco de página fora do escopo é
+// indisponivel, sem dizer se está em revisão.
+func (s *Store) blockStates(ids []int64, rule BlockRule) (map[int64]string, error) {
 	out := make(map[int64]string, len(ids))
 	for _, id := range ids {
 		out[id] = BlockIndisponivel
 	}
+	scope, scopeArgs := "", []any(nil)
+	if !rule.AllScopes {
+		cond, args := docScopeCond(rule.ProjectIDs)
+		scope, scopeArgs = " AND "+cond, args
+	}
 	for start := 0; start < len(ids); start += idBatch {
 		chunk := ids[start:min(start+idBatch, len(ids))]
-		args := make([]any, len(chunk))
-		for i, id := range chunk {
-			args[i] = id
+		args := []any{BlockVerificado, BlockRevisao, BlockIndisponivel}
+		for _, id := range chunk {
+			args = append(args, id)
 		}
+		args = append(args, scopeArgs...)
 		rows, err := s.DB.Query(`SELECT b.id, CASE WHEN `+verifiedWhere+` THEN ? WHEN `+reviewWhere+` THEN ? ELSE ? END`+
-			kBlockFrom+` WHERE b.id IN (`+placeholders(len(chunk))+`)`,
-			append([]any{BlockVerificado, BlockRevisao, BlockIndisponivel}, args...)...)
+			kBlockFrom+` WHERE b.id IN (`+placeholders(len(chunk))+`)`+scope, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -236,26 +248,43 @@ func (s *Store) BlockStates(ids []int64) (map[int64]string, error) {
 	return out, nil
 }
 
+// CardBlockRule é o escopo dos {{bloco.N}} de um texto que vai a um agente
+// pelo card do projeto projectID: os globais mais o projeto e a raiz da
+// família (KnowledgeScope). projectID 0 (sem projeto) vale só os globais.
+func (s *Store) CardBlockRule(projectID int64) (BlockRule, error) {
+	var pid *int64
+	if projectID != 0 {
+		pid = &projectID
+	}
+	ids, err := s.KnowledgeScope(pid)
+	return BlockRule{ProjectIDs: ids}, err
+}
+
 // BlockVars resolve as referências {{bloco.N}} do corpo de um prompt (o
 // render da API e o handoff do agentcore passam por aqui): o bloco
 // Verificado vira a linha que o agente lê, com o texto atual; o da página Para
 // revisar, "(bloco N fora: em revisão no Second Brain)"; o arquivado, o de
 // página sumida ou recusada e o inexistente, "(bloco N não está disponível)".
-// As chaves são as de prompts.BlockNames. Sem o escopo: o id foi escolhido
-// pelo usuário no prompt (a sessão de agente usa VerifiedBlocksInScope). Sem
+// As chaves são as de prompts.BlockNames. rule dá o escopo (AllScopes e
+// ProjectIDs; o IncludeReview não conta): o texto que vai a um agente pelo
+// card (handoff, Continuar, render com card) usa KnowledgeScope do projeto
+// do card, e um bloco fora dele é "não está disponível", como um
+// inexistente; só a prévia do usuário sem card usa AllScopes. Sem
 // referência, não consulta o banco.
-func (s *Store) BlockVars(body string) (prompts.Vars, error) {
+func (s *Store) BlockVars(body string, rule BlockRule) (prompts.Vars, error) {
 	names := prompts.BlockNames(body)
 	out := make(prompts.Vars, len(names))
 	if len(names) == 0 {
 		return out, nil
 	}
 	ids := prompts.BlockRefs(body)
-	states, err := s.BlockStates(ids)
+	rule.IncludeReview = false
+	states, err := s.blockStates(ids, rule)
 	if err != nil {
 		return nil, err
 	}
-	verified, err := s.VerifiedBlocks(ids)
+	cond, args := rule.cond()
+	verified, err := s.verifiedBlocks(ids, cond, args)
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +296,7 @@ func (s *Store) BlockVars(body string) (prompts.Vars, error) {
 			continue // não cabe em int64: nenhum bloco tem esse id
 		}
 		// Entre as duas leituras o bloco pode ter saído da regra: só vira
-		// linha o que VerifiedBlocks devolveu.
+		// linha o que a leitura dos Verificados devolveu.
 		if b, ok := verified[id]; ok {
 			out[name] = blocks.Line(CiteOf(b))
 		} else if states[id] == BlockRevisao {

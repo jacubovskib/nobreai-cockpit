@@ -327,26 +327,25 @@ func TestTurnEndPlanReminderInWorktree(t *testing.T) {
 	}
 }
 
-// O prompt de handoff resolve {{bloco.N}} como o render da API (store.BlockVars):
-// o bloco Verificado vira a linha que o agente lê, o arquivado a mensagem.
-func TestTurnEndHandoffResolvesBlockVar(t *testing.T) {
-	e, d := newFake(t)
-	c := e.cardSession(t, d)
+// seedPage grava uma página do Confluence num item espaço (do projeto
+// project, ou global com nil) e devolve os blocos atuais.
+func (e *env) seedPage(t *testing.T, ext, space string, project *int64, texts ...string) []domain.KnowledgeBlock {
+	t.Helper()
 	src, err := e.st.EnsureKnowledgeSource("https://exemplo.atlassian.net", t0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: src, Kind: "espaco", Value: "ENG"}, t0)
+	it, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: src, Kind: "espaco", Value: space, ProjectID: project}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var bs []blocks.Block
-	for i, tx := range []string{"alfa verificado", "bravo arquivado"} {
+	for i, tx := range texts {
 		bs = append(bs, blocks.Block{SectionPath: blocks.StartSection, Ordinal: i, Text: tx, Hash: blocks.Hash(tx)})
 	}
-	doc, _, err := e.st.ApplyPage(store.PageInput{SourceID: src, ExternalID: "1", Title: "Arquitetura", SpaceKey: "ENG",
-		URL: "https://exemplo.atlassian.net/wiki/spaces/ENG/pages/1", Version: 1, ModifiedAt: t0, Blocks: bs,
-		InterestIDs: []int64{eng.ID}, Origin: "base"}, t0)
+	doc, _, err := e.st.ApplyPage(store.PageInput{SourceID: src, ExternalID: ext, Title: "Página " + ext, SpaceKey: space,
+		URL: "https://exemplo.atlassian.net/wiki/spaces/" + space + "/pages/" + ext, Version: 1, ModifiedAt: t0, Blocks: bs,
+		InterestIDs: []int64{it.ID}, Origin: "base"}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,15 +353,18 @@ func TestTurnEndHandoffResolvesBlockVar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.ArchiveBlock(cur[1].ID, true); err != nil {
-		t.Fatal(err)
-	}
+	return cur
+}
+
+// handoffWith acrescenta as linhas ao prompt fechar-handoff, faz a sessão
+// editar depois do "Onde parei" e devolve o motivo do turno segurado.
+func (e *env) handoffWith(t *testing.T, d *fakeDriver, lines ...string) string {
+	t.Helper()
 	p, err := e.st.GetPrompt(handoffSlug)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, b := strconv.FormatInt(cur[0].ID, 10), strconv.FormatInt(cur[1].ID, 10)
-	p.Body += "\n{{bloco." + a + "}}\n{{bloco." + b + "}}"
+	p.Body += "\n" + strings.Join(lines, "\n")
 	if err := e.st.UpdatePrompt(p); err != nil {
 		t.Fatal(err)
 	}
@@ -370,9 +372,42 @@ func TestTurnEndHandoffResolvesBlockVar(t *testing.T) {
 	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/auth/oauth.go"}})
 	e.at(2 * time.Minute)
 	e.handle(t, d, Event{Kind: TurnEnd})
-	got := holdReason(t, d)
+	return holdReason(t, d)
+}
+
+func blockRef(id int64) string { return "{{bloco." + strconv.FormatInt(id, 10) + "}}" }
+
+// O prompt de handoff resolve {{bloco.N}} como o render da API (store.BlockVars):
+// o bloco Verificado vira a linha que o agente lê, o arquivado a mensagem.
+func TestTurnEndHandoffResolvesBlockVar(t *testing.T) {
+	e, d := newFake(t)
+	c := e.cardSession(t, d)
+	cur := e.seedPage(t, "1", "ENG", nil, "alfa verificado", "bravo arquivado")
+	if err := e.st.ArchiveBlock(cur[1].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	got := e.handoffWith(t, d, blockRef(cur[0].ID), blockRef(cur[1].ID))
+	b := strconv.FormatInt(cur[1].ID, 10)
 	want := "\n" + blocks.Line(store.CiteOf(cur[0])) + "\n(bloco " + b + " não está disponível)"
 	if !strings.HasPrefix(got, "Antes de encerrar, atualize o card "+c.Key) || !strings.HasSuffix(got, want) {
+		t.Fatalf("motivo = %q\nquero o fim %q", got, want)
+	}
+}
+
+// O handoff vai ao agente do card: um bloco de outro projeto não entra (é
+// "não está disponível", como um inexistente); o global entra.
+func TestTurnEndHandoffBlockVarScope(t *testing.T) {
+	e, d := newFake(t)
+	e.cardSession(t, d) // card do projeto api
+	other, err := e.st.CreateProject("outro", "/w/outro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := e.seedPage(t, "1", "ENG", nil, "bloco global")[0]
+	o := e.seedPage(t, "2", "OPS", &other.ID, "bloco do outro projeto")[0]
+	got := e.handoffWith(t, d, blockRef(g.ID), blockRef(o.ID))
+	want := "\n" + blocks.Line(store.CiteOf(g)) + "\n(bloco " + strconv.FormatInt(o.ID, 10) + " não está disponível)"
+	if !strings.HasSuffix(got, want) || strings.Contains(got, "outro projeto") {
 		t.Fatalf("motivo = %q\nquero o fim %q", got, want)
 	}
 }
