@@ -172,8 +172,8 @@ func (s *Service) Login(ctx context.Context, site, email, token string) (domain.
 // conexão sem site: quem precisa do site depois do logout lê o da fonte
 // (KnowledgeSource), como a confirmação de apagar a curadoria.
 //
-// A varredura rodando para antes (Sweeper.Halt): nenhuma leitura sai com o
-// token apagado.
+// A varredura rodando e a ida à fonte da pergunta param antes (Sweeper.Halt e
+// Asker.Halt): nenhuma leitura sai com o token apagado.
 func (s *Service) Logout() error {
 	now := s.now()
 	return s.halted(HaltLogout, func() error {
@@ -193,12 +193,17 @@ func (s *Service) Wipe() error {
 	return s.halted(HaltWipe, s.St.WipeKnowledge)
 }
 
-// halted roda fn com o agendador parado (sem Sweeper, direto).
+// halted roda fn com o agendador parado e com a ida à fonte da pergunta em
+// andamento parada (sem Sweeper ou sem Asker, sem a parte deles).
 func (s *Service) halted(reason string, fn func() error) error {
-	if s.Sweeper == nil {
-		return fn()
+	run := fn
+	if s.Asker != nil {
+		run = func() error { return s.Asker.Halt(fn) }
 	}
-	return s.Sweeper.Halt(reason, fn)
+	if s.Sweeper == nil {
+		return run()
+	}
+	return s.Sweeper.Halt(reason, run)
 }
 
 // Status é o estado do Second Brain. Agent e AgentBin são quem responderia a

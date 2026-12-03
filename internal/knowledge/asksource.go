@@ -48,6 +48,19 @@ func (a *Asker) wantSource(job askJob) bool {
 // com a curadoria; refused diz que o Confluence recusou o token, e aí a
 // conexão fica token_recusado (se a credencial ainda é a do arquivo).
 func (a *Asker) goToSource(ctx context.Context, ask *domain.KnowledgeAsk, job *askJob) (refused bool) {
+	// A ida à fonte fica presa aos Halts de agora: um logout ou um Apagar a
+	// curadoria cancela a leitura em curso e impede as seguintes.
+	a.mu.Lock()
+	guard := sourceGuard{a: a, halts: a.halts}
+	srcCtx, cancel := context.WithCancel(ctx)
+	a.srcCancel = cancel
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.srcCancel = nil
+		a.mu.Unlock()
+		cancel()
+	}()
 	src, cr, err := a.Source()
 	if err != nil {
 		a.logf("conhecimento: pergunta %d, ida à fonte: %s", ask.ID, a.clean(err.Error()))
@@ -58,7 +71,7 @@ func (a *Asker) goToSource(ctx context.Context, ask *domain.KnowledgeAsk, job *a
 	}
 	ask.WentToSource = true
 	a.publish() // a página troca para "Buscando no Confluence…"
-	applied, err := a.readSource(ctx, ask.ID, src, cr, job.question)
+	applied, err := a.readSource(srcCtx, guard, ask.ID, src, cr, job.question)
 	if applied > 0 {
 		a.publish() // a curadoria mudou
 	}
@@ -66,6 +79,8 @@ func (a *Asker) goToSource(ctx context.Context, ask *domain.KnowledgeAsk, job *a
 		return false // answer fecha pela causa
 	}
 	switch {
+	case !guard.live():
+		a.logf("conhecimento: pergunta %d: %s; a resposta usa só a curadoria", ask.ID, errSourceHalted)
 	case errors.Is(err, ErrAuth):
 		refused = true
 		a.refuseConn(cr)
@@ -87,17 +102,23 @@ func (a *Asker) goToSource(ctx context.Context, ask *domain.KnowledgeAsk, job *a
 // item ativo da base, e as aplica. Devolve quantas aplicou. Página que não
 // abre ou não se lê fica de fora; o token recusado, a falta de rede e o
 // pedido de espera encerram a leitura (o erro volta).
-func (a *Asker) readSource(ctx context.Context, askID int64, src Source, cr Creds, question string) (applied int, err error) {
+func (a *Asker) readSource(ctx context.Context, guard sourceGuard, askID int64, src Source, cr Creds, question string) (applied int, err error) {
 	cql := TextCQL(blocks.Terms(question))
 	if cql == "" {
 		return 0, nil
+	}
+	if !guard.live() {
+		return 0, errSourceHalted
 	}
 	res, err := src.Search(ctx, cql, "")
 	if err != nil {
 		return 0, err
 	}
-	sourceID, err := a.St.EnsureKnowledgeSource(cr.Site, a.now())
-	if err != nil {
+	var sourceID int64
+	if err := guard.write(func() (err error) {
+		sourceID, err = a.St.EnsureKnowledgeSource(cr.Site, a.now())
+		return err
+	}); err != nil {
 		return 0, err
 	}
 	interests, err := a.St.ListInterests()
@@ -130,6 +151,9 @@ func (a *Asker) readSource(ctx context.Context, askID int64, src Source, cr Cred
 		picks = picks[:sourceMaxPages]
 	}
 	for _, ref := range picks {
+		if !guard.live() {
+			return applied, errSourceHalted
+		}
 		p, err := src.Page(ctx, ref.ID)
 		var gone GoneError
 		var rq RequestError
@@ -155,11 +179,18 @@ func (a *Asker) readSource(ctx context.Context, askID int64, src Source, cr Cred
 			space = ref.SpaceKey
 		}
 		ins, origin := coveredBy(interests, sourceID, ref.ID, space)
-		if _, _, err := a.St.ApplyPage(store.PageInput{
-			SourceID: sourceID, ExternalID: ref.ID, Title: p.Title, SpaceKey: space, URL: p.URL,
-			Version: p.Version, ModifiedAt: p.ModifiedAt, Blocks: bs, Truncated: truncated,
-			InterestIDs: ins, Origin: origin,
-		}, a.now()); err != nil {
+		err = guard.write(func() error {
+			_, _, err := a.St.ApplyPage(store.PageInput{
+				SourceID: sourceID, ExternalID: ref.ID, Title: p.Title, SpaceKey: space, URL: p.URL,
+				Version: p.Version, ModifiedAt: p.ModifiedAt, Blocks: bs, Truncated: truncated,
+				InterestIDs: ins, Origin: origin,
+			}, a.now())
+			return err
+		})
+		if errors.Is(err, errSourceHalted) {
+			return applied, err
+		}
+		if err != nil {
 			a.logf("conhecimento: pergunta %d, gravando a página %s: %v", askID, ref.ID, err)
 			continue
 		}

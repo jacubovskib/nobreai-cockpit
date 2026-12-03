@@ -153,6 +153,14 @@ type Asker struct {
 	cur    *askRun
 	closed bool
 	wg     sync.WaitGroup
+
+	// Halt (logout e Apagar a curadoria): halts sobe a cada Halt, e a ida
+	// à fonte começada antes para de ler e de gravar. writes é preso para
+	// escrita enquanto o Halt roda e para leitura em cada gravação da ida à
+	// fonte, então conferir halts e gravar é atômico com o Halt.
+	halts     uint64
+	srcCancel context.CancelFunc
+	writes    sync.RWMutex
 }
 
 // askRun é a pergunta em andamento.
@@ -511,6 +519,48 @@ func (a *Asker) Close() {
 	}
 	a.mu.Unlock()
 	a.wg.Wait()
+}
+
+// Halt roda fn (logout, Apagar a curadoria) com a ida à fonte da pergunta em
+// andamento parada: a leitura em curso é cancelada, e nada mais é lido ou
+// gravado com o login ou a curadoria de antes. A pergunta segue só com a
+// curadoria.
+func (a *Asker) Halt(fn func() error) error {
+	a.mu.Lock()
+	a.halts++
+	if a.srcCancel != nil {
+		a.srcCancel()
+	}
+	a.mu.Unlock()
+	a.writes.Lock()
+	defer a.writes.Unlock()
+	return fn()
+}
+
+// errSourceHalted: um Halt chegou durante a ida à fonte.
+var errSourceHalted = errors.New("o login saiu ou a curadoria foi apagada durante a ida à fonte")
+
+// sourceGuard é a ida à fonte presa ao número de Halts do começo dela.
+type sourceGuard struct {
+	a     *Asker
+	halts uint64
+}
+
+// live diz se nenhum Halt chegou desde o começo da ida à fonte.
+func (g sourceGuard) live() bool {
+	g.a.mu.Lock()
+	defer g.a.mu.Unlock()
+	return g.a.halts == g.halts
+}
+
+// write roda fn se nenhum Halt chegou, sem deixar um Halt começar no meio.
+func (g sourceGuard) write(fn func() error) error {
+	g.a.writes.RLock()
+	defer g.a.writes.RUnlock()
+	if !g.live() {
+		return errSourceHalted
+	}
+	return fn()
 }
 
 // Agents diz quem responderia agora (pela configuração e pelos binários), o

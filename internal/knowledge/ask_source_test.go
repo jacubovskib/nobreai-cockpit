@@ -2,6 +2,7 @@ package knowledge_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -553,5 +554,66 @@ func TestNoSourceOnlyStopwords(t *testing.T) {
 	}
 	if reqs := e.f.Requests(); len(reqs) != 0 {
 		t.Fatalf("o Confluence recebeu %q", reqs)
+	}
+}
+
+// Apagar a curadoria durante a ida à fonte: a página lida antes some com o
+// resto, a leitura em curso para e nada mais é lido nem gravado. A pergunta
+// segue só com a curadoria (vazia).
+func TestWipeDuringSourceTripLeavesNoSearchPages(t *testing.T) {
+	e := newSweepEnv(t)
+	a, _ := e.asker()
+	svc := &knowledge.Service{St: e.st, Shared: e.shared, Sweeper: e.sw, Asker: a, AllowLoopbackHTTP: true, Now: e.clk.Now, Logf: e.logf}
+	for _, id := range []string{"50", "51", "52"} {
+		e.fakePage(id, "Escala "+id, "OPS", "rodizio de plantao "+id)
+	}
+	var reads, afterWipe int
+	wiped := false
+	e.mu.Lock()
+	e.onPage = func(string) {
+		reads++
+		if wiped {
+			afterWipe++
+		}
+		if reads == 2 && !wiped {
+			wiped = true
+			if err := svc.Wipe(); err != nil {
+				t.Errorf("Wipe: %v", err)
+			}
+		}
+	}
+	e.mu.Unlock()
+	if _, _, err := a.Start(context.Background(), knowledge.AskRequest{Question: "rodizio de plantao", AllScopes: true}); err != nil {
+		t.Fatal(err)
+	}
+	// O Apagar leva a linha da pergunta junto: o fim dela é visto quando uma
+	// pergunta nova (só Verificados, sem ida à fonte) consegue começar.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, _, err := a.Start(context.Background(), knowledge.AskRequest{Question: "outra pergunta", AllScopes: true, OnlyVerified: true})
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, knowledge.ErrAskRunning) || time.Now().After(deadline) {
+			t.Fatalf("esperando o fim da pergunta: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	a.Close()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if reads < 2 {
+		t.Fatalf("leituras = %d, quer a ida à fonte com pelo menos 2", reads)
+	}
+	if docs := e.docs(); len(docs) != 0 {
+		t.Fatalf("a curadoria apagada tem %d página(s) da busca: %v", len(docs), docs)
+	}
+	if afterWipe != 0 {
+		t.Errorf("%d leitura(s) no Confluence depois do Apagar a curadoria", afterWipe)
+	}
+	for _, l := range e.logs {
+		if strings.Contains(l, "gravando a página") {
+			t.Errorf("a ida à fonte tentou gravar depois do Apagar: %s", l)
+		}
 	}
 }
