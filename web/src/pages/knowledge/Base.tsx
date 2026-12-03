@@ -44,9 +44,12 @@ function scopeName(projectId: number | null, projects: Project[]): string {
   return p ? displayName(p, projects) : `projeto ${projectId}`
 }
 
+// useRefresh relê o Second Brain depois de uma mudança da Base, menos os
+// espaços e a busca por título: eles vão ao Confluence, esperam na fila atrás
+// da atualização que a mudança acabou de pedir (até 25 s), e não mudam com ela.
 function useRefresh() {
   const qc = useQueryClient()
-  return () => qc.invalidateQueries({ queryKey: ['knowledge'] })
+  return () => qc.invalidateQueries({ queryKey: ['knowledge'], predicate: (q) => q.queryKey[1] !== 'spaces' && q.queryKey[1] !== 'pages' })
 }
 
 // ---- Itens ----

@@ -80,6 +80,21 @@ describe('Base', () => {
     expect(calls(fn, 'POST', '/api/knowledge/interests')[0]).toMatchObject({ kind: 'espaco', value: 'ENG', project_id: 3 })
   })
 
+  it('depois de adicionar, o formulário fecha sem reler os espaços no Confluence', async () => {
+    const fn = mock(routes())
+    wrap()
+    fireEvent.click(await screen.findByRole('button', { name: 'Adicionar' }))
+    const sel = await screen.findByRole('combobox', { name: 'Espaço' })
+    await screen.findByRole('option', { name: 'ENG · Engenharia' })
+    fireEvent.change(sel, { target: { value: 'ENG' } })
+    const lists = () => fn.mock.calls.filter(([u]) => u === '/api/knowledge/interests').length
+    const before = lists()
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar à base' }))
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Adicionar à base' })).not.toBeInTheDocument())
+    expect(lists()).toBeGreaterThan(before)
+    expect(fn.mock.calls.filter(([u]) => u === '/api/knowledge/spaces')).toHaveLength(1)
+  })
+
   it('sem filtro de projeto, o item vale para todos', async () => {
     const fn = mock(routes())
     wrap('/conhecimento/base')
