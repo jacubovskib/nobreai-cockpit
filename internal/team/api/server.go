@@ -73,13 +73,18 @@ var rotasCamada = []rotaCamada{
 	{"POST /api/cards", (*server).createCard},
 	{"PATCH /api/cards/{key}", (*server).patchCard},
 	{"PUT /api/cards/{key}/criteria", (*server).putCriteria},
+	{"POST /api/criteria/{id}/check", (*server).checkCriterion},
 	{"POST /api/cards/{key}/approve", (*server).approve},
 	{"POST /api/cards/{key}/return", (*server).returnCard},
 	{"POST /api/cards/{key}/cancel", (*server).cancel},
+	{"POST /api/cards/{key}/backlog", (*server).bringToBacklog},
+	{"POST /api/cards/{key}/accept", (*server).accept},
+	{"POST /api/cards/{key}/reopen", (*server).reopen},
 	{"PUT /api/settings", (*server).putSettings},
 	{"POST /api/sprints", (*server).planSprint},
 	{"PATCH /api/sprints/{id}", (*server).patchSprint},
 	{"POST /api/sprints/{id}/start", (*server).startSprint},
+	{"POST /api/sprints/{id}/close", (*server).closeSprint},
 	{"PUT /api/sprints/{id}/items/{key}", (*server).putSprintItem},
 	{"DELETE /api/sprints/{id}/items/{key}", (*server).removeSprintItem},
 	{"POST /api/backlog/move", (*server).moveBacklog},
@@ -120,6 +125,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/cards", s.member(s.listCards))
 	mux.HandleFunc("GET /api/sprints", s.member(s.listSprints))
 	mux.HandleFunc("GET /api/backlog", s.member(s.backlog))
+	mux.HandleFunc("GET /api/sprint", s.member(s.sprintBoard))
+	mux.HandleFunc("GET /api/cards/{key}/story", s.member(s.story))
 	mux.HandleFunc("GET /api/team-status", s.member(s.teamStatus))
 	mux.HandleFunc("GET /api/cards/{key}", s.member(s.getCard))
 	mux.HandleFunc("POST /api/cards/{key}/questions", s.member(s.ask))

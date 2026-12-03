@@ -1133,6 +1133,10 @@ func TestSessionStartPausedListShowsReason(t *testing.T) {
 	if _, err := e.st.AddQuestion(domain.Question{CardID: q.ID, Text: "qual?"}); err != nil {
 		t.Fatal(err)
 	}
+	// Pergunta para produto não conta em "aguardando você".
+	if _, err := e.st.AddQuestion(domain.Question{CardID: q.ID, Text: "qual cor?", AddressedTo: "product"}); err != nil {
+		t.Fatal(err)
+	}
 	ctx := additionalContext(t, e.call(t, "session_start"))
 	for _, want := range []string{" · bloqueado por " + blocker.Key, " · pausado por limite de custo", " · aguardando você (1 pergunta(s))", "nobre block <KEY>"} {
 		if !strings.Contains(ctx, want) {

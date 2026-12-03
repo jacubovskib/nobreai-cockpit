@@ -448,7 +448,7 @@ func (c *Core) pauseReason(card domain.Card) string {
 	}
 	if ct, err := c.st.CardContent(card.ID); err == nil {
 		for _, q := range ct.Questions {
-			if q.Answer == "" {
+			if q.OpenForYou() {
 				in.OpenQuestions++
 			}
 		}

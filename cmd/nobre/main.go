@@ -31,9 +31,10 @@ Agente (use dentro de uma sessão de agente):
   nobre file <path> --why "<motivo>" [--lines L12-96]     marca um arquivo essencial
   nobre todo add "<texto>"                                adiciona uma pendência
   nobre todo done <id>                                    conclui uma pendência
-  nobre plan <arquivo> --task "<título>" [--task ...]     liga o plano ao card e registra as tarefas em ordem (de novo, quando o plano mudar)
+  nobre plan <arquivo> --task "<título>" [--task ...] [--risco baixo|medio|alto]
+                                                          liga o plano ao card e registra as tarefas em ordem (de novo, quando o plano mudar)
   nobre task <n> <estado>                                 muda o estado da tarefa: a-fazer, andamento, revisao ou concluida
-  nobre ask "<pergunta>"                                  registra uma pergunta em aberto
+  nobre ask "<pergunta>" [--produto]                      registra uma pergunta em aberto; --produto manda para produto, no servidor do time
   nobre branch <nome>                                     informa o branch de trabalho do card
   nobre app <nome> | --geral                              põe o card num app (sub-projeto) do monorepo; --geral volta ao projeto principal
   nobre answer <id> "<resposta>"                          responde uma pergunta do card

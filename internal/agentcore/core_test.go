@@ -510,3 +510,122 @@ func TestObserverSkipsIgnoredHook(t *testing.T) {
 		t.Fatalf("observados = %v", d.observed)
 	}
 }
+
+// h10 é 10:00 dos testes de turno; às(m) é m minutos depois.
+var h10 = time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+
+func às(m int) time.Time { return h10.Add(time.Duration(m) * time.Minute) }
+
+// activeS lê o tempo ativo gravado da sessão principal (-1 quando nil).
+func (e *env) activeS(t *testing.T) int64 {
+	t.Helper()
+	x, err := e.st.GetSession(fakeID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x.ActiveS == nil {
+		return -1
+	}
+	return *x.ActiveS
+}
+
+func toolAt(m int) Event {
+	return Event{Kind: ToolAfter, Tool: Tool{Kind: ToolCommand, Command: "go test"}, At: às(m)}
+}
+
+// Sem projeto (sem captura completa) o turno também é medido.
+func TestTurno_PromptEStopSomamIntervalo(t *testing.T) {
+	e, d := newFake(t)
+	e.handle(t, d, Event{Kind: Prompt, Prompt: "corrija", At: às(0)})
+	e.handle(t, d, Event{Kind: TurnEnd, At: às(3)})
+	if got := e.activeS(t); got != 180 {
+		t.Fatalf("active_s = %d, quer 180", got)
+	}
+}
+
+// Fim de turno segurado pelo Cockpit: o agente continua e o turno segue aberto.
+func TestTurno_HoldTurnMantemAberto(t *testing.T) {
+	e, d := newFake(t)
+	e.project(t)
+	e.handle(t, d, Event{Kind: Prompt, Prompt: "corrija", At: às(0)})
+	for i, f := range []string{"a.go", "b.go", "c.go"} {
+		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + f}, At: às(1).Add(time.Duration(i) * time.Second)})
+	}
+	e.handle(t, d, Event{Kind: TurnEnd, At: às(3)})
+	if r := lastReply(t, d); r.HoldTurn == nil {
+		t.Fatal("o fim de turno das 10:03 não foi segurado")
+	}
+	if got := e.activeS(t); got != -1 {
+		t.Fatalf("turno segurado fechou: active_s = %d", got)
+	}
+	e.handle(t, d, toolAt(5))
+	e.handle(t, d, Event{Kind: TurnEnd, At: às(6)})
+	if r := lastReply(t, d); r.HoldTurn != nil {
+		t.Fatalf("o fim de turno das 10:06 foi segurado: %+v", r.HoldTurn)
+	}
+	if got := e.activeS(t); got != 360 {
+		t.Fatalf("active_s = %d, quer 360", got)
+	}
+}
+
+// Prompt com o turno aberto (Esc sem Stop): fecha na última atividade e abre
+// um turno novo.
+func TestTurno_PromptComTurnoAbertoFechaNaUltimaAtividade(t *testing.T) {
+	e, d := newFake(t)
+	e.handle(t, d, Event{Kind: Prompt, Prompt: "corrija", At: às(0)})
+	e.handle(t, d, toolAt(2))
+	e.handle(t, d, Event{Kind: Prompt, Prompt: "outra coisa", At: às(30)})
+	if got := e.activeS(t); got != 120 {
+		t.Fatalf("active_s = %d, quer 120", got)
+	}
+	// O turno novo abriu às 10:30: o Stop das 10:31 soma mais 60 s.
+	e.handle(t, d, Event{Kind: TurnEnd, At: às(31)})
+	if got := e.activeS(t); got != 180 {
+		t.Fatalf("active_s depois do turno novo = %d, quer 180", got)
+	}
+}
+
+func TestTurno_FimDaSessaoFechaNaUltimaAtividade(t *testing.T) {
+	e, d := newFake(t)
+	e.handle(t, d, Event{Kind: Prompt, Prompt: "corrija", At: às(0)})
+	e.handle(t, d, toolAt(4))
+	e.handle(t, d, Event{Kind: Ended, At: às(60)})
+	if got := e.activeS(t); got != 240 {
+		t.Fatalf("active_s = %d, quer 240", got)
+	}
+}
+
+func TestTurno_NuncaPassaDaDuracao(t *testing.T) {
+	cases := map[string][]Event{
+		"fim da sessão":   {{Kind: Prompt, At: às(0)}, toolAt(4), {Kind: Ended, At: às(60)}},
+		"prompt e stop":   {{Kind: Prompt, At: às(0)}, {Kind: TurnEnd, At: às(3)}},
+		"prompt sem stop": {{Kind: Prompt, At: às(0)}, toolAt(2), {Kind: Prompt, At: às(30)}, {Kind: TurnEnd, At: às(31)}},
+	}
+	for name, evs := range cases {
+		t.Run(name, func(t *testing.T) {
+			e, d := newFake(t)
+			for _, ev := range evs {
+				e.handle(t, d, ev)
+			}
+			x, err := e.st.GetSession(fakeID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dur := int64(x.LastEventAt.Sub(x.StartedAt) / time.Second)
+			if x.ActiveS == nil || *x.ActiveS > dur {
+				t.Fatalf("active_s = %v, duração = %d", x.ActiveS, dur)
+			}
+		})
+	}
+}
+
+func TestTurno_SemTurnoFicaNil(t *testing.T) {
+	e, d := newFake(t)
+	e.handle(t, d, Event{Kind: Started, At: às(0)})
+	e.handle(t, d, toolAt(1))
+	e.handle(t, d, toolAt(2))
+	e.handle(t, d, Event{Kind: Ended, At: às(5)})
+	if got := e.activeS(t); got != -1 {
+		t.Fatalf("active_s = %d, quer nil", got)
+	}
+}

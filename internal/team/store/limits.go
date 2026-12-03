@@ -142,6 +142,44 @@ func checkDev(d *syncproto.Dev) error {
 		if err := checkMax("modelo", x.Model, syncproto.MaxLabel); err != nil {
 			return err
 		}
+		if x.ActiveS != nil && *x.ActiveS < 0 {
+			return fmt.Errorf("%w: tempo ativo da sessão negativo", ErrInvalid)
+		}
+	}
+	return checkPlan(d.Plan)
+}
+
+// planStatus são os status de tarefa do banco local do dev.
+var planStatus = map[string]bool{"a_fazer": true, "em_andamento": true, "em_revisao": true, "concluida": true}
+
+// planRisk são os riscos do plano; "" = sem risco.
+var planRisk = map[string]bool{"": true, "baixo": true, "medio": true, "alto": true}
+
+// checkPlan confere o plano do card (nil = sem plano). O dev corta a lista em
+// MaxPlanTasks, mas o total conta todas: total e lista só batem até o limite.
+func checkPlan(p *syncproto.Plan) error {
+	if p == nil {
+		return nil
+	}
+	if len(p.Tasks) > syncproto.MaxPlanTasks {
+		return fmt.Errorf("%w: plano: no máximo %d tarefas", ErrInvalid, syncproto.MaxPlanTasks)
+	}
+	if !planRisk[p.Risk] {
+		return fmt.Errorf("%w: risco do plano inválido", ErrInvalid)
+	}
+	if p.Done < 0 || p.Done > p.Total {
+		return fmt.Errorf("%w: tarefas feitas fora do total do plano", ErrInvalid)
+	}
+	if p.Total <= syncproto.MaxPlanTasks && p.Total != len(p.Tasks) {
+		return fmt.Errorf("%w: o total do plano não bate com as tarefas", ErrInvalid)
+	}
+	for _, t := range p.Tasks {
+		if err := checkMax("tarefa do plano", t.Title, MaxTitle); err != nil {
+			return err
+		}
+		if !planStatus[t.Status] {
+			return fmt.Errorf("%w: status de tarefa inválido", ErrInvalid)
+		}
 	}
 	return nil
 }

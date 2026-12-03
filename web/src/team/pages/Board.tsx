@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
 import { useMembers, useProjects, useSettings } from '../queries'
 import { COLUMNS, type Card, type Column } from '../types'
-import { CUSTO_RESTRITO, PRIORITY_LABEL, SyncNotice, TYPE_ICON, TYPE_LABEL, input, label, usd } from '../ui'
+import { CUSTO_RESTRITO, agente, ultimoAgente, PRIORITY_LABEL, SyncNotice, TYPE_ICON, TYPE_LABEL, input, label, usd } from '../ui'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -22,8 +22,8 @@ function liveNow(card: Card, staleAfterMin: number | undefined, now: number) {
   return now - new Date(card.dev.last_seen).getTime() <= staleAfterMin * 60000
 }
 
-function BoardCard({ card, memberName, project, staleAfterMin, now }: {
-  card: Card; memberName: string | null; project: string; staleAfterMin?: number; now: number
+function BoardCard({ card, memberName, ownerName, project, staleAfterMin, now }: {
+  card: Card; memberName: string | null; ownerName: string | null; project: string; staleAfterMin?: number; now: number
 }) {
   const stale = staleMinutes(card, staleAfterMin, now)
   const open = card.open_questions ?? 0
@@ -37,6 +37,14 @@ function BoardCard({ card, memberName, project, staleAfterMin, now }: {
         <span className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>{card.key}</span>
         {project && <span className="badge">{project}</span>}
       </div>
+      {card.story_key && (
+        <div style={{ fontSize: 12 }}>
+          <Link to={`/historia/${encodeURIComponent(card.story_key)}`} className="badge" style={{ textDecoration: 'none' }}>{card.story_key}</Link>
+        </div>
+      )}
+      {card.local_key && ownerName && (
+        <span className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>{agente(ultimoAgente(card))?.nome ? `${agente(ultimoAgente(card))?.nome} ` : ''}de {ownerName} · {card.local_key}</span>
+      )}
       <Link to={`/card/${card.key}`} style={{ fontSize: 14.5, fontWeight: 500, color: 'var(--text)', textDecoration: 'none', lineHeight: 1.35 }}>
         {card.title.value}
       </Link>
@@ -140,7 +148,7 @@ export function Board() {
                 {col.label}
               </h2>
               {inCol.map((c) => (
-                <BoardCard key={c.key} card={c} memberName={memberName(c.assignee_id)}
+                <BoardCard key={c.key} card={c} memberName={memberName(c.assignee_id)} ownerName={memberName(c.owner_member_id ?? null)}
                   project={projeto ? '' : projectName(c.project_id)}
                   staleAfterMin={settings.data?.stale_after_min} now={now} />
               ))}

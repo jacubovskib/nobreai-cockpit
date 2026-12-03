@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -227,15 +228,24 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		ProjectID    json.RawMessage `json:"project_id"`
 		EpicColor    *string         `json:"epic_color"`
 		TargetSprint json.RawMessage `json:"target_sprint"`
+		StoryKey     *string         `json:"story_key"` // "" = desliga
 	}
 	// O corpo e o card são lidos antes do allow só para saber as ações; quem decide é o allow.
 	if !decode(w, r, &in) {
 		return
 	}
-	for _, acao := range s.acoesDoPatch(r.PathValue("key"), in.Type, in.Points != nil,
-		in.EpicColor != nil || in.TargetSprint != nil,
-		in.Title != nil || in.Goal != nil || in.DoneWhen != nil || in.AssigneeID != nil || in.Type != nil ||
-			in.ParentID != nil || in.Priority != nil || in.Labels != nil || in.ProjectID != nil) {
+	pontos, epico := in.Points != nil, in.EpicColor != nil || in.TargetSprint != nil
+	outros := in.Title != nil || in.Goal != nil || in.DoneWhen != nil || in.AssigneeID != nil || in.Type != nil ||
+		in.ParentID != nil || in.Priority != nil || in.Labels != nil || in.ProjectID != nil
+	// Ligar a uma história pede editar_backlog, junto das ações dos outros campos.
+	acoes := []scrum.Action{scrum.EditarBacklog}
+	if pontos || epico || outros || in.StoryKey == nil {
+		acoes = s.acoesDoPatch(r.PathValue("key"), in.Type, pontos, epico, outros)
+		if in.StoryKey != nil && !slices.Contains(acoes, scrum.EditarBacklog) {
+			acoes = append(acoes, scrum.EditarBacklog)
+		}
+	}
+	for _, acao := range acoes {
 		if !s.allow(w, me, acao, scrum.Alvo{}) {
 			return
 		}
@@ -248,7 +258,7 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request, me store.Memb
 		return
 	}
 	p := store.CardPatch{Title: in.Title, Goal: in.Goal, DoneWhen: in.DoneWhen,
-		Type: in.Type, Priority: in.Priority, Labels: in.Labels, EpicColor: in.EpicColor}
+		Type: in.Type, Priority: in.Priority, Labels: in.Labels, EpicColor: in.EpicColor, StoryKey: in.StoryKey}
 	if in.ProjectID != nil {
 		var id *int64
 		if err := json.Unmarshal(in.ProjectID, &id); err != nil {
@@ -381,10 +391,16 @@ func (s *server) returnCard(w http.ResponseWriter, r *http.Request, me store.Mem
 	if !s.allow(w, me, scrum.Devolver, scrum.Alvo{}) {
 		return
 	}
+	// question num card; reason num item (ReturnItem).
 	var in struct {
 		Question string `json:"question"`
+		Reason   string `json:"reason"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if cur, err := s.st.Card(r.PathValue("key")); err == nil && cur.IsItem {
+		s.returnItem(w, r, me, in.Reason)
 		return
 	}
 	if strings.TrimSpace(in.Question) == "" {
@@ -457,7 +473,9 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, me store.Member)
 		writeError(w, http.StatusNotFound, "não encontrado")
 		return
 	}
-	if cur, err := s.st.Question(id); err == nil && cur.FromDevice {
+	// Pergunta do dispositivo ao dev só com a descida; a de produto se responde
+	// aqui e fica guardada até a descida levá-la ao card (P6).
+	if cur, err := s.st.Question(id); err == nil && cur.FromDevice && cur.AddressedTo != "product" {
 		writeError(w, http.StatusConflict, msgDescida)
 		return
 	}
@@ -475,10 +493,21 @@ func (s *server) markdown(w http.ResponseWriter, r *http.Request, me store.Membe
 		fail(w, err, "")
 		return
 	}
-	projs, err := s.st.ListProjects()
+	md, err := s.cardMarkdown(c, nil)
 	if err != nil {
 		fail(w, err, "")
 		return
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Write([]byte(md))
+}
+
+// cardMarkdown lê projeto, perguntas, critérios e membros do card e devolve o
+// markdown dele (cardmd.Render); extra só na página da história.
+func (s *server) cardMarkdown(c store.Card, extra *cardmd.ItemExtra) (string, error) {
+	projs, err := s.st.ListProjects()
+	if err != nil {
+		return "", err
 	}
 	var proj *store.Project
 	if c.ProjectID != nil {
@@ -491,26 +520,21 @@ func (s *server) markdown(w http.ResponseWriter, r *http.Request, me store.Membe
 	}
 	qs, err := s.st.Questions(c.ID)
 	if err != nil {
-		fail(w, err, "")
-		return
+		return "", err
 	}
 	chs, err := s.st.Changes(c.ID)
 	if err != nil {
-		fail(w, err, "")
-		return
+		return "", err
 	}
 	crit, err := s.criteriosDoItem(c)
 	if err != nil {
-		fail(w, err, "")
-		return
+		return "", err
 	}
 	ms, err := s.membrosDoCard(c, chs, qs)
 	if err != nil {
-		fail(w, err, "")
-		return
+		return "", err
 	}
-	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	w.Write([]byte(cardmd.Render(c, proj, ms, qs, crit)))
+	return cardmd.Render(c, proj, ms, qs, crit, extra), nil
 }
 
 func (s *server) parseMarkdown(w http.ResponseWriter, r *http.Request, me store.Member) {

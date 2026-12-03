@@ -49,3 +49,28 @@
   .team-backlog-meta { grid-column: 2 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
   .team-backlog-acoes { grid-column: 3; grid-row: 1; }
 }
+
+/* Sprint ativo: quatro colunas que viram uma abaixo de 760 px. */
+/* História: coluna principal e lateral. */
+.team-story { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+@media (max-width: 759px) { .team-story { grid-template-columns: minmax(0, 1fr); } }
+
+.team-sprint-cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.team-sprint-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px; background: var(--surface);
+  border: 1px solid var(--border); color: var(--text); text-decoration: none;
+}
+.team-sprint-card:hover { border-color: var(--claude); }
+.team-sprint-card:focus-visible { outline: 2px solid #6b8fd6; outline-offset: 2px; }
+.team-sprint-inicial {
+  display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--nav-active); color: #fff; font-size: 11px;
+}
+@media (max-width: 1099px) { .team-sprint-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 759px) { .team-sprint-cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* Fundo de diálogo modal. */
+.team-overlay {
+  position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.55);
+  display: flex; align-items: center; justify-content: center;
+}

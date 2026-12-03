@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
@@ -67,6 +68,7 @@ func BuildSnapshot(st *store.Store, cardID int64, link store.TeamLink, shareCost
 		LocalKey:  c.Key,
 		TeamKey:   state.TeamKey,
 		Column:    c.Column,
+		ColumnAt:  c.ColumnAt,
 		Dev: syncproto.Dev{
 			WhereStopped:      clip(c.WhereStopped, syncproto.MaxText),
 			WhereStoppedAt:    c.WhereStoppedAt,
@@ -141,13 +143,37 @@ func BuildSnapshot(st *store.Store, cardID int64, link store.TeamLink, shareCost
 	for _, t := range lastN(ct.Todos, syncproto.MaxListItems) {
 		snap.Dev.Todos = append(snap.Dev.Todos, syncproto.Todo{Text: clip(t.Text, syncproto.MaxText), Done: t.Done})
 	}
+	// Plano: só existe com tarefas. Done e Total contam todas; a lista sobe
+	// cortada nas primeiras MaxPlanTasks, em ordem de n.
+	if ct.Plan != nil && len(ct.Plan.Tasks) > 0 {
+		plan := &syncproto.Plan{Total: len(ct.Plan.Tasks), Risk: ct.Plan.Risk, Tasks: []syncproto.PlanTask{}}
+		for i, t := range ct.Plan.Tasks {
+			if t.Status == domain.TaskDone {
+				plan.Done++
+			}
+			if i < syncproto.MaxPlanTasks {
+				plan.Tasks = append(plan.Tasks, syncproto.PlanTask{N: t.N,
+					Title: clip(oneLine(t.Title), syncproto.MaxTitle), Status: string(t.Status)})
+			}
+		}
+		snap.Dev.Plan = plan
+	}
 	snap.Questions = []syncproto.Question{}
 	for _, q := range ct.Questions {
 		if strings.TrimSpace(q.Text) == "" {
 			continue // o servidor recusa pergunta vazia
 		}
-		snap.Questions = append(snap.Questions, syncproto.Question{LocalID: q.ID,
-			Text: clip(q.Text, syncproto.MaxQuestion), Answer: clip(q.Answer, syncproto.MaxQuestion)})
+		sq := syncproto.Question{LocalID: q.ID,
+			Text: clip(q.Text, syncproto.MaxQuestion), Answer: clip(q.Answer, syncproto.MaxQuestion),
+			AnsweredAt: q.AnsweredAt}
+		if q.AddressedTo == "product" {
+			sq.AddressedTo = "product" // "dev" é o padrão e vai vazio
+		}
+		if !q.AskedAt.IsZero() { // pergunta anterior à migração: sem hora
+			at := q.AskedAt
+			sq.AskedAt = &at
+		}
+		snap.Questions = append(snap.Questions, sq)
 	}
 	snap.Questions = lastN(snap.Questions, syncproto.MaxListItems)
 
@@ -190,6 +216,10 @@ func buildSessions(st *store.Store, cardID int64, shareCost bool) ([]syncproto.S
 		ps := syncproto.Session{
 			Agent: clip(s.Agent, syncproto.MaxLabel), Model: clip(s.Model, syncproto.MaxLabel), StartedAt: s.StartedAt, EndedAt: s.EndedAt,
 			DurationS: max(int64(end.Sub(s.StartedAt)/time.Second), 0),
+		}
+		if s.ActiveS != nil { // nunca passa da duração
+			a := min(max(*s.ActiveS, 0), ps.DurationS)
+			ps.ActiveS = &a
 		}
 		if shareCost {
 			u := usage[s.ID]

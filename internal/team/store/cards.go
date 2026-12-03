@@ -64,15 +64,18 @@ type Card struct {
 	BacklogBy    *int64     `json:"backlog_by"`
 	BacklogRank  *float64   `json:"backlog_rank"`
 	StoryID      *int64     `json:"story_id"`
+	StoryKey     string     `json:"story_key"` // chave do time do item ligado; "" = nenhum
 	AcceptedAt   *time.Time `json:"accepted_at"`
 	AcceptedBy   *int64     `json:"accepted_by"`
 	CreatedVia   string     `json:"created_via"`
 	EpicColor    string     `json:"epic_color"` // "" = automática
 	TargetSprint *int       `json:"target_sprint"`
 	IsItem       bool       `json:"is_item"`
+	LocalKey     string     `json:"local_key"` // chave do card no dispositivo dono; "" = card da web
 
 	// OwnerMemberID é o membro do dispositivo dono (mesmo revogado); nil = card da web.
-	OwnerMemberID *int64 `json:"-"`
+	// Sai no JSON: o Board dos agentes já mostra a todos de quem é o card.
+	OwnerMemberID *int64 `json:"owner_member_id,omitempty"`
 
 	// Sincronização: Synced = tem dispositivo dono e a sincronização não foi
 	// desligada; Live = sessão viva no último retrato.
@@ -143,6 +146,7 @@ type CardPatch struct {
 	ProjectID             **int64 // &nil = sem projeto (só em item)
 	EpicColor             *string
 	TargetSprint          **int
+	StoryKey              *string // "" = desliga (só por produto)
 }
 
 const cardCols = `id, key, project_id,
@@ -154,14 +158,14 @@ const cardCols = `id, key, project_id,
  (SELECT last_seen_at FROM devices WHERE devices.id = cards.owner_device_id),
  (SELECT member_id FROM devices WHERE devices.id = cards.owner_device_id),
  type, parent_id, (SELECT p.key FROM cards p WHERE p.id = cards.parent_id), priority, points,
- backlog_at, backlog_by, backlog_rank, story_id, accepted_at, accepted_by, created_via, epic_color, target_sprint`
+ backlog_at, backlog_by, backlog_rank, story_id, (SELECT s.key FROM cards s WHERE s.id = cards.story_id), accepted_at, accepted_by, created_via, epic_color, target_sprint, local_key`
 
 func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 	var c Card
 	var titleAt, goalAt, doneAt, createdAt, devJSON, col string
 	var assignee, assignedBy, ownerMember, parent, project sql.NullInt64
 	var backlogBy, story, acceptedBy, target sql.NullInt64
-	var parentKey, backlogAt, acceptedAt sql.NullString
+	var parentKey, storyKey, backlogAt, acceptedAt sql.NullString
 	var points, rank sql.NullFloat64
 	var assignedAt, canceledAt, stoppedAt, lastSeen sql.NullString
 	if err := sc.Scan(&c.ID, &c.Key, &project,
@@ -171,11 +175,12 @@ func scanCard(sc interface{ Scan(...any) error }) (Card, error) {
 		&assignee, &assignedBy, &assignedAt, &col, &c.CreatedBy, &c.CreatedOrigin, &createdAt, &canceledAt, &devJSON,
 		&c.Synced, &c.Live, &stoppedAt, &lastSeen, &ownerMember,
 		&c.Type, &parent, &parentKey, &c.Priority, &points,
-		&backlogAt, &backlogBy, &rank, &story, &acceptedAt, &acceptedBy, &c.CreatedVia, &c.EpicColor, &target); err != nil {
+		&backlogAt, &backlogBy, &rank, &story, &storyKey, &acceptedAt, &acceptedBy, &c.CreatedVia, &c.EpicColor, &target, &c.LocalKey); err != nil {
 		return Card{}, mapErr(err)
 	}
 	c.ProjectID = ptrInt(project)
 	c.BacklogAt, c.BacklogBy, c.StoryID = parseTimePtr(backlogAt), ptrInt(backlogBy), ptrInt(story)
+	c.StoryKey = storyKey.String
 	c.AcceptedAt, c.AcceptedBy = parseTimePtr(acceptedAt), ptrInt(acceptedBy)
 	if rank.Valid {
 		c.BacklogRank = &rank.Float64
@@ -687,6 +692,17 @@ func (s *Store) PatchCard(key string, p CardPatch, by int64, origin string, at t
 			return err
 		}
 		changes = append(changes, chs...)
+		if p.StoryKey != nil {
+			// Relê o card: o patch pode ter trocado o tipo antes da ligação.
+			if c, err = cardByKey(tx, key); err != nil {
+				return err
+			}
+			chs, err = linkStoryTx(tx, c, *p.StoryKey, by, origin, at)
+			if err != nil {
+				return err
+			}
+			changes = append(changes, chs...)
+		}
 		out, err = cardByKey(tx, key)
 		return err
 	})
@@ -707,16 +723,7 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
-		if err := epicMoveTx(tx, c, domain.Concluido); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(domain.Concluido), c.ID); err != nil {
-			return err
-		}
-		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Concluido), origin, at); err != nil {
-			return err
-		}
-		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
+		if err := leaveReviewTx(tx, c, domain.Concluido, by, origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)
@@ -725,18 +732,45 @@ func (s *Store) Approve(key string, by int64, origin string, at time.Time) (Card
 	return out, err
 }
 
-// Return devolve de revisao para pausado com uma pergunta ao dev (obrigatória).
-func (s *Store) Return(key, question string, by int64, origin string, at time.Time) (Card, Question, error) {
+// leaveReviewTx tira de revisao o card c (que quem chama conferiu) para to:
+// concluido (aprovar) ou pausado (devolver). Grava server_move_from, o
+// card_changes "column" e recalcula o épico.
+func leaveReviewTx(tx *sql.Tx, c Card, to domain.Column, by int64, origin string, at time.Time) error {
+	// O épico da web segue as filhas e nunca pausa (P3): devolver um épico recusa.
+	if err := epicMoveTx(tx, c, to); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(to), c.ID); err != nil {
+		return err
+	}
+	if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(to), origin, at); err != nil {
+		return err
+	}
+	return recalcEpicTx(tx, c.ParentID, by, origin, at)
+}
+
+// cleanQuestion apara a pergunta da devolução e recusa vazia ou longa demais.
+func cleanQuestion(question string) (string, error) {
 	question = strings.TrimSpace(question)
 	if question == "" {
-		return Card{}, Question{}, fmt.Errorf("%w: a pergunta não pode ser vazia", ErrInvalid)
+		return "", fmt.Errorf("%w: a pergunta não pode ser vazia", ErrInvalid)
 	}
 	if err := checkMax("pergunta", question, MaxQuestion); err != nil {
+		return "", err
+	}
+	return question, nil
+}
+
+// Return devolve de revisao para pausado com uma pergunta ao dev (obrigatória).
+// O item segue a regra dele (ReturnItem); a rota escolhe.
+func (s *Store) Return(key, question string, by int64, origin string, at time.Time) (Card, Question, error) {
+	question, err := cleanQuestion(question)
+	if err != nil {
 		return Card{}, Question{}, err
 	}
 	var out Card
 	var q Question
-	err := s.tx(func(tx *sql.Tx) error {
+	err = s.tx(func(tx *sql.Tx) error {
 		c, err := cardByKey(tx, key)
 		if err != nil {
 			return err
@@ -744,21 +778,12 @@ func (s *Store) Return(key, question string, by int64, origin string, at time.Ti
 		if c.Column != domain.Revisao || c.CanceledAt != nil {
 			return ErrConflict
 		}
-		// Devolver leva a Pausado, e o épico nunca pausa (P3).
-		if err := epicMoveTx(tx, c, domain.Pausado); err != nil {
-			return err
-		}
+		// Se o épico recusar em leaveReviewTx, a transação desfaz a pergunta.
 		q, err = addQuestion(tx, c.ID, by, question, origin, "product", "dev", at)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE cards SET col = ?, server_move_from = 'revisao' WHERE id = ?`, string(domain.Pausado), c.ID); err != nil {
-			return err
-		}
-		if _, err := addChange(tx, c.ID, by, "column", string(domain.Revisao), string(domain.Pausado), origin, at); err != nil {
-			return err
-		}
-		if err := recalcEpicTx(tx, c.ParentID, by, origin, at); err != nil {
+		if err := leaveReviewTx(tx, c, domain.Pausado, by, origin, at); err != nil {
 			return err
 		}
 		out, err = cardByKey(tx, key)
@@ -989,7 +1014,7 @@ func doneWhenToCriterionTx(tx *sql.Tx, cardID, by int64, origin string, at time.
 var errItemNoSprint = fmt.Errorf("%w: tire o item do sprint antes de virar épico", ErrConflict)
 
 // applyScrumPatchTx grava projeto, cor e meta do épico que mudam, e mantém a
-// R1 na troca de tipo de um card da web: o item que vira épico sai do backlog,
+// R1 na troca de tipo de um card da web ou de um item: o item que vira épico sai do backlog,
 // e o épico que vira outro tipo nasce item no fim. Projeto e backlog entram em
 // card_changes (spec, "Histórico").
 func applyScrumPatchTx(tx *sql.Tx, c Card, p CardPatch, by int64, origin string, at time.Time) ([]Change, error) {
@@ -1001,7 +1026,7 @@ func applyScrumPatchTx(tx *sql.Tx, c Card, p CardPatch, by int64, origin string,
 		}
 		return err
 	}
-	if p.Type != nil && *p.Type != c.Type && c.OwnerMemberID == nil {
+	if p.Type != nil && *p.Type != c.Type && (c.OwnerMemberID == nil || c.IsItem) {
 		toEpic := *p.Type == string(domain.TypeEpico)
 		switch {
 		case toEpic && c.IsItem:

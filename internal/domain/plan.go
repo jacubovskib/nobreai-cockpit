@@ -59,6 +59,8 @@ type PlanTask struct {
 type Plan struct {
 	Path  string     `json:"path"`
 	Tasks []PlanTask `json:"tasks"`
+	// Risk é o risco que o agente viu no plano: "" | baixo | medio | alto.
+	Risk string `json:"risk"`
 }
 
 // Open conta as tarefas não concluídas (0 com p nil).

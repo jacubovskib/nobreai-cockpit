@@ -474,43 +474,12 @@ describe('CardPage', () => {
     })
   })
   describe('item e permissões', () => {
-    const item = (o: object = {}) => card({ is_item: true, type: 'historia', ...o })
-    const crit = (id: number, text: string) => ({ id, pos: id, text, checked_at: null, checked_by: null, checked_origin: '', note: '' })
     const sem = (...fora: string[]) => ({ ...beto, can: beto.can.filter((a) => !fora.includes(a)) })
-    it('item não mostra o campo Pronto quando', async () => {
-      mockFetch(base({ 'GET /api/cards/PRD-1': { ...detail(item()), criteria: [] } }))
-      wrap(ui, '/card/PRD-1')
-      await screen.findByLabelText('Objetivo')
-      expect(screen.queryByLabelText('Pronto quando')).toBeNull()
-      expect(screen.getByRole('region', { name: 'Critérios de aceite' })).toBeInTheDocument()
-    })
     it('card que não é item continua com Pronto quando e sem critérios', async () => {
       mockFetch(base())
       wrap(ui, '/card/PRD-1')
       expect(await screen.findByLabelText('Pronto quando')).toBeInTheDocument()
       expect(screen.queryByRole('region', { name: 'Critérios de aceite' })).toBeNull()
-    })
-    it('edita critérios do item', async () => {
-      const f = mockFetch(base({
-        'GET /api/cards/PRD-1': { ...detail(item()), criteria: [crit(1, 'a'), crit(2, 'b')] },
-        'PUT /api/cards/PRD-1/criteria': { criteria: [] },
-      }))
-      wrap(ui, '/card/PRD-1')
-      const sec = await screen.findByRole('region', { name: 'Critérios de aceite' })
-      expect(within(sec).getByText(/☐ a/)).toBeInTheDocument()
-      await userEvent.click(within(sec).getByRole('button', { name: 'Editar' }))
-      const area = screen.getByLabelText('Um critério por linha')
-      expect(area).toHaveValue('a\nb')
-      await userEvent.clear(area)
-      await userEvent.type(area, 'a{enter}novo')
-      await userEvent.click(screen.getByRole('button', { name: 'Salvar critérios' }))
-      await waitFor(() => expect(bodies(f, 'PUT')).toEqual([[{ id: 1, text: 'a' }, { text: 'novo' }]]))
-    })
-    it('sem editar_criterios não há Editar', async () => {
-      mockFetch(base({ 'GET /api/me': sem('editar_criterios'), 'GET /api/cards/PRD-1': { ...detail(item()), criteria: [crit(1, 'a')] } }))
-      wrap(ui, '/card/PRD-1')
-      await screen.findByText(/☐ a/)
-      expect(screen.queryByRole('button', { name: 'Editar' })).toBeNull()
     })
     it('sem aceitar e devolver a revisão some; cada botão segue o seu can', async () => {
       const rev = card({ column: 'revisao' })
@@ -576,6 +545,73 @@ describe('CardPage', () => {
       await screen.findByRole('region', { name: 'Classificação' })
       await waitFor(() => expect(screen.queryByLabelText('Prioridade')).toBeNull())
       expect(screen.queryByRole('button', { name: 'Salvar classificação' })).toBeNull()
+    })
+  })
+  describe('ligado ao item (NAC-53)', () => {
+    const avulso = () => card({ is_item: false, story_key: '', local_key: 'NAC-61', owner_member_id: 2 })
+    const story = card({ id: 9, key: 'TIME-24', title: field('Recuperar senha'), is_item: true, type: 'historia' })
+    const backlogView = {
+      planned: null, active: { number: 1 }, summary: { count: 1, points: 0, ready: 0 }, origins: [], velocity: null,
+      backlog: [{ key: 'TIME-24', title: 'Recuperar senha' }, { key: 'TIME-25', title: 'Exportar' }],
+    }
+    const sprint = { board: { items: [
+      { key: 'TIME-25', title: 'Exportar', state: 'a_fazer' }, { key: 'TIME-30', title: 'Em revisão', state: 'revisao' }, { key: 'TIME-31', title: 'Aceita', state: 'concluido' },
+    ] } }
+    const avulsoRoutes = (extra: Record<string, unknown> = {}) => base({
+      'GET /api/cards/PRD-1': detail(avulso()), 'GET /api/backlog': backlogView, 'GET /api/sprint': () => ({ body: sprint.board }),
+      ...extra,
+    })
+    it('item redireciona para a história', async () => {
+      mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ is_item: true })) }))
+      wrap(<Routes><Route path="/card/:key" element={<CardPage />} /><Route path="/historia/:key" element={<p>história</p>} /></Routes>, '/card/PRD-1')
+      expect(await screen.findByText('história')).toBeInTheDocument()
+      expect(screen.getByTestId('loc')).toHaveTextContent('/historia/PRD-1')
+    })
+    it('implementação mostra Implementa com link', async () => {
+      mockFetch(base({
+        'GET /api/cards/PRD-1': detail(card({ story_key: 'TIME-24', local_key: 'NAC-61', owner_member_id: 2 })),
+        'GET /api/cards/TIME-24': detail(story),
+      }))
+      wrap(ui, '/card/PRD-1')
+      const link = await screen.findByRole('link', { name: 'TIME-24' })
+      expect(link).toHaveAttribute('href', '/historia/TIME-24')
+      expect(await screen.findByText(/Recuperar senha/, { selector: 'p *, p' })).toBeInTheDocument()
+      expect(screen.getByText(/^Implementa/)).toHaveTextContent('Implementa TIME-24 · Recuperar senha')
+      expect(screen.queryByRole('button', { name: 'Trazer para o backlog' })).toBeNull()
+    })
+    it('avulso traz para o backlog', async () => {
+      const f = mockFetch(avulsoRoutes({ 'POST /api/cards/PRD-1/backlog': { body: card({ is_item: true }) } }))
+      wrap(ui, '/card/PRD-1')
+      await userEvent.click(await screen.findByRole('button', { name: 'Trazer para o backlog' }))
+      await waitFor(() => expect(f.mock.calls.some((c) => c[0] === '/api/cards/PRD-1/backlog' && (c[1] as RequestInit).method === 'POST')).toBe(true))
+    })
+    it('avulso liga a uma história só ao clicar em Ligar, com itens abertos sem repetir', async () => {
+      const f = mockFetch(avulsoRoutes({ 'PATCH /api/cards/PRD-1': { body: card() } }))
+      wrap(ui, '/card/PRD-1')
+      const sel = await screen.findByLabelText('Ligar a uma história')
+      await waitFor(() => expect(within(sel).getAllByRole('option').map((o) => o.getAttribute('value'))).toEqual(['', 'TIME-24', 'TIME-25', 'TIME-30']))
+      const ligar = screen.getByRole('button', { name: 'Ligar' })
+      expect(ligar).toBeDisabled()
+      await userEvent.selectOptions(sel, 'TIME-25')
+      expect(bodies(f, 'PATCH')).toEqual([])
+      await userEvent.click(ligar)
+      await waitFor(() => expect(bodies(f, 'PATCH')).toEqual([{ story_key: 'TIME-25' }]))
+    })
+    it('mostra o erro do servidor ao ligar', async () => {
+      mockFetch(avulsoRoutes({ 'PATCH /api/cards/PRD-1': () => ({ status: 409, body: { error: 'a história já foi aceita' } }) }))
+      wrap(ui, '/card/PRD-1')
+      const sel = await screen.findByLabelText('Ligar a uma história')
+      await screen.findByRole('option', { name: /TIME-24/ })
+      await userEvent.selectOptions(sel, 'TIME-24')
+      await userEvent.click(screen.getByRole('button', { name: 'Ligar' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('a história já foi aceita')
+    })
+    it('sem editar_backlog não mostra as ações', async () => {
+      mockFetch(avulsoRoutes({ 'GET /api/me': { ...beto, can: [] } }))
+      wrap(ui, '/card/PRD-1')
+      await screen.findByLabelText('Título')
+      expect(screen.queryByRole('button', { name: 'Trazer para o backlog' })).toBeNull()
+      expect(screen.queryByLabelText('Ligar a uma história')).toBeNull()
     })
   })
 })

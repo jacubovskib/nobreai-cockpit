@@ -29,6 +29,9 @@ func TestAgentCommandsCallAPI(t *testing.T) {
 		{[]string{"todo", "add", "falta x"}, "/api/me/todo", `{"text":"falta x"}`},
 		{[]string{"todo", "done", "5"}, "/api/me/todo-done", `{"id":5}`},
 		{[]string{"ask", "como?"}, "/api/me/ask", `{"text":"como?"}`},
+		{[]string{"ask", "--produto", "escopo?"}, "/api/me/ask", `{"text":"escopo?","to":"product"}`},
+		{[]string{"plan", "p.md", "--task", "a", "--risco", "alto"}, "/api/me/plan", `{"path":"p.md","risk":"alto","tasks":["a"]}`},
+		{[]string{"plan", "p.md", "--task", "a"}, "/api/me/plan", `{"path":"p.md","tasks":["a"]}`},
 		{[]string{"test", "rode go test"}, "/api/me/test", `{"text":"rode go test"}`},
 		{[]string{"done"}, "/api/me/done", `{"force":false}`},
 		{[]string{"done", "--force"}, "/api/me/done", `{"force":true}`},
@@ -177,8 +180,20 @@ func TestCLIAnswer(t *testing.T) {
 		w.Write([]byte(`{"id":3,"answer":"cookie"}`))
 	})
 	r := runCLI(t, addr, "", nil, "answer", "3", "cookie")
-	if r.code != 0 || path != "/api/me/answer" || body != `{"answer":"cookie","id":3}` || strings.TrimSpace(r.stdout) != "Resposta registrada." {
+	if r.code != 0 || path != "/api/me/answer" || body != `{"answer":"cookie","id":3}` || strings.TrimSpace(r.stdout) != "Resposta registrada." || r.err != "" {
 		t.Fatalf("%+v path=%s body=%s", r, path, body)
+	}
+}
+
+// Responder pergunta para produto avisa no stderr, sem mudar a saída.
+func TestCLIAnswerProductQuestionWarns(t *testing.T) {
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"id":3,"answer":"azul","addressed_to":"product"}`))
+	})
+	r := runCLI(t, addr, "", nil, "answer", "3", "azul")
+	if r.code != 0 || strings.TrimSpace(r.stdout) != "Resposta registrada." ||
+		strings.TrimSpace(r.err) != "esta pergunta era para produto; a resposta fecha a pergunta no servidor do time" {
+		t.Fatalf("%+v", r)
 	}
 }
 
@@ -204,10 +219,11 @@ func TestCLIAskPrintsID(t *testing.T) {
 func TestStatusListsOpenQuestions(t *testing.T) {
 	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"session":{},"card":{"key":"NAC-7","title":"L","column":"em_andamento","readiness":{"met":0,"total":0,"items":[]},
-		"content":{"questions":[{"id":5,"text":"qual?","answer":""},{"id":6,"text":"feita","answer":"ok"}]}}}`))
+		"content":{"questions":[{"id":5,"text":"qual?","answer":""},{"id":6,"text":"feita","answer":"ok"},
+		{"id":8,"text":"qual cor?","answer":"","addressed_to":"product"}]}}}`))
 	})
 	r := runCLI(t, addr, "", nil, "status")
-	if !strings.Contains(r.stdout, "Perguntas em aberto:\n- [5] qual?") || strings.Contains(r.stdout, "feita") {
+	if !strings.Contains(r.stdout, "Perguntas em aberto:\n- [5] qual?\nPerguntas para produto:\n- [8] qual cor?\n") || strings.Contains(r.stdout, "feita") {
 		t.Fatalf("%s", r.stdout)
 	}
 }
@@ -605,5 +621,12 @@ func TestStartAndCardAddSayProjectAndLinkedRepo(t *testing.T) {
 		if r := runCLI(t, addr, "", nil, args...); !strings.HasPrefix(r.stdout, want) {
 			t.Fatalf("%v recusado: %q", args, r.stdout)
 		}
+	}
+}
+
+func TestCLI_PlanRiscoInvalido(t *testing.T) {
+	r := runCLI(t, "127.0.0.1:1", "", nil, "plan", "p.md", "--task", "a", "--risco", "enorme")
+	if r.code != 2 || r.stdout != "" || !strings.Contains(r.err, "--risco") {
+		t.Fatalf("%+v", r)
 	}
 }

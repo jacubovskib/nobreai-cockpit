@@ -370,3 +370,84 @@ func TestPatchCard_DoneWhenNoEstadoFinal(t *testing.T) {
 		t.Fatalf("item → épico: %+v %v", got, err)
 	}
 }
+
+func TestCheckCriterion_MarcaEDesmarca(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	it := item(t, s, m, "abre a tela")
+	cs, _ := s.Criteria(it.ID)
+	id := cs[0].ID
+	if _, err := s.DB.Exec(`UPDATE criteria SET note = 'obs' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	t1 := t0.Add(time.Minute)
+	got, err := s.CheckCriterion(id, true, m.ID, "web", t1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CheckedAt == nil || !got.CheckedAt.Equal(t1) || got.CheckedBy == nil || *got.CheckedBy != m.ID || got.CheckedOrigin != "web" {
+		t.Fatalf("marcado = %+v", got)
+	}
+	// Repetir é no-op: sem nova mudança, hora preservada.
+	again, err := s.CheckCriterion(id, true, m.ID, "web", t1.Add(time.Hour))
+	if err != nil || !again.CheckedAt.Equal(t1) {
+		t.Fatalf("repetido = %+v %v", again, err)
+	}
+	got, err = s.CheckCriterion(id, false, m.ID, "web", t1.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CheckedAt != nil || got.CheckedBy != nil || got.CheckedOrigin != "" || got.Note != "obs" {
+		t.Fatalf("desmarcado = %+v", got)
+	}
+	if _, err := s.CheckCriterion(id, false, m.ID, "web", t1.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	chs, _ := s.Changes(it.ID)
+	if len(chs) != 2 {
+		t.Fatalf("mudanças = %+v", chs)
+	}
+	if chs[0].Field != "criteria" || chs[0].Old != "☐ abre a tela" || chs[0].New != "☑ abre a tela" || chs[0].Origin != "web" {
+		t.Fatalf("mudança 0 = %+v", chs[0])
+	}
+	if chs[1].Old != "☑ abre a tela" || chs[1].New != "☐ abre a tela" {
+		t.Fatalf("mudança 1 = %+v", chs[1])
+	}
+}
+
+func TestCheckCriterion_ItemAceito409(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	it := item(t, s, m, "a")
+	cs, _ := s.Criteria(it.ID)
+	if _, err := s.DB.Exec(`UPDATE cards SET accepted_at = ? WHERE id = ?`, fmtTime(t0), it.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.CheckCriterion(cs[0].ID, true, m.ID, "web", t0)
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "critério de item aceito não muda") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := s.DB.Exec(`UPDATE cards SET accepted_at = NULL, canceled_at = ? WHERE id = ?`, fmtTime(t0), it.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.CheckCriterion(cs[0].ID, true, m.ID, "web", t0)
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "o card foi cancelado") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCheckCriterion_Removido404(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	it := item(t, s, m, "a")
+	cs, _ := s.Criteria(it.ID)
+	if _, err := s.SetCriteria(it.Key, nil, m.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CheckCriterion(cs[0].ID, true, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("removido: %v", err)
+	}
+	if _, err := s.CheckCriterion(9999, true, m.ID, "web", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("inexistente: %v", err)
+	}
+}

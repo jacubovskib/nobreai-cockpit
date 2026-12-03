@@ -131,7 +131,7 @@ func (s *server) putSprintItem(w http.ResponseWriter, r *http.Request, me store.
 	if !ok {
 		return
 	}
-	if err := s.st.PutSprintItem(id, r.PathValue("key"), me.ID, s.deps.Now()); err != nil {
+	if err := s.st.PutSprintItem(id, r.PathValue("key"), me.ID, origem, s.deps.Now()); err != nil {
 		fail(w, err, conflito(err, ""))
 		return
 	}
@@ -146,9 +146,33 @@ func (s *server) removeSprintItem(w http.ResponseWriter, r *http.Request, me sto
 	if !ok {
 		return
 	}
-	if err := s.st.RemoveSprintItem(id, r.PathValue("key"), me.ID, s.deps.Now()); err != nil {
+	if err := s.st.RemoveSprintItem(id, r.PathValue("key"), me.ID, origem, s.deps.Now()); err != nil {
 		fail(w, err, conflito(err, ""))
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// closeSprint encerra o sprint ativo; items diz o destino de cada não aceito
+// ("next" ou "backlog"), e quem falta vai para o próximo.
+func (s *server) closeSprint(w http.ResponseWriter, r *http.Request, me store.Member) {
+	if !s.allow(w, me, scrum.EncerrarSprint, scrum.Alvo{}) {
+		return
+	}
+	id, ok := sprintID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Items map[string]store.CloseChoice `json:"items"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	closed, next, err := s.st.CloseSprint(id, in.Items, me.ID, origem, s.deps.Now())
+	if err != nil {
+		fail(w, err, conflito(err, "só o sprint ativo pode ser encerrado"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]store.Sprint{"closed": closed, "next": next})
 }

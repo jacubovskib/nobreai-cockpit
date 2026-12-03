@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"sort"
 	"time"
 
@@ -58,8 +59,17 @@ func (s *Store) SetTodoDone(id int64, done bool) error {
 }
 
 func (s *Store) AddQuestion(q domain.Question) (domain.Question, error) {
-	res, err := s.DB.Exec(`INSERT INTO questions(card_id, text, answer, session_id) VALUES (?, ?, ?, ?)`,
-		q.CardID, q.Text, q.Answer, q.SessionID)
+	if q.AddressedTo == "" {
+		q.AddressedTo = "dev"
+	}
+	if q.AddressedTo != "dev" && q.AddressedTo != "product" {
+		return q, fmt.Errorf("%w: destino da pergunta deve ser dev ou product", ErrInvalid)
+	}
+	if q.AskedAt.IsZero() {
+		q.AskedAt = time.Now().UTC()
+	}
+	res, err := s.DB.Exec(`INSERT INTO questions(card_id, text, answer, session_id, addressed_to, asked_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		q.CardID, q.Text, q.Answer, q.SessionID, q.AddressedTo, fmtTime(q.AskedAt))
 	if err != nil {
 		return q, err
 	}
@@ -67,8 +77,9 @@ func (s *Store) AddQuestion(q domain.Question) (domain.Question, error) {
 	return q, err
 }
 
-func (s *Store) AnswerQuestion(id int64, answer string) error {
-	res, err := s.DB.Exec(`UPDATE questions SET answer = ? WHERE id = ?`, answer, id)
+// AnswerQuestion grava a resposta; answered_at guarda a hora da primeira resposta.
+func (s *Store) AnswerQuestion(id int64, answer string, at time.Time) error {
+	res, err := s.DB.Exec(`UPDATE questions SET answer = ?, answered_at = COALESCE(answered_at, ?) WHERE id = ?`, answer, fmtTime(at), id)
 	if err != nil {
 		return err
 	}
@@ -132,15 +143,30 @@ func (s *Store) CardContent(cardID int64) (domain.Content, error) {
 		return ct, err
 	}
 
-	rows, err = s.DB.Query(`SELECT id, card_id, text, answer, session_id FROM questions WHERE card_id = ? ORDER BY id`, cardID)
+	rows, err = s.DB.Query(`SELECT id, card_id, text, answer, session_id, addressed_to, asked_at, answered_at FROM questions WHERE card_id = ? ORDER BY id`, cardID)
 	if err != nil {
 		return ct, err
 	}
 	for rows.Next() {
 		var q domain.Question
-		if err := rows.Scan(&q.ID, &q.CardID, &q.Text, &q.Answer, &q.SessionID); err != nil {
+		var asked, answered sql.NullString
+		if err := rows.Scan(&q.ID, &q.CardID, &q.Text, &q.Answer, &q.SessionID, &q.AddressedTo, &asked, &answered); err != nil {
 			rows.Close()
 			return ct, err
+		}
+		if asked.Valid {
+			if q.AskedAt, err = time.Parse(time.RFC3339Nano, asked.String); err != nil {
+				rows.Close()
+				return ct, err
+			}
+		}
+		if answered.Valid {
+			t, err := time.Parse(time.RFC3339Nano, answered.String)
+			if err != nil {
+				rows.Close()
+				return ct, err
+			}
+			q.AnsweredAt = &t
 		}
 		ct.Questions = append(ct.Questions, q)
 	}

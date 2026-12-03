@@ -23,6 +23,26 @@ Como escrever:
 - O servidor do time passa a ter tipo, épico, prioridade, pontos e labels nos
   cards: nos cards criados na web você edita, e nos cards do dev eles vêm do
   Cockpit dele. (NAC-88)
+- **Sprint ativo no servidor do time.** Uma tela com o resumo do sprint
+  (pontos aceitos, em revisão, custo e o que espera produto) e as histórias
+  por estado, com filtros. (NAC-53)
+- **Página da história.** Trilha, metadados editáveis no lugar, critérios de
+  aceite, perguntas, atividade e o esforço dos cards de implementação. (NAC-53)
+- **Encerrar sprint.** Cada história não aceita vai para o próximo sprint ou
+  volta para o backlog, à sua escolha. (NAC-53)
+- **Aceitar, Devolver e Reabrir** na história: devolver pede o motivo, que
+  vira pergunta ao dev no card em revisão. (NAC-53)
+- Os critérios de aceite são marcados na web, com quem marcou. (NAC-53)
+- **Perguntar ao dev** pela web, na página da história e na do card. (NAC-53)
+- Produto responde na web às perguntas do agente. A resposta aparece como "a
+  caminho do NAC-n" e só chega ao card do dev com a descida. (NAC-53)
+- No card avulso de um dev, **Trazer para o backlog** ou **Ligar a uma
+  história**. (NAC-53)
+- `nobre ask --produto` manda a pergunta para produto, e `nobre plan --risco`
+  registra o risco do plano. A pergunta para produto não segura o
+  `nobre done` nem conta como "aguardando você". (NAC-53)
+- O tempo do agente trabalhando é medido por sessão e aparece no esforço da
+  história. (NAC-53)
 
 ### Correções
 
@@ -36,6 +56,14 @@ Como escrever:
   permissão `configurar_time`, que por padrão é só dos administradores, então
   nada muda para quem já usa. O `GET /api/me` ganha o campo `can`, com as
   ações permitidas. (NAC-53)
+- No servidor do time, a página inicial abre o Sprint ativo (`/sprint`), ou
+  o board dos agentes quando não há sprint ativo. O board dos agentes mudou
+  para `/agentes`. (NAC-53)
+- O Cockpit local roda sozinho a migração 026, que guarda o destino e as
+  horas das perguntas, o risco do plano, a hora da mudança de coluna e o
+  tempo ativo da sessão. (NAC-53)
+- No servidor do time, o `GET /api/cards` ganha os campos `owner_member_id`,
+  `story_key` e `local_key`. (NAC-53)
 
 ## v0.3.0 — 2026-12-01
 

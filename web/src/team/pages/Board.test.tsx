@@ -134,4 +134,20 @@ describe('Board do time', () => {
     await userEvent.selectOptions(screen.getByLabelText('Projeto'), '1')
     expect(await screen.findAllByText('Nenhum card.')).not.toHaveLength(0)
   })
+  it('board mostra chip do item', async () => {
+    const impl = card({ id: 3, key: 'PRD-3', story_key: 'TIME-24', local_key: 'NAC-61', owner_member_id: 2, title: { ...card().title, value: 'Fluxo de reset' } })
+    mockFetch(routes({ 'GET /api/cards': [impl] }))
+    wrap(<Board />)
+    const art = await screen.findByRole('article', { name: /PRD-3/ })
+    expect(within(art).getByRole('link', { name: 'TIME-24' })).toHaveAttribute('href', '/historia/TIME-24')
+    expect(art).toHaveTextContent('de Beto · NAC-61')
+    expect(art).not.toHaveTextContent('Claude Code de Beto')
+  })
+  it('board mostra o agente do dono na chave NAC', async () => {
+    const sessao = { agent: 'claude', model: 'opus', started_at: '2026-11-18T09:00:00Z', ended_at: null, duration_s: 60, input: 1, output: 1, cache_read: 0, cache_write: 0, cost_usd: 0 }
+    const impl = card({ id: 3, key: 'PRD-3', story_key: 'TIME-24', local_key: 'NAC-61', owner_member_id: 2, dev: { ...card().dev, sessions: [sessao] } })
+    mockFetch(routes({ 'GET /api/cards': [impl] }))
+    wrap(<Board />)
+    expect(await screen.findByRole('article', { name: /PRD-3/ })).toHaveTextContent('Claude Code de Beto · NAC-61')
+  })
 })

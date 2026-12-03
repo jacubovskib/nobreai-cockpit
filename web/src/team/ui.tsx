@@ -43,6 +43,28 @@ export const SOON_2B = 'disponível quando a descida chegar (plano 2b)'
 
 // Dinheiro no formato pt-BR: "US$ 1,23".
 export const usd = (v: number) => `US$ ${v.toFixed(2).replace('.', ',')}`
+// Valor de cartão e resumo: sem casas decimais acima de US$ 100 ("US$ 142").
+export const usdCurto = (v: number) => (v > 100 ? `US$ ${Math.round(v).toLocaleString('pt-BR')}` : usd(v))
+
+// Nome e cor do agente de uma sessão ("claude", "codex"…); vazio = nenhum.
+export function agente(a: string): { nome: string; cor: string } | null {
+  const s = a.toLowerCase()
+  if (!s) return null
+  if (s.includes('claude')) return { nome: 'Claude Code', cor: 'var(--claude)' }
+  if (s.includes('codex')) return { nome: 'Codex', cor: 'var(--codex)' }
+  if (s.includes('kiro')) return { nome: 'Kiro', cor: 'var(--kiro)' }
+  return { nome: a, cor: 'var(--text-2)' }
+}
+
+// Agente da sessão mais recente do card (como lastAgent no servidor).
+export function ultimoAgente(c: Card | undefined): string {
+  let out = ''
+  let last = ''
+  for (const x of c?.dev?.sessions ?? []) {
+    if (out === '' || x.started_at > last) { out = x.agent; last = x.started_at }
+  }
+  return out
+}
 
 // Duração curta: "45s", "10min", "1h02min".
 export function duration(sec: number) {

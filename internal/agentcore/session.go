@@ -2,6 +2,8 @@ package agentcore
 
 import (
 	"errors"
+	"log"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/board"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
@@ -70,7 +72,14 @@ func (c *Core) CreateSession(ev Event) (domain.Session, error) {
 // local do agente principal (FollowMain).
 func (c *Core) Continue(sess domain.Session, ev Event) (domain.Session, error) {
 	id := sess.ID
-	if ev.Kind != Ended && (!sess.Live() || (ev.PID > 0 && ev.PID != sess.PID)) {
+	reopen := ev.Kind != Ended && (!sess.Live() || (ev.PID > 0 && ev.PID != sess.PID))
+	if reopen || ev.Kind == Prompt || ev.Kind == Ended {
+		// Turno ainda aberto (Esc sem Stop, sessão que morreu ou terminou no
+		// meio): fecha na última atividade antes deste evento, para o tempo
+		// parado não contar.
+		c.closeTurn(id, sess.LastEventAt)
+	}
+	if reopen {
 		if err := c.st.ReopenSession(id, ev.PID, ev.At); err != nil {
 			return sess, err
 		}
@@ -88,6 +97,14 @@ func (c *Core) Continue(sess domain.Session, ev Event) (domain.Session, error) {
 	}
 	sess.LastEventAt = ev.At
 	return c.FollowMain(sess, ev)
+}
+
+// closeTurn fecha o turno aberto da sessão em at. Erro só vai para o log:
+// o hook nunca falha por causa da medida do turno.
+func (c *Core) closeTurn(id string, at time.Time) {
+	if err := c.st.CloseOpenTurn(id, at); err != nil {
+		log.Printf("sessão %s: fechar turno: %v", id, err)
+	}
 }
 
 // mainOnly diz se o evento é dos que só o agente principal dispara: só eles

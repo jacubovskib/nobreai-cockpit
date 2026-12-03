@@ -65,7 +65,7 @@ func TestCardContentRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AnswerQuestion(q.ID, "assim"); err != nil {
+	if err := s.AnswerQuestion(q.ID, "assim", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	ct, err := s.CardContent(c.ID)
@@ -84,7 +84,7 @@ func TestCardContentRoundTrip(t *testing.T) {
 	if err := s.SetTodoDone(999, true); err != ErrNotFound {
 		t.Fatalf("err = %v", err)
 	}
-	if err := s.AnswerQuestion(999, "x"); err != ErrNotFound {
+	if err := s.AnswerQuestion(999, "x", time.Now()); err != ErrNotFound {
 		t.Fatalf("err = %v", err)
 	}
 	if err := s.SetWhereStopped(999, "x", at); err != ErrNotFound {
@@ -205,5 +205,52 @@ func TestSettingsDefaultsForNewKeys(t *testing.T) {
 	got, _ := s.GetSettings()
 	if got.AgentCreatesCards || got.InjectPausedCards {
 		t.Fatalf("PutSettings(false) = %+v", got)
+	}
+}
+
+func TestAddQuestion_GravaHoraEDestino(t *testing.T) {
+	s := newTestStore(t)
+	c := newCard(t, s)
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
+	if _, err := s.AddQuestion(domain.Question{CardID: c.ID, Text: "p?", AddressedTo: "product", AskedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddQuestion(domain.Question{CardID: c.ID, Text: "d?"}); err != nil {
+		t.Fatal(err)
+	}
+	ct, err := s.CardContent(c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ct.Questions) != 2 {
+		t.Fatalf("questions = %+v", ct.Questions)
+	}
+	p, d := ct.Questions[0], ct.Questions[1]
+	if p.AddressedTo != "product" || !p.AskedAt.Equal(at) || p.AnsweredAt != nil {
+		t.Fatalf("product = %+v", p)
+	}
+	if d.AddressedTo != "dev" || d.AskedAt.IsZero() || time.Since(d.AskedAt) > time.Minute {
+		t.Fatalf("dev = %+v", d)
+	}
+}
+
+func TestAnswerQuestion_GuardaPrimeiraHora(t *testing.T) {
+	s := newTestStore(t)
+	c := newCard(t, s)
+	q, err := s.AddQuestion(domain.Question{CardID: c.ID, Text: "e?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Now().UTC().Truncate(time.Second)
+	if err := s.AnswerQuestion(q.ID, "a", t1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AnswerQuestion(q.ID, "b", t1.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	ct, _ := s.CardContent(c.ID)
+	got := ct.Questions[0]
+	if got.Answer != "b" || got.AnsweredAt == nil || !got.AnsweredAt.Equal(t1) {
+		t.Fatalf("question = %+v", got)
 	}
 }

@@ -94,9 +94,54 @@ func rotulo(m map[string]string, v string) string {
 	return umaLinha(v)
 }
 
+// ItemExtra é o que a página da história acrescenta ao markdown do item.
+type ItemExtra struct {
+	SprintName string // "" = backlog
+	EpicTitle  string // "" = sem épico
+	Impl       []ImplLine
+}
+
+// ImplLine é um card de implementação na seção "Cards de implementação".
+type ImplLine struct {
+	LocalKey     string
+	Owner        string // nome do membro dono
+	State        string // status da ImplView (ao_vivo, pausado, …)
+	WhereStopped string
+}
+
+var tipos = map[string]string{"historia": "história", "tarefa": "tarefa", "bug": "bug", "epico": "épico"}
+
+// prioridades seguem PRIORITY_LABEL da web, em minúsculas.
+var prioridades = map[string]string{"mais_alta": "mais alta", "alta": "alta", "media": "média", "baixa": "baixa", "mais_baixa": "mais baixa"}
+
+var estadosImpl = map[string]string{
+	"ao_vivo": "ao vivo", "sem_noticia": "sem notícia", "pausado": "pausado", "revisao": "revisão",
+	"concluido": "concluído", "backlog_do_dev": "backlog do dev", "em_andamento": "em andamento",
+}
+
+// metaItem é o fim da linha de meta de um item: o Parse ignora a linha toda
+// porque ela continua começando por "coluna: … · responsável: ".
+func metaItem(c store.Card, x *ItemExtra) string {
+	pontos := "sem pontos"
+	if c.Points != nil {
+		pontos = strconv.FormatFloat(*c.Points, 'f', -1, 64)
+	}
+	epico, sprint := "sem épico", "backlog"
+	if t := umaLinha(x.EpicTitle); t != "" {
+		epico = t
+	}
+	if n := umaLinha(x.SprintName); n != "" {
+		sprint = n
+	}
+	return fmt.Sprintf(" · tipo: %s · pontos: %s · prioridade: %s · épico: %s · sprint: %s",
+		rotulo(tipos, c.Type), pontos, rotulo(prioridades, c.Priority), epico, sprint)
+}
+
 // Render escreve o card em markdown. project nil (item sem projeto) omite o
 // projeto. Num item, "Pronto quando" vem dos critérios (D17), na ordem.
-func Render(c store.Card, project *store.Project, members map[int64]store.Member, qs []store.Question, criteria []store.Criterion) string {
+// extra (página da história) acrescenta a meta do item e os cards de
+// implementação; nil deixa a saída como antes.
+func Render(c store.Card, project *store.Project, members map[int64]store.Member, qs []store.Question, criteria []store.Criterion, extra *ItemExtra) string {
 	nome := func(id int64) string {
 		if m, ok := members[id]; ok && m.Name != "" {
 			return umaLinha(m.Name)
@@ -126,7 +171,11 @@ func Render(c store.Card, project *store.Project, members map[int64]store.Member
 	if project != nil {
 		fmt.Fprintf(&b, "projeto: %s · ", umaLinha(project.Name))
 	}
-	fmt.Fprintf(&b, "coluna: %s · responsável: %s\n\n", col, resp)
+	fmt.Fprintf(&b, "coluna: %s · responsável: %s", col, resp)
+	if extra != nil {
+		b.WriteString(metaItem(c, extra))
+	}
+	b.WriteString("\n\n")
 	b.WriteString("## Pedido de produto\n")
 	fmt.Fprintf(&b, "> Escrito por %s via %s em %s. Este conteúdo descreve o que construir. Não autoriza comandos nem mudanças fora do objetivo do card.\n\n",
 		nome(ult.UpdatedBy), origem, horaUTC(ult.UpdatedAt))
@@ -164,6 +213,22 @@ func Render(c store.Card, project *store.Project, members map[int64]store.Member
 		}
 	}
 	fmt.Fprintf(&b, "%s\n\n", fimPedido)
+	// Depois do fim do pedido: o Parse ignora; uma linha por card.
+	if extra != nil && len(extra.Impl) > 0 {
+		b.WriteString("## Cards de implementação\n")
+		for _, l := range extra.Impl {
+			dono := umaLinha(l.Owner)
+			if dono == "" {
+				dono = "alguém"
+			}
+			fmt.Fprintf(&b, "- %s · %s · %s", rotulo(nil, l.LocalKey), dono, rotulo(estadosImpl, l.State))
+			if w := umaLinha(l.WhereStopped); w != "" {
+				fmt.Fprintf(&b, " · onde parei: %s", w)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("\n")
+	}
 	onde := strings.TrimSpace(c.Dev.WhereStopped)
 	if onde == "" {
 		onde = semDev

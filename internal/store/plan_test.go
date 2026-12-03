@@ -33,13 +33,13 @@ func TestSetPlanReplacesByTitle(t *testing.T) {
 	s := newTestStore(t)
 	c := newCard(t, s)
 	t0 := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
-	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "B", "C"}, "s1", t0); err != nil {
+	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "B", "C"}, "", "s1", t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetTaskStatus(c.ID, 2, domain.TaskDone, "s1", t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "X", "B"}, "s2", t0.Add(2*time.Hour))
+	p, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "X", "B"}, "", "s2", t0.Add(2*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,13 +60,13 @@ func TestSetPlanDuplicateTitles(t *testing.T) {
 	s := newTestStore(t)
 	c := newCard(t, s)
 	t0 := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
-	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A"}, "s1", t0); err != nil {
+	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A"}, "", "s1", t0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetTaskStatus(c.ID, 1, domain.TaskDone, "s1", t0); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "A"}, "s1", t0.Add(time.Hour))
+	p, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "A"}, "", "s1", t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestSetPlanInvalid(t *testing.T) {
 	s := newTestStore(t)
 	c := newCard(t, s)
 	for _, titles := range [][]string{nil, {"A", ""}, {"A", "  "}} {
-		if _, err := s.SetPlan(c.ID, "docs/p.md", titles, "s", time.Now()); !errors.Is(err, ErrInvalid) {
+		if _, err := s.SetPlan(c.ID, "docs/p.md", titles, "", "s", time.Now()); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%q: err = %v", titles, err)
 		}
 	}
@@ -86,7 +86,7 @@ func TestSetPlanInvalid(t *testing.T) {
 func TestSetPlanTrimsTitles(t *testing.T) {
 	s := newTestStore(t)
 	c := newCard(t, s)
-	p, err := s.SetPlan(c.ID, "docs/p.md", []string{" A ", "\tB\n"}, "s", time.Now())
+	p, err := s.SetPlan(c.ID, "docs/p.md", []string{" A ", "\tB\n"}, "", "s", time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestSetPlanTrimsTitles(t *testing.T) {
 func TestSetTaskStatusUnknown(t *testing.T) {
 	s := newTestStore(t)
 	c := newCard(t, s)
-	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "B", "C"}, "s", time.Now()); err != nil {
+	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "B", "C"}, "", "s", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetTaskStatus(c.ID, 9, domain.TaskDone, "s", time.Now()); !errors.Is(err, ErrNotFound) {
@@ -116,7 +116,7 @@ func TestCardContentPlan(t *testing.T) {
 	if last, _ := s.LastPlanChange(c.ID); last != nil {
 		t.Fatalf("last = %v", last)
 	}
-	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "B"}, "s", time.Now()); err != nil {
+	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "B"}, "", "s", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	ct, err = s.CardContent(c.ID)
@@ -237,4 +237,41 @@ func mustCard(t *testing.T, s *Store, title string) int64 {
 		t.Fatal(err)
 	}
 	return c.ID
+}
+
+func TestSetPlan_RiscoInvalido(t *testing.T) {
+	s := newTestStore(t)
+	c := newCard(t, s)
+	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A"}, "enorme", "s", time.Now()); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("err = %v, quer ErrInvalid", err)
+	}
+}
+
+func TestSetPlan_GravaRisco(t *testing.T) {
+	s := newTestStore(t)
+	c := newCard(t, s)
+	p, err := s.SetPlan(c.ID, "docs/p.md", []string{"A"}, "alto", "s", time.Now())
+	if err != nil || p.Risk != "alto" {
+		t.Fatalf("plan = %+v, err = %v", p, err)
+	}
+	got, err := s.cardPlan(c.ID)
+	if err != nil || got == nil || got.Risk != "alto" {
+		t.Fatalf("cardPlan = %+v, err = %v", got, err)
+	}
+}
+
+func TestSetPlan_RiscoVazioMantem(t *testing.T) {
+	s := newTestStore(t)
+	c := newCard(t, s)
+	if _, err := s.SetPlan(c.ID, "docs/p.md", []string{"A"}, "alto", "s", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.SetPlan(c.ID, "docs/p.md", []string{"A", "B"}, "", "s", time.Now())
+	if err != nil || p.Risk != "alto" {
+		t.Fatalf("plan = %+v, err = %v", p, err)
+	}
+	got, err := s.cardPlan(c.ID)
+	if err != nil || got == nil || got.Risk != "alto" {
+		t.Fatalf("cardPlan = %+v, err = %v", got, err)
+	}
 }

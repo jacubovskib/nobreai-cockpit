@@ -17,6 +17,7 @@ type Question struct {
 	AskedBySide  string     `json:"asked_by_side"`
 	AddressedTo  string     `json:"addressed_to"`
 	CreatedAt    time.Time  `json:"created_at"`
+	AskedAt      *time.Time `json:"asked_at"` // hora local da pergunta; nil = vale CreatedAt
 	Answer       string     `json:"answer"`
 	AnsweredBy   *int64     `json:"answered_by"`
 	AnsweredAt   *time.Time `json:"answered_at"`
@@ -24,20 +25,21 @@ type Question struct {
 	FromDevice   bool       `json:"from_device"` // veio da sincronização de um dispositivo
 }
 
-const questionCols = `id, card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, answer, answered_by, answered_at, answer_origin, device_id IS NOT NULL`
+const questionCols = `id, card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, answer, answered_by, answered_at, answer_origin, device_id IS NOT NULL, asked_at`
 
 func scanQuestion(sc interface{ Scan(...any) error }) (Question, error) {
 	var q Question
 	var created string
 	var by sql.NullInt64
-	var at sql.NullString
+	var at, asked sql.NullString
 	if err := sc.Scan(&q.ID, &q.CardID, &q.AuthorID, &q.Text, &q.Origin, &q.AskedBySide, &q.AddressedTo,
-		&created, &q.Answer, &by, &at, &q.AnswerOrigin, &q.FromDevice); err != nil {
+		&created, &q.Answer, &by, &at, &q.AnswerOrigin, &q.FromDevice, &asked); err != nil {
 		return Question{}, mapErr(err)
 	}
 	q.CreatedAt = parseTime(created)
 	q.AnsweredBy = ptrInt(by)
 	q.AnsweredAt = parseTimePtr(at)
+	q.AskedAt = parseTimePtr(asked)
 	return q, nil
 }
 

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { teamFetch } from './api'
-import { useMe, useSettings, useTeamStatus } from './queries'
+import { useMe, useSettings, useSprintBoard, useTeamStatus } from './queries'
 import { Admin } from './pages/Admin'
 import { AcceptInvite } from './pages/AcceptInvite'
 import { Backlog } from './pages/Backlog'
@@ -12,6 +12,8 @@ import { Device } from './pages/Device'
 import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
 import { ResetPassword } from './pages/ResetPassword'
+import { Sprint } from './pages/Sprint'
+import { Story } from './pages/Story'
 import { btn, pode, voltaPara } from './ui'
 
 const secao = { margin: '0 8px 4px', fontSize: 11, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-2)' }
@@ -49,12 +51,13 @@ function Shell() {
         <nav className="team-nav" aria-label="Principal">
           <div className="team-section">
             <span style={secao}>Produto</span>
+            <NavLink to="/sprint" className={link}>Sprint ativo</NavLink>
             <NavLink to="/backlog" className={link}>Backlog</NavLink>
             {(pode(me.data, 'editar_backlog') || pode(me.data, 'editar_epico')) && <NavLink to="/novo" className={link}>Nova história</NavLink>}
           </div>
           <div className="team-section">
             <span style={secao}>Engenharia</span>
-            <NavLink to="/" end className={link}>Board dos agentes</NavLink>
+            <NavLink to="/agentes" className={link}>Board dos agentes</NavLink>
           </div>
         </nav>
         <div className="team-foot">
@@ -82,6 +85,13 @@ function LoginRoute() {
   return <Login />
 }
 
+// A página inicial vai para o Sprint ativo; sem sprint ativo, para o board dos agentes.
+function Home() {
+  const sb = useSprintBoard()
+  if (sb.isPending) return <p style={{ padding: 24, color: 'var(--text-2)' }}>Carregando…</p>
+  return <Navigate to={sb.data?.board ? '/sprint' : '/agentes'} replace />
+}
+
 const Soon = ({ text }: { text: string }) => <p className="placeholder">{text}</p>
 
 export function App() {
@@ -91,9 +101,12 @@ export function App() {
       <Route path="/convite/:token" element={<AcceptInvite />} />
       <Route path="/redefinir/:token" element={<ResetPassword />} />
       <Route element={<Shell />}>
-        <Route path="/" element={<Board />} />
+        <Route path="/" element={<Home />} />
+        <Route path="/agentes" element={<Board />} />
+        <Route path="/sprint" element={<Sprint />} />
         <Route path="/backlog" element={<Backlog />} />
         <Route path="/card/:key" element={<CardPage />} />
+        <Route path="/historia/:key" element={<Story />} />
         <Route path="/dispositivo" element={<Device />} />
         <Route path="/novo" element={<NewCard />} />
         <Route path="/time" element={<Admin />} />

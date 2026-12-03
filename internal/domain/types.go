@@ -3,6 +3,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -55,6 +56,8 @@ type Card struct {
 	Labels    []string  `json:"labels"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// ColumnAt é quando o card entrou na coluna atual (nil = sem registro).
+	ColumnAt *time.Time `json:"column_at"`
 }
 
 type Session struct {
@@ -87,6 +90,9 @@ type Session struct {
 	// ParentSessionID é o id da sessão principal quando esta é a sessão filha
 	// de outro processo vivo na mesma conversa ("" na principal).
 	ParentSessionID string `json:"parent_session_id"`
+	// ActiveS é o tempo, em segundos, em que o agente trabalhou: a soma dos
+	// turnos, do prompt do usuário ao fim do turno; nil = nenhum turno fechado.
+	ActiveS *int64 `json:"active_s"`
 }
 
 // SeenConfig é o retrato da configuração visto por uma sessão.
@@ -160,7 +166,18 @@ type Question struct {
 	Text      string `json:"text"`
 	Answer    string `json:"answer"`
 	SessionID string `json:"session_id"`
+	// AddressedTo diz quem deve responder: "dev" (padrão) ou "product".
+	AddressedTo string     `json:"addressed_to"`
+	AskedAt     time.Time  `json:"asked_at"`
+	AnsweredAt  *time.Time `json:"answered_at"`
 }
+
+// ForProduct diz se a pergunta é para produto: a resposta vem do servidor do time.
+func (q Question) ForProduct() bool { return q.AddressedTo == "product" }
+
+// OpenForYou diz se a pergunta espera quem usa o Cockpit local: sem resposta e
+// não endereçada a produto. Só essas seguram o done e contam em "aguardando você".
+func (q Question) OpenForYou() bool { return strings.TrimSpace(q.Answer) == "" && !q.ForProduct() }
 
 type UsageRow struct {
 	SessionID  string `json:"session_id"`

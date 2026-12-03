@@ -635,3 +635,274 @@ func TestApplySnapshot_RelinkDepoisDeReatribuirRecusa(t *testing.T) {
 		t.Fatalf("card = %+v", got)
 	}
 }
+
+func TestApplySnapshot_GravaChaveLocal(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	c, err := s.ApplySnapshot(d, m, 7, retrato(p, domain.Backlog), t0)
+	if err != nil || c.LocalKey != "NAC-1" {
+		t.Fatalf("chave local = %q %v", c.LocalKey, err)
+	}
+	// A chave local vale a cada envio.
+	snap := retrato(p, domain.Backlog)
+	snap.LocalKey = "NAC-9"
+	c, err = s.ApplySnapshot(d, m, 7, snap, t0.Add(time.Minute))
+	if err != nil || c.LocalKey != "NAC-9" {
+		t.Fatalf("chave local = %q %v", c.LocalKey, err)
+	}
+	got, _ := s.Card(c.Key)
+	if got.LocalKey != "NAC-9" {
+		t.Fatalf("chave local lida = %q", got.LocalKey)
+	}
+}
+
+func TestApplySnapshot_PerguntaParaProdutoComHora(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	at := t0.Add(time.Hour)
+	perguntou, respondeu := at.Add(-30*time.Minute), at.Add(-10*time.Minute)
+	snap := retrato(p, domain.Pausado)
+	snap.Questions = []syncproto.Question{
+		{LocalID: 1, Text: "Qual regra?", AddressedTo: "product", AskedAt: &perguntou},
+		{LocalID: 2, Text: "Do dev?"},
+		{LocalID: 3, Text: "Já respondida?", AddressedTo: "product", AskedAt: &perguntou, Answer: "sim", AnsweredAt: &respondeu},
+	}
+	c, err := s.ApplySnapshot(d, m, 7, snap, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qs, _ := s.Questions(c.ID)
+	if len(qs) != 3 {
+		t.Fatalf("perguntas = %+v", qs)
+	}
+	if qs[0].AddressedTo != "product" || qs[0].AskedAt == nil || !qs[0].AskedAt.Equal(perguntou) || !qs[0].CreatedAt.Equal(at) {
+		t.Fatalf("pergunta para produto = %+v", qs[0])
+	}
+	// Sem hora local: vale a hora de chegada.
+	if qs[1].AddressedTo != "dev" || qs[1].AskedAt == nil || !qs[1].AskedAt.Equal(at) {
+		t.Fatalf("pergunta do dev = %+v", qs[1])
+	}
+	if qs[2].AnsweredAt == nil || !qs[2].AnsweredAt.Equal(respondeu) {
+		t.Fatalf("pergunta respondida = %+v", qs[2])
+	}
+	// A resposta que chega depois grava a hora local; addressed_to não muda.
+	resp := at.Add(5 * time.Minute)
+	snap.Questions[0].Answer, snap.Questions[0].AnsweredAt = "Regra A", &resp
+	snap.Questions[1].AddressedTo = "product"
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	qs, _ = s.Questions(c.ID)
+	if qs[0].Answer != "Regra A" || qs[0].AnsweredAt == nil || !qs[0].AnsweredAt.Equal(resp) {
+		t.Fatalf("resposta = %+v", qs[0])
+	}
+	if qs[1].AddressedTo != "dev" {
+		t.Fatalf("addressed_to mudou: %+v", qs[1])
+	}
+}
+
+func TestApplySnapshot_RelogioAdiantadoLimitado(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	c, err := s.ApplySnapshot(d, m, 7, retrato(p, domain.Backlog), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(time.Hour)
+	futuro := at.Add(time.Hour)
+	snap := retrato(p, domain.EmAndamento)
+	snap.ColumnAt = &futuro
+	snap.Questions = []syncproto.Question{
+		{LocalID: 1, Text: "Nova?", AskedAt: &futuro, Answer: "sim", AnsweredAt: &futuro},
+		{LocalID: 2, Text: "Antes?"},
+	}
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at); err != nil {
+		t.Fatal(err)
+	}
+	qs, _ := s.Questions(c.ID)
+	if !qs[0].AskedAt.Equal(at) || !qs[0].AnsweredAt.Equal(at) {
+		t.Fatalf("hora do futuro = %+v", qs[0])
+	}
+	ch, _ := s.Changes(c.ID)
+	if len(ch) == 0 || ch[len(ch)-1].Field != "column" || !ch[len(ch)-1].At.Equal(at) {
+		t.Fatalf("mudança de coluna = %+v", ch)
+	}
+	// A resposta nunca fica antes da pergunta: a pergunta 2 foi gravada em
+	// `at` e a resposta chega com hora local de antes disso.
+	antes := t0
+	snap.ColumnAt = nil
+	snap.Questions[1].Answer, snap.Questions[1].AnsweredAt = "não", &antes
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	qs, _ = s.Questions(c.ID)
+	if qs[1].AnsweredAt == nil || !qs[1].AnsweredAt.Equal(at) {
+		t.Fatalf("resposta antes da pergunta = %+v", qs[1])
+	}
+	// Na pergunta nova também.
+	perguntou := at
+	snap.Questions = append(snap.Questions, syncproto.Question{LocalID: 3, Text: "Nova 2?", AskedAt: &perguntou, Answer: "x", AnsweredAt: &antes})
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	qs, _ = s.Questions(c.ID)
+	if qs[2].AnsweredAt == nil || !qs[2].AnsweredAt.Equal(perguntou) {
+		t.Fatalf("resposta antes da pergunta nova = %+v", qs[2])
+	}
+}
+
+func TestApplySnapshot_ColunaComHoraLocal(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	c, err := s.ApplySnapshot(d, m, 7, retrato(p, domain.Backlog), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(time.Hour)
+	entrou := at.Add(-10 * time.Minute)
+	snap := retrato(p, domain.EmAndamento)
+	snap.ColumnAt = &entrou
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at); err != nil {
+		t.Fatal(err)
+	}
+	ch, _ := s.Changes(c.ID)
+	var col *Change
+	for i := range ch {
+		if ch[i].Field == "column" {
+			col = &ch[i]
+		}
+	}
+	if col == nil || col.Old != "backlog" || col.New != "em_andamento" || col.Origin != "sync" || !col.At.Equal(entrou) {
+		t.Fatalf("mudança de coluna = %+v", ch)
+	}
+}
+
+func TestApplySnapshot_AtividadePlanoEOndeParei(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	c, err := s.ApplySnapshot(d, m, 7, retrato(p, domain.EmAndamento), t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tarefas := func(status ...string) []syncproto.PlanTask {
+		out := []syncproto.PlanTask{}
+		for i, st := range status {
+			out = append(out, syncproto.PlanTask{N: i + 1, Title: "t", Status: st})
+		}
+		return out
+	}
+	filtra := func(field string) []Change {
+		ch, _ := s.Changes(c.ID)
+		out := []Change{}
+		for _, x := range ch {
+			if x.Field == field {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	// 1. Plano de 0 para 4 tarefas.
+	snap := retrato(p, domain.EmAndamento)
+	snap.Dev.Plan = &syncproto.Plan{Done: 0, Total: 4, Risk: "medio", Tasks: tarefas("a_fazer", "a_fazer", "a_fazer", "a_fazer")}
+	at1 := t0.Add(time.Hour)
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at1); err != nil {
+		t.Fatal(err)
+	}
+	pl := filtra("plan")
+	if len(pl) != 1 || pl[0].Old != "0 tarefas" || pl[0].New != "4 tarefas" || pl[0].Origin != "sync" || !pl[0].At.Equal(at1) {
+		t.Fatalf("plano = %+v", pl)
+	}
+	// 2. Mesmo total, status diferente: nada novo.
+	snap.Dev.Plan = &syncproto.Plan{Done: 1, Total: 4, Risk: "medio", Tasks: tarefas("concluida", "em_andamento", "em_revisao", "a_fazer")}
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at1.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if pl := filtra("plan"); len(pl) != 1 {
+		t.Fatalf("plano com o mesmo total gravou: %+v", pl)
+	}
+	if ws := filtra("where_stopped"); len(ws) != 0 {
+		t.Fatalf("onde parei sem mudança gravou: %+v", ws)
+	}
+	// 3. Onde parei novo, com hora local; o texto vai cortado em 200 runes.
+	parou := at1.Add(time.Minute)
+	longo := strings.Repeat("é", 250)
+	snap.Dev.WhereStopped, snap.Dev.WhereStoppedAt = longo, &parou
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at1.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	ws := filtra("where_stopped")
+	if len(ws) != 1 || ws[0].Old != "" || ws[0].New != strings.Repeat("é", 200) || ws[0].Origin != "sync" || !ws[0].At.Equal(parou) {
+		t.Fatalf("onde parei = %+v", ws)
+	}
+	if pl := filtra("plan"); len(pl) != 1 {
+		t.Fatalf("plano = %+v", pl)
+	}
+	got, _ := s.Card(c.Key)
+	if got.Dev.WhereStopped != longo {
+		t.Fatal("onde parei completo não ficou no card")
+	}
+	// 4. Hora local do onde parei no futuro vira a hora de chegada.
+	at4 := at1.Add(3 * time.Minute)
+	futuro := at4.Add(time.Hour)
+	snap.Dev.WhereStopped, snap.Dev.WhereStoppedAt = "outro ponto", &futuro
+	if _, err := s.ApplySnapshot(d, m, 7, snap, at4); err != nil {
+		t.Fatal(err)
+	}
+	ws = filtra("where_stopped")
+	if len(ws) != 2 || ws[1].New != "outro ponto" || !ws[1].At.Equal(at4) {
+		t.Fatalf("onde parei do futuro = %+v", ws)
+	}
+}
+
+func TestApplySnapshot_PlanoInvalido(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	tarefa := []syncproto.PlanTask{{N: 1, Title: "t", Status: "a_fazer"}}
+	negativo := int64(-1)
+	casos := map[string]func(*syncproto.Snapshot){
+		"feitas acima do total": func(x *syncproto.Snapshot) {
+			x.Dev.Plan = &syncproto.Plan{Done: 2, Total: 1, Tasks: tarefa}
+		},
+		"risco fora da lista": func(x *syncproto.Snapshot) {
+			x.Dev.Plan = &syncproto.Plan{Total: 1, Risk: "enorme", Tasks: tarefa}
+		},
+		"total diferente das tarefas": func(x *syncproto.Snapshot) {
+			x.Dev.Plan = &syncproto.Plan{Total: 2, Tasks: tarefa}
+		},
+		"status fora da lista": func(x *syncproto.Snapshot) {
+			x.Dev.Plan = &syncproto.Plan{Total: 1, Tasks: []syncproto.PlanTask{{N: 1, Title: "t", Status: "feito"}}}
+		},
+		"título longo": func(x *syncproto.Snapshot) {
+			x.Dev.Plan = &syncproto.Plan{Total: 1, Tasks: []syncproto.PlanTask{{N: 1, Title: strings.Repeat("é", 201), Status: "a_fazer"}}}
+		},
+		"tarefas demais": func(x *syncproto.Snapshot) {
+			x.Dev.Plan = &syncproto.Plan{Total: 201, Tasks: make([]syncproto.PlanTask, 201)}
+		},
+		"tempo ativo negativo": func(x *syncproto.Snapshot) {
+			x.Dev.Sessions = []syncproto.Session{{Agent: "claude", ActiveS: &negativo}}
+		},
+	}
+	for nome, muda := range casos {
+		snap := retrato(p, domain.EmAndamento)
+		muda(&snap)
+		if _, err := s.ApplySnapshot(d, m, 7, snap, t0); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: err = %v", nome, err)
+		}
+	}
+	// O dev corta a lista em MaxPlanTasks, mas o total conta todas.
+	cheia := make([]syncproto.PlanTask, syncproto.MaxPlanTasks)
+	for i := range cheia {
+		cheia[i] = syncproto.PlanTask{N: i + 1, Title: "t", Status: "a_fazer"}
+	}
+	snap := retrato(p, domain.EmAndamento)
+	snap.Dev.Plan = &syncproto.Plan{Done: 3, Total: syncproto.MaxPlanTasks + 50, Risk: "alto", Tasks: cheia}
+	if _, err := s.ApplySnapshot(d, m, 7, snap, t0); err != nil {
+		t.Fatalf("plano cortado = %v", err)
+	}
+}

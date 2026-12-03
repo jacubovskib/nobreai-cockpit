@@ -251,7 +251,7 @@ func renumberTx(tx *sql.Tx) error {
 
 // MoveItem põe o item entre os vizinhos e, se pedido, no sprint planejado ou de
 // volta ao backlog, numa transação só.
-func (s *Store) MoveItem(m Move, by int64, at time.Time) error {
+func (s *Store) MoveItem(m Move, by int64, origin string, at time.Time) error {
 	return s.tx(func(tx *sql.Tx) error {
 		c, err := cardByKey(tx, m.Key)
 		if err != nil {
@@ -286,7 +286,7 @@ func (s *Store) MoveItem(m Move, by int64, at time.Time) error {
 						return err
 					}
 				}
-				if err := putSprintItemTx(tx, sp.ID, c.ID, by, "web", at); err != nil {
+				if err := putSprintItemTx(tx, sp.ID, c.ID, by, origin, at); err != nil {
 					return err
 				}
 			}
@@ -295,7 +295,7 @@ func (s *Store) MoveItem(m Move, by int64, at time.Time) error {
 			if err != nil {
 				return err
 			}
-			if _, err := addChange(tx, c.ID, by, "sprint", strconv.Itoa(sp.Number), "", "web", at); err != nil {
+			if _, err := addChange(tx, c.ID, by, "sprint", strconv.Itoa(sp.Number), "", origin, at); err != nil {
 				return err
 			}
 		}

@@ -21,7 +21,7 @@ type CardFilter struct {
 	Agent      string  // cards com alguma sessão desse agente
 }
 
-const cardCols = `id, key, title, goal, done_when, where_stopped, where_stopped_at, how_to_test, branch, project_id, col, created_at, updated_at, branch_head, branch_diverged, branch_merged_at, pause_reason, handoff_incomplete, blocked_by, type, parent_id, priority, points, (SELECT group_concat(label, char(31)) FROM (SELECT label FROM card_labels WHERE card_id=cards.id ORDER BY rowid))`
+const cardCols = `id, key, title, goal, done_when, where_stopped, where_stopped_at, how_to_test, branch, project_id, col, created_at, updated_at, branch_head, branch_diverged, branch_merged_at, pause_reason, handoff_incomplete, blocked_by, type, parent_id, priority, points, col_at, (SELECT group_concat(label, char(31)) FROM (SELECT label FROM card_labels WHERE card_id=cards.id ORDER BY rowid))`
 
 func requireAffected(res sql.Result) error {
 	n, err := res.RowsAffected()
@@ -46,10 +46,10 @@ func scanCard(sc interface{ Scan(...any) error }) (domain.Card, error) {
 	var mergedAt sql.NullString
 	var parent sql.NullInt64
 	var points sql.NullFloat64
-	var labels sql.NullString
+	var labels, colAt sql.NullString
 	err := sc.Scan(&c.ID, &c.Key, &c.Title, &c.Goal, &c.DoneWhen, &c.WhereStopped, &stopAt,
 		&c.HowToTest, &c.Branch, &c.ProjectID, &c.Column, &created, &updated, &c.BranchHead, &c.BranchDiverged, &mergedAt, &c.PauseReason, &c.HandoffIncomplete, &c.BlockedBy,
-		&c.Type, &parent, &c.Priority, &points, &labels)
+		&c.Type, &parent, &c.Priority, &points, &colAt, &labels)
 	if err != nil {
 		return c, err
 	}
@@ -61,6 +61,13 @@ func scanCard(sc interface{ Scan(...any) error }) (domain.Card, error) {
 	}
 	if labels.Valid && labels.String != "" {
 		c.Labels = strings.Split(labels.String, "\x1f")
+	}
+	if colAt.Valid {
+		t, err := time.Parse(time.RFC3339Nano, colAt.String)
+		if err != nil {
+			return c, err
+		}
+		c.ColumnAt = &t
 	}
 	if mergedAt.Valid {
 		t, err := time.Parse(time.RFC3339Nano, mergedAt.String)

@@ -176,7 +176,7 @@ func TestTurnEndJoinsHandoffAndPlan(t *testing.T) {
 func TestTurnEndNoPlanReminderWhenRegistered(t *testing.T) {
 	e, d := newFake(t)
 	c := e.cardSession(t, d)
-	if _, err := e.st.SetPlan(c.ID, planRel, []string{"A"}, fakeID, t0); err != nil {
+	if _, err := e.st.SetPlan(c.ID, planRel, []string{"A"}, "", fakeID, t0); err != nil {
 		t.Fatal(err)
 	}
 	e.editPlanNoted(t, d, c)
@@ -189,7 +189,7 @@ func TestTurnEndNoPlanReminderWhenRegistered(t *testing.T) {
 func TestTurnEndTaskReminder(t *testing.T) {
 	e, d := newFake(t)
 	c := e.cardSession(t, d)
-	if _, err := e.st.SetPlan(c.ID, planRel, []string{"A", "B"}, fakeID, t0); err != nil {
+	if _, err := e.st.SetPlan(c.ID, planRel, []string{"A", "B"}, "", fakeID, t0); err != nil {
 		t.Fatal(err)
 	}
 	e.commit(t, d, time.Minute, "git commit -m x")

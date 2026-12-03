@@ -347,3 +347,123 @@ func TestBuildSnapshot_CamposDeProduto(t *testing.T) {
 		t.Fatalf("pai sem chave: %q", *snap.EpicKey)
 	}
 }
+
+func TestBuildSnapshot_Plano(t *testing.T) {
+	f := newSnapFixture(t)
+	t0 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	_, err := f.st.SetPlan(f.card.ID, "docs/p.md", []string{"A\nB", "C", "D"}, "medio", "s1", t0)
+	must(t, err)
+	_, err = f.st.SetTaskStatus(f.card.ID, 2, domain.TaskDone, "s1", t0.Add(time.Minute))
+	must(t, err)
+	snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, false)
+	must(t, err)
+	p := snap.Dev.Plan
+	if p == nil || p.Done != 1 || p.Total != 3 || p.Risk != "medio" || len(p.Tasks) != 3 {
+		t.Fatalf("plano = %+v", p)
+	}
+	if p.Tasks[0].Title != "A B" || p.Tasks[0].Status != "a_fazer" || p.Tasks[1].N != 2 || p.Tasks[1].Status != "concluida" {
+		t.Fatalf("tarefas = %+v", p.Tasks)
+	}
+}
+
+func TestBuildSnapshot_PlanoCortaNoTetoEContaTudo(t *testing.T) {
+	f := newSnapFixture(t)
+	t0 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	var titles []string
+	for i := 0; i < syncproto.MaxPlanTasks+5; i++ {
+		titles = append(titles, fmt.Sprintf("T%d", i))
+	}
+	_, err := f.st.SetPlan(f.card.ID, "docs/p.md", titles, "", "s1", t0)
+	must(t, err)
+	last := len(titles)
+	_, err = f.st.SetTaskStatus(f.card.ID, last, domain.TaskDone, "s1", t0)
+	must(t, err)
+	snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, false)
+	must(t, err)
+	p := snap.Dev.Plan
+	if len(p.Tasks) != syncproto.MaxPlanTasks || p.Total != last || p.Done != 1 || p.Tasks[0].N != 1 {
+		t.Fatalf("plano = total %d done %d enviadas %d", p.Total, p.Done, len(p.Tasks))
+	}
+}
+
+func TestBuildSnapshot_SemPlanoNil(t *testing.T) {
+	f := newSnapFixture(t)
+	snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, false)
+	must(t, err)
+	if snap.Dev.Plan != nil {
+		t.Fatalf("plano = %+v", snap.Dev.Plan)
+	}
+}
+
+func TestBuildSnapshot_ActiveSLimitadoADuracao(t *testing.T) {
+	f := newSnapFixture(t)
+	t0 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	end := t0.Add(60 * time.Second)
+	f.session(t, "s1", t0, &end)
+	f.session(t, "s2", t0.Add(time.Hour), nil) // sem medida
+	f.session(t, "s3", t0.Add(2*time.Hour), &end)
+	_, err := f.st.DB.Exec(`UPDATE sessions SET active_s=500 WHERE id='s1'`)
+	must(t, err)
+	_, err = f.st.DB.Exec(`UPDATE sessions SET active_s=20 WHERE id='s3'`)
+	must(t, err)
+	snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, false)
+	must(t, err)
+	got := map[int64]*int64{}
+	for _, s := range snap.Dev.Sessions {
+		got[s.StartedAt.Unix()] = s.ActiveS
+	}
+	a1, a2, a3 := got[t0.Unix()], got[t0.Add(time.Hour).Unix()], got[t0.Add(2*time.Hour).Unix()]
+	if a1 == nil || *a1 != snap.Dev.Sessions[0].DurationS || a2 != nil {
+		t.Fatalf("active_s s1=%v s2=%v", a1, a2)
+	}
+	if a3 == nil {
+		t.Fatalf("s3 sem active_s")
+	}
+}
+
+func TestBuildSnapshot_PerguntaParaProduto(t *testing.T) {
+	f := newSnapFixture(t)
+	t0 := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	_, err := f.st.AddQuestion(domain.Question{CardID: f.card.ID, Text: "dev?", AskedAt: t0})
+	must(t, err)
+	q2, err := f.st.AddQuestion(domain.Question{CardID: f.card.ID, Text: "prod?", AddressedTo: "product", AskedAt: t0})
+	must(t, err)
+	must(t, f.st.AnswerQuestion(q2.ID, "sim", t0.Add(time.Hour)))
+	snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, false)
+	must(t, err)
+	qs := snap.Questions
+	if len(qs) != 2 || qs[0].AddressedTo != "" || qs[1].AddressedTo != "product" {
+		t.Fatalf("perguntas = %+v", qs)
+	}
+	if qs[0].AskedAt == nil || !qs[0].AskedAt.Equal(t0) || qs[0].AnsweredAt != nil {
+		t.Fatalf("dev = %+v", qs[0])
+	}
+	if qs[1].AnsweredAt == nil || !qs[1].AnsweredAt.Equal(t0.Add(time.Hour)) {
+		t.Fatalf("produto = %+v", qs[1])
+	}
+}
+
+func TestBuildSnapshot_PerguntaAntigaSemHoraManda_Nil(t *testing.T) {
+	f := newSnapFixture(t)
+	q, err := f.st.AddQuestion(domain.Question{CardID: f.card.ID, Text: "velha"})
+	must(t, err)
+	_, err = f.st.DB.Exec(`UPDATE questions SET asked_at=NULL WHERE id=?`, q.ID)
+	must(t, err)
+	snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, false)
+	must(t, err)
+	if len(snap.Questions) != 1 || snap.Questions[0].AskedAt != nil {
+		t.Fatalf("perguntas = %+v", snap.Questions)
+	}
+}
+
+func TestBuildSnapshot_ColumnAt(t *testing.T) {
+	f := newSnapFixture(t)
+	at := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	_, err := f.st.DB.Exec(`UPDATE cards SET col_at=? WHERE id=?`, at.Format(time.RFC3339Nano), f.card.ID)
+	must(t, err)
+	snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, false)
+	must(t, err)
+	if snap.ColumnAt == nil || !snap.ColumnAt.Equal(at) {
+		t.Fatalf("column_at = %v", snap.ColumnAt)
+	}
+}

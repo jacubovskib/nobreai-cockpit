@@ -327,7 +327,16 @@ func TestWaitingOnYouAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	idle := a.postCard(t, map[string]any{"title": "parado", "project_id": p.ID})
-	for key, want := range map[string]string{asking.Key: "pergunta aberta", review.Key: "revisão", idle.Key: ""} {
+	// Pergunta para produto, com o card pausado: não espera você.
+	produto := a.postCard(t, map[string]any{"title": "produto", "project_id": p.ID})
+	if err := a.st.MoveCard(produto.Key, domain.Pausado); err != nil {
+		t.Fatal(err)
+	}
+	pc, _ := a.st.GetCard(produto.Key)
+	if _, err := a.st.AddQuestion(domain.Question{CardID: pc.ID, Text: "qual cor?", AddressedTo: "product"}); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{asking.Key: "pergunta aberta", review.Key: "revisão", idle.Key: "", produto.Key: ""} {
 		got := a.boardCard(t, key)
 		if got.WaitingOnYou != (want != "") || got.WaitingWhy != want {
 			t.Fatalf("%s: waiting = %v %q, want %q", key, got.WaitingOnYou, got.WaitingWhy, want)
