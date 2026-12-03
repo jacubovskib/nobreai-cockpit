@@ -46,3 +46,12 @@ BEGIN
   INSERT INTO team_outbox(card_id) SELECT NEW.id WHERE EXISTS (SELECT 1 FROM team_synced_cards WHERE card_id = NEW.id)
   ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1;
 END;
+
+-- O tempo ativo da sessão sobe no retrato: fechar um turno suja a fila. O
+-- team_sujo_sessions_u (024) só olha card_id, ended_at e pid_dead_at.
+CREATE TRIGGER team_sujo_sessions_ativo AFTER UPDATE OF active_s ON sessions
+WHEN OLD.active_s IS NOT NEW.active_s
+BEGIN
+  INSERT INTO team_outbox(card_id) SELECT NEW.card_id WHERE EXISTS (SELECT 1 FROM team_synced_cards WHERE card_id = NEW.card_id)
+  ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1;
+END;

@@ -147,6 +147,21 @@ func TestTeamTriggers_CadaEscritaMarcaSujo(t *testing.T) {
 			}
 			return f.s.MarkPIDDead(x.ID, time.Now())
 		}},
+		{"SessaoActiveS", func(f *teamFixture, c domain.Card) error {
+			x := newSession("claude:a"+c.Key, 1)
+			x.CardID = &c.ID
+			if err := f.s.StartSession(x); err != nil {
+				return err
+			}
+			at := time.Now()
+			if err := f.s.TurnStart(x.ID, at.Add(-time.Minute)); err != nil {
+				return err
+			}
+			if _, err := f.s.DB.Exec(`DELETE FROM team_outbox`); err != nil {
+				return err
+			}
+			return f.s.CloseOpenTurn(x.ID, at)
+		}},
 		{"UsageComCard", func(f *teamFixture, c domain.Card) error {
 			x := newSession("claude:u"+c.Key, 1)
 			x.CardID = &c.ID
