@@ -411,3 +411,73 @@ func TestTurnEndHandoffBlockVarScope(t *testing.T) {
 		t.Fatalf("motivo = %q\nquero o fim %q", got, want)
 	}
 }
+
+// O fim de turno é uma saída para agente que não passa por rota da API: o
+// prompt fechar-handoff com {{bloco.N}} de página Para revisar (mudou muito),
+// sumida, recusada, achada fora da base e de um bloco arquivado não leva o
+// texto de nenhum deles (a mesma regra de TestNothingUnverifiedReachesAgents).
+func TestTurnEndHandoffOnlyVerified(t *testing.T) {
+	e, d := newFake(t)
+	e.cardSession(t, d)
+	ok := e.seedPage(t, "A", "ENG", nil, "comum alfa", "comum eco")
+	if err := e.st.ArchiveBlock(ok[1].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	src, err := e.st.EnsureKnowledgeSource("https://exemplo.atlassian.net", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(ext string, v int, title, origin, text string, interest *int64) int64 {
+		t.Helper()
+		in := store.PageInput{SourceID: src, ExternalID: ext, Title: title, SpaceKey: "ENG",
+			URL: "https://exemplo.atlassian.net/wiki/spaces/ENG/pages/" + ext, Version: v, ModifiedAt: t0, Origin: origin,
+			Blocks: []blocks.Block{{SectionPath: blocks.StartSection, Text: text, Hash: blocks.Hash(text)}}}
+		if interest != nil {
+			in.InterestIDs = []int64{*interest}
+		}
+		id, _, err := e.st.ApplyPage(in, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	it, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: src, Kind: "espaco", Value: "OPS"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply("B", 1, "Página B", "base", "comum bravo", &it.ID)
+	apply("B", 2, "Página B nova", "base", "comum bravo nova", &it.ID) // mudou muito: Para revisar
+	c := apply("C", 1, "Página C", "base", "comum charlie", &it.ID)
+	dd := apply("D", 1, "Página D", "base", "comum delta", &it.ID)
+	apply("F", 1, "Página F", "busca", "comum foxtrot", nil) // fora da base: Para revisar
+	var all []int64
+	rows, err := e.st.DB.Query(`SELECT id FROM knowledge_blocks ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int64
+		rows.Scan(&id)
+		all = append(all, id)
+	}
+	rows.Close()
+	if err := e.st.MarkGone(c, domain.GoneNaoExiste, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ReviewDocument(dd, "tirar", nil, t0); err != nil {
+		t.Fatal(err)
+	}
+	refs := make([]string, len(all))
+	for i, id := range all {
+		refs[i] = blockRef(id)
+	}
+	got := e.handoffWith(t, d, refs...)
+	if !strings.Contains(got, blocks.Line(store.CiteOf(ok[0]))) {
+		t.Fatalf("o Verificado não entrou: %q", got)
+	}
+	for _, w := range []string{"bravo", "charlie", "delta", "foxtrot", "comum eco"} {
+		if strings.Contains(got, w) {
+			t.Errorf("%q chegou ao agente pelo fim de turno:\n%s", w, got)
+		}
+	}
+}
