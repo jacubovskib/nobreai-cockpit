@@ -18,6 +18,8 @@ Como escrever:
 
 ## Ainda não lançado
 
+## v0.4.0 — 2026-12-03
+
 ### Novidades
 
 - **Second Brain** (`/conhecimento`) no lugar de Memórias no menu, abrindo

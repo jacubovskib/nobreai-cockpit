@@ -146,9 +146,6 @@ restrito). Ele tem três páginas:
 
 Um comando instala a versão pronta (binários compilados da última release):
 
-> O repositório é privado: o script e a release só baixam com acesso a ele.
-> Sem esse acesso, use [Compilar do código](#compilar-do-código).
-
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | sh
 ```
