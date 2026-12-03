@@ -357,8 +357,8 @@ Comandos para o agente (dentro de uma sessão):
 | `nobre decide "<decisão>" --why "<porquê>"` | Registra uma decisão |
 | `nobre file <caminho> --why "<motivo>" [--lines L12-96]` | Marca um arquivo essencial |
 | `nobre todo add "<texto>"` / `nobre todo done <id>` | Adiciona ou conclui uma pendência |
-| `nobre plan <arquivo> --task "<tarefa>" …` / `nobre task <n> <estado>` | Registra as tarefas do plano e muda o estado de cada uma |
-| `nobre ask "<pergunta>"` / `nobre answer <id> "<resposta>"` | Abre ou responde uma pergunta para você |
+| `nobre plan <arquivo> --task "<tarefa>" … [--risco baixo\|medio\|alto]` / `nobre task <n> <estado>` | Registra as tarefas do plano (e o risco, com `--risco`) e muda o estado de cada uma |
+| `nobre ask "<pergunta>" [--produto]` / `nobre answer <id> "<resposta>"` | Abre ou responde uma pergunta para você; com `--produto`, a pergunta vai para produto no servidor do time, a resposta vem de lá e ela não segura o `nobre done` |
 | `nobre block <KEY> [--why …]` / `nobre block --clear` | Marca que o card depende de outro |
 | `nobre branch <nome>` | Informa o branch de trabalho do card |
 | `nobre test "<como testar>"` | Registra como testar |
@@ -509,6 +509,11 @@ O primeiro admin nasce de um convite criado na linha de comando:
 nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
 # imprime https://time.exemplo.com/convite/<token> (vale 7 dias, uso único)
 ```
+
+Na web do time, a página inicial é o **Sprint ativo** (`/sprint`): o resumo do sprint e as
+histórias por estado, com Encerrar. Sem sprint ativo, ela abre o board dos agentes (`/agentes`).
+Cada história abre a página **História** (`/historia/<KEY>`), com os critérios de aceite,
+Aceitar, Devolver e Reabrir, as perguntas entre produto e dev, a atividade e o esforço.
 
 ## Desinstalar
 
