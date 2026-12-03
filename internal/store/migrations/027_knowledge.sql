@@ -117,5 +117,8 @@ CREATE TABLE knowledge_asks (               -- perguntas (30 últimas)
   finished_at TEXT
 );
 
-CREATE INDEX idx_kblocks_doc ON knowledge_blocks(document_id, section_n, ordinal);
+-- knowledge_blocks não precisa de índice próprio: o UNIQUE (document_id,
+-- section_n, ordinal) já serve. A ligação tem a chave por document_id; a
+-- busca por item (cascata, RemoveInterest, UnlinkMissing) usa este.
+CREATE INDEX idx_kdocint_interest ON knowledge_document_interests(interest_id);
 CREATE INDEX idx_kdocs_status ON knowledge_documents(status);

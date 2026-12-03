@@ -32,6 +32,43 @@ func TestKnowledgeTablesNoTeamTriggers(t *testing.T) {
 	}
 }
 
+// Os índices da 027: sem o idx_kblocks_doc (o UNIQUE de knowledge_blocks já
+// cobre document_id, section_n, ordinal) e com o de interest_id na ligação,
+// que a cascata e o RemoveInterest leem.
+func TestKnowledgeIndexes(t *testing.T) {
+	s := newTestStore(t)
+	has := func(name string) bool {
+		var n int
+		if err := s.DB.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='index' AND name = ?`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n == 1
+	}
+	if has("idx_kblocks_doc") {
+		t.Error("idx_kblocks_doc repete o UNIQUE de knowledge_blocks")
+	}
+	if !has("idx_kdocint_interest") {
+		t.Error("falta o índice de knowledge_document_interests(interest_id)")
+	}
+	var plan string
+	rows, err := s.DB.Query(`EXPLAIN QUERY PLAN SELECT document_id FROM knowledge_document_interests WHERE interest_id = 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan += detail + "\n"
+	}
+	if !strings.Contains(plan, "idx_kdocint_interest") {
+		t.Errorf("a busca por interest_id não usa o índice: %s", plan)
+	}
+}
+
 func TestKnowledgeFTS5Available(t *testing.T) {
 	s := newTestStore(t)
 	if _, err := s.DB.Exec(`INSERT INTO knowledge_fts(rowid, title, section, text) VALUES (7, 'Arquitetura', 'Limites', 'Ação de retenção')`); err != nil {
