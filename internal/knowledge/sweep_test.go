@@ -57,6 +57,7 @@ type sweepEnv struct {
 
 	mu        sync.Mutex
 	failPage  map[string]error // Page desses ids falha assim, antes de ir ao simulado
+	onPage    func(id string)  // chamado antes de cada leitura de página
 	sleeps    []time.Duration
 	logs      []string
 	publishes int
@@ -101,7 +102,11 @@ type flaky struct {
 func (f flaky) Page(ctx context.Context, id string) (knowledge.Page, error) {
 	f.e.mu.Lock()
 	err := f.e.failPage[id]
+	hook := f.e.onPage
 	f.e.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
 	if err != nil {
 		return knowledge.Page{}, err
 	}
@@ -537,6 +542,172 @@ func TestSweepMaxReads(t *testing.T) {
 	}
 }
 
+// Uma parcial que não andou (as 500 leituras falharam) não recomeça na
+// hora: espera o intervalo, não relê as que falharam, e os itens de depois
+// são conferidos.
+func TestSweepPartialNoProgress(t *testing.T) {
+	cases := map[string]error{
+		"pedido recusado": knowledge.RequestError{Status: 400, Msg: "teste"},
+		"sumida na busca": knowledge.GoneError{Status: 404},
+		"sem permissão":   knowledge.GoneError{Status: 403},
+	}
+	for name, failure := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newSweepEnv(t)
+			e.failPage = map[string]error{}
+			for i := range 501 {
+				id := strconv.Itoa(1000 + i)
+				e.page(id, fmt.Sprintf("Página %d", i), "ENG", time.Duration(i+1)*time.Minute)
+				e.failPage[id] = failure
+			}
+			e.page("9", "Plantão", "OPS", time.Hour)
+			e.space("ENG")
+			e.space("OPS")
+			e.runUntil(func() bool { return e.finished() >= 2 })
+			l := e.sweeps()
+			if len(l) != 2 {
+				t.Fatalf("varreduras = %+v, quer 2", l)
+			}
+			first, second := l[1], l[0]
+			if first.Status != "parcial" || first.Fetched != knowledge.MaxReadsPerSweep || first.Added != 0 {
+				t.Fatalf("primeira = %+v, quer parcial sem nada novo", first)
+			}
+			if wait := second.StartedAt.Sub(*first.FinishedAt); wait < time.Hour {
+				t.Errorf("a parcial sem avanço recomeçou %v depois, quer o intervalo (1 h)", wait)
+			}
+			if second.Status != "ok" || second.Fetched != 2 || second.Added != 1 {
+				t.Errorf("segunda = %+v, quer ok lendo só a que faltava e a do OPS", second)
+			}
+			if _, ok := e.docs()["9"]; !ok {
+				t.Error("o item OPS, depois do ENG, não foi conferido")
+			}
+		})
+	}
+}
+
+// A sumida que a busca ainda lista, na mesma versão, é relida no máximo
+// uma vez por dia.
+func TestSweepGoneListedReadOncePerDay(t *testing.T) {
+	e, _ := engEnv(t)
+	e.sweepOnce("")
+	d := e.docs()["1"]
+	if err := e.st.MarkGone(d.ID, domain.GoneNaoExiste, t0); err != nil {
+		t.Fatal(err)
+	}
+	e.mu.Lock()
+	e.failPage = map[string]error{"1": knowledge.GoneError{Status: 404}}
+	e.mu.Unlock()
+	for i, step := range []struct {
+		after time.Duration
+		reads int
+	}{{time.Hour, 1}, {time.Hour, 0}, {25 * time.Hour, 1}} {
+		e.clk.Add(step.after)
+		if sw := e.sweepOnce(""); sw.Status != "ok" || sw.Fetched != step.reads {
+			t.Errorf("varredura %d = %+v, quer ok com %d leitura(s)", i+2, sw, step.reads)
+		}
+	}
+	if d := e.docs()["1"]; d.Status != domain.DocSumiu || len(d.Origins) == 0 {
+		t.Errorf("página 1 = %+v, quer sumiu e ligada", d)
+	}
+}
+
+// Uma de item só, ok, não muda a base do since das completas.
+func TestSweepSinceIgnoresItemSweep(t *testing.T) {
+	e, in := engEnv(t)
+	e.sweepOnce("")
+	e.clk.Add(2 * time.Hour)
+	e.sweepOnce(strconv.FormatInt(in.ID, 10))
+	e.clk.Add(time.Hour)
+	e.sweepOnce("")
+	cqls := e.f.CQLs()
+	if last := cqls[len(cqls)-1]; !strings.Contains(last, `lastmodified >= "2026-11-30 10:00"`) {
+		t.Errorf("CQL = %s, quer o since da completa (início − 24 h)", last)
+	}
+}
+
+// Ao subir depois de um "o Cockpit reiniciou", varre na hora (Review Focus 3).
+func TestRunResumesAfterRestart(t *testing.T) {
+	e, _ := engEnv(t)
+	e.sweepOnce("")
+	e.clk.Add(5 * time.Minute)
+	if _, _, err := e.st.StartSweep("", e.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.FailRunningSweeps(e.clk.Now()); err != nil {
+		t.Fatal(err)
+	}
+	restartAt := e.clk.Now()
+	e.runUntil(func() bool { return e.finished() >= 3 })
+	l := e.sweeps()
+	if len(l) != 3 || l[1].Status != "erro" || l[0].Status != "ok" {
+		t.Fatalf("varreduras = %+v, quer a ok, a do reinício e uma ok nova", l)
+	}
+	if !l[0].StartedAt.Equal(restartAt) {
+		t.Errorf("a nova começou em %v, quer na subida (%v)", l[0].StartedAt, restartAt)
+	}
+}
+
+// Sem login, o laço não gira: uma linha sem_credencial por intervalo e uma
+// espera por minuto.
+func TestRunNoCredsDoesNotSpin(t *testing.T) {
+	e, _ := engEnv(t)
+	if err := os.Remove(e.credsPath); err != nil {
+		t.Fatal(err)
+	}
+	end := t0.Add(3 * time.Hour)
+	e.runUntil(func() bool { return !e.clk.Now().Before(end) })
+	l := e.sweeps()
+	if len(l) < 3 || len(l) > 4 {
+		t.Errorf("em 3 h sem login, %d varreduras; quer uma por hora", len(l))
+	}
+	for _, sw := range l {
+		if sw.Status != "sem_credencial" {
+			t.Errorf("varredura = %+v, quer sem_credencial", sw)
+		}
+	}
+	if n := len(e.sleepsSeen()); n > 185 {
+		t.Errorf("%d esperas em 3 h, quer uma por minuto", n)
+	}
+}
+
+// finishFails é o store com o FinishSweep falhando nas primeiras n vezes.
+type finishFails struct {
+	knowledge.Store
+	n int
+}
+
+func (f *finishFails) FinishSweep(sw domain.KnowledgeSweep, now time.Time) error {
+	if f.n > 0 {
+		f.n--
+		return errors.New("teste: banco ocupado")
+	}
+	return f.Store.FinishSweep(sw, now)
+}
+
+// Se gravar o fim falha duas vezes, a linha fecha com erro numa chamada à
+// parte e não prende as próximas.
+func TestSweepFinishFailsNeverStuck(t *testing.T) {
+	e, _ := engEnv(t)
+	e.sw.St = &finishFails{Store: e.st, n: 1}
+	if sw := e.sweepOnce(""); sw.Status != "ok" {
+		t.Errorf("com uma falha ao gravar: %+v, quer ok (a segunda tentativa grava)", sw)
+	}
+	if l := e.sweeps(); l[0].Status != "ok" {
+		t.Errorf("linha = %+v, quer ok", l[0])
+	}
+	e.sw.St = &finishFails{Store: e.st, n: 2}
+	e.clk.Add(time.Hour)
+	e.sweepOnce("")
+	if l := e.sweeps(); l[0].Status != "erro" {
+		t.Errorf("linha = %+v, quer erro (nunca rodando)", l[0])
+	}
+	e.sw.St = e.st
+	e.clk.Add(time.Hour)
+	if sw := e.sweepOnce(""); sw.Status != "ok" {
+		t.Errorf("a seguinte = %+v, quer ok", sw)
+	}
+}
+
 func TestSweep429Waits(t *testing.T) {
 	e, _ := engEnv(t)
 	e.f.FailNext(429, 7*time.Second)
@@ -650,6 +821,29 @@ func TestSweepNoCreds(t *testing.T) {
 	}
 }
 
+// waitSweep espera a varredura que match escolhe terminar, com o laço
+// rodando em outra goroutine.
+func (e *sweepEnv) waitSweep(what string, match func(domain.KnowledgeSweep) bool) domain.KnowledgeSweep {
+	e.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, sw := range e.sweeps() {
+			if match(sw) && sw.Status != "rodando" {
+				return sw
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	e.t.Fatalf("%s não terminou: %+v", what, e.sweeps())
+	return domain.KnowledgeSweep{}
+}
+
+func (e *sweepEnv) setOnPage(f func(string)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.onPage = f
+}
+
 func TestTriggerReturnsRunning(t *testing.T) {
 	e, in := engEnv(t)
 	item := strconv.FormatInt(in.ID, 10)
@@ -660,7 +854,8 @@ func TestTriggerReturnsRunning(t *testing.T) {
 	if a.Status != "rodando" || a.Scope != "" {
 		t.Fatalf("Trigger = %+v, quer a nova rodando", a)
 	}
-	// Pedido de um item com a completa na fila: devolve a completa.
+	// Pedido de um item com a completa na fila, antes de ela ler os itens:
+	// devolve a completa, que já vai conferir o item.
 	b, err := e.sw.Trigger(item)
 	if err != nil {
 		t.Fatal(err)
@@ -669,7 +864,21 @@ func TestTriggerReturnsRunning(t *testing.T) {
 		t.Fatalf("Trigger com uma rodando = %+v, quer a %d", b, a.ID)
 	}
 
-	// O laço dorme de verdade (até o ctx acabar); só o Trigger o acorda.
+	// Um link colado no meio da completa (ela já leu os itens): o Trigger
+	// devolve a completa, e a do link roda logo depois dela.
+	var link domain.KnowledgeInterest
+	var during domain.KnowledgeSweep
+	var duringErr error
+	var once sync.Once
+	e.setOnPage(func(string) {
+		once.Do(func() {
+			link = e.interest(domain.KnowledgeInterest{Kind: "pagina", Value: "1", Origin: "link"})
+			during, duringErr = e.sw.Trigger(strconv.FormatInt(link.ID, 10))
+		})
+	})
+
+	// O laço dorme de verdade (até o ctx acabar): se esperasse o intervalo
+	// entre uma e outra, a do link não rodaria.
 	e.sw.Sleep = func(ctx context.Context, d time.Duration) error {
 		<-ctx.Done()
 		return ctx.Err()
@@ -682,36 +891,46 @@ func TestTriggerReturnsRunning(t *testing.T) {
 	}()
 	defer func() { cancel(); <-done }()
 
-	waitFinished := func(id int64) domain.KnowledgeSweep {
-		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
-		for time.Now().Before(deadline) {
-			for _, sw := range e.sweeps() {
-				if sw.ID == id && sw.Status != "rodando" {
-					return sw
-				}
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		t.Fatalf("a varredura %d não terminou", id)
-		return domain.KnowledgeSweep{}
-	}
-	if got := waitFinished(a.ID); got.Status != "ok" || got.Added != 3 {
+	if got := e.waitSweep("a completa", func(sw domain.KnowledgeSweep) bool { return sw.ID == a.ID }); got.Status != "ok" || got.Added != 3 {
 		t.Fatalf("a da fila terminou %+v, quer ok", got)
 	}
-	c, err := e.sw.Trigger(item)
+	if duringErr != nil || during.ID != a.ID {
+		t.Fatalf("Trigger do link durante a completa = %+v, %v; quer a %d", during, duringErr, a.ID)
+	}
+	linkScope := strconv.FormatInt(link.ID, 10)
+	if got := e.waitSweep("a do link", func(sw domain.KnowledgeSweep) bool { return sw.Scope == linkScope }); got.Status != "ok" || got.Checked != 1 {
+		t.Fatalf("a do link terminou %+v, quer ok", got)
+	}
+	if d := e.docs()["1"]; len(d.Origins) != 2 {
+		t.Errorf("origens da página 1 = %v, quer o espaço e o link", d.Origins)
+	}
+	if l := e.sweeps(); len(l) != 2 {
+		t.Errorf("varreduras = %+v, quer a completa e a do link (o pedido coberto pela completa não roda)", l)
+	}
+
+	// O contrário: tudo pedido durante a de um item roda logo depois dela.
+	e.clk.Add(time.Minute)
+	e.f.Bump("2", adf("Conteúdo da página Arquitetura.", "Mais uma linha."))
+	var full domain.KnowledgeSweep
+	var fullErr error
+	once = sync.Once{}
+	e.setOnPage(func(string) {
+		once.Do(func() { full, fullErr = e.sw.Trigger("") })
+	})
+	x, err := e.sw.Trigger(item)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.ID == a.ID || c.Scope != item {
-		t.Fatalf("Trigger do item = %+v, quer uma nova do item", c)
+	if got := e.waitSweep("a do item", func(sw domain.KnowledgeSweep) bool { return sw.ID == x.ID }); got.Status != "ok" || got.Updated != 1 {
+		t.Fatalf("a do item terminou %+v, quer ok com a página 2 atualizada", got)
 	}
-	if got := waitFinished(c.ID); got.Status != "ok" || got.Checked != 3 {
-		t.Errorf("a do item terminou %+v, quer ok", got)
+	if fullErr != nil || full.ID != x.ID {
+		t.Fatalf("Trigger de tudo durante a do item = %+v, %v; quer a %d", full, fullErr, x.ID)
 	}
-	if l := e.sweeps(); len(l) != 2 {
-		t.Errorf("varreduras = %+v, quer 2 (o pedido do item durante a completa não entra na fila)", l)
+	if got := e.waitSweep("a completa pedida", func(sw domain.KnowledgeSweep) bool { return sw.ID > x.ID && sw.Scope == "" }); got.Status != "ok" {
+		t.Errorf("a completa pedida terminou %+v, quer ok", got)
 	}
+	e.setOnPage(nil)
 }
 
 func TestSweepErrorsNoToken(t *testing.T) {

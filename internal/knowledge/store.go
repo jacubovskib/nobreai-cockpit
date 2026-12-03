@@ -18,7 +18,7 @@ type Store interface {
 	PutKnowledgeConnection(c domain.KnowledgeConnection) error
 	StartSweep(scope string, now time.Time) (sw domain.KnowledgeSweep, running bool, err error)
 	FinishSweep(sw domain.KnowledgeSweep, now time.Time) error
-	LastSweep(okOnly bool) (*domain.KnowledgeSweep, error)
+	FailRunningSweeps(now time.Time) error
 	ListSweeps(n int) ([]domain.KnowledgeSweep, error)
 
 	// Itens da base e documentos da curadoria.

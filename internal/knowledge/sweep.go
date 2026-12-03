@@ -72,9 +72,49 @@ type Sweeper struct {
 
 	mu       sync.Mutex
 	pending  *domain.KnowledgeSweep // criada pelo Trigger, esperando o laço
+	queued   map[string]bool        // pedidos feitos com outra rodando; "" = tudo
+	listed   int64                  // a varredura rodando que já leu a lista de itens
 	wake     context.CancelFunc     // acorda o laço da espera do minuto
 	failures int                    // sem_conexao seguidas
 	retryAt  *time.Time             // próxima completa antes do intervalo (parcial ou backoff)
+	failed   map[string]failedRead  // id@versão cuja leitura falhou (só na memória)
+}
+
+// failedRead é uma leitura que falhou. A de erro de pedido (ou de conteúdo
+// ilegível) não se repete na mesma versão até o daemon reiniciar; a da
+// página sumida que a busca ainda lista, só uma vez por dia.
+type failedRead struct {
+	at   time.Time
+	gone bool
+}
+
+func readKey(id string, version int) string { return id + "@" + strconv.Itoa(version) }
+
+func (s *Sweeper) noteFailed(ref PageRef, gone bool) {
+	at := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failed == nil {
+		s.failed = map[string]failedRead{}
+	}
+	s.failed[readKey(ref.ID, ref.Version)] = failedRead{at: at, gone: gone}
+}
+
+// skipRead diz se a leitura desta versão já falhou e não vale repetir agora.
+func (s *Sweeper) skipRead(ref PageRef) bool {
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := readKey(ref.ID, ref.Version)
+	f, ok := s.failed[key]
+	if !ok {
+		return false
+	}
+	if f.gone && now.Sub(f.at) >= FullEvery {
+		delete(s.failed, key)
+		return false
+	}
+	return true
 }
 
 func (s *Sweeper) now() time.Time {
@@ -117,219 +157,10 @@ func (s *Sweeper) source() (Source, Creds, error) {
 	return s.Source()
 }
 
-// refused dá ErrAuth quando há login mas a conexão está token_recusado: até
-// um login novo (a Tarefa 10 volta a conexão para ok), nada vai ao
-// Confluence e nenhuma varredura é registrada. Sem login não recusa: a
-// varredura roda e fica sem_credencial.
-func (s *Sweeper) refused() error {
-	if _, _, err := s.source(); err != nil {
-		return nil
-	}
-	c, err := s.St.GetKnowledgeConnection()
-	if err != nil {
-		return err
-	}
-	if c.State == connRefused {
-		return ErrAuth
-	}
-	return nil
-}
-
-// Trigger pede uma varredura na hora: scope "" é tudo; senão, o id do item
-// em texto. Se já há uma rodando (ou na fila), devolve essa e não enfileira
-// outra: o pedido feito durante uma varredura fica com ela. Se ela é a
-// completa e ainda não leu a lista de itens, o item novo vai junto; senão
-// (a lista já foi lida, ou a rodando é de outro item) ele espera a próxima
-// completa. Senão cria a linha rodando, entrega ao laço (Run),
-// que a roda assim que puder, e a devolve. O pedido não espera o backoff
-// nem o Retry-After: é o usuário pedindo. Com o token recusado dá ErrAuth,
-// sem criar linha. Precisa do Run no ar para a linha sair de rodando.
-func (s *Sweeper) Trigger(scope string) (domain.KnowledgeSweep, error) {
-	if err := s.refused(); err != nil {
-		return domain.KnowledgeSweep{}, err
-	}
-	sw, running, err := s.St.StartSweep(scope, s.now())
-	if err != nil || running {
-		return sw, err
-	}
-	s.mu.Lock()
-	s.pending = &sw
-	wake := s.wake
-	s.mu.Unlock()
-	if wake != nil {
-		wake()
-	}
-	return sw, nil
-}
-
-// SweepOnce roda uma varredura agora e devolve como ela terminou. Se já há
-// uma rodando, devolve essa (ainda rodando) sem rodar outra. Com o token
-// recusado dá ErrAuth, sem criar linha.
-func (s *Sweeper) SweepOnce(ctx context.Context, scope string) (domain.KnowledgeSweep, error) {
-	sw, _, err := s.start(ctx, scope)
-	return sw, err
-}
-
-func (s *Sweeper) start(ctx context.Context, scope string) (sw domain.KnowledgeSweep, ran bool, err error) {
-	if err := s.refused(); err != nil {
-		return sw, false, err
-	}
-	sw, running, err := s.St.StartSweep(scope, s.now())
-	if err != nil || running {
-		return sw, false, err
-	}
-	return s.run(ctx, sw), true, nil
-}
-
-// Run é o laço do daemon. Acorda a cada minuto (ou antes, num Trigger) e
-// varre tudo quando:
-//   - há um pedido na fila (Trigger);
-//   - a anterior fechou parcial por leituras (na hora) ou por um 429 longo
-//     (depois do Retry-After);
-//   - a anterior ficou sem conexão e o backoff passou (30 s, 60 s… até 30 min);
-//   - passou knowledge_sweep_minutes desde o fim da última completa.
-//
-// Ao subir, se a última completa fechou parcial, sem conexão ou com erro (o
-// Cockpit reiniciou), varre na hora; senão espera o intervalo dela. Com o
-// token recusado não varre. Para quando o ctx acaba.
-func (s *Sweeper) Run(ctx context.Context) {
-	if err := s.resume(); err != nil {
-		s.logf("conhecimento: lendo a última varredura: %v", err)
-	}
-	for ctx.Err() == nil {
-		if sw, ok := s.takePending(); ok {
-			s.run(ctx, sw)
-			continue
-		}
-		wait, err := s.untilDue()
-		if err != nil {
-			s.logf("conhecimento: agendador: %v", err)
-			wait = tickEvery
-		}
-		if wait <= 0 {
-			_, ran, err := s.start(ctx, "")
-			if err != nil {
-				s.logf("conhecimento: agendador: %v", err)
-			}
-			if ran {
-				continue
-			}
-			// Nada rodou (erro, ou outra varredura rodando): espera o minuto.
-			wait = tickEvery
-		}
-		s.pause(ctx, min(wait, tickEvery))
-	}
-}
-
-// resume põe a agenda da subida: a última completa que não terminou bem
-// pede uma varredura na hora.
-func (s *Sweeper) resume() error {
-	last, err := s.lastFull()
-	if err != nil || last == nil {
-		return err
-	}
-	switch last.Status {
-	case sweepPartial, sweepOffline, sweepError:
-		now := s.now()
-		s.mu.Lock()
-		s.retryAt = &now
-		s.mu.Unlock()
-	}
-	return nil
-}
-
-// lastFull é a última varredura completa (scope "") já terminada, ou nil.
-func (s *Sweeper) lastFull() (*domain.KnowledgeSweep, error) {
-	l, err := s.St.ListSweeps(sweepsLookback)
-	if err != nil {
-		return nil, err
-	}
-	for _, sw := range l {
-		if sw.Scope == "" && sw.Status != sweepRunning {
-			return &sw, nil
-		}
-	}
-	return nil, nil
-}
-
-func (s *Sweeper) takePending() (domain.KnowledgeSweep, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.pending == nil {
-		return domain.KnowledgeSweep{}, false
-	}
-	sw := *s.pending
-	s.pending = nil
-	return sw, true
-}
-
-// untilDue diz quanto falta para a próxima completa (≤ 0 = agora).
-func (s *Sweeper) untilDue() (time.Duration, error) {
-	if err := s.refused(); errors.Is(err, ErrAuth) {
-		return tickEvery, nil
-	} else if err != nil {
-		return 0, err
-	}
-	now := s.now()
-	s.mu.Lock()
-	retry := s.retryAt
-	s.mu.Unlock()
-	if retry != nil {
-		return retry.Sub(now), nil
-	}
-	last, err := s.lastFull()
-	if err != nil {
-		return 0, err
-	}
-	if last == nil || last.FinishedAt == nil {
-		return 0, nil
-	}
-	set, err := s.St.GetSettings()
-	if err != nil {
-		return 0, err
-	}
-	return last.FinishedAt.Add(sweepInterval(set)).Sub(now), nil
-}
-
-func sweepInterval(set domain.Settings) time.Duration {
-	m := set.KnowledgeSweepMinutes
-	if m <= 0 {
-		m = domain.DefaultSettings().KnowledgeSweepMinutes
-	}
-	return time.Duration(min(max(m, 15), 1440)) * time.Minute
-}
-
-// pause espera d, ou até um Trigger pôr um pedido na fila.
-func (s *Sweeper) pause(ctx context.Context, d time.Duration) {
-	wctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	s.mu.Lock()
-	if s.pending != nil {
-		s.mu.Unlock()
-		return
-	}
-	s.wake = cancel
-	s.mu.Unlock()
-	s.sleep(wctx, d)
-	s.mu.Lock()
-	s.wake = nil
-	s.mu.Unlock()
-}
-
-// backoff é a espera depois de n falhas de conexão seguidas: 30 s, 60 s,
-// 2 min… até 30 min.
-func backoff(n int) time.Duration {
-	d := BackoffMin
-	for i := 1; i < n && d < BackoffMax; i++ {
-		d *= 2
-	}
-	return min(d, BackoffMax)
-}
-
 // --- Uma varredura ---------------------------------------------------------------
 
 // errReadCap: a varredura chegou às 500 leituras; o resto fica para a
-// próxima, que começa na hora.
+// próxima (na hora, se esta andou).
 var errReadCap = errors.New("limite de leituras da varredura")
 
 // rateWait: o Confluence pediu para esperar mais que MaxRetryWait.
@@ -353,10 +184,17 @@ type sweepRun struct {
 	creds    Creds
 	sourceID int64
 	start    time.Time
-	since    *time.Time // início da última ok − 24 h; nil = toda conferência é completa
+	since    *time.Time // início da última completa ok − 24 h; nil = toda conferência é completa
 	maxPages int
 	total    int     // páginas na curadoria (menos as recusadas)
 	drop     []int64 // desligados que a leitura confirmou fora do item
+	newGone  int     // páginas que sumiram nesta varredura
+}
+
+// progressed diz se a varredura mudou alguma coisa na curadoria. Uma parcial
+// que não andou não recomeça na hora: gastaria o limite nas mesmas leituras.
+func (r *sweepRun) progressed() bool {
+	return r.sw.Added+r.sw.Updated+r.sw.ToReview+r.newGone > 0
 }
 
 // itemRun é a conta de um item nesta varredura.
@@ -404,7 +242,9 @@ func (r *sweepRun) do() error {
 	if r.total, _, err = st.KnowledgeCounts(); err != nil {
 		return err
 	}
-	lastOK, err := st.LastSweep(true)
+	// A base do since é a última completa ok: a de um item só não conferiu
+	// os outros.
+	lastOK, err := r.s.lastFull(true)
 	if err != nil {
 		return err
 	}
@@ -412,6 +252,7 @@ func (r *sweepRun) do() error {
 		t := lastOK.StartedAt.Add(-sinceSlack)
 		r.since = &t
 	}
+	r.s.listing(*r.sw)
 	items, err := r.items()
 	if err != nil {
 		return err
@@ -582,23 +423,33 @@ func (r *sweepRun) seen(ref PageRef, st store.DocState, known bool, irs []*itemR
 		ir.seen = append(ir.seen, ref.ID)
 	}
 	switch {
-	case !known:
-		if r.total >= r.maxPages {
-			for _, ir := range irs {
-				ir.over++
-			}
+	case known && st.Status == domain.DocRecusado:
+		return r.link(st.ID, irs)
+	case known && st.Status != domain.DocSumiu && ref.Version == st.Version:
+		return r.keep(st.ID, irs)
+	case !known && r.total >= r.maxPages:
+		for _, ir := range irs {
+			ir.over++
+		}
+		return nil
+	case r.s.skipRead(ref):
+		// A leitura desta versão já falhou: não gasta o limite de novo.
+		if !known {
 			return nil
 		}
-		return r.read(ref.ID, nil, irs)
-	case st.Status == domain.DocRecusado:
-		return r.link(st.ID, irs)
-	case st.Status == domain.DocSumiu || ref.Version != st.Version:
-		return r.read(ref.ID, &st, irs)
+		return r.keep(st.ID, irs)
+	case known:
+		return r.read(ref, &st, irs)
 	}
+	return r.read(ref, nil, irs)
+}
+
+// keep conta a página guardada nos itens e a deixa ligada a eles.
+func (r *sweepRun) keep(docID int64, irs []*itemRun) error {
 	for _, ir := range irs {
 		ir.pages++
 	}
-	return r.link(st.ID, irs)
+	return r.link(docID, irs)
 }
 
 func (r *sweepRun) link(docID int64, irs []*itemRun) error {
@@ -625,7 +476,8 @@ func (r *sweepRun) fetch(id string) (Page, error) {
 }
 
 // read lê a página e a aplica. st é o estado guardado (nil = página nova).
-func (r *sweepRun) read(id string, st *store.DocState, irs []*itemRun) error {
+func (r *sweepRun) read(ref PageRef, st *store.DocState, irs []*itemRun) error {
+	id := ref.ID
 	p, err := r.fetch(id)
 	var gone GoneError
 	var rq RequestError
@@ -633,24 +485,26 @@ func (r *sweepRun) read(id string, st *store.DocState, irs []*itemRun) error {
 	case r.ctx.Err() != nil:
 		return r.ctx.Err()
 	case errors.As(err, &gone):
+		// A busca listou, mas a página não abre: não lê de novo hoje.
+		r.s.noteFailed(ref, true)
 		if st == nil {
-			return nil // sumiu entre a busca e a leitura: não há o que marcar
+			return nil // nova que não abre: não há o que marcar
+		}
+		if st.Status != domain.DocSumiu {
+			r.newGone++
 		}
 		if err := r.markGone(st.ID, gone); err != nil {
 			return err
 		}
-		for _, ir := range irs {
-			ir.pages++
-		}
-		return r.link(st.ID, irs)
+		return r.keep(st.ID, irs)
 	case errors.As(err, &rq):
-		return r.pageFailed(id, rq.Error(), st, irs)
+		return r.pageFailed(ref, rq.Error(), st, irs)
 	case err != nil:
 		return err
 	}
 	bs, truncated, err := blocks.Split(p.Body)
 	if err != nil {
-		return r.pageFailed(id, "o conteúdo veio num formato que o Cockpit não lê", st, irs)
+		return r.pageFailed(ref, "o conteúdo veio num formato que o Cockpit não lê", st, irs)
 	}
 	origin := "base"
 	ids := make([]int64, len(irs))
@@ -692,19 +546,18 @@ func (r *sweepRun) read(id string, st *store.DocState, irs []*itemRun) error {
 }
 
 // pageFailed: a leitura de uma página deu um erro que não para a varredura.
-// Fica no item; a página guardada continua ligada.
-func (r *sweepRun) pageFailed(id, msg string, st *store.DocState, irs []*itemRun) error {
-	r.s.logf("conhecimento: página %s: %s", id, r.clean(msg))
+// Fica no item, a versão não é lida de novo até mudar (ou o daemon
+// reiniciar), e a página guardada continua ligada.
+func (r *sweepRun) pageFailed(ref PageRef, msg string, st *store.DocState, irs []*itemRun) error {
+	r.s.noteFailed(ref, false)
+	r.s.logf("conhecimento: página %s: %s", ref.ID, r.clean(msg))
 	for _, ir := range irs {
-		ir.lastErr = "página " + id + ": " + msg
+		ir.lastErr = "página " + ref.ID + ": " + msg
 	}
 	if st == nil {
 		return nil
 	}
-	for _, ir := range irs {
-		ir.pages++
-	}
-	return r.link(st.ID, irs)
+	return r.keep(st.ID, irs)
 }
 
 func (r *sweepRun) markGone(docID int64, gone GoneError) error {
@@ -781,6 +634,7 @@ func (r *sweepRun) recheck(ir *itemRun, docID int64) error {
 	case r.ctx.Err() != nil:
 		return r.ctx.Err()
 	case errors.As(err, &gone):
+		r.newGone++
 		if err := r.markGone(docID, gone); err != nil {
 			return err
 		}
@@ -858,9 +712,14 @@ func (s *Sweeper) finish(r *sweepRun, err error) {
 	case errors.As(err, &nc):
 		sw.Status, sw.Error, conn = sweepNoCreds, nc.Error(), connNoCreds
 	case errors.Is(err, errReadCap):
-		d := time.Duration(0)
-		sw.Status, conn, retryIn = sweepPartial, connOK, &d
-		sw.Error = fmt.Sprintf("passou de %d leituras; o resto vem na próxima", MaxReadsPerSweep)
+		sw.Status, conn = sweepPartial, connOK
+		if r.progressed() {
+			d := time.Duration(0)
+			retryIn = &d
+			sw.Error = fmt.Sprintf("passou de %d leituras; o resto vem na próxima", MaxReadsPerSweep)
+		} else {
+			sw.Error = fmt.Sprintf("passou de %d leituras sem nenhuma mudança; o resto vem no horário de sempre", MaxReadsPerSweep)
+		}
 	case errors.As(err, &rw):
 		sw.Status, sw.Error, conn, retryIn = sweepPartial, rw.Error(), connOK, &rw.after
 	case errors.Is(err, ErrAuth):
@@ -886,9 +745,7 @@ func (s *Sweeper) finish(r *sweepRun, err error) {
 		sw.Removed += n
 	}
 	sw.FinishedAt = &now
-	if ferr := s.St.FinishSweep(*sw, now); ferr != nil {
-		s.logf("conhecimento: gravando a varredura %d: %v", sw.ID, ferr)
-	}
+	s.store(sw, now)
 	if conn != "" {
 		s.setConn(conn, r.creds, now)
 	}
@@ -900,6 +757,25 @@ func (s *Sweeper) finish(r *sweepRun, err error) {
 		msg += "; " + sw.Error
 	}
 	s.logf("%s", msg)
+}
+
+// store grava o fim da varredura, com uma segunda tentativa. Se as duas
+// falharem, fecha a linha com erro numa chamada à parte, para ela nunca
+// ficar rodando (o que travaria as próximas).
+func (s *Sweeper) store(sw *domain.KnowledgeSweep, now time.Time) {
+	err := s.St.FinishSweep(*sw, now)
+	if err == nil {
+		return
+	}
+	s.logf("conhecimento: gravando a varredura %d: %v; tentando de novo", sw.ID, err)
+	if err = s.St.FinishSweep(*sw, now); err == nil {
+		return
+	}
+	s.logf("conhecimento: gravando a varredura %d: %v; fechando como erro", sw.ID, err)
+	if err := s.St.FailRunningSweeps(now); err != nil {
+		s.logf("conhecimento: fechando a varredura %d: %v", sw.ID, err)
+	}
+	sw.Status = sweepError
 }
 
 func scopeName(scope string) string {
@@ -926,33 +802,5 @@ func (s *Sweeper) setConn(state string, cr Creds, now time.Time) {
 	}
 	if err := s.St.PutKnowledgeConnection(next); err != nil {
 		s.logf("conhecimento: gravando a conexão: %v", err)
-	}
-}
-
-// reschedule ajusta a agenda pelo fim da varredura: parcial volta na hora
-// (ou depois do Retry-After); sem conexão espera o backoff; uma completa
-// que terminou de outro jeito volta ao intervalo. Uma de item que deu certo
-// não adia a completa que estava marcada.
-func (s *Sweeper) reschedule(sw *domain.KnowledgeSweep, retryIn *time.Duration, now time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch sw.Status {
-	case sweepOK:
-		s.failures = 0
-		if sw.Scope == "" {
-			s.retryAt = nil
-		}
-	case sweepPartial:
-		s.failures = 0
-		t := now.Add(*retryIn)
-		s.retryAt = &t
-	case sweepOffline:
-		s.failures++
-		t := now.Add(backoff(s.failures))
-		s.retryAt = &t
-	default:
-		if sw.Scope == "" {
-			s.retryAt = nil
-		}
 	}
 }

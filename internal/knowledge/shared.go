@@ -26,9 +26,11 @@ type SharedSource struct {
 // arquivo com permissão aberta ou ilegível dá o erro do LoadCreds, que nunca
 // mostra o conteúdo.
 func (s *SharedSource) Get() (Source, Creds, error) {
-	c, err := LoadCreds(s.CredsPath)
+	// Ler e trocar com a trava: duas chamadas durante um login nunca montam
+	// dois clientes.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	c, err := LoadCreds(s.CredsPath)
 	if err != nil {
 		s.src, s.creds = nil, Creds{}
 		return nil, Creds{}, err
