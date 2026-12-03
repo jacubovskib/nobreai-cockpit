@@ -294,19 +294,63 @@ const (
 	ApplyAtualizado  ApplyResult = "atualizado"   // mudança pequena, ou voltou de sumiu
 	ApplyParaRevisar ApplyResult = "para_revisar" // mudou muito, ou é da busca
 	ApplyIgual       ApplyResult = "igual"        // versão já vista: só liga os itens
-	ApplyRecusado    ApplyResult = "recusado"     // recusada: nada muda
+	ApplyRecusado    ApplyResult = "recusado"     // recusada: o estado não muda, só liga os itens
 )
 
 // pageVersion é uma versão da página guardada à parte (knowledge_documents.pending)
-// enquanto espera a revisão de "mudou muito".
+// enquanto espera a revisão de "mudou muito". O JSON guardado é o de
+// pageVersionJSON.
 type pageVersion struct {
+	Title, SpaceKey, URL string
+	Version              int
+	ModifiedAt           time.Time
+	Truncated            bool
+	Blocks               []blocks.Block
+}
+
+// pageVersionJSON e pendingBlock fixam os nomes do JSON do pending: o formato
+// guardado não depende dos nomes dos campos de blocks.Block.
+type pageVersionJSON struct {
 	Title      string         `json:"title"`
 	SpaceKey   string         `json:"space_key"`
 	URL        string         `json:"url"`
 	Version    int            `json:"version"`
 	ModifiedAt time.Time      `json:"modified_at"`
 	Truncated  bool           `json:"truncated"`
-	Blocks     []blocks.Block `json:"blocks"`
+	Blocks     []pendingBlock `json:"blocks"`
+}
+
+type pendingBlock struct {
+	SectionN      int    `json:"section_n"`
+	SectionPath   string `json:"section_path"`
+	SectionAnchor string `json:"section_anchor"`
+	Ordinal       int    `json:"ordinal"`
+	Text          string `json:"text"`
+	Hash          string `json:"hash"`
+}
+
+func (v pageVersion) MarshalJSON() ([]byte, error) {
+	w := pageVersionJSON{Title: v.Title, SpaceKey: v.SpaceKey, URL: v.URL, Version: v.Version,
+		ModifiedAt: v.ModifiedAt, Truncated: v.Truncated, Blocks: make([]pendingBlock, len(v.Blocks))}
+	for i, b := range v.Blocks {
+		w.Blocks[i] = pendingBlock{SectionN: b.SectionN, SectionPath: b.SectionPath, SectionAnchor: b.SectionAnchor,
+			Ordinal: b.Ordinal, Text: b.Text, Hash: b.Hash}
+	}
+	return json.Marshal(w)
+}
+
+func (v *pageVersion) UnmarshalJSON(data []byte) error {
+	var w pageVersionJSON
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	*v = pageVersion{Title: w.Title, SpaceKey: w.SpaceKey, URL: w.URL, Version: w.Version,
+		ModifiedAt: w.ModifiedAt, Truncated: w.Truncated, Blocks: make([]blocks.Block, len(w.Blocks))}
+	for i, b := range w.Blocks {
+		v.Blocks[i] = blocks.Block{SectionN: b.SectionN, SectionPath: b.SectionPath, SectionAnchor: b.SectionAnchor,
+			Ordinal: b.Ordinal, Text: b.Text, Hash: b.Hash}
+	}
+	return nil
 }
 
 func versionOf(in PageInput) pageVersion {
@@ -591,7 +635,7 @@ func insertDocTx(tx querier, in PageInput, now time.Time) (int64, ApplyResult, e
 //
 //   - nova de base/link: verificado, e esta versão é a referência; nova da
 //     busca: para_revisar/fora_da_base, com os blocos;
-//   - recusada: nada muda;
+//   - recusada: o estado não muda, só liga os itens;
 //   - da busca e agora coberta (Origin base/link): verificado, com a origem
 //     dada e esta versão como referência;
 //   - versão já vista (a guardada, ou a pendente em revisão): só liga os itens;
@@ -632,7 +676,12 @@ func (s *Store) ApplyPage(in PageInput, now time.Time) (docID int64, res ApplyRe
 		return 0, "", err
 	}
 	if d.Status == domain.DocRecusado {
-		return d.ID, ApplyRecusado, nil
+		// O estado não muda, mas o item novo fica ligado: assim, tirar um
+		// outro item não apaga a linha recusada que este ainda cobre.
+		if err := linkTx(tx, d.ID, in.InterestIDs); err != nil {
+			return 0, "", err
+		}
+		return d.ID, ApplyRecusado, tx.Commit()
 	}
 
 	seen := d.Version
@@ -894,8 +943,9 @@ func (s *Store) PurgeKnowledge(now time.Time) (removed int, err error) {
 // ReviewDocument aplica a ação do usuário na página:
 //   - aceitar (só mudou_muito): a versão pendente vira a atual e a referência;
 //   - tirar (qualquer estado menos recusado): recusado, sem blocos;
-//   - aprovar (só fora_da_base): cria (ou reativa) o item pagina/link global
-//     da página, liga e volta para verificado com a referência;
+//   - aprovar (só fora_da_base): cria o item pagina/link/ativo global da
+//     página (um igual que já existe passa a link e ativo), liga e volta para
+//     verificado com a referência;
 //   - recusar (só fora_da_base): recusado, sem blocos;
 //   - desfazer (só recusado): apaga a linha, e a próxima varredura lê a página.
 //
@@ -958,7 +1008,7 @@ func (s *Store) ReviewDocument(id int64, action string, now time.Time) error {
 			if interestID, err = insertInterestTx(tx, in, now); err != nil {
 				return err
 			}
-		} else if _, err := tx.Exec(`UPDATE knowledge_interests SET status = 'ativo' WHERE id = ?`, interestID); err != nil {
+		} else if _, err := tx.Exec(`UPDATE knowledge_interests SET status = 'ativo', origin = 'link' WHERE id = ?`, interestID); err != nil {
 			return err
 		}
 		if err := linkTx(tx, id, []int64{interestID}); err != nil {

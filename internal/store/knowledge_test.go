@@ -370,6 +370,20 @@ func TestApplyBigChangeHoldsOldBlocks(t *testing.T) {
 	}
 	e.apply(e.input("100", 2, "Página", kBlocks(v2...), "base", eng.ID), kNow, ApplyIgual)
 
+	// O JSON do pending tem nomes fixos, não os dos campos de blocks.Block.
+	var raw string
+	if err := e.s.DB.QueryRow(`SELECT pending FROM knowledge_documents WHERE id = ?`, id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"title":`, `"version":2`, `"blocks":`, `"section_n":0`, `"section_path":`, `"section_anchor":`, `"ordinal":`, `"text":`, `"hash":`} {
+		if !strings.Contains(raw, key) {
+			t.Errorf("pending sem %s: %.200s", key, raw)
+		}
+	}
+	if strings.Contains(raw, `"SectionN"`) || strings.Contains(raw, `"Text"`) {
+		t.Errorf("pending com nomes de campo de Go: %.200s", raw)
+	}
+
 	// O título mudado também é mudar muito.
 	other := e.apply(e.input("101", 1, "Antes", kBlocks(v1...), "base", eng.ID), kNow, ApplyNovo)
 	e.apply(e.input("101", 2, "Depois", kBlocks(v1...), "base", eng.ID), kNow, ApplyParaRevisar)
@@ -451,13 +465,16 @@ func TestReviewApproveCreatesLinkInterest(t *testing.T) {
 
 	// Um item igual que já existe é reaproveitado.
 	other := e.apply(e.input("201", 1, "Outra", kBlocks("texto"), "busca"), kNow, ApplyParaRevisar)
-	if _, err := e.s.AddInterest(domain.KnowledgeInterest{SourceID: e.src, Kind: "pagina", Value: "201", Origin: "link", Status: "recusado"}, kNow); err != nil {
+	if _, err := e.s.AddInterest(domain.KnowledgeInterest{SourceID: e.src, Kind: "pagina", Value: "201", Origin: "base", Status: "recusado"}, kNow); err != nil {
 		t.Fatal(err)
 	}
 	e.review(other, "aprovar")
 	list, _ = e.s.ListInterests()
-	if len(list) != 2 || list[1].Status != "ativo" {
-		t.Fatalf("itens = %+v, quero 2 com o reaproveitado ativo", list)
+	if len(list) != 2 || list[1].Status != "ativo" || list[1].Origin != "link" {
+		t.Fatalf("itens = %+v, quero 2 com o reaproveitado link e ativo", list)
+	}
+	if d, _, _ := e.doc(other); d.Origin != "link" || !reflect.DeepEqual(d.Origins, []string{"link colado"}) {
+		t.Fatalf("origem = %s, origens = %v", d.Origin, d.Origins)
 	}
 }
 
@@ -954,4 +971,94 @@ func TestListDocumentsScopes(t *testing.T) {
 	if d.Global || !reflect.DeepEqual(d.ProjectIDs, []int64{p.ID}) || !reflect.DeepEqual(d.Origins, []string{"espaço OPS"}) {
 		t.Fatalf("doc de P = %+v", d)
 	}
+}
+
+func TestApplySmallAfterBigReturnsVerified(t *testing.T) {
+	e := newKEnv(t)
+	eng := e.interest(nil, "espaco", "ENG")
+	v1 := v1Texts("alfa")
+	id := e.apply(e.input("100", 1, "Página", kBlocks(v1...), "base", eng.ID), kNow, ApplyNovo)
+	_, cur1, _ := e.doc(id)
+	e.apply(e.input("100", 2, "Página", kBlocks(v1Texts("omega")...), "base", eng.ID), kNow, ApplyParaRevisar)
+
+	// A v3 volta perto da referência (v1): segue Verificada sem revisão.
+	v3 := slices.Clone(v1)
+	v3[1] = editWord(v3[1], "ajuste")
+	e.apply(e.input("100", 3, "Página", kBlocks(v3...), "base", eng.ID), kNow, ApplyAtualizado)
+	d, cur, pend := e.doc(id)
+	if d.Status != domain.DocVerificado || d.ReviewReason != "" || d.PendingVersion != nil || len(pend) != 0 {
+		t.Fatalf("doc = %+v, %d pendentes", d, len(pend))
+	}
+	if d.Version != 3 || d.RefVersion == nil || *d.RefVersion != 1 {
+		t.Fatalf("versão = %d, ref = %v", d.Version, d.RefVersion)
+	}
+	if !reflect.DeepEqual(texts(cur), v3) || !reflect.DeepEqual(ids(cur), ids(cur1)) {
+		t.Fatalf("blocos = %v, ids %v (v1 %v)", texts(cur), ids(cur), ids(cur1))
+	}
+	if st, _ := e.s.DocStates([]string{"100"}); st["100"].Version != 3 {
+		t.Fatalf("DocStates = %+v", st)
+	}
+	e.checkFTSSync("pequena depois de grande")
+}
+
+func TestApplyGoneBackWithBigChangeToReview(t *testing.T) {
+	e := newKEnv(t)
+	eng := e.interest(nil, "espaco", "ENG")
+	v1, v2 := v1Texts("alfa"), v1Texts("omega")
+	id := e.apply(e.input("100", 1, "Página", kBlocks(v1...), "base", eng.ID), kNow, ApplyNovo)
+	if err := e.s.MarkGone(id, domain.GoneNaoExiste, kNow); err != nil {
+		t.Fatal(err)
+	}
+	e.apply(e.input("100", 2, "Página", kBlocks(v2...), "base", eng.ID), kNow, ApplyParaRevisar)
+	d, cur, pend := e.doc(id)
+	if d.Status != domain.DocParaRevisar || d.ReviewReason != domain.ReviewMudouMuito || d.GoneAt != nil || d.GoneReason != "" {
+		t.Fatalf("doc = %+v", d)
+	}
+	if !reflect.DeepEqual(texts(cur), v1) || !reflect.DeepEqual(texts(pend), v2) {
+		t.Fatalf("atuais = %v, pendentes = %v", texts(cur), texts(pend))
+	}
+}
+
+func TestApplyRefusedLinksNewInterest(t *testing.T) {
+	e := newKEnv(t)
+	a := e.interest(nil, "espaco", "ENG")
+	b := e.interest(nil, "label", "adr")
+	id := e.apply(e.input("1", 1, "Página", kBlocks("texto"), "base", a.ID), kNow, ApplyNovo)
+	e.review(id, "tirar")
+	e.apply(e.input("1", 2, "Página", kBlocks("texto novo"), "base", a.ID, b.ID), kNow, ApplyRecusado)
+
+	if n, err := e.s.RemoveInterest(a.ID, false); err != nil || n != 0 {
+		t.Fatalf("RemoveInterest = %d, %v; quero 0", n, err)
+	}
+	d, cur, _ := e.doc(id)
+	if d.Status != domain.DocRecusado || d.Version != 1 || len(cur) != 0 || !reflect.DeepEqual(d.Origins, []string{"label adr"}) {
+		t.Fatalf("recusada = %+v, %d blocos", d, len(cur))
+	}
+	e.apply(e.input("1", 3, "Página", kBlocks("texto novo"), "base", b.ID), kNow, ApplyRecusado)
+}
+
+func TestReviewRemoveFromReviewAndGone(t *testing.T) {
+	e := newKEnv(t)
+	eng := e.interest(nil, "espaco", "ENG")
+	big := e.apply(e.input("1", 1, "Grande", kBlocks(v1Texts("alfa")...), "base", eng.ID), kNow, ApplyNovo)
+	e.apply(e.input("1", 2, "Grande", kBlocks(v1Texts("omega")...), "base", eng.ID), kNow, ApplyParaRevisar)
+	gone := e.apply(e.input("2", 1, "Sumida", kBlocks("palavra sumidaw aqui"), "base", eng.ID), kNow, ApplyNovo)
+	if err := e.s.MarkGone(gone, domain.GoneSemPermissao, kNow); err != nil {
+		t.Fatal(err)
+	}
+
+	e.review(big, "tirar")
+	d, cur, pend := e.doc(big)
+	if d.Status != domain.DocRecusado || d.ReviewReason != "" || d.PendingVersion != nil || len(cur) != 0 || len(pend) != 0 {
+		t.Fatalf("tirada em revisão: %+v, %d blocos, %d pendentes", d, len(cur), len(pend))
+	}
+	e.review(gone, "tirar")
+	d, cur, _ = e.doc(gone)
+	if d.Status != domain.DocRecusado || d.GoneAt != nil || d.GoneReason != "" || len(cur) != 0 {
+		t.Fatalf("tirada sumida: %+v, %d blocos", d, len(cur))
+	}
+	if e.count("knowledge_fts") != 0 || e.hits("sumidaw") != 0 {
+		t.Fatal("o FTS ainda tem blocos das tiradas")
+	}
+	e.checkFTSSync("tirar em revisão e sumida")
 }
