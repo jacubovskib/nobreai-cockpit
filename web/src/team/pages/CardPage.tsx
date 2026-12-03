@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, Navigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi, teamFetch } from '../api'
 import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
-import { cardDetailQuery, useMe, useMembers } from '../queries'
-import { COLUMNS, LIMITS, type Card, type CardDetail, type CardType, type Criterion, type DevSession, type Member, type Me, type Priority, type Question } from '../types'
+import { cardDetailQuery, sprintBoardKey, storyKey, useMe, useMembers, useSprintBoard } from '../queries'
+import { COLUMNS, LIMITS, type BacklogView, type Card, type CardDetail, type CardType, type DevSession, type Member, type Me, type Priority, type Question } from '../types'
 import {
   ClassFields, CUSTO_RESTRITO, ErrorLine, PRIORITY_LABEL, SOON_2B, SyncNotice, TYPE_ICON, TYPE_LABEL, VEM_DO_DEV, btn, btnPrimary,
   doDispositivo, draftOf, duration, input, label, panel, parsePoints, pode, splitLabels, usd, useEpics, when,
@@ -340,7 +340,7 @@ function ReviewActions({ card, me }: { card: Card; me: Me | undefined }) {
       <h2 style={{ fontSize: 15 }}>Revisão</h2>
       <div style={{ display: 'flex', gap: 8 }}>
         {!approving && pode(me, 'aceitar') && <button type="button" style={btnPrimary} disabled={busy} onClick={() => show(true, false)}>Aprovar</button>}
-        {!returning && !approving && !epicoDaWeb && pode(me, 'devolver') && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
+        {!returning && !approving && !epicoDaWeb && !card.is_item && pode(me, 'devolver') && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
       </div>
       {approving && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -410,7 +410,7 @@ type Fields = Pick<Parsed, 'title' | 'goal' | 'done_when'>
 
 // Colar markdown no card: mostra uma prévia só com o que mudou; o PATCH leva só esses campos e só depois de confirmar.
 function PasteOnCard({ card }: { card: Card }) {
-  const itemKeys = card.is_item ? (['title', 'goal'] as const) : (['title', 'goal', 'done_when'] as const)
+  const itemKeys = ['title', 'goal', 'done_when'] as const
   const qc = useQueryClient()
   const [preview, setPreview] = useState<Partial<Fields> | null>(null)
   const cur = { title: card.title.value, goal: card.goal.value, done_when: card.done_when.value }
@@ -523,50 +523,65 @@ function Cancel({ card, me }: { card: Card; me: Me | undefined }) {
   )
 }
 
-// Critérios de aceite do item: lista e edição (uma linha por critério). O PUT leva o id dos que
-// ficaram com o mesmo texto; linha nova vai sem id.
-function Criteria({ card, criteria, canEdit }: { card: Card; criteria: Criterion[]; canEdit: boolean }) {
-  const qc = useQueryClient()
-  const [editing, setEditing] = useState(false)
-  const [text, setText] = useState('')
-  const save = useMutation({
-    mutationFn: () => {
-      const livres = [...criteria]
-      const body = text.split('\n').map((l) => l.trim()).filter(Boolean).map((t) => {
-        const i = livres.findIndex((c) => c.text === t)
-        if (i < 0) return { text: t }
-        return { id: livres.splice(i, 1)[0].id, text: t }
-      })
-      return teamApi(`/api/cards/${card.key}/criteria`, { method: 'PUT', body })
-    },
-    onSuccess: () => { setEditing(false); qc.invalidateQueries({ queryKey: ['card', card.key] }) },
-  })
-  const close = () => { save.reset(); setEditing(false) }
+// Card de implementação: a linha "Implementa TIME-n · título" leva à história.
+function ImplementsLine({ storyKeyOf }: { storyKeyOf: string }) {
+  const q = useQuery(cardDetailQuery(storyKeyOf))
+  const title = q.data?.card.title.value
   return (
-    <section style={panel} aria-label="Critérios de aceite">
-      <h2 style={{ fontSize: 15 }}>Critérios de aceite</h2>
-      {editing ? (
-        <>
-          <label style={label} htmlFor="criterios">Um critério por linha</label>
-          <textarea id="criterios" style={{ ...input, minHeight: 110 }} maxLength={LIMITS.long} value={text} onChange={(e) => setText(e.target.value)} />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={btnPrimary} disabled={save.isPending} onClick={() => save.mutate()}>Salvar critérios</button>
-            <button type="button" style={btn} disabled={save.isPending} onClick={close}>Cancelar</button>
-          </div>
-          <ErrorLine text={save.isError ? errText(save.error) : ''} />
-        </>
-      ) : (
-        <>
-          {criteria.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Sem critérios ainda.</p>}
-          <ul style={{ margin: 0, padding: 0 }}>
-            {criteria.map((c) => <li key={c.id} style={{ listStyle: 'none' }}>{c.checked_at ? '☑' : '☐'} {c.text}</li>)}
-          </ul>
-          {canEdit && (
-            <button type="button" style={{ ...btn, alignSelf: 'flex-start' }}
-              onClick={() => { setText(criteria.map((c) => c.text).join('\n')); setEditing(true) }}>Editar</button>
-          )}
-        </>
-      )}
+    <p style={{ margin: 0, fontSize: 14 }}>
+      Implementa <Link to={`/historia/${storyKeyOf}`}>{storyKeyOf}</Link>{title ? ` · ${title}` : ''}
+    </p>
+  )
+}
+
+// Card avulso do dispositivo: não é item, não tem história, não é épico nem cancelado.
+const ehAvulso = (card: Card) => !card.is_item && !card.story_key && card.owner_member_id != null && card.type !== 'epico' && !card.canceled_at
+
+// Trazer para o backlog ou ligar a uma história aberta. O seletor não salva ao trocar: Ligar confirma.
+function LooseActions({ card }: { card: Card }) {
+  const qc = useQueryClient()
+  const [pick, setPick] = useState('')
+  const backlog = useQuery({ queryKey: ['backlog'], queryFn: () => teamApi<BacklogView>('/api/backlog') })
+  const sprint = useSprintBoard()
+  const abertos: { key: string; title: string }[] = []
+  const vistos = new Set<string>()
+  const add = (key: string, title: string) => { if (!vistos.has(key)) { vistos.add(key); abertos.push({ key, title }) } }
+  for (const r of backlog.data?.backlog ?? []) add(r.key, r.title)
+  for (const r of backlog.data?.planned?.items ?? []) add(r.key, r.title)
+  for (const r of sprint.data?.board?.items ?? []) if (r.state !== 'concluido') add(r.key, r.title)
+  const refresh = (story?: string) => Promise.all([
+    qc.invalidateQueries({ queryKey: ['card', card.key] }),
+    qc.invalidateQueries({ queryKey: ['backlog'] }),
+    qc.invalidateQueries({ queryKey: sprintBoardKey }),
+    qc.invalidateQueries({ queryKey: ['cards'] }),
+    ...(story ? [qc.invalidateQueries({ queryKey: storyKey(story) }), qc.invalidateQueries({ queryKey: ['card', story] })] : []),
+  ])
+  const bring = useMutation({
+    mutationFn: () => teamApi(`/api/cards/${card.key}/backlog`, { method: 'POST' }),
+    onSuccess: () => refresh(),
+  })
+  const link = useMutation({
+    mutationFn: (story: string) => teamApi(`/api/cards/${card.key}`, { method: 'PATCH', body: { story_key: story } }),
+    onSuccess: (_d, story) => refresh(story),
+  })
+  const busy = bring.isPending || link.isPending
+  const error = bring.isError ? errText(bring.error) : link.isError ? errText(link.error) : ''
+  return (
+    <section style={panel} aria-label="Card avulso">
+      <h2 style={{ fontSize: 15 }}>Card avulso</h2>
+      <p style={{ margin: 0, color: 'var(--text-2)', fontSize: 13 }}>Este card veio do dispositivo e ainda não está no produto.</p>
+      <div>
+        <button type="button" style={btnPrimary} disabled={busy} onClick={() => { link.reset(); bring.mutate() }}>Trazer para o backlog</button>
+      </div>
+      <label style={label} htmlFor="ligar-historia">Ligar a uma história</label>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <select id="ligar-historia" style={input} value={pick} onChange={(e) => setPick(e.target.value)}>
+          <option value="">Escolha a história</option>
+          {abertos.map((o) => <option key={o.key} value={o.key}>{o.key} · {o.title}</option>)}
+        </select>
+        <button type="button" style={btn} disabled={busy || pick === ''} onClick={() => { bring.reset(); link.mutate(pick) }}>Ligar</button>
+      </div>
+      <ErrorLine text={error} />
     </section>
   )
 }
@@ -579,6 +594,7 @@ export function CardPage() {
   if (q.isError) return <ErrorLine text={errText(q.error)} />
   const detail = q.data
   const card = detail.card
+  if (card.is_item) return <Navigate to={`/historia/${encodeURIComponent(card.key)}`} replace />
   const col = COLUMNS.find((c) => c.id === card.column)?.label ?? card.column
   const canEdit = podeEditar(me, card)
   return (
@@ -589,18 +605,19 @@ export function CardPage() {
         <span className="badge">{col}</span>
         {card.canceled_at && <span className="badge">cancelado</span>}
       </div>
+      {card.story_key && <ImplementsLine storyKeyOf={card.story_key} />}
       <SyncNotice />
+      {ehAvulso(card) && pode(me, 'editar_backlog') && <LooseActions card={card} />}
       <section style={panel} aria-label="Do produto">
         <h2 style={{ fontSize: 15 }}>Do produto</h2>
         <ProductField id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
         <ProductField id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
-        {!card.is_item && <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />}
+        <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
         <Assignee card={card} names={detail.members_by_id} canEdit={canEdit} />
         {canEdit && <PasteOnCard card={card} />}
         <CopyMarkdown cardKey={card.key} />
         <Cancel card={card} me={me} />
       </section>
-      {card.is_item && <Criteria key={(detail.criteria ?? []).map((c) => `${c.id}:${c.text}`).join('|')} card={card} criteria={detail.criteria ?? []} canEdit={pode(me, 'editar_criterios')} />}
       <Classification key={`${card.type}|${card.priority}|${card.points}|${card.parent_id}|${(card.labels ?? []).join()}`} card={card} me={me} />
       {card.column === 'revisao' && !card.canceled_at && (pode(me, 'aceitar') || pode(me, 'devolver')) && <ReviewActions card={card} me={me} />}
       <DevSection card={card} />

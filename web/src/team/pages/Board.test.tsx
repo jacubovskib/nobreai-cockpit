@@ -134,4 +134,12 @@ describe('Board do time', () => {
     await userEvent.selectOptions(screen.getByLabelText('Projeto'), '1')
     expect(await screen.findAllByText('Nenhum card.')).not.toHaveLength(0)
   })
+  it('board mostra chip do item', async () => {
+    const impl = card({ id: 3, key: 'PRD-3', story_key: 'TIME-24', local_key: 'NAC-61', owner_member_id: 2, title: { ...card().title, value: 'Fluxo de reset' } })
+    mockFetch(routes({ 'GET /api/cards': [impl] }))
+    wrap(<Board />)
+    const art = await screen.findByRole('article', { name: /PRD-3/ })
+    expect(within(art).getByRole('link', { name: 'TIME-24' })).toHaveAttribute('href', '/historia/TIME-24')
+    expect(art).toHaveTextContent('de Beto · NAC-61')
+  })
 })
