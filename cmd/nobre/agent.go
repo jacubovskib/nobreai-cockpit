@@ -596,20 +596,22 @@ func (c *cli) memorias(args []string) error {
 // Verificados do escopo da sessão; um id sozinho imprime o bloco, e --pagina
 // a página do bloco, no pacote que o agente lê (montado pelo nobred).
 func (c *cli) blocos(args []string) error {
-	const u = `uso: nobre blocos <termos> | <id> | --pagina <id>`
+	const u = `uso: nobre blocos <termos> | <id> | --pagina <id>  (o id pode ter # na frente)`
 	fs := flag.NewFlagSet("blocos", flag.ContinueOnError)
 	page := fs.String("pagina", "", "id de um bloco: imprime a página dele")
 	pos, err := c.parse(fs, args)
 	if err != nil {
 		return err
 	}
+	// O id pode vir como a lista o mostra, com "#" na frente ("#12").
+	blockID := func(s string) (int64, error) { return strconv.ParseInt(strings.TrimPrefix(s, "#"), 10, 64) }
 	var id, pg int64
 	if *page != "" {
-		if pg, err = strconv.ParseInt(*page, 10, 64); err != nil || pg <= 0 || len(pos) > 0 {
+		if pg, err = blockID(*page); err != nil || pg <= 0 || len(pos) > 0 {
 			return usagef(u)
 		}
 	} else if len(pos) == 1 {
-		if n, err := strconv.ParseInt(pos[0], 10, 64); err == nil && n > 0 {
+		if n, err := blockID(pos[0]); err == nil && n > 0 {
 			id = n
 		}
 	}

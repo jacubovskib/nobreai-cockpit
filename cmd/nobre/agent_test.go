@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -657,6 +658,18 @@ func TestBlocosCommand(t *testing.T) {
 	}
 	if r := runCLI(t, addr, "", nil, "blocos", "--pagina", "12"); r.code != 0 || r.stdout != pack || query != "page=12" {
 		t.Fatalf("página: %+v query=%q", r, query)
+	}
+	// "#12" é o id como a lista o mostra; "#" e "#abc" são termos.
+	if r := runCLI(t, addr, "", nil, "blocos", "#12"); r.code != 0 || r.stdout != pack || query != "id=12" {
+		t.Fatalf("#id: %+v query=%q", r, query)
+	}
+	if r := runCLI(t, addr, "", nil, "blocos", "--pagina", "#12"); r.code != 0 || r.stdout != pack || query != "page=12" {
+		t.Fatalf("--pagina #id: %+v query=%q", r, query)
+	}
+	for _, term := range []string{"#", "#abc", "#0"} {
+		if r := runCLI(t, addr, "", nil, "blocos", term); r.code != 0 || query != "q="+url.QueryEscape(term) {
+			t.Fatalf("%q: %+v query=%q", term, r, query)
+		}
 	}
 	if r := runCLI(t, addr, "", nil, "blocos", "nada", "aqui"); r.code != 0 || r.stdout != "Nenhum bloco verificado para \"nada aqui\".\n" {
 		t.Fatalf("vazio: %+v", r)
