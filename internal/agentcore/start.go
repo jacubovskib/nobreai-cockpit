@@ -228,6 +228,10 @@ func (c *Core) sessionStart(sess domain.Session, ev Event) (Reply, error) {
 // e sem chave nenhuma o parêntese sai (curationLine).
 const knowledgeLine = "NobreAI Cockpit: há %d páginas do Confluence na curadoria deste projeto (espaços %s). Antes de afirmar regra de negócio, arquitetura ou processo do cliente, consulte: nobre blocos <termos>."
 
+// maxLineSpaces é quantas chaves de espaço a linha mostra (na ordem das
+// chaves); as outras viram "e mais N".
+const maxLineSpaces = 5
+
 // curationLine conta as páginas Verificadas no escopo da sessão (os globais
 // mais o projeto efetivo e a raiz dele) e devolve a linha com o "\n\n" na
 // frente, ou "" sem páginas. Só a contagem e as chaves de espaço: nenhum
@@ -256,7 +260,11 @@ func (c *Core) curationLine(sess domain.Session) string {
 	if pages < 1 {
 		return ""
 	}
-	line := fmt.Sprintf(knowledgeLine, pages, strings.Join(spaces, ", "))
+	shown := strings.Join(spaces[:min(len(spaces), maxLineSpaces)], ", ")
+	if extra := len(spaces) - maxLineSpaces; extra > 0 {
+		shown += fmt.Sprintf(" e mais %d", extra)
+	}
+	line := fmt.Sprintf(knowledgeLine, pages, shown)
 	if pages == 1 {
 		line = strings.Replace(line, "há 1 páginas", "há 1 página", 1)
 	}

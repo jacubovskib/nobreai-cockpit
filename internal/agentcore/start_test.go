@@ -218,3 +218,25 @@ func TestStartKnowledgeLineNoBlockText(t *testing.T) {
 		}
 	}
 }
+
+// Muitos espaços: a linha mostra os 5 primeiros, em ordem, e "e mais N".
+func TestStartKnowledgeLineCapsSpaces(t *testing.T) {
+	got := startText(t, func(e *env, p domain.Project) {
+		for i, key := range []string{"GGG", "AAA", "FFF", "BBB", "EEE", "CCC", "DDD"} {
+			e.knowledgePage(t, fmt.Sprint(i+1), key, nil, 1, "regra "+key)
+		}
+	})
+	want := "há 7 páginas do Confluence na curadoria deste projeto (espaços AAA, BBB, CCC, DDD, EEE e mais 2). Antes de afirmar"
+	if !strings.Contains(got, want) || strings.Contains(got, "FFF") {
+		t.Fatalf("contexto = %q\nquer %q", got, want)
+	}
+	// Com 5 exatos, todos aparecem e não há "e mais".
+	five := startText(t, func(e *env, p domain.Project) {
+		for i, key := range []string{"AAA", "BBB", "CCC", "DDD", "EEE"} {
+			e.knowledgePage(t, fmt.Sprint(i+1), key, nil, 1, "regra "+key)
+		}
+	})
+	if !strings.Contains(five, "(espaços AAA, BBB, CCC, DDD, EEE). Antes") {
+		t.Fatalf("cinco espaços: %q", five)
+	}
+}
