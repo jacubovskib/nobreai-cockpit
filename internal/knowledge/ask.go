@@ -74,6 +74,17 @@ const msgFinishFailed = "não consegui gravar a resposta"
 // msgNoResult é a resposta sem_resultado que veio sem texto.
 const msgNoResult = "Os blocos achados não bastam para responder."
 
+// msgSourceAuth é o aviso no fim da resposta quando o Confluence recusa o
+// token na ida à fonte: a pergunta segue só com a curadoria, sem erro.
+const msgSourceAuth = "(O Confluence recusou o token; a resposta usou só a curadoria.)"
+
+// Ida à fonte: ela roda (sozinha) quando a busca local acha menos de
+// sourceMinHits blocos, e lê até sourceMaxPages páginas.
+const (
+	sourceMinHits  = 3
+	sourceMaxPages = 5
+)
+
 // Causas do fim antes da hora (context.Cause).
 var (
 	errAskCanceled = errors.New("pergunta cancelada")
@@ -110,19 +121,22 @@ func ChooseAgent(setting, claudeBin, kiroBin string) (name, bin string, err erro
 // ao agente instalado (sem ferramentas, na pasta do conhecimento, que os
 // hooks ignoram) e guarda a resposta validada. Uma pergunta por vez no daemon.
 //
-// Source é a fonte do login (SharedSource.Get), a mesma do Sweeper: a
-// pergunta usa o token só para tirá-lo das mensagens de erro (e, na Tarefa
-// 14, para a ida à fonte).
+// Source é a fonte do login (SharedSource.Get), a mesma do Sweeper (o
+// cliente é um só no daemon): a pergunta a usa na ida à fonte e para tirar o
+// token das mensagens. IfCurrent é o SharedSource.IfCurrent: o token
+// recusado na ida à fonte só é gravado na conexão se a credencial da
+// pergunta ainda é a do arquivo; nil = grava sempre.
 type Asker struct {
-	St      Store
-	Run     Runner
-	Dir     string
-	Env     func() []string
-	Bins    func() (claude, kiro string)
-	Source  func() (Source, Creds, error)
-	Now     func() time.Time
-	Publish func(string)
-	Logf    func(string, ...any)
+	St        Store
+	Run       Runner
+	Dir       string
+	Env       func() []string
+	Bins      func() (claude, kiro string)
+	Source    func() (Source, Creds, error)
+	IfCurrent func(cr Creds, write func()) bool
+	Now       func() time.Time
+	Publish   func(string)
+	Logf      func(string, ...any)
 
 	limit time.Duration // testes: troca o tempo limite (0 = askTimeout)
 
@@ -144,8 +158,10 @@ type askRun struct {
 // AskRequest é a pergunta. O escopo é explícito, nunca decidido por nil:
 // com ProjectID, o escopo dele (o próprio, a raiz e os globais); sem ele e
 // com AllScopes (só a rota da web sem filtro de projeto), tudo; sem os dois,
-// só os globais. OnlyVerified deixa de fora os Para revisar (e a ida à
-// fonte); ForceSource é o "Buscar também no Confluence" (Tarefa 14).
+// só os globais. OnlyVerified deixa de fora os Para revisar e a ida à
+// fonte. ForceSource é o "Buscar também no Confluence": vai à fonte mesmo
+// com 3 blocos ou mais e com knowledge_go_to_source desligado, mas nunca com
+// OnlyVerified, sem login ou com o token recusado.
 type AskRequest struct {
 	Question     string
 	ProjectID    *int64
@@ -156,13 +172,16 @@ type AskRequest struct {
 
 // askJob é o que a goroutine da pergunta precisa.
 type askJob struct {
-	question string
-	query    store.KnowledgeQuery
-	hits     []domain.KnowledgeBlock
-	agent    string
-	bin      string
-	model    string
-	maxUSD   float64
+	question     string
+	query        store.KnowledgeQuery
+	hits         []domain.KnowledgeBlock
+	agent        string
+	bin          string
+	model        string
+	maxUSD       float64
+	onlyVerified bool
+	forceSource  bool
+	goToSource   bool // knowledge_go_to_source
 }
 
 // Start valida a pergunta (de 3 a 500 caracteres, senão store.ErrKnowledge),
@@ -190,7 +209,9 @@ func (a *Asker) Start(ctx context.Context, req AskRequest) (domain.KnowledgeAsk,
 	}
 
 	a.mu.Lock()
-	ask, hits, err := a.startLocked(q, req, askJob{question: q, agent: name, bin: bin, model: set.KnowledgeModel, maxUSD: set.KnowledgeMaxUSD})
+	ask, hits, err := a.startLocked(q, req, askJob{question: q, agent: name, bin: bin, model: set.KnowledgeModel,
+		maxUSD: set.KnowledgeMaxUSD, onlyVerified: req.OnlyVerified, forceSource: req.ForceSource,
+		goToSource: set.KnowledgeGoToSource})
 	a.mu.Unlock()
 	if err != nil {
 		return domain.KnowledgeAsk{}, nil, err
@@ -248,18 +269,32 @@ func (a *Asker) query(q string, req AskRequest) (store.KnowledgeQuery, error) {
 	return kq, nil
 }
 
-// run é a goroutine da pergunta: monta a resposta, grava o fim, libera a vaga
-// e publica, nesta ordem.
+// run é a goroutine da pergunta: decide a ida à fonte (o tempo limite
+// passa a 180 s com ela), monta a resposta, grava o fim, libera a vaga e
+// publica, nesta ordem.
 func (a *Asker) run(ctx context.Context, r *askRun, ask domain.KnowledgeAsk, job askJob) {
 	defer a.wg.Done()
+	trip := a.wantSource(job)
 	base := askTimeout
+	if trip {
+		base = askSourceTimeout
+	}
 	limit := base
 	if a.limit > 0 {
 		limit = a.limit
 	}
 	ctx, stop := context.WithTimeoutCause(ctx, limit, timeoutErr(base))
 	defer stop()
+	refused := false
+	if trip {
+		refused = a.goToSource(ctx, &ask, &job)
+	}
 	a.answer(ctx, &ask, job)
+	if refused && ask.Status == askReady && ask.Answer != "" {
+		// A resposta vazia é "sem citação" (a página não a mostra): o aviso
+		// não a transforma em resposta. A conexão já diz "token recusado".
+		ask.Answer += "\n\n" + msgSourceAuth
+	}
 	// O fim é decidido com a trava. Um Cancel que chegou antes (mesmo depois
 	// de o agente responder) vence; um que chega depois não muda nada e
 	// devolve false.
@@ -301,6 +336,9 @@ func (a *Asker) finish(ask domain.KnowledgeAsk) {
 // answer roda o agente e preenche o estado, a resposta, as citações, os
 // blocos mandados, o erro e o custo.
 func (a *Asker) answer(ctx context.Context, ask *domain.KnowledgeAsk, job askJob) {
+	if a.stopped(ctx, ask) {
+		return // cancelada ou sem tempo durante a ida à fonte: o agente nem roda
+	}
 	items, err := BuildItems(job.hits, func(id int64) (*domain.KnowledgeBlock, *domain.KnowledgeBlock, error) {
 		return a.St.NeighborBlocks(id, job.query.Rule())
 	}, maxAskChars)
@@ -330,15 +368,7 @@ func (a *Asker) answer(ctx context.Context, ask *domain.KnowledgeAsk, job askJob
 	if len(stderr) > 0 {
 		a.logf("conhecimento: pergunta %d, stderr do %s: %s", ask.ID, job.agent, a.clean(string(stderr)))
 	}
-	if ctx.Err() != nil {
-		switch cause := context.Cause(ctx); {
-		case errors.Is(cause, errAskCanceled):
-			ask.Status = askCanceled
-		case errors.Is(cause, ErrTimeout):
-			a.fail(ask, cause.Error())
-		default:
-			a.fail(ask, stoppedMessage)
-		}
+	if a.stopped(ctx, ask) {
 		return
 	}
 	if err != nil {
@@ -381,6 +411,207 @@ func (a *Asker) answer(ctx context.Context, ask *domain.KnowledgeAsk, job askJob
 	case ans.Situacao == situacaoSemResultado && resp == "":
 		ask.Answer = msgNoResult
 	}
+}
+
+// wantSource diz se a pergunta vai à fonte: nunca com OnlyVerified nem sem
+// login (Source dá erro); com ForceSource, sempre que o token não está
+// recusado; sozinha, com knowledge_go_to_source, a conexão ok e menos de 3
+// blocos na busca local.
+func (a *Asker) wantSource(job askJob) bool {
+	if job.onlyVerified || a.Source == nil || (!job.forceSource && (!job.goToSource || len(job.hits) >= sourceMinHits)) {
+		return false
+	}
+	c, err := a.St.GetKnowledgeConnection()
+	if err != nil {
+		a.logf("conhecimento: lendo a conexão: %v", err)
+		return false
+	}
+	if c.State == connRefused || (!job.forceSource && c.State != connOK) {
+		return false
+	}
+	if _, _, err := a.Source(); err != nil {
+		return false
+	}
+	return true
+}
+
+// goToSource é a ida à fonte: marca a pergunta (went_to_source), lê no
+// Confluence até 5 páginas que a curadoria ainda não tem (readSource) e
+// refaz a busca local em job.hits. Qualquer falha deixa a pergunta seguir só
+// com a curadoria; refused diz que o Confluence recusou o token, e aí a
+// conexão fica token_recusado (se a credencial ainda é a do arquivo).
+func (a *Asker) goToSource(ctx context.Context, ask *domain.KnowledgeAsk, job *askJob) (refused bool) {
+	src, cr, err := a.Source()
+	if err != nil {
+		a.logf("conhecimento: pergunta %d, ida à fonte: %s", ask.ID, a.clean(err.Error()))
+		return false
+	}
+	if err := a.St.SetAskSource(ask.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		a.logf("conhecimento: marcando a ida à fonte da pergunta %d: %v", ask.ID, err)
+	}
+	ask.WentToSource = true
+	a.publish() // a página troca para "Buscando no Confluence…"
+	applied, err := a.readSource(ctx, ask.ID, src, cr, job.question)
+	if applied > 0 {
+		a.publish() // a curadoria mudou
+	}
+	if ctx.Err() != nil {
+		return false // answer fecha pela causa
+	}
+	switch {
+	case errors.Is(err, ErrAuth):
+		refused = true
+		a.refuseConn(cr)
+		a.logf("conhecimento: pergunta %d: o Confluence recusou o token na ida à fonte; a resposta usa só a curadoria", ask.ID)
+	case err != nil:
+		a.logf("conhecimento: pergunta %d, ida à fonte: %s", ask.ID, a.clean(err.Error()))
+	}
+	hits, err := a.St.SearchKnowledge(job.query)
+	if err != nil {
+		a.logf("conhecimento: pergunta %d, busca depois da ida à fonte: %v", ask.ID, err)
+		return refused
+	}
+	job.hits = hits
+	return refused
+}
+
+// readSource busca as palavras da pergunta no site inteiro (TextCQL), escolhe
+// até 5 páginas que a curadoria ainda não tem, primeiro as cobertas por um
+// item ativo da base, e as aplica. Devolve quantas aplicou. Página que não
+// abre ou não se lê fica de fora; o token recusado, a falta de rede e o
+// pedido de espera encerram a leitura (o erro volta).
+func (a *Asker) readSource(ctx context.Context, askID int64, src Source, cr Creds, question string) (applied int, err error) {
+	cql := TextCQL(blocks.Terms(question))
+	if cql == "" {
+		return 0, nil
+	}
+	res, err := src.Search(ctx, cql, "")
+	if err != nil {
+		return 0, err
+	}
+	sourceID, err := a.St.EnsureKnowledgeSource(cr.Site, a.now())
+	if err != nil {
+		return 0, err
+	}
+	interests, err := a.St.ListInterests()
+	if err != nil {
+		return 0, err
+	}
+	ids := make([]string, len(res.Results))
+	for i, ref := range res.Results {
+		ids[i] = ref.ID
+	}
+	known, err := a.St.DocStates(ids)
+	if err != nil {
+		return 0, err
+	}
+	var covered, other []PageRef
+	seen := map[string]bool{}
+	for _, ref := range res.Results {
+		if _, ok := known[ref.ID]; ok || seen[ref.ID] {
+			continue
+		}
+		seen[ref.ID] = true
+		if ins, _ := coveredBy(interests, sourceID, ref.ID, ref.SpaceKey); len(ins) > 0 {
+			covered = append(covered, ref)
+		} else {
+			other = append(other, ref)
+		}
+	}
+	picks := append(covered, other...)
+	if len(picks) > sourceMaxPages {
+		picks = picks[:sourceMaxPages]
+	}
+	for _, ref := range picks {
+		p, err := src.Page(ctx, ref.ID)
+		var gone GoneError
+		var rq RequestError
+		var rl RateLimitError
+		switch {
+		case ctx.Err() != nil:
+			return applied, ctx.Err()
+		case errors.Is(err, ErrAuth), errors.Is(err, ErrTransient), errors.As(err, &rl):
+			return applied, err
+		case errors.As(err, &gone), errors.As(err, &rq):
+			a.logf("conhecimento: pergunta %d, página %s: %s", askID, ref.ID, a.clean(err.Error()))
+			continue
+		case err != nil:
+			return applied, err
+		}
+		bs, truncated, err := blocks.Split(p.Body)
+		if err != nil {
+			a.logf("conhecimento: pergunta %d, página %s: o conteúdo veio num formato que o Cockpit não lê", askID, ref.ID)
+			continue
+		}
+		space := p.SpaceKey
+		if space == "" {
+			space = ref.SpaceKey
+		}
+		ins, origin := coveredBy(interests, sourceID, ref.ID, space)
+		if _, _, err := a.St.ApplyPage(store.PageInput{
+			SourceID: sourceID, ExternalID: ref.ID, Title: p.Title, SpaceKey: p.SpaceKey, URL: p.URL,
+			Version: p.Version, ModifiedAt: p.ModifiedAt, Blocks: bs, Truncated: truncated,
+			InterestIDs: ins, Origin: origin,
+		}, a.now()); err != nil {
+			a.logf("conhecimento: pergunta %d, gravando a página %s: %v", askID, ref.ID, err)
+			continue
+		}
+		applied++
+	}
+	return applied, nil
+}
+
+// coveredBy são os itens ativos da fonte que cobrem a página sem precisar
+// do Confluence (R16): o espaco da mesma chave ou a pagina do mesmo id. A
+// origem é link se algum deles é um link colado, base se há algum, e busca
+// sem nenhum. Página de arvore ou label entra como busca, e a varredura
+// seguinte a promove.
+func coveredBy(interests []domain.KnowledgeInterest, sourceID int64, pageID, spaceKey string) (ids []int64, origin string) {
+	origin = "busca"
+	for _, in := range interests {
+		if in.SourceID != sourceID || in.Status != "ativo" {
+			continue
+		}
+		if (in.Kind == "espaco" && spaceKey != "" && in.Value == spaceKey) || (in.Kind == "pagina" && in.Value == pageID) {
+			ids = append(ids, in.ID)
+			if in.Origin == "link" {
+				origin = "link"
+			} else if origin == "busca" {
+				origin = "base"
+			}
+		}
+	}
+	return ids, origin
+}
+
+// refuseConn grava token_recusado na conexão, só se cr ainda é o login do
+// arquivo: um login feito durante a pergunta vale mais.
+func (a *Asker) refuseConn(cr Creds) {
+	write := func() { writeConn(a.St, a.logf, connRefused, cr, a.now()) }
+	if a.IfCurrent == nil {
+		write()
+		return
+	}
+	if !a.IfCurrent(cr, write) {
+		a.logf("conhecimento: o login mudou durante a pergunta; a conexão fica como o login novo deixou")
+	}
+}
+
+// stopped diz se a pergunta acabou antes da hora (cancelada, sem tempo ou
+// com o daemon parando) e, se sim, preenche o estado pela causa.
+func (a *Asker) stopped(ctx context.Context, ask *domain.KnowledgeAsk) bool {
+	if ctx.Err() == nil {
+		return false
+	}
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, errAskCanceled):
+		ask.Status = askCanceled
+	case errors.Is(cause, ErrTimeout):
+		a.fail(ask, cause.Error())
+	default:
+		a.fail(ask, stoppedMessage)
+	}
+	return true
 }
 
 // fail fecha a pergunta com erro; a mensagem é a primeira linha, sem o token

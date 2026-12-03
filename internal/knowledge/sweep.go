@@ -894,12 +894,19 @@ func (s *Sweeper) connAfter(sw *domain.KnowledgeSweep, state string, cr Creds, n
 	return true
 }
 
-// setConn grava o estado da conexão quando ele muda; Since é desde quando o
-// estado vale, e fica o mesmo enquanto ele se repete.
+// setConn grava o estado da conexão quando ele muda (writeConn).
 func (s *Sweeper) setConn(state string, cr Creds, now time.Time) {
-	cur, err := s.St.GetKnowledgeConnection()
+	writeConn(s.St, s.logf, state, cr, now)
+}
+
+// writeConn grava o estado da conexão quando ele muda; Since é desde quando o
+// estado vale, e fica o mesmo enquanto ele se repete. É da varredura e da ida
+// à fonte de uma pergunta (o token recusado), sempre por dentro do IfCurrent
+// quando há um.
+func writeConn(st Store, logf func(string, ...any), state string, cr Creds, now time.Time) {
+	cur, err := st.GetKnowledgeConnection()
 	if err != nil {
-		s.logf("conhecimento: lendo a conexão: %v", err)
+		logf("conhecimento: lendo a conexão: %v", err)
 		return
 	}
 	next := domain.KnowledgeConnection{Site: cr.Site, Account: cr.AccountName, State: state, Since: cur.Since}
@@ -909,7 +916,7 @@ func (s *Sweeper) setConn(state string, cr Creds, now time.Time) {
 	if next.Site == cur.Site && next.Account == cur.Account && next.State == cur.State && next.Since == cur.Since {
 		return
 	}
-	if err := s.St.PutKnowledgeConnection(next); err != nil {
-		s.logf("conhecimento: gravando a conexão: %v", err)
+	if err := st.PutKnowledgeConnection(next); err != nil {
+		logf("conhecimento: gravando a conexão: %v", err)
 	}
 }

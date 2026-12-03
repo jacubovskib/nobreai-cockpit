@@ -35,6 +35,8 @@ const (
 	packTag = "Conhecimento"
 	// slugTries é quantos sufixos (-2, -3…) o "Salvar em Prompts" tenta.
 	slugTries = 1000
+	// asksMax é quantas perguntas a lista devolve no máximo (o store guarda 30).
+	asksMax = 30
 )
 
 // As rotas do Second Brain. Só as que usam o Service (o Confluence, o login
@@ -59,6 +61,10 @@ func (s *server) knowledgeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/knowledge", s.knowledgeWipe)
 	mux.HandleFunc("POST /api/knowledge/render", s.knowledgeRender)
 	mux.HandleFunc("POST /api/knowledge/prompts", s.knowledgeSavePrompt)
+	mux.HandleFunc("POST /api/knowledge/asks", s.knowledgeOn(s.knowledgeAsk))
+	mux.HandleFunc("GET /api/knowledge/asks", s.knowledgeAsks)
+	mux.HandleFunc("GET /api/knowledge/asks/{id}", s.knowledgeGetAsk)
+	mux.HandleFunc("DELETE /api/knowledge/asks/{id}", s.knowledgeDeleteAsk)
 	mux.HandleFunc("GET /api/me/blocks", s.withSession(s.meBlocks))
 }
 
@@ -88,7 +94,9 @@ func writeKnowledgeError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusPreconditionFailed, msgNoLogin)
 	case errors.Is(err, knowledge.ErrNoCreds):
 		writeError(w, http.StatusPreconditionFailed, err.Error()) // arquivo aberto ou ilegível: o motivo
-	case errors.Is(err, store.ErrInterestExists), errors.Is(err, store.ErrDocChanged):
+	case errors.Is(err, knowledge.ErrNoAgent):
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, store.ErrInterestExists), errors.Is(err, store.ErrDocChanged), errors.Is(err, knowledge.ErrAskRunning):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrKnowledge):
 		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), store.ErrKnowledge.Error()+": "))
@@ -390,15 +398,25 @@ func (s *server) knowledgeBlocks(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "")
 		return
 	}
-	type item struct {
-		domain.KnowledgeBlock
-		Line string `json:"line"`
-	}
-	out := make([]item, len(bs))
+	writeJSON(w, http.StatusOK, withLines(bs))
+}
+
+// lineBlock é um bloco com a linha pronta (blocks.Line), para a web não
+// montar o texto.
+type lineBlock struct {
+	domain.KnowledgeBlock
+	Line string `json:"line"`
+}
+
+func withLine(b domain.KnowledgeBlock) lineBlock { return lineBlock{b, blocks.Line(store.CiteOf(b))} }
+
+// withLines põe a linha em cada bloco; nunca nil.
+func withLines(bs []domain.KnowledgeBlock) []lineBlock {
+	out := make([]lineBlock, len(bs))
 	for i, b := range bs {
-		out[i] = item{b, blocks.Line(store.CiteOf(b))}
+		out[i] = withLine(b)
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 func (s *server) knowledgeArchive(w http.ResponseWriter, r *http.Request) {
@@ -704,4 +722,129 @@ func (s *server) knowledgeSavePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	s.publish("prompts")
 	s.writePrompt(w, http.StatusCreated, p.Slug)
+}
+
+// knowledgeAsk é o "Perguntar": 202 com o id e os blocos que a busca achou
+// (cada um com a linha, o estado e o motivo); o agente responde depois, e o
+// fim chega pelo SSE (knowledge). Sem project_id, a web vê tudo (AllScopes);
+// com ele, o escopo do projeto. 409 com outra em andamento, 400 fora de 3 a
+// 500 caracteres, 422 sem agente, 503 sem o Asker (modo demo).
+func (s *server) knowledgeAsk(w http.ResponseWriter, r *http.Request) {
+	asker := s.deps.Knowledge.Asker
+	if asker == nil {
+		writeError(w, http.StatusServiceUnavailable, msgKnowledgeOff)
+		return
+	}
+	var in struct {
+		Question     string `json:"question"`
+		ProjectID    *int64 `json:"project_id"`
+		OnlyVerified bool   `json:"only_verified"`
+		Source       bool   `json:"source"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	req := knowledge.AskRequest{Question: in.Question, ProjectID: in.ProjectID, AllScopes: in.ProjectID == nil,
+		OnlyVerified: in.OnlyVerified, ForceSource: in.Source}
+	ask, hits, err := asker.Start(r.Context(), req)
+	if err != nil {
+		if in.ProjectID != nil && errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "projeto não encontrado")
+			return
+		}
+		writeKnowledgeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": ask.ID, "blocks": withLines(hits)})
+}
+
+// knowledgeAsks são as perguntas recentes, a mais nova primeiro (?limit=,
+// de 1 a 30; sem ele, 30). Só lê o store: funciona no modo demo.
+func (s *server) knowledgeAsks(w http.ResponseWriter, r *http.Request) {
+	limit := asksMax
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "limit inválido")
+			return
+		}
+		limit = min(n, asksMax)
+	}
+	l, err := s.st.ListAsks(limit)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, nonNil(l))
+}
+
+// knowledgeGetAsk é uma pergunta com as citações resolvidas no bloco e os
+// blocos mandados ao agente (ou, enquanto ela busca, os achados), com a linha
+// e o estado de cada um. Os endereços vêm das tabelas na hora; o bloco que
+// não existe mais vem null na citação e fica fora de blocks. É a única
+// leitura sem a regra Verificado (BlocksByID): a página mostra o bloco Para
+// revisar com o motivo, e nada daqui vai a agente.
+func (s *server) knowledgeGetAsk(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	ask, err := s.st.GetAsk(id)
+	if err != nil {
+		writeStoreError(w, err, "pergunta não encontrada")
+		return
+	}
+	ids := append([]int64{}, ask.BlockIDs...)
+	for _, c := range ask.Citations {
+		ids = append(ids, c.BlockID)
+	}
+	found, err := s.st.BlocksByID(ids)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	byID := make(map[int64]domain.KnowledgeBlock, len(found))
+	for _, b := range found {
+		byID[b.ID] = b
+	}
+	type citation struct {
+		N     int        `json:"n"`
+		Block *lineBlock `json:"block"`
+	}
+	cits := make([]citation, len(ask.Citations))
+	for i, c := range ask.Citations {
+		cits[i].N = c.N
+		if b, ok := byID[c.BlockID]; ok {
+			lb := withLine(b)
+			cits[i].Block = &lb
+		}
+	}
+	sent := []lineBlock{}
+	for _, bid := range ask.BlockIDs {
+		if b, ok := byID[bid]; ok {
+			sent = append(sent, withLine(b))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ask": ask, "citations": cits, "blocks": sent})
+}
+
+// knowledgeDeleteAsk cancela a pergunta em andamento (status cancelada) ou,
+// se ela não está rodando, a apaga do histórico (status apagada). Um
+// cancelamento que chega depois do fim apaga a pergunta: quem cancela não
+// quer a resposta. Sem o Asker (modo demo), só apaga.
+func (s *server) knowledgeDeleteAsk(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if k := s.deps.Knowledge; k != nil && k.Asker != nil && k.Asker.Cancel(id) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "cancelada"})
+		return
+	}
+	if err := s.st.DeleteAsk(id); err != nil {
+		writeStoreError(w, err, "pergunta não encontrada")
+		return
+	}
+	s.publish("knowledge")
+	writeJSON(w, http.StatusOK, map[string]string{"status": "apagada"})
 }

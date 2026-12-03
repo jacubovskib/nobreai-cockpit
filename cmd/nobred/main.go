@@ -205,12 +205,13 @@ func run(dbPath string, seedDemo bool) error {
 		// A pergunta roda o agente na pasta do conhecimento (os hooks dela são
 		// ignorados), com o PATH das sessões.
 		asker := &knowledge.Asker{St: st, Run: knowledge.ExecRunner{}, Dir: kdir,
-			Env:     func() []string { return knowledge.AgentEnv(os.Environ(), userPATH.Get(time.Minute)) },
-			Bins:    func() (string, string) { return claudeAdapter.Binary(), kiroAdapter.Binary() },
-			Source:  shared.Get,
-			Now:     time.Now,
-			Publish: hub.Publish,
-			Logf:    log.Printf}
+			Env:       func() []string { return knowledge.AgentEnv(os.Environ(), userPATH.Get(time.Minute)) },
+			Bins:      func() (string, string) { return claudeAdapter.Binary(), kiroAdapter.Binary() },
+			Source:    shared.Get,
+			IfCurrent: shared.IfCurrent,
+			Now:       time.Now,
+			Publish:   hub.Publish,
+			Logf:      log.Printf}
 		// A pergunta em andamento para (e o agente morre) antes do st.Close.
 		defer asker.Close()
 		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Asker: asker, Now: time.Now, Logf: log.Printf,

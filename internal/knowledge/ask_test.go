@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -797,5 +799,68 @@ func TestAskCancelAfterRunBeforeDecision(t *testing.T) {
 	}
 	if got := e.wait(ask.ID); got.Status != "cancelada" || got.Answer != "" || len(got.Citations) != 0 || got.Error != "" {
 		t.Fatalf("pergunta = %+v", got)
+	}
+}
+
+// stubSource é uma fonte de mentira com uma página que casa com qualquer
+// busca de texto.
+type stubSource struct {
+	Source
+	searches atomic.Int32
+}
+
+func (s *stubSource) Search(ctx context.Context, cql, cursor string) (SearchPage, error) {
+	s.searches.Add(1)
+	return SearchPage{Results: []PageRef{{ID: "900", Title: "Achada", SpaceKey: "OPS", Version: 1}}}, nil
+}
+
+func (s *stubSource) Page(ctx context.Context, id string) (Page, error) {
+	body := `{"version":1,"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"rodizio de plantao achado"}]}]}`
+	return Page{PageRef: PageRef{ID: id, Title: "Achada", SpaceKey: "OPS", Version: 1, ModifiedAt: time.Now()},
+		URL: "https://exemplo.atlassian.net/wiki/spaces/OPS/pages/" + id, Body: []byte(body)}, nil
+}
+
+// Com a ida à fonte, o tempo limite da pergunta é 180 s; sem ela, 120 s.
+func TestAskSourceTimeout(t *testing.T) {
+	e := newAskEnv(t)
+	e.page("Guia", "base", nil, "rodizio de plantao verificado")
+	src := &stubSource{}
+	e.a.Source = func() (Source, Creds, error) {
+		return src, Creds{Site: "https://exemplo.atlassian.net", Email: "pessoa@exemplo.com", Token: "tok-x"}, nil
+	}
+	if err := e.st.PutKnowledgeConnection(domain.KnowledgeConnection{Site: "https://exemplo.atlassian.net", State: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	remaining := func(req AskRequest) time.Duration {
+		t.Helper()
+		ask, _ := e.start(req)
+		got := e.wait(ask.ID)
+		if got.Status != "pronta" {
+			t.Fatalf("pergunta = %+v", got)
+		}
+		call := e.run.last()
+		dl, ok := call.ctx.Deadline()
+		if !ok {
+			t.Fatal("sem prazo")
+		}
+		return dl.Sub(got.StartedAt)
+	}
+	if d := remaining(AskRequest{Question: "rodizio de plantao", AllScopes: true}); d < 170*time.Second || d > 181*time.Second || src.searches.Load() != 1 {
+		t.Fatalf("com a ida à fonte: prazo %v, buscas %d", d, src.searches.Load())
+	}
+	if d := remaining(AskRequest{Question: "rodizio de plantao", AllScopes: true, OnlyVerified: true}); d < 110*time.Second || d > 121*time.Second || src.searches.Load() != 1 {
+		t.Fatalf("sem a ida à fonte: prazo %v, buscas %d", d, src.searches.Load())
+	}
+	if timeoutErr(askSourceTimeout).Error() != "demorou mais de 3 minutos" {
+		t.Fatal(timeoutErr(askSourceTimeout))
+	}
+}
+
+// A Store da pergunta (e de toda a pasta knowledge, que serve agentes) não
+// tem como ler blocos sem a regra Verificado (R16).
+func TestStoreHasNoUnverifiedReader(t *testing.T) {
+	typ := reflect.TypeOf((*Store)(nil)).Elem()
+	if _, ok := typ.MethodByName("BlocksByID"); ok {
+		t.Fatal("knowledge.Store expõe BlocksByID, que ignora a regra Verificado")
 	}
 }
