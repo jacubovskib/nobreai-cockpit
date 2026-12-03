@@ -43,13 +43,13 @@ describe('signalText', () => {
     expect(t({ kind: 'sem_noticia', dot: 'amarela', local_key: 'NAC-61' })).toBe('sem notícia do nobred')
   })
   it('aguardando aceite do PO', () => {
-    expect(t({ kind: 'aguardando_aceite', dot: 'cinza', member_id: 1, since: antes(5 * H) })).toBe('aguardando aceite da Ana há 5 h')
+    expect(t({ kind: 'aguardando_aceite', dot: 'cinza', member_id: 1, since: antes(5 * H) })).toBe('aguardando aceite de Ana há 5 h')
   })
   it('aguardando aceite sem PO', () => {
     expect(t({ kind: 'aguardando_aceite', dot: 'cinza', since: antes(5 * H) })).toBe('aguardando aceite há 5 h')
   })
   it('aguardando aceite sem hora', () => {
-    expect(t({ kind: 'aguardando_aceite', dot: 'cinza', member_id: 1 })).toBe('aguardando aceite da Ana')
+    expect(t({ kind: 'aguardando_aceite', dot: 'cinza', member_id: 1 })).toBe('aguardando aceite de Ana')
   })
   it('pausado com motivo', () => {
     expect(t({ kind: 'pausado', dot: 'cinza', local_key: 'NAC-61', reason: 'esperando a API' })).toBe('pausado · NAC-61: esperando a API')

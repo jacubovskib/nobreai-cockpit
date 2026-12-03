@@ -45,7 +45,7 @@ export function signalText(s: Signal, members: Member[], now: Date, tz?: string)
     case 'sem_noticia':
       return `sem notícia do nobred${tempo}`
     case 'aguardando_aceite':
-      return `aguardando aceite${nome ? ` da ${nome}` : ''}${tempo}`
+      return `aguardando aceite${nome ? ` de ${nome}` : ''}${tempo}`
     case 'pausado':
       return `pausado${s.local_key ? ` · ${s.local_key}` : ''}: ${s.reason?.trim() || 'sessão encerrada'}`
     case 'atribuida':

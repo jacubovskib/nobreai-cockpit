@@ -11,7 +11,7 @@ export function origemTexto(row: BacklogRow, membros: Map<number, Member>): stri
     case 'markdown': return `colada de um markdown${via ? ` do ${via}` : ''}`
     case 'terminal': return `criada por ${autor} pelo terminal (nobre team)`
     case 'sync': {
-      const quem = row.owner_name ? `aberto pelo agente da ${row.owner_name}` : 'aberto pelo agente de um dev'
+      const quem = row.owner_name ? `aberto pelo agente de ${row.owner_name}` : 'aberto pelo agente de um dev'
       const por = nome(row.backlog_by)
       return por ? `${quem}, aprovado por ${por}` : quem
     }
