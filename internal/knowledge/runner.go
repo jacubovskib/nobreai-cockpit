@@ -19,7 +19,11 @@ type Runner interface {
 
 const (
 	// maxStdout e maxStderr são quanto da saída é lido; o resto é descartado
-	// sem parar de ler, para o processo nunca travar no pipe cheio.
+	// sem parar de ler, para o processo nunca travar no pipe cheio. No
+	// stream-json do Kiro, a runFinished (a resposta) e o metadata (os
+	// créditos) vêm no fim: uma saída maior que maxStdout os perderia, e a
+	// pergunta terminaria "fora do formato". As saídas reais da Tarefa 15
+	// tinham de 42 a 60 KB.
 	maxStdout = 1 << 20
 	maxStderr = 64 << 10
 	// pipeWait é quanto o Run espera os pipes fecharem depois do fim do

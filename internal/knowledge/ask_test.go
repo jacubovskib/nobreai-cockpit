@@ -618,6 +618,16 @@ func TestAskKiro(t *testing.T) {
 	if got := e.wait(ask.ID); got.Status != "erro" || got.Error != "o Kiro saiu com o código 2" {
 		t.Fatalf("Kiro sem stderr: %+v", got)
 	}
+	// runFinished sem sucesso: erro com o motivo, e os créditos ficam.
+	e.run.reply = func([]string) ([]byte, []byte, int) {
+		meta := `{"type":"metadata","data":{"meteringUsage":[{"value":0.012,"unit":"credit"}]}}`
+		fin := `{"type":"runFinished","data":{"status":"error","stopReason":"max_tokens","finalText":"","finalTextTruncated":false}}`
+		return []byte(meta + "\n" + fin + "\n"), nil, 0
+	}
+	ask, _ = e.start(AskRequest{Question: "deploy"})
+	if got := e.wait(ask.ID); got.Status != "erro" || !strings.Contains(got.Error, "max_tokens") || got.Cost != "0,01 crédito" {
+		t.Fatalf("Kiro sem sucesso: %+v", got)
+	}
 	// A saída em texto (gravações antigas) continua sendo lida, sem créditos.
 	e.run.reply = func(argv []string) ([]byte, []byte, int) {
 		id := firstBlock.FindStringSubmatch(argv[len(argv)-1])[1]
@@ -1034,5 +1044,90 @@ func TestSourceSpaceKeyFallback(t *testing.T) {
 	}
 	if d := docs[0]; d.SpaceKey != "OPS" || d.Status != domain.DocVerificado || d.Origin != "base" {
 		t.Fatalf("documento = %+v (item %d)", d, in.ID)
+	}
+}
+
+// Cancelar, ou o tempo acabar, entre as duas tentativas do Kiro: a segunda
+// não roda.
+func TestAskKiroNoRetryAfterStop(t *testing.T) {
+	const transient = `Error: {"errorType":"ModelRegistryUnavailableError"}`
+	for _, mode := range []string{"cancelada", "tempo"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newAskEnv(t)
+			e.page("Deploy", "base", nil, "deploy toda sexta")
+			if err := e.st.PutSettings(withAgent(t, e.st, "kiro")); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "tempo" {
+				e.a.limit = 100 * time.Millisecond
+			}
+			ids := make(chan int64, 1)
+			calls := 0
+			e.run.reply = func([]string) ([]byte, []byte, int) {
+				calls++
+				if calls > 1 {
+					return nil, []byte(transient), 1 // a segunda tentativa, se rodar, volta na hora
+				}
+				ctx := e.run.last().ctx
+				if mode == "cancelada" {
+					go e.a.Cancel(<-ids)
+				}
+				<-ctx.Done() // o fim chega antes de a primeira tentativa voltar
+				return nil, []byte(transient), 1
+			}
+			ask, _ := e.start(AskRequest{Question: "deploy"})
+			ids <- ask.ID
+			got := e.wait(ask.ID)
+			want := "cancelada"
+			if mode == "tempo" {
+				want = "erro"
+			}
+			if got.Status != want || e.run.count() != 1 {
+				t.Fatalf("pergunta = %+v, chamadas %d", got, e.run.count())
+			}
+			if mode == "tempo" && got.Error != "demorou mais de 2 minutos" {
+				t.Fatalf("erro = %q", got.Error)
+			}
+		})
+	}
+}
+
+// .kiro ou .kiro/agents como symlink: a gravação é recusada, e a pergunta
+// falha sem rodar o Kiro nem escrever fora da pasta.
+func TestKiroAgentRefusesSymlink(t *testing.T) {
+	for _, which := range []string{".kiro", "agents"} {
+		t.Run(which, func(t *testing.T) {
+			dir, outside := t.TempDir(), t.TempDir()
+			link := filepath.Join(dir, ".kiro")
+			if which == "agents" {
+				if err := os.Mkdir(link, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				link = filepath.Join(link, "agents")
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			err := writeKiroAgent(dir)
+			if err == nil || !strings.Contains(err.Error(), "não é uma pasta") {
+				t.Fatalf("err = %v", err)
+			}
+			if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+				t.Fatalf("gravou fora da pasta: %v", ents)
+			}
+		})
+	}
+	e := newAskEnv(t)
+	e.page("Deploy", "base", nil, "deploy toda sexta")
+	if err := e.st.PutSettings(withAgent(t, e.st, "kiro")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(e.a.Dir, ".kiro")); err != nil {
+		t.Fatal(err)
+	}
+	ask, _ := e.start(AskRequest{Question: "deploy"})
+	if got := e.wait(ask.ID); got.Status != "erro" || !strings.HasPrefix(got.Error, "não consegui gravar o agente do Kiro") ||
+		!strings.Contains(got.Error, "não é uma pasta") || e.run.count() != 0 {
+		t.Fatalf("pergunta = %+v, chamadas %d", got, e.run.count())
 	}
 }

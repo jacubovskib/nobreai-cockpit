@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -248,10 +249,14 @@ func ParseKiro(out []byte) (a Answer, cost string, err error) {
 				continue
 			}
 			for _, u := range m.MeteringUsage {
-				if u.Unit == "credit" {
-					credits += u.Value
-					metered = true
+				// Valor negativo ou que não é finito não conta, e a soma
+				// nunca passa a infinito.
+				if u.Unit != "credit" || u.Value < 0 || math.IsNaN(u.Value) || math.IsInf(u.Value, 0) ||
+					math.IsInf(credits+u.Value, 0) {
+					continue
 				}
+				credits += u.Value
+				metered = true
 			}
 		}
 	}

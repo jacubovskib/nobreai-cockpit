@@ -468,17 +468,23 @@ func TestSourceCancelSkipsAgent(t *testing.T) {
 // O aviso do token recusado cabe nos 4.000 caracteres: a resposta é cortada
 // antes dele.
 func TestSourceAuthNoticeFitsLimit(t *testing.T) {
-	e := newSweepEnv(t)
-	a, run := e.asker()
-	run.answer = strings.Repeat("a", 3996) + " [1]."
-	e.space("ENG")
-	e.fakePage("1", "Guia", "ENG", "O rodizio de plantao muda toda semana.")
-	e.sweepOnce("")
-	e.setConn("ok")
-	e.f.Auth(sEmail, "outro-token")
-	got := e.ask(a, knowledge.AskRequest{Question: "rodizio de plantao", AllScopes: true})
-	if n := utf8.RuneCountInString(got.Answer); got.Status != "pronta" || n != 4000 || !strings.HasSuffix(got.Answer, "\n\n"+msgSourceAuth) {
-		t.Fatalf("resposta com %d caracteres: %+v", n, got.Status)
+	for _, fill := range []string{"a", "ç", "ã"} {
+		t.Run(fill, func(t *testing.T) {
+			e := newSweepEnv(t)
+			a, run := e.asker()
+			run.answer = strings.Repeat(fill, 3996) + " [1]."
+			e.space("ENG")
+			e.fakePage("1", "Guia", "ENG", "O rodizio de plantao muda toda semana.")
+			e.sweepOnce("")
+			e.setConn("ok")
+			e.f.Auth(sEmail, "outro-token")
+			got := e.ask(a, knowledge.AskRequest{Question: "rodizio de plantao", AllScopes: true})
+			n := utf8.RuneCountInString(got.Answer)
+			if got.Status != "pronta" || n != 4000 || !utf8.ValidString(got.Answer) || !strings.HasSuffix(got.Answer, "\n\n"+msgSourceAuth) ||
+				!strings.HasPrefix(got.Answer, strings.Repeat(fill, 100)) {
+				t.Fatalf("resposta com %d caracteres: %+v", n, got.Status)
+			}
+		})
 	}
 }
 

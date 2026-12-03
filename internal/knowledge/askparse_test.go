@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -228,9 +229,11 @@ func TestParseKiroStream(t *testing.T) {
 		t.Fatalf("sem sucesso: %q, %v", cost, err)
 	}
 	for name, out := range map[string]string{
-		"texto cortado":   kiroDone("success", "end_turn", kiroOKText, true),
-		"sem runFinished": meter(0.01, "credit"),
-		"sem bloco":       kiroDone("success", "end_turn", "Só texto.", false),
+		"texto cortado":         kiroDone("success", "end_turn", kiroOKText, true),
+		"sem runFinished":       meter(0.01, "credit"),
+		"sem bloco":             kiroDone("success", "end_turn", "Só texto.", false),
+		"data que não é objeto": `{"type":"runFinished","data":"oops"}` + "\n",
+		"data com tipo errado":  `{"type":"runFinished","data":{"status":5,"finalText":[]}}` + "\n",
 	} {
 		if _, _, err := ParseKiro([]byte(out)); !errors.Is(err, ErrFormat) {
 			t.Fatalf("%s: err = %v", name, err)
@@ -246,5 +249,30 @@ func TestCreditsCost(t *testing.T) {
 		if got := creditsCost(v); got != want {
 			t.Errorf("creditsCost(%v) = %q, quero %q", v, got, want)
 		}
+	}
+}
+
+// Créditos negativos ou que não cabem num float64 não contam, e a soma fica
+// finita.
+func TestParseKiroCreditsSane(t *testing.T) {
+	meter := func(v any) string {
+		return kiroLine("metadata", map[string]any{"meteringUsage": []any{map[string]any{"value": v, "unit": "credit"}}})
+	}
+	fin := kiroDone("success", "end_turn", kiroOKText, false)
+	if _, cost, err := ParseKiro([]byte(meter(-5) + meter(0.03) + fin)); err != nil || cost != "0,03 crédito" {
+		t.Fatalf("negativo: %q, %v", cost, err)
+	}
+	if _, cost, err := ParseKiro([]byte(meter(-5) + fin)); err != nil || cost != "" {
+		t.Fatalf("só negativo: %q, %v", cost, err)
+	}
+	// 1e400 não cabe: o metadata inteiro é ignorado.
+	huge := `{"type":"metadata","data":{"meteringUsage":[{"value":1e400,"unit":"credit"}]}}` + "\n"
+	if _, cost, err := ParseKiro([]byte(huge + meter(0.02) + fin)); err != nil || cost != "0,02 crédito" {
+		t.Fatalf("infinito: %q, %v", cost, err)
+	}
+	// Dois valores no limite: a soma passaria a infinito, e o segundo fica fora.
+	_, cost, err := ParseKiro([]byte(meter(math.MaxFloat64) + meter(math.MaxFloat64) + fin))
+	if err != nil || cost == "" || strings.Contains(cost, "Inf") || strings.Contains(cost, "NaN") {
+		t.Fatalf("soma no limite: %q, %v", cost, err)
 	}
 }

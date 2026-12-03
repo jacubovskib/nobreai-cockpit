@@ -1,7 +1,9 @@
 package knowledge
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -195,13 +197,18 @@ func KiroArgv(bin, prompt, model string) []string {
 	return append(argv, prompt)
 }
 
-// kiroAgentJSON é o agente sem ferramentas, sem MCP, sem recursos e sem
-// hooks, byte a byte na forma que o kiro-cli 3.6.2 mantém estável (conferido
+// kiroAgentJSON é o agente sem ferramentas, sem MCP e sem recursos, byte a
+// byte na forma que o kiro-cli 3.6.2 mantém estável (conferido
 // em 2026-12-03): o Kiro reescreve qualquer outra forma no formato V3, com o
 // kiroUpgrade e a regra fs_read ./**, e guarda um .bak. Gravado já assim, nem
 // o Kiro nem o Asker o reescrevem. A regra fs_read é inerte: o agente não
 // tem ferramenta nenhuma ("tools": []), e nenhuma execução teve tool_call.
 // testdata/kiro_agent.json é a cópia que o teste compara.
+//
+// O agente não declara hooks, mas os hooks de comando globais do usuário
+// (~/.kiro/hooks, os nobreai-cockpit-*) rodam mesmo assim: quem os mantém
+// fora do quadro é a trava pela pasta do conhecimento (Tarefa 2), não este
+// arquivo.
 const kiroAgentJSON = `{
   "name": "nobre-pergunta",
   "description": "Responde perguntas a partir dos blocos dados, sem ferramentas.",
@@ -232,15 +239,22 @@ const kiroAgentJSON = `{
 `
 
 // writeKiroAgent grava o agente do Kiro em <dir>/.kiro/agents/, só quando o
-// conteúdo difere (o Kiro pode reescrevê-lo), num temporário renomeado.
+// conteúdo difere, num temporário renomeado. .kiro e .kiro/agents precisam
+// ser pastas de verdade (criadas se faltam): um symlink levaria a gravação
+// para fora da pasta do conhecimento, e é recusado.
 func writeKiroAgent(dir string) error {
-	agents := filepath.Join(dir, ".kiro", "agents")
-	path := filepath.Join(agents, KiroAgent+".json")
-	if cur, err := os.ReadFile(path); err == nil && string(cur) == kiroAgentJSON {
-		return nil
+	kiro := filepath.Join(dir, ".kiro")
+	agents := filepath.Join(kiro, "agents")
+	for _, d := range []string{kiro, agents} {
+		if err := realDir(d); err != nil {
+			return err
+		}
 	}
-	if err := os.MkdirAll(agents, 0o755); err != nil {
-		return err
+	path := filepath.Join(agents, KiroAgent+".json")
+	if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == kiroAgentJSON {
+			return nil
+		}
 	}
 	tmp, err := os.CreateTemp(agents, "."+KiroAgent+"-*.tmp")
 	if err != nil {
@@ -259,4 +273,20 @@ func writeKiroAgent(dir string) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// realDir confere que path é uma pasta de verdade (Lstat: um symlink não
+// conta) e a cria quando falta.
+func realDir(path string) error {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return os.Mkdir(path, 0o755)
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s não é uma pasta (link ou arquivo)", path)
+	}
+	return nil
 }
