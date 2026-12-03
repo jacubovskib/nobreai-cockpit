@@ -24,8 +24,12 @@
 //   - 429.txt: linha de status e cabeçalhos de um 429, copiados do exemplo
 //     da documentação (sem corpo).
 //
-// Este pacote não importa internal/knowledge/confluence, para que os testes
-// do cliente possam importá-lo sem ciclo.
+// O Confluence simulado (Fake, em fake.go) monta as respostas a partir
+// destes arquivos.
+//
+// Este pacote só usa a biblioteca padrão: não importa internal/knowledge nem
+// internal/knowledge/confluence, para que os testes de ambos possam
+// importá-lo sem ciclo.
 package confluencetest
 
 import "embed"

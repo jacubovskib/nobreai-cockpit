@@ -1,9 +1,9 @@
 // Package confluence fala com a API do Confluence Cloud.
 //
-// Por enquanto guarda só a comparação de formas usada pela conferência ao
-// vivo (live_test.go, com a tag confluence_live) e pelos testes das
-// respostas gravadas em internal/knowledge/confluencetest/testdata. O
-// cliente HTTP vem na Tarefa 8.
+// O cliente HTTP fica em client.go. Este arquivo guarda a comparação de
+// formas usada pela conferência ao vivo (live_test.go, com a tag
+// confluence_live) e pelos testes das respostas gravadas em
+// internal/knowledge/confluencetest/testdata.
 package confluence
 
 import (
@@ -17,7 +17,10 @@ import (
 // os anuláveis, como displayName, a conferência ao vivo só registra. A
 // notação usa ponto entre campos e [] para "cada elemento da lista". A
 // conferência ao vivo e o teste das respostas gravadas usam as mesmas
-// listas; quem mudar o decodificador muda aqui também.
+// listas; quem mudar o decodificador muda aqui também. Fora das listas, de
+// propósito: o displayName da conta (anulável; o cliente cai no publicName)
+// e o _links.next da lista de espaços (nenhuma resposta gravada tem uma
+// segunda página; o cliente lê dele só o cursor, como na busca).
 var (
 	// GET /wiki/api/v2/pages/{id}?body-format=atlas_doc_format
 	PagePaths = []string{
