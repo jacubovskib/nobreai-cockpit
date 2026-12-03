@@ -38,9 +38,10 @@ func matchKey(hash, text string) string {
 //     e os pares de textos iguais não se cruzam.
 //  2. Cada trecho de novos sem par numa mesma seção, entre dois blocos casados
 //     dessa seção (ou na beira dela), procura entre os atuais sem par da mesma
-//     seção que estão entre os parceiros desses dois casados. Em ordem, cada
-//     novo fica com o primeiro candidato ainda sem par de Similarity ≥
-//     SimilarityMin.
+//     seção que estão entre os parceiros desses dois casados (um casado cujo
+//     par é de outra seção conta como a beira). Em ordem, cada novo fica com
+//     o candidato ainda sem par de maior Similarity, se for ≥ SimilarityMin;
+//     no empate, o de posição menor.
 //  3. O resto é bloco novo.
 //
 // As posições são a ordem da página: os atuais são ordenados por (SectionN,
@@ -128,11 +129,17 @@ func matchEdited(cs []Current, next []Block, partner []int, used []bool) {
 		for e < len(next) && partner[e] < 0 && next[e].SectionPath == path {
 			e++
 		}
-		lo, hi := -1, len(cs) // vizinhos casados da mesma seção, ou a beira
-		if s > 0 && next[s-1].SectionPath == path && partner[s-1] >= 0 {
+		// Vizinhos casados da mesma seção, ou a beira. Um vizinho cujo par veio
+		// de outra seção (bloco que mudou de seção) conta como a beira.
+		anchor := func(n int) bool {
+			return n >= 0 && n < len(next) && next[n].SectionPath == path &&
+				partner[n] >= 0 && cs[partner[n]].SectionPath == path
+		}
+		lo, hi := -1, len(cs)
+		if anchor(s - 1) {
 			lo = partner[s-1]
 		}
-		if e < len(next) && next[e].SectionPath == path && partner[e] >= 0 {
+		if anchor(e) {
 			hi = partner[e]
 		}
 		var cands []int
@@ -142,11 +149,18 @@ func matchEdited(cs []Current, next []Block, partner []int, used []bool) {
 			}
 		}
 		for i := s; i < e; i++ {
+			best, bestSim := -1, 0.0
 			for _, j := range cands {
-				if !used[j] && memory.Similarity(cs[j].Text, next[i].Text) >= SimilarityMin {
-					partner[i], used[j] = j, true
-					break
+				if used[j] {
+					continue
 				}
+				// > estrito: no empate fica o de índice menor
+				if sim := memory.Similarity(cs[j].Text, next[i].Text); sim >= SimilarityMin && sim > bestSim {
+					best, bestSim = j, sim
+				}
+			}
+			if best >= 0 {
+				partner[i], used[best] = best, true
 			}
 		}
 		s = e

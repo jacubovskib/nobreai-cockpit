@@ -21,6 +21,43 @@ func TestLine(t *testing.T) {
 	}
 }
 
+func TestLineMultilineText(t *testing.T) {
+	base := Cite{DocTitle: "D", SectionPath: "S", URL: "https://exemplo.atlassian.net/wiki/x", Version: 1}
+	cases := map[string]string{
+		"- x\n- y":                       "- - x / - y [Confluence · D › S · versão 1 · https://exemplo.atlassian.net/wiki/x]",
+		"1. um\n  - dentro\n2. dois":     "- 1. um / - dentro / 2. dois [Confluence · D › S · versão 1 · https://exemplo.atlassian.net/wiki/x]",
+		"a | b\nc | d":                   "- a | b / c | d [Confluence · D › S · versão 1 · https://exemplo.atlassian.net/wiki/x]",
+		"  muito   espaço \n\n\r\n fim ": "- muito espaço / fim [Confluence · D › S · versão 1 · https://exemplo.atlassian.net/wiki/x]",
+	}
+	for text, w := range cases {
+		c := base
+		c.Text = text
+		got := Line(c)
+		if got != w {
+			t.Errorf("Line(%q) =\n%s\nquer\n%s", text, got, w)
+		}
+		if strings.ContainsAny(got, "\n\r") {
+			t.Errorf("Line(%q) tem quebra de linha: %q", text, got)
+		}
+	}
+}
+
+func TestPackMultilineOneLinePerBlock(t *testing.T) {
+	cs := []Cite{
+		{Text: "- x\n- y", DocTitle: "D", SectionPath: "S", URL: "https://exemplo.atlassian.net/wiki/x", Version: 1},
+		{Text: "a | b\nc | d", DocTitle: "D", SectionPath: "S", URL: "https://exemplo.atlassian.net/wiki/x", Version: 1},
+	}
+	lines := strings.Split(strings.TrimSuffix(Pack("Pacote", cs), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("linhas = %d, quer cabeçalho + 2: %q", len(lines), lines)
+	}
+	for _, l := range lines[1:] {
+		if !strings.HasPrefix(l, "- ") || !strings.HasSuffix(l, "]") || strings.Count(l, "[Confluence · ") != 1 {
+			t.Errorf("linha fora do formato: %q", l)
+		}
+	}
+}
+
 func TestPackHeader(t *testing.T) {
 	cs := []Cite{
 		{Text: "a", DocTitle: "D", SectionPath: "S", URL: "https://exemplo.atlassian.net/wiki/x", Version: 1},

@@ -166,6 +166,40 @@ func TestMatchSeveralEditedInOneGap(t *testing.T) {
 	want(t, match(t, csABC, blk(txtA, "Parágrafo novo sobre outro assunto qualquer.", bEd, txtC)), 1, 0, 2, 3)
 }
 
+func TestMatchNeighborFromOtherSectionIsEdge(t *testing.T) {
+	// A veio da seção T para o começo de S. O par dele é de outra seção, então
+	// para o trecho [B'] ele conta como a beira de S, e B' herda o id 2.
+	edited := "O limite da API é de dez requisições por segundo por conta de serviço."
+	cs := []Current{atual(2, "S", 1, 0, txtB), atual(3, "S", 1, 1, txtC), atual(1, "T", 2, 0, txtA)}
+	next := []Block{novo("S", 1, 0, txtA), novo("S", 1, 1, edited)}
+	want(t, match(t, cs, next), 1, 2)
+}
+
+func TestMatchEditedTakesMostSimilar(t *testing.T) {
+	// dois candidatos passam de 0,5; fica o mais parecido, mesmo vindo depois
+	const (
+		b1 = "O limite da API é de cinco requisições por segundo por conta."
+		b2 = "O limite da API é de cinco requisições por segundo por conta de serviço interno."
+		ed = "O limite da API é de cinco requisições por segundo por conta de serviço externo."
+	)
+	s1, s2 := memory.Similarity(b1, ed), memory.Similarity(b2, ed)
+	if s1 < SimilarityMin || s2 <= s1 {
+		t.Fatalf("Similarity = %.2f e %.2f; o teste precisa de %.2f ≤ a primeira < a segunda", s1, s2, SimilarityMin)
+	}
+	cs := []Current{atual(1, "S", 1, 0, txtA), atual(2, "S", 1, 1, b1), atual(3, "S", 1, 2, b2), atual(4, "S", 1, 3, txtC)}
+	next := []Block{novo("S", 1, 0, txtA), novo("S", 1, 1, ed), novo("S", 1, 2, txtC)}
+	want(t, match(t, cs, next), 1, 3, 4)
+
+	// empate: as mesmas palavras em outra ordem (hash diferente, mesma
+	// Similarity); fica o de posição menor
+	const b2r = "Interno serviço de conta por segundo por requisições cinco de é API da limite O."
+	if memory.Similarity(b2r, ed) != s2 || Hash(b2r) == Hash(b2) {
+		t.Fatal("b2r precisa ter a mesma Similarity e outro hash")
+	}
+	cs = []Current{atual(1, "S", 1, 0, txtA), atual(2, "S", 1, 1, b2r), atual(3, "S", 1, 2, b2), atual(4, "S", 1, 3, txtC)}
+	want(t, match(t, cs, next), 1, 2, 4)
+}
+
 func TestMatchDifferentSectionNotPaired(t *testing.T) {
 	cs := []Current{atual(1, "S", 1, 0, txtA), atual(2, "S", 1, 1, txtB)}
 	edited := "O limite da API é de dez requisições por segundo por conta de serviço."

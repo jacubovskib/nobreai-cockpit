@@ -15,14 +15,28 @@ type Cite struct {
 
 // Line formata um bloco como o agente lê, igual em todo caminho:
 // "- <texto> [Confluence · <página> › <seção> · versão <v> · <link>]".
-// O texto vai como está (um bloco de lista ou tabela tem quebras de linha).
+// Sai sempre uma linha só: as linhas de um bloco de lista ou tabela são
+// ligadas por " / " (nem " · ", que separa a citação, nem " | ", que separa
+// as células), e os espaços repetidos viram um.
 func Line(c Cite) string {
 	link := c.URL
 	if c.Anchor != "" {
 		link += "#" + c.Anchor
 	}
-	return "- " + c.Text + " [Confluence · " + c.DocTitle + " › " + c.SectionPath +
+	return "- " + oneLine(c.Text) + " [Confluence · " + c.DocTitle + " › " + c.SectionPath +
 		" · versão " + strconv.Itoa(c.Version) + " · " + link + "]"
+}
+
+// oneLine junta as linhas do texto com " / ", sem linhas vazias e com os
+// espaços repetidos reduzidos a um.
+func oneLine(text string) string {
+	var lines []string
+	for _, l := range strings.Split(text, "\n") {
+		if l = strings.Join(strings.Fields(l), " "); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return strings.Join(lines, " / ")
 }
 
 // Pack é o único lugar que monta um pacote de blocos: o cabeçalho e uma Line
