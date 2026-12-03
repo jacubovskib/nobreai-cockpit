@@ -576,6 +576,10 @@ func (s *server) meBlocks(w http.ResponseWriter, r *http.Request, sess domain.Se
 	writeJSON(w, http.StatusOK, out)
 }
 
+// noBraces tira as chaves do nome do pacote antes de ele entrar no corpo de
+// um prompt salvo.
+var noBraces = strings.NewReplacer("{", "", "}", "")
+
 // packInput é o pacote da página do Second Brain: o nome e os blocos, na
 // ordem do pacote.
 type packInput struct {
@@ -665,7 +669,9 @@ func (s *server) knowledgeSavePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body strings.Builder
-	body.WriteString(blocks.Pack(in.Name, nil)) // só o cabeçalho, o mesmo do render
+	// Só o cabeçalho, o mesmo do render. O nome vai sem chaves: no corpo
+	// salvo, um {{…}} do nome viraria variável do prompt.
+	body.WriteString(blocks.Pack(noBraces.Replace(in.Name), nil))
 	for _, b := range bs {
 		body.WriteString("{{bloco." + strconv.FormatInt(b.ID, 10) + "}}\n")
 	}

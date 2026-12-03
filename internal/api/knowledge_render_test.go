@@ -189,6 +189,17 @@ func TestSaveAsPromptSlugSuffix(t *testing.T) {
 		}
 	}
 
+	// O nome nunca injeta variável no prompt salvo: as chaves saem do
+	// cabeçalho, e o render não dá 422.
+	inj := a.saveAsPrompt(t, map[string]any{"name": "Plano {{card.x}}", "block_ids": []int64{s.a}})
+	if inj.Name != "Plano {{card.x}}" || inj.Body != blocks.Pack("Plano card.x", nil)+ref(s.a)+"\n" {
+		t.Fatalf("nome com chaves = %+v", inj)
+	}
+	rec = a.req(t, "POST", "/api/prompts/"+inj.Slug+"/render", map[string]any{})
+	if got := decode[map[string]string](t, rec)["text"]; rec.Code != 200 || got != blocks.Pack("Plano card.x", nil)+a.lineOf(t, s.a)+"\n" {
+		t.Fatalf("render do nome com chaves: %d %s", rec.Code, rec.Body)
+	}
+
 	for _, tc := range []struct {
 		in   map[string]any
 		code int
