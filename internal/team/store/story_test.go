@@ -822,7 +822,12 @@ func TestStory_EsforcoComActiveS(t *testing.T) {
 		t.Fatalf("esforço = %+v (active %v tokens %v)", e, e.ActiveS, e.Tokens)
 	}
 
-	// Uma sessão sem active_s (nobred antigo) e sem tokens: ActiveS e Tokens nil.
+	if v.Effort.TokensPartial {
+		t.Fatalf("todas compartilham, não é parcial: %+v", v.Effort)
+	}
+
+	// Uma sessão sem active_s (nobred antigo) e sem tokens: ActiveS nil, e os
+	// tokens somam só as sessões que compartilham, marcados como parciais.
 	sn := retrato(p, domain.Pausado)
 	semActive(&sn)
 	velha := sessao("codex", h1.Add(time.Minute), nil)
@@ -830,8 +835,33 @@ func TestStory_EsforcoComActiveS(t *testing.T) {
 	sn.Dev.Sessions = append(sn.Dev.Sessions, velha)
 	envia(t, s, db, ana, 2, sn, h1.Add(time.Minute))
 	v = historia(t, s, hist.Key, adminDe(ana), h1.Add(time.Minute))
-	if e := v.Effort; e.DurationS != 1050 || e.ActiveS != nil || e.Tokens != nil || e.TokensRestricted {
-		t.Fatalf("com sessão sem active_s = %+v", e)
+	if e := v.Effort; e.DurationS != 1050 || e.ActiveS != nil || e.Tokens == nil || *e.Tokens != 64 || !e.TokensPartial || e.TokensRestricted {
+		t.Fatalf("com sessão sem active_s = %+v (tokens %v)", e, e.Tokens)
+	}
+
+	// Sessão que só compartilha parte dos tokens não entra na soma.
+	meia := sessaoT("codex", h1.Add(2*time.Minute), 10, i64(5), 1000)
+	meia.CacheWrite = nil
+	sn.Dev.Sessions = append(sn.Dev.Sessions, meia)
+	envia(t, s, db, ana, 2, sn, h1.Add(2*time.Minute))
+	v = historia(t, s, hist.Key, adminDe(ana), h1.Add(2*time.Minute))
+	if e := v.Effort; e.Tokens == nil || *e.Tokens != 64 || !e.TokensPartial {
+		t.Fatalf("com sessão de tokens incompletos = %+v (tokens %v)", e, e.Tokens)
+	}
+}
+
+func TestStory_TokensNenhumaCompartilha(t *testing.T) {
+	s := novo(t)
+	ana, p := base(t, s)
+	d := dispositivo(t, s, ana, "a")
+	hist := item(t, s, ana)
+	h1 := t0.Add(time.Hour)
+	implHist(t, s, d, ana, p, hist, 1, "NAC-1", domain.EmAndamento, h1, func(sn *syncproto.Snapshot) {
+		sn.Dev.Sessions = []syncproto.Session{sessao("claude", h1, nil), sessao("claude", h1, nil)}
+	})
+	v := historia(t, s, hist.Key, adminDe(ana), h1)
+	if e := v.Effort; e.Tokens != nil || e.TokensPartial || e.TokensRestricted {
+		t.Fatalf("nenhuma compartilha = %+v", e)
 	}
 }
 

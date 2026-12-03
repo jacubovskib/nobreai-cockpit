@@ -416,10 +416,12 @@ type Effort struct {
 	DurationS int64    `json:"duration_s"`
 	// ActiveS só quando há sessões e todas trazem active_s.
 	ActiveS *int64 `json:"active_s"`
-	// Tokens soma os quatro tipos; nil quando restrito (TokensRestricted) ou
-	// quando alguma sessão não compartilhou tokens.
+	// Tokens soma os quatro tipos das sessões que compartilham os quatro; nil
+	// quando restrito (TokensRestricted) ou quando nenhuma sessão compartilha.
+	// Sem sessões, 0. TokensPartial: algumas compartilham e outras não.
 	Tokens           *int64 `json:"tokens"`
 	TokensRestricted bool   `json:"tokens_restricted"`
+	TokensPartial    bool   `json:"tokens_partial,omitempty"`
 }
 
 // StoryView é a Tela 3 (História) já calculada. Markdown e Package ficam
@@ -539,7 +541,7 @@ func implStatus(c scrum.ImplCard, now time.Time, staleAfter time.Duration) strin
 func effortOf(impl []Card, me scrum.Member, can scrum.Policy) Effort {
 	e := Effort{Cost: itemCostView(impl, me, can)}
 	var active, tokens int64
-	n, allActive, allTokens := 0, true, true
+	n, shared, allActive := 0, 0, true
 	for _, c := range impl {
 		for _, x := range c.Dev.Sessions {
 			n++
@@ -549,9 +551,8 @@ func effortOf(impl []Card, me scrum.Member, can scrum.Policy) Effort {
 			} else {
 				active += *x.ActiveS
 			}
-			if x.Input == nil || x.Output == nil || x.CacheRead == nil || x.CacheWrite == nil {
-				allTokens = false
-			} else {
+			if x.Input != nil && x.Output != nil && x.CacheRead != nil && x.CacheWrite != nil {
+				shared++
 				tokens += *x.Input + *x.Output + *x.CacheRead + *x.CacheWrite
 			}
 		}
@@ -562,8 +563,9 @@ func effortOf(impl []Card, me scrum.Member, can scrum.Policy) Effort {
 	switch {
 	case e.Cost.Restricted:
 		e.TokensRestricted = true
-	case allTokens:
+	case n == 0 || shared > 0:
 		e.Tokens = &tokens
+		e.TokensPartial = shared > 0 && shared < n
 	}
 	return e
 }
