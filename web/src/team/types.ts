@@ -113,6 +113,8 @@ export interface Card {
   backlog_by?: number | null
   backlog_rank?: number | null
   story_id?: number | null
+  story_key?: string // chave do item ligado; vazio = nenhum
+  local_key?: string // chave do card no dispositivo dono; vazio = card da web
   accepted_at?: string | null
   accepted_by?: number | null
   created_via?: string
@@ -139,6 +141,7 @@ export interface Question {
   asked_by_side: 'product' | 'dev'
   addressed_to: 'product' | 'dev'
   created_at: string
+  asked_at: string | null // hora local da pergunta; null vale created_at
   answer: string
   answered_by: number | null
   answered_at: string | null
@@ -170,6 +173,11 @@ export interface Criterion {
 export interface Sprint {
   id: number; number: number; name: string; goal?: string; state: 'planejado' | 'ativo' | 'encerrado'
   start_date?: string; end_date?: string
+  // Campos completos (GET /api/sprint e história).
+  scrum_master_id?: number | null; ai_budget_usd?: number | null
+  started_at?: string | null; ended_at?: string | null
+  committed_points?: number | null; committed_unestimated?: number | null; delivered_points?: number | null
+  created_at?: string; created_by?: number
 }
 
 export interface ReadyState {
@@ -212,6 +220,98 @@ export interface CardDetail {
   questions: Question[]
   changes: Change[]
   members_by_id: Record<string, Member>
+}
+
+// Custo já filtrado pelo servidor: restrito vem com cost_usd null.
+export interface CostView { cost_usd: number | null; cost_restricted: boolean; partial?: boolean }
+
+export type SignalKind = 'aceito' | 'ao_vivo' | 'sem_noticia' | 'aguardando_aceite' | 'aberto' | 'pausado' | 'devolvido' | string
+export interface Signal {
+  kind: SignalKind
+  dot: 'cinza' | 'verde' | 'amarela'
+  local_key?: string
+  member_id?: number
+  since?: string
+  reason?: string
+  origin?: string
+}
+
+export type ProductState = 'a_fazer' | 'em_andamento' | 'revisao' | 'concluido'
+
+export interface SprintBoardItem {
+  key: string
+  title: string
+  type: CardType
+  points: number | null
+  epic_key: string
+  epic_title: string
+  epic_color: string
+  assignee_id: number | null
+  state: ProductState
+  signal: Signal
+  agent: string
+  cost: CostView
+  product_questions: number
+}
+
+export interface SprintBoard {
+  sprint: Sprint
+  team_name: string
+  days: number
+  days_kind: 'faltam' | 'passaram' | string
+  summary: {
+    accepted_points: number; scope_points: number; review_points: number; unestimated: number
+    cost: CostView; unshared_sessions: number; budget_usd: number | null
+  }
+  attention: { product_questions: number; stale_cards: number; stale_max_s: number | null }
+  items: SprintBoardItem[]
+  planned: Sprint | null
+}
+
+export interface PlanTask { n: number; title: string; status: 'a_fazer' | 'em_andamento' | 'em_revisao' | 'concluida' }
+export interface Plan { done: number; total: number; risk?: string; tasks: PlanTask[] }
+
+// Card de implementação da história (Card achatado + status).
+export interface ImplView extends Card {
+  status: 'ao_vivo' | 'sem_noticia' | 'pausado' | 'revisao' | 'concluido' | 'backlog_do_dev' | 'em_andamento'
+  plan: Plan | null
+  sessions: number
+}
+
+export interface ActivityEvent {
+  at: string
+  kind: 'change' | 'question' | 'answer' | 'impl_created'
+  card_key: string
+  local_key: string
+  member_id: number | null
+  agent: string
+  field: string
+  old: string
+  new: string
+  origin: string
+  text: string
+}
+
+export interface Effort {
+  cost: CostView
+  duration_s: number
+  active_s: number | null
+  tokens: number | null
+  tokens_restricted: boolean
+  tokens_partial?: boolean
+}
+
+export interface StoryView {
+  item: Card
+  state: ProductState
+  sprint: Sprint | null
+  criteria: Criterion[]
+  impl: ImplView[]
+  questions: Question[]
+  activity: ActivityEvent[]
+  effort: Effort
+  markdown: string
+  package: string
 }
 
 // Limites de texto aplicados pelo servidor.

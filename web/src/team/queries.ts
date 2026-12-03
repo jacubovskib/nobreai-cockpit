@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { teamApi } from './api'
-import type { CardDetail, Me, Member, Project } from './types'
+import { ApiError, teamApi, teamFetch } from './api'
+import type { CardDetail, Me, Member, Project, SprintBoard, StoryView } from './types'
 
 // noRedirect: na tela de login um 401 é esperado e não deve redirecionar.
 export const useMe = (noRedirect = false) =>
@@ -22,3 +22,29 @@ export type TeamStatus = { members: number; devices_synced: number }
 // Rodapé da barra lateral: recarrega a cada 30 s; falhar quer dizer "sem conexão".
 export const useTeamStatus = () =>
   useQuery({ queryKey: ['team-status'], queryFn: () => teamApi<TeamStatus>('/api/team-status'), refetchInterval: 30_000, retry: false })
+
+// Sprint ativo já calculado. 204 = sem sprint ativo; X-Sprint-Planejado traz o número do planejado, se houver.
+export type SprintBoardResult = { board: SprintBoard | null; planned: number | null }
+export async function fetchSprintBoard(): Promise<SprintBoardResult> {
+  let res: Response
+  try {
+    res = await teamFetch('/api/sprint')
+  } catch {
+    throw new ApiError(0, 'sem conexão com o servidor')
+  }
+  if (res.status === 204) {
+    const n = Number(res.headers.get('X-Sprint-Planejado'))
+    return { board: null, planned: Number.isInteger(n) && n > 0 ? n : null }
+  }
+  const text = await res.text()
+  let data: unknown = null
+  try { data = text ? JSON.parse(text) : null } catch { data = null }
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string } | null)?.error || 'erro inesperado')
+  return { board: data as SprintBoard, planned: null }
+}
+export const sprintBoardKey = ['sprint'] as const
+export const useSprintBoard = () => useQuery({ queryKey: sprintBoardKey, queryFn: fetchSprintBoard, retry: false })
+
+export const storyKey = (key: string) => ['story', key] as const
+export const useStory = (key: string) =>
+  useQuery({ queryKey: storyKey(key), queryFn: () => teamApi<StoryView>(`/api/cards/${encodeURIComponent(key)}/story`), enabled: !!key, retry: false })

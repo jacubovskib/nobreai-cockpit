@@ -583,7 +583,7 @@ export function CardPage() {
   const canEdit = podeEditar(me, card)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
-      <Link to="/" style={{ fontSize: 13 }}>← Board</Link>
+      <Link to="/agentes" style={{ fontSize: 13 }}>← Board</Link>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <span className="mono" style={{ color: 'var(--text-2)' }}>{card.key}</span>
         <span className="badge">{col}</span>
