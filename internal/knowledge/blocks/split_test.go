@@ -202,10 +202,11 @@ func TestSplitInlineNodes(t *testing.T) {
 	}
 }
 
-// Dois parágrafos numa célula não grudam: entre eles vai um espaço.
+// Dois parágrafos numa célula não grudam: entre eles vai um espaço. Os itens
+// de uma lista na célula também não.
 func TestSplitTableCellParagraphs(t *testing.T) {
 	bs, _ := split(t, load(t, "cell_paragraphs"))
-	if len(bs) != 1 || bs[0].Text != "Limite | Nota\n10 req/s por cliente | fixo" {
+	if len(bs) != 1 || bs[0].Text != "Limite | Nota\n10 req/s por cliente | fixo\n- leitura - escrita | ambos" {
 		t.Errorf("blocos = %+v", bs)
 	}
 }

@@ -234,11 +234,16 @@ func tableText(t node) string {
 }
 
 // cellText junta os blocos da célula com um espaço entre eles, para dois
-// parágrafos não grudarem.
+// parágrafos (ou dois itens de lista) não grudarem.
 func cellText(cell node) string {
 	parts := make([]string, 0, len(cell.Content))
 	for _, c := range cell.Content {
-		parts = append(parts, inline(c))
+		switch c.Type {
+		case "bulletList", "orderedList", "taskList", "decisionList":
+			parts = append(parts, listLines(c, 0)...)
+		default:
+			parts = append(parts, inline(c))
+		}
 	}
 	return clean(strings.Join(parts, " "))
 }
