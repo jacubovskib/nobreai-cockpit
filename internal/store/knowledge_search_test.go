@@ -220,8 +220,51 @@ func TestSearchPerDocAndLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bs) != 3 || bs[0].DocumentID == bs[2].DocumentID && bs[1].DocumentID == bs[2].DocumentID {
-		t.Fatalf("Limit 3, PerDoc 2: %+v", bs)
+	if len(bs) != 3 {
+		t.Fatalf("Limit 3, PerDoc 2 deu %d blocos, quero 3", len(bs))
+	}
+	perDoc = map[int64]int{}
+	for _, b := range bs {
+		if perDoc[b.DocumentID]++; perDoc[b.DocumentID] > 2 {
+			t.Fatalf("Limit 3, PerDoc 2: página %d com mais de 2 blocos: %+v", b.DocumentID, bs)
+		}
+	}
+}
+
+// TestSearchTitlePageDoesNotCrowdOut: o título está na linha do FTS de todo
+// bloco da página, então uma página cujo título casa tem todos os blocos no
+// topo. O corte por página vem antes do Limit, e as outras páginas entram.
+func TestSearchTitlePageDoesNotCrowdOut(t *testing.T) {
+	e := newKEnv(t)
+	eng := e.interest(nil, "espaco", "ENG")
+	many := make([]string, 120)
+	for i := range many {
+		many[i] = fmt.Sprintf("parte%d do manual", i)
+	}
+	title := e.apply(e.input("T", 1, "Roteador", kBlocks(many...), "base", eng.ID), kNow, ApplyNovo)
+	others := map[int64]bool{}
+	for i := 1; i <= 3; i++ {
+		id := e.apply(e.input(fmt.Sprint(i), 1, fmt.Sprintf("Notas %d", i), kBlocks(fmt.Sprintf("o roteador da sala %d", i)), "base", eng.ID), kNow, ApplyNovo)
+		others[id] = true
+	}
+	bs, err := e.s.SearchKnowledge(KnowledgeQuery{FTS: blocks.FTSQuery("roteador"), Limit: 20, PerDoc: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	perDoc := map[int64]int{}
+	for _, b := range bs {
+		perDoc[b.DocumentID]++
+	}
+	if perDoc[title] != 5 {
+		t.Errorf("página do título com %d blocos, quero 5", perDoc[title])
+	}
+	for id := range others {
+		if perDoc[id] != 1 {
+			t.Errorf("página %d com %d blocos, quero 1", id, perDoc[id])
+		}
+	}
+	if len(bs) != 8 {
+		t.Errorf("deu %d blocos, quero 8 (5 + 3)", len(bs))
 	}
 }
 
@@ -447,7 +490,7 @@ func TestDocumentVerifiedBlocks(t *testing.T) {
 	fx := newSearchFix(t)
 	read := func(id int64) []int64 {
 		t.Helper()
-		bs, err := fx.e.s.DocumentVerifiedBlocks(id)
+		bs, err := fx.e.s.DocumentVerifiedBlocks(id, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -466,6 +509,33 @@ func TestDocumentVerifiedBlocks(t *testing.T) {
 		if got := read(id); len(got) != 0 {
 			t.Errorf("página do bloco %d = %v, quero vazia", id, got)
 		}
+	}
+	// Uma página de projeto só sai no escopo dele.
+	e := fx.e
+	p, _ := e.s.CreateProject("app", "/w/app")
+	q, _ := e.s.CreateProject("solo", "/w/solo")
+	ofP := e.interest(&p.ID, "espaco", "PRJ")
+	pDoc := e.apply(e.input("P", 1, "De P", kBlocks("p um", "p dois"), "base", ofP.ID), kNow, ApplyNovo)
+	_, cur, _ := e.doc(pDoc)
+	inScope := func(scope []int64) int {
+		t.Helper()
+		bs, err := e.s.DocumentVerifiedBlocks(cur[0].ID, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(bs)
+	}
+	if n := inScope([]int64{p.ID}); n != 2 {
+		t.Errorf("página de P na sessão de P = %d blocos, quero 2", n)
+	}
+	if n := inScope([]int64{q.ID}); n != 0 {
+		t.Errorf("página de P na sessão de Q = %d blocos, quero 0", n)
+	}
+	if n := inScope(nil); n != 0 {
+		t.Errorf("página de P sem projeto = %d blocos, quero 0", n)
+	}
+	if bs, err := e.s.DocumentVerifiedBlocks(fx.a, []int64{q.ID}); err != nil || len(bs) != len(fx.aAll) {
+		t.Errorf("página global na sessão de Q = %v, %v", ids(bs), err)
 	}
 }
 
@@ -532,7 +602,7 @@ func TestNeighborBlocks(t *testing.T) {
 	}
 	check := func(id int64, wantPrev, wantNext string) {
 		t.Helper()
-		prev, next, err := e.s.NeighborBlocks(id)
+		prev, next, err := e.s.NeighborBlocks(id, BlockRule{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -550,9 +620,77 @@ func TestNeighborBlocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(cur[1].ID, "s0 b0", "<nil>") // o arquivado fica de fora, sem pular
-	prev, _, err := e.s.NeighborBlocks(cur[1].ID)
+	prev, _, err := e.s.NeighborBlocks(cur[1].ID, BlockRule{})
 	if err != nil || prev == nil || prev.DocTitle != "Página" || prev.URL == "" {
 		t.Fatalf("vizinho sem o endereço do documento: %+v, %v", prev, err)
+	}
+}
+
+// TestNeighborBlocksRule: os vizinhos seguem a regra da busca. Página fora do
+// escopo, em revisão (sem IncludeReview) ou sumida não dá vizinhos.
+func TestNeighborBlocksRule(t *testing.T) {
+	e := newKEnv(t)
+	p, _ := e.s.CreateProject("app", "/w/app")
+	q, _ := e.s.CreateProject("solo", "/w/solo")
+	eng := e.interest(nil, "espaco", "ENG")
+	ofP := e.interest(&p.ID, "espaco", "PRJ")
+	three := func(seed string) []blocks.Block { return kBlocks(seed+" um", seed+" dois", seed+" três") }
+	pDoc := e.apply(e.input("P", 1, "De P", three("p"), "base", ofP.ID), kNow, ApplyNovo)
+	rDoc := e.apply(e.input("R", 1, "Revisão", three("r"), "base", eng.ID), kNow, ApplyNovo)
+	e.apply(e.input("R", 2, "Revisão nova", three("r"), "base", eng.ID), kNow, ApplyParaRevisar)
+	gDoc := e.apply(e.input("G", 1, "Some", three("g"), "base", eng.ID), kNow, ApplyNovo)
+	mid := func(doc int64) int64 {
+		_, cur, _ := e.doc(doc)
+		return cur[1].ID
+	}
+	count := func(id int64, rule BlockRule) int {
+		t.Helper()
+		prev, next, err := e.s.NeighborBlocks(id, rule)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		if prev != nil {
+			n++
+		}
+		if next != nil {
+			n++
+		}
+		return n
+	}
+	pm, rm, gm := mid(pDoc), mid(rDoc), mid(gDoc)
+	if n := count(pm, BlockRule{ProjectIDs: []int64{p.ID}}); n != 2 {
+		t.Errorf("página de P na sessão de P: %d vizinhos, quero 2", n)
+	}
+	if n := count(pm, BlockRule{ProjectIDs: []int64{q.ID}}); n != 0 {
+		t.Errorf("página de P na sessão de Q: %d vizinhos, quero 0", n)
+	}
+	if n := count(pm, BlockRule{}); n != 0 {
+		t.Errorf("página de P sem projeto: %d vizinhos, quero 0", n)
+	}
+	if n := count(pm, BlockRule{AllScopes: true}); n != 2 {
+		t.Errorf("página de P com AllScopes: %d vizinhos, quero 2", n)
+	}
+	if n := count(rm, BlockRule{}); n != 0 {
+		t.Errorf("página em revisão sem IncludeReview: %d vizinhos, quero 0", n)
+	}
+	if n := count(rm, BlockRule{IncludeReview: true}); n != 2 {
+		t.Errorf("página em revisão com IncludeReview: %d vizinhos, quero 2", n)
+	}
+	if n := count(gm, BlockRule{}); n != 2 {
+		t.Errorf("antes de sumir: %d vizinhos, quero 2", n)
+	}
+	// A página some entre a busca e a leitura dos vizinhos.
+	if err := e.s.MarkGone(gDoc, domain.GoneNaoExiste, kNow); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(gm, BlockRule{IncludeReview: true, AllScopes: true}); n != 0 {
+		t.Errorf("página sumida: %d vizinhos, quero 0", n)
+	}
+	// A regra da busca é a da KnowledgeQuery.
+	if r := (KnowledgeQuery{FTS: "x", ProjectIDs: []int64{p.ID}, IncludeReview: true, Limit: 3}).Rule(); !reflect.DeepEqual(r,
+		BlockRule{ProjectIDs: []int64{p.ID}, IncludeReview: true}) {
+		t.Errorf("Rule = %+v", r)
 	}
 }
 

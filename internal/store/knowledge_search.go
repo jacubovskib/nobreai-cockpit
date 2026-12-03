@@ -1,8 +1,6 @@
 package store
 
 import (
-	"strings"
-
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
 )
@@ -25,11 +23,34 @@ const (
 // variáveis do SQLite.
 const idBatch = 500
 
+// BlockRule é a regra de documento de quem lê blocos para um agente: a
+// Verificado (mais os Para revisar não arquivados com IncludeReview) e o
+// escopo. AllScopes só é usado pela web sem filtro de projeto; a sessão e a
+// pergunta com projeto passam ProjectIDs de KnowledgeScope, e sem projeto
+// nil, que vale só os globais.
+type BlockRule struct {
+	AllScopes     bool
+	ProjectIDs    []int64
+	IncludeReview bool
+}
+
+// cond é a condição da regra sobre o bloco b e o documento d, com os
+// argumentos dela.
+func (r BlockRule) cond() (string, []any) {
+	rule := "(" + verifiedWhere + ")"
+	if r.IncludeReview {
+		rule = "((" + verifiedWhere + ") OR (" + reviewWhere + "))"
+	}
+	if r.AllScopes {
+		return rule, nil
+	}
+	scope, args := docScopeCond(r.ProjectIDs)
+	return rule + " AND " + scope, args
+}
+
 // KnowledgeQuery é uma busca nos blocos. FTS é a consulta já montada por
-// blocks.FTSQuery ("" dá lista vazia). AllScopes só é usado pela web sem
-// filtro de projeto; a sessão e a pergunta com projeto passam ProjectIDs de
-// KnowledgeScope, e sem projeto nil, que vale só os globais. IncludeReview
-// junta os blocos Para revisar não arquivados. Limit e PerDoc ≤ 0 valem 20 e 5.
+// blocks.FTSQuery ("" dá lista vazia). AllScopes, ProjectIDs e IncludeReview
+// são os da BlockRule. Limit e PerDoc ≤ 0 valem 20 e 5.
 type KnowledgeQuery struct {
 	FTS           string
 	AllScopes     bool
@@ -38,12 +59,20 @@ type KnowledgeQuery struct {
 	Limit, PerDoc int
 }
 
+// Rule é a regra de documento da busca, a mesma que os vizinhos dos blocos
+// achados devem seguir (NeighborBlocks).
+func (q KnowledgeQuery) Rule() BlockRule {
+	return BlockRule{AllScopes: q.AllScopes, ProjectIDs: q.ProjectIDs, IncludeReview: q.IncludeReview}
+}
+
 const kBlockFrom = ` FROM knowledge_blocks b JOIN knowledge_documents d ON d.id = b.document_id`
 
 // SearchKnowledge busca os blocos pela consulta FTS5, do mais relevante ao
-// menos (bm25 com peso 3 no título, 2 na seção e 1 no texto). Lê Limit*5
-// linhas e corta em Go em PerDoc blocos por página e Limit no total. O
-// resultado nunca é nil.
+// menos (bm25 com peso 3 no título, 2 na seção e 1 no texto), com no máximo
+// PerDoc blocos por página e Limit no total. O corte por página é feito no
+// SQL, antes do Limit: assim uma página cujo título casa (o título está na
+// linha do FTS de todo bloco dela) não toma o lugar das outras. O resultado
+// nunca é nil.
 func (s *Store) SearchKnowledge(q KnowledgeQuery) ([]domain.KnowledgeBlock, error) {
 	out := []domain.KnowledgeBlock{}
 	if q.FTS == "" {
@@ -56,36 +85,31 @@ func (s *Store) SearchKnowledge(q KnowledgeQuery) ([]domain.KnowledgeBlock, erro
 	if perDoc <= 0 {
 		perDoc = searchPerDoc
 	}
-	rule := "(" + verifiedWhere + ")"
-	if q.IncludeReview {
-		rule = "((" + verifiedWhere + ") OR (" + reviewWhere + "))"
-	}
-	conds, args := []string{"knowledge_fts MATCH ?", rule}, []any{q.FTS}
-	if !q.AllScopes {
-		cond, scopeArgs := docScopeCond(q.ProjectIDs)
-		conds = append(conds, cond)
-		args = append(args, scopeArgs...)
-	}
-	args = append(args, limit*5)
-	rows, err := s.DB.Query(`SELECT `+kBlockCols+` FROM knowledge_fts
-		JOIN knowledge_blocks b ON b.id = knowledge_fts.rowid
+	rule, ruleArgs := q.Rule().cond()
+	args := append(append([]any{q.FTS}, ruleArgs...), perDoc, limit)
+	rows, err := s.DB.Query(`WITH hits AS (
+			SELECT b.id AS id, b.document_id AS document_id, bm25(knowledge_fts, 3.0, 2.0, 1.0) AS rank
+			FROM knowledge_fts
+			JOIN knowledge_blocks b ON b.id = knowledge_fts.rowid
+			JOIN knowledge_documents d ON d.id = b.document_id
+			WHERE knowledge_fts MATCH ? AND `+rule+`
+		), ranked AS (
+			SELECT id, rank, ROW_NUMBER() OVER (PARTITION BY document_id ORDER BY rank, id) AS rn FROM hits
+		)
+		SELECT `+kBlockCols+` FROM ranked r
+		JOIN knowledge_blocks b ON b.id = r.id
 		JOIN knowledge_documents d ON d.id = b.document_id
-		WHERE `+strings.Join(conds, " AND ")+`
-		ORDER BY bm25(knowledge_fts, 3.0, 2.0, 1.0), b.id LIMIT ?`, args...)
+		WHERE r.rn <= ?
+		ORDER BY r.rank, b.id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	perDocCount := map[int64]int{}
 	for rows.Next() {
 		b, err := scanKBlock(rows)
 		if err != nil {
 			return nil, err
 		}
-		if len(out) >= limit || perDocCount[b.DocumentID] >= perDoc {
-			continue
-		}
-		perDocCount[b.DocumentID]++
 		out = append(out, b)
 	}
 	return out, rows.Err()
@@ -142,8 +166,8 @@ func (s *Store) VerifiedBlocks(ids []int64) (map[int64]domain.KnowledgeBlock, er
 // escolhe o id é o agente: só entram os blocos cujo documento está no escopo
 // (os globais mais os dos projectIDs de KnowledgeScope; nil = só os globais).
 func (s *Store) VerifiedBlocksInScope(ids []int64, projectIDs []int64) (map[int64]domain.KnowledgeBlock, error) {
-	cond, args := docScopeCond(projectIDs)
-	return s.verifiedBlocks(ids, "("+verifiedWhere+") AND "+cond, args)
+	cond, args := BlockRule{ProjectIDs: projectIDs}.cond()
+	return s.verifiedBlocks(ids, cond, args)
 }
 
 // BlocksByID lê os blocos dos ids na ordem pedida (os inexistentes ficam de
@@ -218,13 +242,15 @@ func (p scanPlus) Scan(dest ...any) error { return p.sc.Scan(append(dest, p.extr
 
 // NeighborBlocks devolve os vizinhos de cima e de baixo do bloco: mesmo
 // documento, mesma seção, ordinal exatamente ±1 e não arquivado (um vizinho
-// arquivado fica nil, sem pular para o seguinte). O estado do documento não é
-// olhado de novo, porque é o mesmo do bloco dado, que já passou pela busca.
-// Um bloco inexistente dá nil, nil.
-func (s *Store) NeighborBlocks(id int64) (prev, next *domain.KnowledgeBlock, err error) {
+// arquivado fica nil, sem pular para o seguinte). O documento passa pela
+// mesma regra da busca que achou o bloco (KnowledgeQuery.Rule): se a página
+// já não passa (sumiu entre a busca e esta leitura, ou está fora do escopo),
+// não há vizinhos. Um bloco inexistente dá nil, nil.
+func (s *Store) NeighborBlocks(id int64, rule BlockRule) (prev, next *domain.KnowledgeBlock, err error) {
+	cond, args := rule.cond()
 	rows, err := s.DB.Query(`SELECT `+kBlockCols+`, b.ordinal < c.ordinal`+kBlockFrom+`
 		JOIN knowledge_blocks c ON c.document_id = b.document_id AND c.section_n = b.section_n
-		WHERE c.id = ? AND b.archived = 0 AND b.ordinal IN (c.ordinal - 1, c.ordinal + 1)`, id)
+		WHERE c.id = ? AND b.ordinal IN (c.ordinal - 1, c.ordinal + 1) AND `+cond, append([]any{id}, args...)...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -245,13 +271,15 @@ func (s *Store) NeighborBlocks(id int64) (prev, next *domain.KnowledgeBlock, err
 }
 
 // DocumentVerifiedBlocks devolve os blocos Verificados da página do bloco, em
-// ordem, para o "nobre blocos --pagina". Sem a página, ou com ela fora da
-// regra, a lista vem vazia (nunca nil). Não olha o escopo: na sessão de
-// agente, confira antes o bloco com VerifiedBlocksInScope.
-func (s *Store) DocumentVerifiedBlocks(blockID int64) ([]domain.KnowledgeBlock, error) {
+// ordem, para o "nobre blocos --pagina" da sessão de agente. A página precisa
+// estar no escopo (os globais mais os projectIDs de KnowledgeScope; nil = só
+// os globais). Sem a página, ou com ela fora da regra ou do escopo, a lista
+// vem vazia (nunca nil).
+func (s *Store) DocumentVerifiedBlocks(blockID int64, projectIDs []int64) ([]domain.KnowledgeBlock, error) {
+	cond, args := BlockRule{ProjectIDs: projectIDs}.cond()
 	rows, err := s.DB.Query(`SELECT `+kBlockCols+kBlockFrom+`
-		WHERE b.document_id = (SELECT document_id FROM knowledge_blocks WHERE id = ?) AND `+verifiedWhere+`
-		ORDER BY b.section_n, b.ordinal`, blockID)
+		WHERE b.document_id = (SELECT document_id FROM knowledge_blocks WHERE id = ?) AND `+cond+`
+		ORDER BY b.section_n, b.ordinal`, append([]any{blockID}, args...)...)
 	if err != nil {
 		return nil, err
 	}
