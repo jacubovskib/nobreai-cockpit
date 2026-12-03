@@ -15,6 +15,14 @@ func TestValidSite(t *testing.T) {
 		{"https://exemplo.atlassian.net/wiki?x=1#y", false, "https://exemplo.atlassian.net"},
 		{"http://127.0.0.1:9", true, "http://127.0.0.1:9"},
 		{"http://localhost:7592/", true, "http://localhost:7592"},
+		// A porta padrão do esquema e o ponto final do host saem: o site
+		// guardado é o mesmo host que o Confluence põe nos links.
+		{"https://exemplo.atlassian.net:443/", false, "https://exemplo.atlassian.net"},
+		{"exemplo.atlassian.net.", false, "https://exemplo.atlassian.net"},
+		{"https://Exemplo.atlassian.net.:443/wiki", false, "https://exemplo.atlassian.net"},
+		{"http://localhost:80", true, "http://localhost"},
+		{"http://127.0.0.1:443", true, "http://127.0.0.1:443"}, // 443 não é a porta do http
+		{"https://exemplo.atlassian.net:8443", false, "https://exemplo.atlassian.net:8443"},
 	}
 	for _, c := range ok {
 		got, err := ValidSite(c.raw, c.loopback)
@@ -62,6 +70,16 @@ func TestParsePageLink(t *testing.T) {
 		t.Errorf("curto: %q %v %v", id, short, err)
 	}
 
+	// O link com a porta padrão ou o ponto final no host é do mesmo site.
+	for _, raw := range []string{
+		"https://exemplo.atlassian.net:443/wiki/spaces/ENG/pages/12/Guia",
+		"https://exemplo.atlassian.net./wiki/spaces/ENG/pages/12",
+	} {
+		if id, _, err := ParsePageLink(raw, site); err != nil || id != "12" {
+			t.Errorf("ParsePageLink(%q) = %q, %v; quer 12", raw, id, err)
+		}
+	}
+
 	want := "o link precisa ser uma página de exemplo.atlassian.net"
 	for _, raw := range []string{
 		"https://outro.atlassian.net/wiki/spaces/ENG/pages/12/Guia",
@@ -70,6 +88,7 @@ func TestParsePageLink(t *testing.T) {
 		"https://exemplo.atlassian.net/wiki/spaces/ENG/pages/abc/Guia",
 		"https://exemplo.atlassian.net/wiki/x/",
 		"https://exemplo.atlassian.net/wiki/x/DAAAAA/mais",
+		"https://exemplo.atlassian.net:8443/wiki/spaces/ENG/pages/12",
 		"exemplo.atlassian.net/wiki/spaces/ENG/pages/12",
 		"",
 	} {

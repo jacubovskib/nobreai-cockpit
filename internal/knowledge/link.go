@@ -9,7 +9,8 @@ import (
 )
 
 // ValidSite normaliza o endereço do Confluence Cloud para https://host, sem
-// caminho, query nem barra final. Aceita o host sozinho
+// caminho, query nem barra final, sem a porta padrão do esquema e sem o ponto
+// final do host. Aceita o host sozinho
 // (exemplo.atlassian.net). http só vale para 127.0.0.1 ou localhost, e só
 // com allowLoopbackHTTP (o Confluence simulado dos testes e do roteiro).
 func ValidSite(raw string, allowLoopbackHTTP bool) (string, error) {
@@ -25,7 +26,10 @@ func ValidSite(raw string, allowLoopbackHTTP bool) (string, error) {
 	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
 		return "", invalid
 	}
-	host := strings.ToLower(u.Host)
+	host := siteHost(u)
+	if host == "" {
+		return "", invalid
+	}
 	switch u.Scheme {
 	case "https":
 	case "http":
@@ -36,6 +40,27 @@ func ValidSite(raw string, allowLoopbackHTTP bool) (string, error) {
 		return "", invalid
 	}
 	return u.Scheme + "://" + host, nil
+}
+
+// siteHost é o host da URL em minúsculas, sem o ponto final e sem a porta
+// padrão do esquema (443 no https, 80 no http), como o Confluence o escreve
+// nos links.
+func siteHost(u *url.URL) string {
+	name := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if name == "" {
+		return ""
+	}
+	port := u.Port()
+	if (u.Scheme == "https" && port == "443") || (u.Scheme == "http" && port == "80") {
+		port = ""
+	}
+	if strings.Contains(name, ":") { // IPv6
+		name = "[" + name + "]"
+	}
+	if port != "" {
+		return name + ":" + port
+	}
+	return name
 }
 
 func isLoopback(host string) bool {
@@ -59,7 +84,7 @@ func ParsePageLink(raw, site string) (id string, short bool, err error) {
 	}
 	wrong := fmt.Errorf("o link precisa ser uma página de %s", s.Host)
 	u, perr := url.Parse(strings.TrimSpace(raw))
-	if perr != nil || u.Scheme != s.Scheme || !strings.EqualFold(u.Host, s.Host) {
+	if perr != nil || u.Scheme != s.Scheme || siteHost(u) != siteHost(s) {
 		return "", false, wrong
 	}
 	if m := longPage.FindStringSubmatch(u.Path); m != nil {
