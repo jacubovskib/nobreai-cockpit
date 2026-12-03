@@ -48,6 +48,13 @@ describe('Coluna lateral da história', () => {
     expect(cards).toHaveTextContent('Claude Code de Beto · 1 sessão · US$ 1,50')
   })
 
+  it('item que é o próprio card não aponta para outra página', () => {
+    render(story({ impl: [impl({ id: storyFixture.item.id, key: 'PRD-2', local_key: 'NAC-50' })] }))
+    const cards = bloco('Cards de implementação')
+    expect(within(cards).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(cards).getByText('NAC-50')).toHaveAttribute('title', 'PRD-2')
+  })
+
   it('card bloqueado mostra o bloqueio', () => {
     render(story({ impl: [impl({ sessions: 0, plan: null }, { sessions: [], blocked_by: 'NAC-60', cost_usd: null })] }))
     expect(bloco('Cards de implementação')).toHaveTextContent('0 sessões · bloqueado por NAC-60')
@@ -77,7 +84,7 @@ describe('Coluna lateral da história', () => {
     expect(esf).toHaveTextContent('agente trabalhando 30min · parado esperando o dev 1h00min')
     expect(esf).toHaveTextContent('Tokens')
     expect(esf).toHaveTextContent('36.000')
-    expect(within(esf).getAllByText('parcial')).toHaveLength(2)
+    expect(within(esf).getAllByText('parcial').map((p) => p.title)).toEqual(['parte do custo não é compartilhada', 'parte dos tokens não é compartilhada'])
   })
 
   it('esforço sem active_s não divide', () => {

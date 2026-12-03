@@ -9,7 +9,7 @@ import { Dialogo } from './Actions'
 const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
 const titulo: CSSProperties = { margin: 0, fontSize: 13, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-2)' }
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
-const PARCIAL = <span style={{ ...sub, marginLeft: 6 }}>parcial</span>
+const parcial = (dica: string) => <span title={dica} style={{ ...sub, marginLeft: 6 }}>parcial</span>
 
 export const NOTA_MARKDOWN = 'O markdown leva história, critérios, decisões e perguntas abertas. Cole no ChatGPT, Gemini ou qualquer assistente.'
 export const PRODUTO_VE = 'Sobe para o servidor do time: título, onde parei, plano, decisões, perguntas e custo. Prompts, transcript, comandos e código ficam na máquina do dev.'
@@ -51,7 +51,7 @@ function BarraPlano({ c }: { c: ImplView }) {
   )
 }
 
-function CardImpl({ c, nomeDe, now }: { c: ImplView; nomeDe: (id: number) => string; now: Date }) {
+function CardImpl({ c, proprio, nomeDe, now }: { c: ImplView; proprio: boolean; nomeDe: (id: number) => string; now: Date }) {
   const ag = agente(ultimoAgente(c))
   const dono = c.owner_member_id == null ? '' : nomeDe(c.owner_member_id)
   const quem = ag ? `${ag.nome}${dono ? ` de ${dono}` : ''}` : dono
@@ -61,7 +61,10 @@ function CardImpl({ c, nomeDe, now }: { c: ImplView; nomeDe: (id: number) => str
   return (
     <li style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4, paddingBottom: 8, borderBottom: '1px solid var(--border)' }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
-        <Link to={`/card/${encodeURIComponent(c.key)}`} title={c.key} className="mono" style={{ color: 'var(--text)' }}>{c.local_key || c.key}</Link>
+        {/* O item que é o próprio card (P2) já é esta página: a chave fica como texto. */}
+        {proprio
+          ? <span title={c.key} className="mono">{c.local_key || c.key}</span>
+          : <Link to={`/card/${encodeURIComponent(c.key)}`} title={c.key} className="mono" style={{ color: 'var(--text)' }}>{c.local_key || c.key}</Link>}
         <span style={{ ...sub, marginLeft: 'auto' }}>{estadoTexto(c, now)}</span>
       </div>
       <span style={{ fontSize: 14 }}>{c.title.value}</span>
@@ -116,7 +119,7 @@ function Levar({ s, nomeDe }: { s: StoryView; nomeDe: (id: number) => string }) 
 
 function Custo({ c }: { c: CostView }) {
   if (c.cost_restricted || c.cost_usd == null) return <span style={sub}>{CUSTO_RESTRITO}</span>
-  return <span>{usd(c.cost_usd)}{c.partial && PARCIAL}</span>
+  return <span>{usd(c.cost_usd)}{c.partial && parcial('parte do custo não é compartilhada')}</span>
 }
 
 // Esforço até agora: custo do item (M5), tempo em sessão (M9) e tokens, que seguem o custo (D52).
@@ -136,7 +139,7 @@ function Esforco({ e }: { e: Effort }) {
         <span style={sub}>Tokens</span>
         {e.tokens_restricted ? <span style={sub}>{CUSTO_RESTRITO}</span>
           : e.tokens == null ? <span style={sub}>não compartilhados</span>
-            : <span>{e.tokens.toLocaleString('pt-BR')}{e.tokens_partial && PARCIAL}</span>}
+            : <span>{e.tokens.toLocaleString('pt-BR')}{e.tokens_partial && parcial('parte dos tokens não é compartilhada')}</span>}
       </div>
     </Bloco>
   )
@@ -151,7 +154,7 @@ export function Side({ s, membros, now = new Date() }: { s: StoryView; membros: 
       <Bloco nome="Cards de implementação">
         {s.impl.length === 0 ? <p style={{ ...sub, margin: 0 }}>Nenhum card de implementação ainda.</p> : (
           <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {s.impl.map((c) => <CardImpl key={c.id} c={c} nomeDe={nomeDe} now={now} />)}
+            {s.impl.map((c) => <CardImpl key={c.id} c={c} proprio={c.id === s.item.id} nomeDe={nomeDe} now={now} />)}
           </ul>
         )}
       </Bloco>

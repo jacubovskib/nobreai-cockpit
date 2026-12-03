@@ -59,6 +59,18 @@ describe('Perguntas da história', () => {
     expect(within(item).getByRole('textbox', { name: 'Sua resposta' })).toBeInTheDocument()
   })
 
+  it('recusa do servidor ao responder pergunta do dispositivo aparece', async () => {
+    mockFetch({
+      'POST /api/questions/9/answer': () => ({ status: 409, body: { error: 'disponível quando a descida chegar (plano 2b)' } }),
+      'GET /api/cards/PRD-2/story': story(),
+    })
+    render(story({ questions: [pergunta({ id: 9, card_id: 3, origin: 'agent', asked_by_side: 'dev', from_device: true })] }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Sua resposta' }), 'Sim.')
+    await userEvent.click(screen.getByRole('button', { name: 'Responder e enviar ao card' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('disponível quando a descida chegar (plano 2b)')
+    expect(screen.queryByText(/a caminho/)).not.toBeInTheDocument()
+  })
+
   it('pergunta ao dev espera o dev e não tem campo de resposta', () => {
     mockFetch({})
     render(story({ questions: [pergunta({ author_id: 1, addressed_to: 'dev', card_id: 3 })] }))
@@ -79,12 +91,12 @@ describe('Perguntas da história', () => {
     const md = write.mock.calls[0][0] as string
     expect(md).toContain('# PRD-2 · Recuperar senha')
     expect(md).toContain('- [ ] Link expira')
-    expect(md).toContain('O link vale para qualquer navegador?')
+    expect(md).toContain('## Pergunta para produto\n\nO link vale para qualquer navegador?')
     expect(await screen.findByRole('status')).toHaveTextContent('Copiado')
   })
 
   it('perguntar ao dev vai para o card mais recente', async () => {
-    const fn = mockFetch({ 'POST /api/cards/PRD-4/questions': { status: 201, body: {} }, 'GET /api/cards/PRD-2/story': story() })
+    const fn = mockFetch({ 'POST /api/cards/PRD-4/questions': () => ({ status: 201, body: {} }), 'GET /api/cards/PRD-2/story': story() })
     const recente = impl({ id: 4, key: 'PRD-4', local_key: 'NAC-70' })
     render(story({ questions: [], impl: [recente, impl()] }))
     await userEvent.click(screen.getByRole('button', { name: 'Perguntar ao dev' }))
@@ -95,7 +107,7 @@ describe('Perguntas da história', () => {
   })
 
   it('perguntar ao dev sem card de implementação fica no item', async () => {
-    const fn = mockFetch({ 'POST /api/cards/PRD-2/questions': { status: 201, body: {} }, 'GET /api/cards/PRD-2/story': story() })
+    const fn = mockFetch({ 'POST /api/cards/PRD-2/questions': () => ({ status: 201, body: {} }), 'GET /api/cards/PRD-2/story': story() })
     render(story({ questions: [], impl: [] }))
     await userEvent.click(screen.getByRole('button', { name: 'Perguntar ao dev' }))
     await userEvent.type(screen.getByRole('textbox', { name: 'Pergunta para o dev' }), 'Começa quando?')

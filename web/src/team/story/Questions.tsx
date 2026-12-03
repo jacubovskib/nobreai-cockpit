@@ -11,13 +11,14 @@ const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
 const mini: CSSProperties = { ...btn, minHeight: 30, padding: '0 10px' }
 
 // Card de dispositivo: tem dono; a resposta só chega a ele com a descida (fatia 4).
-const doDispositivo = (c: Card | undefined) => !!c && (c.owner_member_id != null || !!c.local_key)
+const cardDeDispositivo = (c: Card | undefined) => !!c && (c.owner_member_id != null || !!c.local_key)
 const chaveDo = (c: Card | undefined) => c?.local_key || c?.key || ''
 const respondida = (q: Question) => q.answered_at != null || q.answer !== ''
 
 // Markdown para o PO colar no próprio assistente (D18): história, critérios e a pergunta.
 export function markdownDaPergunta(s: StoryView, q: Question): string {
-  return `${s.markdown.trimEnd()}\n\n## Pergunta do agente\n\n${q.text.trim()}\n\nAjude a responder esta pergunta com base na história e nos critérios acima.\n`
+  const titulo = q.from_device || doAgente(q.origin) ? 'Pergunta do agente' : 'Pergunta para produto'
+  return `${s.markdown.trimEnd()}\n\n## ${titulo}\n\n${q.text.trim()}\n\nAjude a responder esta pergunta com base na história e nos critérios acima.\n`
 }
 
 function Pergunta({ s, q, card, nomeDe, poNome, tz, now }: {
@@ -41,7 +42,7 @@ function Pergunta({ s, q, card, nomeDe, poNome, tz, now }: {
       : poNome ? `esperando ${poNome}` : 'esperando produto'
   const aberta = !fechada && q.addressed_to === 'product'
   // A resposta escrita no dispositivo não viaja; a de produto espera a descida (P6).
-  const aCaminho = fechada && doDispositivo(card) && !doAgente(q.answer_origin)
+  const aCaminho = fechada && cardDeDispositivo(card) && !doAgente(q.answer_origin)
 
   async function copiar() {
     setCopia((await copyText(markdownDaPergunta(s, q))) ? 'ok' : 'fail')
