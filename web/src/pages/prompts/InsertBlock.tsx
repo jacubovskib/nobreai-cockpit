@@ -7,9 +7,9 @@ import { blockLabel } from '../terminals/inputModel'
 // InsertBlock: o botão "Inserir bloco" e a busca nos blocos Verificados. Enter
 // escolhe o destacado, setas movem e Esc fecha; quem usa devolve o foco ao
 // editor (onPick e onClose).
-export function InsertBlock({ project, onOpen, onPick, onClose }: {
+export function InsertBlock({ project, global, onPick, onClose }: {
   project: number | null
-  onOpen(): void // antes de abrir: o editor guarda onde está o cursor
+  global: boolean // o prompt vale para todos os projetos
   onPick(id: number): void
   onClose(): void
 }) {
@@ -34,7 +34,7 @@ export function InsertBlock({ project, onOpen, onPick, onClose }: {
   }
 
   if (!open) {
-    return <button type="button" style={btn} onClick={() => { onOpen(); setOpen(true) }}>Inserir bloco</button>
+    return <button type="button" style={btn} onClick={() => setOpen(true)}>Inserir bloco</button>
   }
   return (
     <div role="group" aria-label="Inserir bloco" onKeyDown={onKey} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, border: '1px solid var(--border)', borderRadius: 8, background: 'var(--bg)' }}>
@@ -42,6 +42,7 @@ export function InsertBlock({ project, onOpen, onPick, onClose }: {
         <span style={srOnly}>Buscar bloco Verificado</span>
         <input ref={ref} type="search" style={input} placeholder="Buscar bloco Verificado" value={q} onChange={(e) => { setQ(e.target.value); setActive(0) }} />
       </label>
+      {global && <p style={{ ...muted, margin: 0 }}>Este prompt vale para todos os projetos: um bloco de projeto só aparece nos cards daquele projeto.</p>}
       {q.trim() !== '' && list.length === 0 && !found.isPending && <p style={{ ...muted, margin: 0 }}>Nenhum bloco Verificado encontrado.</p>}
       <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
         {list.map((b, i) => (

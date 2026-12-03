@@ -83,7 +83,7 @@ function Preview({ body, cardKey }: { body: string; cardKey: string }) {
         </p>
         <div style={{ whiteSpace: 'pre-wrap' }}>
           {splitVars(debounced).map((p, i) =>
-            p.isVar && (unknown.includes(varName(p.text)) || !isKnownVar(varName(p.text))) ? (
+            p.isVar && unknown.includes(varName(p.text)) && !isKnownVar(varName(p.text)) ? (
               <span key={i} style={{ color: 'var(--err)', textDecoration: 'underline wavy' }}>{p.text}</span>
             ) : (
               <span key={i}>{p.text}</span>
@@ -124,7 +124,6 @@ function Editor({ initial, isNew, onSaved, onDeleted, onDuplicate }: {
   const [cardKey, setCardKey] = useState('')
   const previewCard = cardKey || cards[0]?.key || ''
   const bodyRef = useRef<HTMLTextAreaElement>(null)
-  const sel = useRef({ start: 0, end: 0 })
   const caret = useRef<number | null>(null) // onde o cursor fica depois de inserir
   const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }))
   const save = useMutation({
@@ -149,13 +148,14 @@ function Editor({ initial, isNew, onSaved, onDeleted, onDuplicate }: {
     bodyRef.current.setSelectionRange(caret.current, caret.current)
     caret.current = null
   }, [d.body])
-  const rememberCursor = () => {
+  // O painel não é modal: o cursor vale o de agora (o textarea desfocado guarda a seleção).
+  const cursor = () => {
     const t = bodyRef.current
-    sel.current = t ? { start: t.selectionStart, end: t.selectionEnd } : { start: d.body.length, end: d.body.length }
+    return t ? { start: t.selectionStart, end: t.selectionEnd } : { start: d.body.length, end: d.body.length }
   }
-  const backToText = () => { bodyRef.current?.focus(); bodyRef.current?.setSelectionRange(sel.current.start, sel.current.start) }
+  const backToText = () => { const t = bodyRef.current; if (t) { const { start, end } = cursor(); t.focus(); t.setSelectionRange(start, end) } }
   const insertBlock = (id: number) => {
-    const r = insertAt(d.body, sel.current.start, sel.current.end, `{{bloco.${id}}}`)
+    const r = insertAt(d.body, cursor().start, cursor().end, `{{bloco.${id}}}`)
     caret.current = r.caret
     set({ body: r.text })
   }
@@ -196,7 +196,7 @@ function Editor({ initial, isNew, onSaved, onDeleted, onDuplicate }: {
           onChange={(e) => set({ body: e.target.value })}
         />
       </label>
-      <InsertBlock project={d.project_id ?? chosenProject?.id ?? null} onOpen={rememberCursor} onPick={insertBlock} onClose={backToText} />
+      <InsertBlock project={d.project_id ?? chosenProject?.id ?? null} global={d.project_id === null} onPick={insertBlock} onClose={backToText} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <span style={muted}>Variáveis disponíveis (preenchidas a partir do card na hora de usar)</span>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

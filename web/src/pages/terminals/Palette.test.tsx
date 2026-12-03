@@ -163,6 +163,7 @@ describe('Palette', () => {
     mount()
     await screen.findByText('Revisar')
     expect(screen.queryByText('Blocos')).toBeNull()
+    expect((fetch as unknown as { mock: { calls: string[][] } }).mock.calls.some(([u]) => u.startsWith('/api/knowledge/blocks'))).toBe(false)
     fireEvent.change(screen.getByLabelText('Buscar', { selector: 'input' }), { target: { value: 'limite' } })
     fireEvent.click(await screen.findByText('#7 Guia › Limites'))
     expect(h.insert).toHaveBeenCalledWith('- texto [Confluence · Guia › Limites · versão 1 · u]')
@@ -178,5 +179,16 @@ describe('Palette', () => {
     fireEvent.change(screen.getByLabelText('Buscar', { selector: 'input' }), { target: { value: 'regra' } })
     await screen.findByText('regra — fazer')
     expect(screen.queryByText('Blocos')).toBeNull()
+  })
+
+  it('a line de várias linhas entra inteira', async () => {
+    const multi = '- primeira\nsegunda linha\n  [Confluence · Guia › Limites · versão 1 · u]'
+    const f = fetch as unknown as ReturnType<typeof vi.fn<(url: string) => Promise<Response>>>
+    const prev = f.getMockImplementation()!
+    f.mockImplementation(async (url) => (url.startsWith('/api/knowledge/blocks') ? json([blk({ line: multi })]) : prev(url)))
+    mount()
+    fireEvent.change(screen.getByLabelText('Buscar', { selector: 'input' }), { target: { value: 'limite' } })
+    fireEvent.click(await screen.findByText('#7 Guia › Limites'))
+    expect(h.insert).toHaveBeenCalledWith(multi)
   })
 })
