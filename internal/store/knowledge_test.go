@@ -121,8 +121,12 @@ func (e *kEnv) count(table string) int {
 func (e *kEnv) checkFTSSync(step string) {
 	e.t.Helper()
 	var missing, extra int
-	e.s.DB.QueryRow(`SELECT count(*) FROM knowledge_blocks WHERE id NOT IN (SELECT rowid FROM knowledge_fts)`).Scan(&missing)
-	e.s.DB.QueryRow(`SELECT count(*) FROM knowledge_fts WHERE rowid NOT IN (SELECT id FROM knowledge_blocks)`).Scan(&extra)
+	if err := e.s.DB.QueryRow(`SELECT count(*) FROM knowledge_blocks WHERE id NOT IN (SELECT rowid FROM knowledge_fts)`).Scan(&missing); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.s.DB.QueryRow(`SELECT count(*) FROM knowledge_fts WHERE rowid NOT IN (SELECT id FROM knowledge_blocks)`).Scan(&extra); err != nil {
+		e.t.Fatal(err)
+	}
 	if fts, bs := e.count("knowledge_fts"), e.count("knowledge_blocks"); fts != bs || missing != 0 || extra != 0 {
 		e.t.Fatalf("%s: fts=%d blocos=%d (sem FTS %d, FTS sobrando %d)", step, fts, bs, missing, extra)
 	}
@@ -187,6 +191,13 @@ func TestKnowledgeSourceAndInterests(t *testing.T) {
 	}
 	if _, err := e.s.AddInterest(domain.KnowledgeInterest{SourceID: e.src, Kind: "label", Value: "  "}, kNow); !errors.Is(err, ErrKnowledge) {
 		t.Fatalf("valor vazio: err = %v", err)
+	}
+	missing := int64(9999)
+	if _, err := e.s.AddInterest(domain.KnowledgeInterest{SourceID: e.src, ProjectID: &missing, Kind: "espaco", Value: "ENG"}, kNow); !errors.Is(err, ErrKnowledge) {
+		t.Fatalf("projeto inexistente: err = %v", err)
+	}
+	if _, err := e.s.AddInterest(domain.KnowledgeInterest{SourceID: missing, Kind: "espaco", Value: "ENG"}, kNow); !errors.Is(err, ErrKnowledge) {
+		t.Fatalf("fonte inexistente: err = %v", err)
 	}
 	full := kNow.Add(time.Hour)
 	if err := e.s.SetInterestStats(in.ID, 12, 3, &full, "falhou"); err != nil {
@@ -490,6 +501,49 @@ func TestDeletedBlockIDNotReused(t *testing.T) {
 		t.Fatalf("ids mantidos v1 = %v, v2 = %v", ids(cur1), ids(cur2))
 	}
 	e.checkFTSSync("bloco apagado")
+}
+
+func TestApplyMovesBlocksAcrossSections(t *testing.T) {
+	e := newKEnv(t)
+	eng := e.interest(nil, "espaco", "ENG")
+	a, b, c, d := kPara("alfa", 300), kPara("beta", 300), kPara("gama", 300), kPara("delta", 300)
+	blk := func(n int, path string, ord int, text string) blocks.Block {
+		return blocks.Block{SectionN: n, SectionPath: path, SectionAnchor: blocks.Anchor(path), Ordinal: ord, Text: text, Hash: blocks.Hash(text)}
+	}
+	// v1: seções 0 e 3 (SectionN com buraco).
+	v1 := []blocks.Block{blk(0, blocks.StartSection, 0, a), blk(0, blocks.StartSection, 1, b), blk(3, "Arquitetura", 0, c), blk(3, "Arquitetura", 1, d)}
+	id := e.apply(e.input("100", 1, "Página", v1, "base", eng.ID), kNow, ApplyNovo)
+	_, cur1, _ := e.doc(id)
+	idOf := map[string]int64{}
+	for _, bl := range cur1 {
+		idOf[bl.Text] = bl.ID
+	}
+	if err := e.s.ArchiveBlock(idOf[a], true); err != nil {
+		t.Fatal(err)
+	}
+
+	// v2: a e b trocam de lugar, d sobe na seção 3 e c vai para a seção 5.
+	v2 := []blocks.Block{blk(0, blocks.StartSection, 0, b), blk(0, blocks.StartSection, 1, a), blk(3, "Arquitetura", 0, d), blk(5, "Arquitetura › Limites", 0, c)}
+	e.apply(e.input("100", 2, "Página", v2, "base", eng.ID), kNow, ApplyAtualizado)
+	_, cur2, _ := e.doc(id)
+	if want := []int64{idOf[b], idOf[a], idOf[d], idOf[c]}; !reflect.DeepEqual(ids(cur2), want) {
+		t.Fatalf("ids = %v, quero %v", ids(cur2), want)
+	}
+	for i, bl := range cur2 {
+		if bl.SectionN != v2[i].SectionN || bl.Ordinal != v2[i].Ordinal || bl.SectionPath != v2[i].SectionPath || bl.SectionAnchor != v2[i].SectionAnchor {
+			t.Fatalf("bloco %d em %d/%d %q, quero %d/%d %q", bl.ID, bl.SectionN, bl.Ordinal, bl.SectionPath, v2[i].SectionN, v2[i].Ordinal, v2[i].SectionPath)
+		}
+	}
+	if !cur2[1].Archived || cur2[0].Archived {
+		t.Fatalf("arquivado não acompanhou o bloco: %v %v", cur2[0].Archived, cur2[1].Archived)
+	}
+	if e.hits("section:limites") != 1 || e.hits("section:arquitetura") != 2 || e.hits(`section:"Início"`) != 2 {
+		t.Fatal("a coluna section do FTS não acompanhou a mudança de seção")
+	}
+	if n := e.hits(`section:limites AND gama0`); n != 1 {
+		t.Fatalf("o bloco movido não está na seção nova no FTS (%d)", n)
+	}
+	e.checkFTSSync("blocos entre seções")
 }
 
 func TestRemoveInterestDryRunCount(t *testing.T) {

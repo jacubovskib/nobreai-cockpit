@@ -137,7 +137,8 @@ func insertInterestTx(q querier, in domain.KnowledgeInterest, now time.Time) (in
 }
 
 // AddInterest grava um item da base. Origem vazia vira base e estado vazio
-// vira ativo. O mesmo item no mesmo escopo dá ErrInterestExists.
+// vira ativo. Fonte ou projeto inexistente dá ErrKnowledge; o mesmo item no
+// mesmo escopo dá ErrInterestExists.
 func (s *Store) AddInterest(in domain.KnowledgeInterest, now time.Time) (domain.KnowledgeInterest, error) {
 	in, err := cleanInterest(in)
 	if err != nil {
@@ -148,6 +149,20 @@ func (s *Store) AddInterest(in domain.KnowledgeInterest, now time.Time) (domain.
 		return in, err
 	}
 	defer tx.Rollback()
+	var ok bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM knowledge_sources WHERE id = ?)`, in.SourceID).Scan(&ok); err != nil {
+		return in, err
+	}
+	if !ok {
+		return in, knowledgeErr("fonte não encontrada")
+	}
+	if in.ProjectID != nil {
+		if _, err := getProjectTx(tx, *in.ProjectID); errors.Is(err, ErrNotFound) {
+			return in, knowledgeErr("projeto não encontrado")
+		} else if err != nil {
+			return in, err
+		}
+	}
 	dup, err := findInterestTx(tx, in)
 	if err != nil {
 		return in, err
