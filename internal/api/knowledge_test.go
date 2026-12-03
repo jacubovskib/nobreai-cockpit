@@ -39,6 +39,9 @@ type kAPI struct {
 	sw        *knowledge.Sweeper
 	credsPath string
 	bodies    []string // corpo de toda resposta de req
+	// logf é o log do cliente, do agendador e do Service: o do teste (só
+	// aparece com -v ou na falha); o teste de vazamento troca por log.Printf.
+	logf func(string, ...any)
 }
 
 func newKnowledgeAPI(t *testing.T) *kAPI {
@@ -54,16 +57,19 @@ func newKnowledgeAPI(t *testing.T) *kAPI {
 	t.Cleanup(hub.Close)
 	f := confluencetest.New(t)
 	f.Auth(kEmail, kToken)
+	a := &kAPI{f: f, logf: t.Logf}
+	logf := func(format string, args ...any) { a.logf(format, args...) }
 	shared := &knowledge.SharedSource{CredsPath: knowledge.DefaultCredsPath(), NewSource: func(c knowledge.Creds) knowledge.Source {
 		cl := confluence.New(c)
 		cl.MinGap = 0
-		cl.Logf = log.Printf
+		cl.Logf = logf
 		return cl
 	}}
-	sw := &knowledge.Sweeper{St: st, Source: shared.Get, IfCurrent: shared.IfCurrent, Publish: hub.Publish, Logf: log.Printf}
-	svc := &knowledge.Service{St: st, Shared: shared, AllowLoopbackHTTP: true, Sweeper: sw, Logf: log.Printf}
-	h := New(st, Deps{Now: func() time.Time { return testNow }, Hub: hub, Knowledge: svc})
-	return &kAPI{testAPI: &testAPI{st: st, h: h, hub: hub}, f: f, svc: svc, sw: sw, credsPath: shared.CredsPath}
+	a.sw = &knowledge.Sweeper{St: st, Source: shared.Get, IfCurrent: shared.IfCurrent, Publish: hub.Publish, Logf: logf}
+	a.svc = &knowledge.Service{St: st, Shared: shared, AllowLoopbackHTTP: true, Sweeper: a.sw, Logf: logf}
+	h := New(st, Deps{Now: func() time.Time { return testNow }, Hub: hub, Knowledge: a.svc})
+	a.testAPI, a.credsPath = &testAPI{st: st, h: h, hub: hub}, shared.CredsPath
+	return a
 }
 
 // req faz a requisição e guarda o corpo da resposta para o teste de vazamento.
@@ -236,6 +242,7 @@ func TestLoginStoresFileNotDB(t *testing.T) {
 	log.SetOutput(logs)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	a := newKnowledgeAPI(t)
+	a.logf = log.Printf // o log de verdade, que o teste lê
 	for i := 1; i <= 3; i++ {
 		a.f.AddPage(confluencetest.FakePage{ID: strconv.Itoa(i), Title: "Página " + strconv.Itoa(i), SpaceKey: "ENG"})
 	}
@@ -443,6 +450,16 @@ func TestAddLinkOtherSite400(t *testing.T) {
 	rec := a.req(t, "POST", "/api/knowledge/interests", map[string]string{"link": "https://outro.atlassian.net/wiki/spaces/ENG/pages/123/X"})
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "o link precisa ser uma página de 127.0.0.1") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	// confluence.json aberto para o grupo: 412 com o comando que corrige.
+	if err := os.Chmod(a.credsPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := a.req(t, "GET", "/api/knowledge/spaces", nil); rec.Code != 412 || !strings.Contains(rec.Body.String(), "rode chmod 600 "+a.credsPath) {
+		t.Fatalf("arquivo aberto: %d %s", rec.Code, rec.Body)
+	}
+	if err := os.Chmod(a.credsPath, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	// Sem login: 412.
 	if rec := a.req(t, "POST", "/api/knowledge/logout", nil); rec.Code != 200 {

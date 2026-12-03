@@ -158,8 +158,10 @@ func (s *Service) Login(ctx context.Context, site, email, token string) (domain.
 	return conn, nil
 }
 
-// Logout apaga confluence.json; a conexão fica sem_credencial (com o site,
-// para a tela dizer qual era) e a curadoria fica.
+// Logout apaga confluence.json; a conexão fica sem_credencial e a curadoria
+// fica. O site é mantido na hora, mas a próxima varredura sem login grava a
+// conexão sem site: quem precisa do site depois do logout lê o da fonte
+// (KnowledgeSource), como a confirmação de apagar a curadoria.
 func (s *Service) Logout() error {
 	now := s.now()
 	return s.Shared.Delete(func() error {

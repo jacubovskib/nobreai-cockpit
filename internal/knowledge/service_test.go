@@ -286,3 +286,27 @@ func TestServiceAddInterestKinds(t *testing.T) {
 		t.Fatalf("label: %+v, %v", label, err)
 	}
 }
+
+// Sem confluence.json, o estado diz sem_credencial mesmo que a última
+// conexão gravada diga ok (o arquivo apagado à mão).
+func TestServiceStatusWithoutFile(t *testing.T) {
+	e := newSweepEnv(t)
+	svc := e.service(false)
+	if err := e.st.PutKnowledgeConnection(domain.KnowledgeConnection{Site: e.f.URL(), Account: "Pessoa", State: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := svc.Status()
+	if err != nil || st.Connection.State != "ok" || st.Installed == nil || st.LastSweep != nil {
+		t.Fatalf("com o arquivo: %+v, %v", st, err)
+	}
+	if err := knowledge.DeleteCreds(e.credsPath); err != nil {
+		t.Fatal(err)
+	}
+	st, err = svc.Status()
+	if err != nil || st.Connection.State != "sem_credencial" || st.Connection.Site != e.f.URL() || st.Connection.Account != "" {
+		t.Fatalf("sem o arquivo: %+v, %v", st.Connection, err)
+	}
+	if c := e.conn(); c.State != "ok" {
+		t.Fatalf("o Status não grava: %+v", c)
+	}
+}
