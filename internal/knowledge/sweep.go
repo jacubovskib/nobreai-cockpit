@@ -771,7 +771,7 @@ func (r *sweepRun) clean(s string) string {
 }
 
 // finish fecha a varredura: estado e erro pela causa, as saídas confirmadas,
-// a limpeza dos 30 dias, a linha, o tópico knowledge, a conexão e a agenda.
+// as páginas sem item, a limpeza dos 30 dias, a linha, o tópico knowledge, a conexão e a agenda.
 func (s *Sweeper) finish(r *sweepRun, err error) {
 	sw := r.sw
 	var nc noCreds
@@ -820,6 +820,13 @@ func (s *Sweeper) finish(r *sweepRun, err error) {
 		if derr != nil {
 			s.logf("conhecimento: tirando as páginas fora da base: %v", derr)
 		}
+		sw.Removed += n
+	}
+	// Rede de segurança: página da base ou de link que ficou sem item nenhum
+	// (o item ou o projeto saiu por outro caminho) sai da curadoria.
+	if n, oerr := s.St.DropOrphans(); oerr != nil {
+		s.logf("conhecimento: tirando as páginas sem item: %v", oerr)
+	} else {
 		sw.Removed += n
 	}
 	if n, perr := s.St.PurgeKnowledge(now); perr != nil {

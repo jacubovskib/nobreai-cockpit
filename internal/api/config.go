@@ -571,7 +571,9 @@ func (s *server) deleteProject(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "projeto não encontrado")
 		return
 	}
-	s.publish("config")
+	// Os itens do Second Brain do projeto saem junto, e as páginas que só eles
+	// cobriam saem da curadoria.
+	s.publish("config", "knowledge")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

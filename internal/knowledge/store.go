@@ -30,6 +30,7 @@ type Store interface {
 	LinkInterest(docID, interestID int64) error
 	UnlinkMissing(interestID int64, keep []string) (unlinked []int64, err error)
 	DropUncovered(docIDs []int64) (removed int, err error)
+	DropOrphans() (removed int, err error)
 	MarkGone(docID int64, reason string, now time.Time) error
 	PurgeKnowledge(now time.Time) (removed int, err error)
 	KnowledgeCounts() (pages, toReview int, err error)

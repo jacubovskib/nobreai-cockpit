@@ -849,6 +849,73 @@ func (s *Store) DropUncovered(docIDs []int64) (removed int, err error) {
 		return 0, err
 	}
 	defer tx.Rollback()
+	if removed, err = dropUncoveredTx(tx, docIDs); err != nil {
+		return 0, err
+	}
+	return removed, tx.Commit()
+}
+
+// DropOrphans é a rede de segurança do fim da varredura: apaga todo documento
+// verificado ou para_revisar, fora da busca, que não tem mais nenhum item (a
+// regra do DropUncovered, sobre a curadoria inteira).
+func (s *Store) DropOrphans() (removed int, err error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	ids, err := orphanDocsTx(tx)
+	if err != nil {
+		return 0, err
+	}
+	if removed, err = dropUncoveredTx(tx, ids); err != nil {
+		return 0, err
+	}
+	return removed, tx.Commit()
+}
+
+// orphanDocsTx lista os documentos verificado ou para_revisar, fora da busca,
+// sem nenhum item.
+func orphanDocsTx(q querier) ([]int64, error) {
+	rows, err := q.Query(`SELECT d.id FROM knowledge_documents d
+		WHERE d.status IN ('verificado', 'para_revisar') AND d.origin <> 'busca'
+		AND NOT EXISTS (SELECT 1 FROM knowledge_document_interests WHERE document_id = d.id) ORDER BY d.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// projectDocsTx lista os documentos ligados a algum item do projeto.
+func projectDocsTx(q querier, projectID int64) ([]int64, error) {
+	rows, err := q.Query(`SELECT DISTINCT di.document_id FROM knowledge_document_interests di
+		JOIN knowledge_interests i ON i.id = di.interest_id WHERE i.project_id = ? ORDER BY di.document_id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// dropUncoveredTx é o DropUncovered dentro de uma transação.
+func dropUncoveredTx(tx querier, docIDs []int64) (removed int, err error) {
 	for _, id := range docIDs {
 		var drop bool
 		err := tx.QueryRow(`SELECT status IN ('verificado', 'para_revisar') AND origin <> 'busca'
@@ -868,7 +935,7 @@ func (s *Store) DropUncovered(docIDs []int64) (removed int, err error) {
 		}
 		removed++
 	}
-	return removed, tx.Commit()
+	return removed, nil
 }
 
 // MarkGone marca a página como sumida da origem (reason é domain.GoneNaoExiste

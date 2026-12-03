@@ -1032,3 +1032,42 @@ func TestSweepErrorsNoToken(t *testing.T) {
 		check("log", l)
 	}
 }
+
+// Rede de segurança do fim da varredura: a página da base que ficou sem item
+// nenhum (por um caminho que não passou pelo DropUncovered) sai da curadoria;
+// a da busca sem item segue o próprio ciclo.
+func TestSweepFinishDropsOrphanPages(t *testing.T) {
+	e, in := engEnv(t)
+	e.sweepOnce("")
+	// Uma página da base que ficou sem item: não está mais no espaço, então a
+	// varredura incremental não a lista de novo.
+	page := func(ext, origin string, interests ...int64) int64 {
+		id, _, err := e.st.ApplyPage(store.PageInput{SourceID: e.src, ExternalID: ext, Title: "Página " + ext, SpaceKey: "ENG",
+			URL: e.f.URL() + "/wiki/spaces/ENG/pages/" + ext, Version: 1, ModifiedAt: t0, Origin: origin,
+			InterestIDs: interests}, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	lost := page("50", "base", in.ID)
+	if _, err := e.st.DB.Exec(`DELETE FROM knowledge_document_interests WHERE document_id = ?`, lost); err != nil {
+		t.Fatal(err)
+	}
+	search := page("99", "busca")
+	e.clk.Add(time.Minute)
+	sw := e.sweepOnce("")
+	if sw.Removed != 1 {
+		t.Errorf("varredura saíram = %d, quer 1", sw.Removed)
+	}
+	docs := e.docs()
+	if _, ok := docs["50"]; ok {
+		t.Error("a página sem item ficou na curadoria")
+	}
+	if d, ok := docs["99"]; !ok || d.ID != search {
+		t.Error("a página da busca sem item saiu")
+	}
+	if len(docs) != 4 {
+		t.Errorf("documentos = %d, quer 4", len(docs))
+	}
+}

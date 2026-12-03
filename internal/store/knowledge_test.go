@@ -1164,3 +1164,74 @@ func TestReviewRemoveFromReviewAndGone(t *testing.T) {
 	}
 	e.checkFTSSync("tirar em revisão e sumida")
 }
+
+// Página que saiu de todos os itens sai da curadoria: apagar o projeto leva os
+// itens dele por cascata, e a página que só eles cobriam sai junto, com os
+// blocos e as linhas do FTS. A coberta também por um item global fica, e a da
+// busca sem item segue o próprio ciclo.
+func TestDeleteProjectDropsOrphanPages(t *testing.T) {
+	e := newKEnv(t)
+	p, err := e.s.CreateProject("solo", "/w/solo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := e.interest(&p.ID, "espaco", "ENG")
+	global := e.interest(nil, "label", "adr")
+	orphan := e.apply(e.input("1", 1, "Só do projeto", kBlocks("zebraorfa texto do projeto"), "base", only.ID), kNow, ApplyNovo)
+	shared := e.apply(e.input("2", 1, "Também global", kBlocks("girafacompartilhada texto"), "base", only.ID, global.ID), kNow, ApplyNovo)
+	search := e.apply(e.input("3", 1, "Da busca", kBlocks("lontrabusca texto"), "busca"), kNow, ApplyParaRevisar)
+
+	if err := e.s.DeleteProject(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := e.s.GetDocument(orphan); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a página só do projeto ficou: %v", err)
+	}
+	var n int
+	if err := e.s.DB.QueryRow(`SELECT count(*) FROM knowledge_blocks WHERE document_id = ?`, orphan).Scan(&n); err != nil || n != 0 {
+		t.Errorf("blocos da página apagada = %d, %v", n, err)
+	}
+	if e.hits("zebraorfa") != 0 {
+		t.Error("o FTS ainda acha o texto da página apagada")
+	}
+	for _, id := range []int64{shared, search} {
+		if _, _, _, err := e.s.GetDocument(id); err != nil {
+			t.Errorf("documento %d saiu: %v", id, err)
+		}
+	}
+	e.checkFTSSync("DeleteProject")
+}
+
+// DropOrphans é a rede de segurança: tira toda página verificada ou para
+// revisar, fora da busca, que ficou sem item; a sumida, a recusada e a da
+// busca ficam.
+func TestDropOrphans(t *testing.T) {
+	e := newKEnv(t)
+	a := e.interest(nil, "espaco", "ENG")
+	lost := e.apply(e.input("1", 1, "Perdida", kBlocks("castorperdido texto"), "base", a.ID), kNow, ApplyNovo)
+	kept := e.apply(e.input("2", 1, "Ligada", kBlocks("texto ligado"), "base", a.ID), kNow, ApplyNovo)
+	gone := e.apply(e.input("3", 1, "Sumida", kBlocks("texto sumido"), "base", a.ID), kNow, ApplyNovo)
+	search := e.apply(e.input("4", 1, "Da busca", kBlocks("texto da busca"), "busca"), kNow, ApplyParaRevisar)
+	if err := e.s.MarkGone(gone, domain.GoneNaoExiste, kNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.DB.Exec(`DELETE FROM knowledge_document_interests WHERE document_id IN (?, ?)`, lost, gone); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := e.s.DropOrphans()
+	if err != nil || removed != 1 {
+		t.Fatalf("DropOrphans = %d, %v; quero 1", removed, err)
+	}
+	if _, _, _, err := e.s.GetDocument(lost); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a página sem item ficou: %v", err)
+	}
+	for _, id := range []int64{kept, gone, search} {
+		if _, _, _, err := e.s.GetDocument(id); err != nil {
+			t.Errorf("documento %d saiu: %v", id, err)
+		}
+	}
+	if e.hits("castorperdido") != 0 {
+		t.Error("o FTS ainda acha o texto apagado")
+	}
+	e.checkFTSSync("DropOrphans")
+}

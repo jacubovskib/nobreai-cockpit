@@ -553,3 +553,28 @@ func TestKnowledgeSettingsValidation(t *testing.T) {
 		t.Fatalf("depois = %+v", got)
 	}
 }
+
+// Apagar o projeto pode tirar páginas da curadoria (as que só os itens dele
+// cobriam): a web ouve o tópico knowledge além do config.
+func TestDeleteProjectPublishesKnowledge(t *testing.T) {
+	a := newTestAPI(t)
+	p, err := a.st.CreateProject("solo", "/w/solo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, stop := a.hub.Subscribe()
+	defer stop()
+	if rec := a.do(t, "DELETE", "/api/projects/"+strconv.FormatInt(p.ID, 10), nil, 0); rec.Code != http.StatusOK {
+		t.Fatalf("delete projeto = %d %s", rec.Code, rec.Body)
+	}
+	seen := map[string]bool{}
+	timeout := time.After(2 * time.Second)
+	for !seen["knowledge"] {
+		select {
+		case k := <-events:
+			seen[k] = true
+		case <-timeout:
+			t.Fatalf("tópicos publicados = %v, quero knowledge", seen)
+		}
+	}
+}
