@@ -58,6 +58,10 @@ func readLiveEnv(t *testing.T) liveEnv {
 	if err != nil || u.Host == "" {
 		t.Fatalf("CONFLUENCE_SITE inválido; use algo como exemplo.atlassian.net")
 	}
+	// http só no próprio computador; fora dele o token iria sem criptografia.
+	if h := u.Hostname(); u.Scheme != "https" && !(u.Scheme == "http" && (h == "127.0.0.1" || h == "localhost")) {
+		t.Fatalf("CONFLUENCE_SITE precisa ser https")
+	}
 	u.Path, u.RawQuery, u.Fragment = "", "", ""
 	e.base = u
 	return e
@@ -190,6 +194,14 @@ func TestLive(t *testing.T) {
 		t.Fatalf("o login falhou; confira site, e-mail e token")
 	} else {
 		report("3 (conta)", ShapeDiff(rec("account.json"), body, AccountPaths))
+		var acc map[string]any
+		if json.Unmarshal(body, &acc) == nil {
+			k := "ausente"
+			if v, ok := acc["displayName"]; ok {
+				k = kind(v)
+			}
+			t.Logf("item 3 (conta): displayName veio como %s (informativo; sem ele o nome é o publicName)", k)
+		}
 	}
 
 	// Item 1: leitura da página em ADF pela API v2.

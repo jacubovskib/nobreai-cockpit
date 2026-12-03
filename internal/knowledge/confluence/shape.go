@@ -11,10 +11,13 @@ import (
 	"strings"
 )
 
-// Caminhos que o decodificador lê em cada resposta. A notação usa ponto
-// entre campos e [] para "cada elemento da lista". A conferência ao vivo e o
-// teste das respostas gravadas usam as mesmas listas; quem mudar o
-// decodificador muda aqui também.
+// Caminhos conferidos em cada resposta: os que o decodificador lê, mais
+// poucos campos que confirmam o tipo de objeto (status, type, representation,
+// limit, size). Só entram campos que a documentação dá como sempre presentes;
+// os anuláveis, como displayName, a conferência ao vivo só registra. A
+// notação usa ponto entre campos e [] para "cada elemento da lista". A
+// conferência ao vivo e o teste das respostas gravadas usam as mesmas
+// listas; quem mudar o decodificador muda aqui também.
 var (
 	// GET /wiki/api/v2/pages/{id}?body-format=atlas_doc_format
 	PagePaths = []string{
@@ -39,7 +42,6 @@ var (
 		"results[].space.key",
 		"results[].version.number",
 		"results[].version.when",
-		"start",
 		"limit",
 		"size",
 		"_links.base",
@@ -47,7 +49,9 @@ var (
 	// Só quando há mais resultados que o limit.
 	SearchNextPaths = []string{"_links.next"}
 	// GET /wiki/rest/api/user/current
-	AccountPaths = []string{"accountId", "publicName", "displayName"}
+	// displayName pode vir nulo pela privacidade da conta; o nome cai no
+	// publicName, que a documentação diz vir sempre.
+	AccountPaths = []string{"accountId", "publicName"}
 	// GET /wiki/api/v2/spaces
 	SpacesPaths = []string{"results[].id", "results[].key", "results[].name", "_links.base"}
 )
