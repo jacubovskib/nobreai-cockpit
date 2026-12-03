@@ -928,11 +928,13 @@ func (s *server) meAnswer(w http.ResponseWriter, r *http.Request, sess domain.Se
 		writeStoreError(w, err, "")
 		return
 	}
-	found := false
-	for _, q := range ct.Questions {
-		found = found || q.ID == in.ID
+	var alvo *domain.Question
+	for i := range ct.Questions {
+		if ct.Questions[i].ID == in.ID {
+			alvo = &ct.Questions[i]
+		}
 	}
-	if !found {
+	if alvo == nil {
 		writeError(w, http.StatusNotFound, "pergunta não encontrada neste card")
 		return
 	}
@@ -942,7 +944,7 @@ func (s *server) meAnswer(w http.ResponseWriter, r *http.Request, sess domain.Se
 	}
 	s.recordEvent(sess.ID, domain.EvAnswer, map[string]any{"id": in.ID, "answer": in.Answer})
 	s.publish("cards")
-	writeJSON(w, http.StatusOK, map[string]any{"id": in.ID, "answer": in.Answer})
+	writeJSON(w, http.StatusOK, map[string]any{"id": in.ID, "answer": in.Answer, "addressed_to": alvo.AddressedTo})
 }
 
 func (s *server) meTest(w http.ResponseWriter, r *http.Request, sess domain.Session, c domain.Card) {
@@ -967,7 +969,8 @@ func (s *server) meTest(w http.ResponseWriter, r *http.Request, sess domain.Sess
 }
 
 // doneProblems lista o que impede o done: "Como testar" vazio ou anterior à
-// última edição de arquivo, e perguntas sem resposta.
+// última edição de arquivo, e perguntas sem resposta. A pergunta para produto
+// não segura o done: a resposta vem do servidor do time.
 func (s *server) doneProblems(c domain.Card) ([]string, error) {
 	var problems []string
 	if strings.TrimSpace(c.HowToTest) == "" {
@@ -991,7 +994,7 @@ func (s *server) doneProblems(c domain.Card) ([]string, error) {
 	}
 	open := 0
 	for _, q := range ct.Questions {
-		if strings.TrimSpace(q.Answer) == "" {
+		if q.OpenForYou() {
 			open++
 		}
 	}

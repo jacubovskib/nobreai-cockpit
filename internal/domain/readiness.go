@@ -132,9 +132,10 @@ func Readiness(c Card, ct Content, live bool, lastEdit *time.Time, s Settings, n
 		case "how_to_test":
 			ok = c.HowToTest != ""
 		case "no_open_questions":
+			// Pergunta para produto não segura a retomada.
 			ok = true
 			for _, q := range ct.Questions {
-				if q.Answer == "" {
+				if q.OpenForYou() {
 					ok = false
 					break
 				}

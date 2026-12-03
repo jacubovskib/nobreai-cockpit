@@ -288,10 +288,14 @@ func (c *cli) answer(args []string) error {
 	if text == "" {
 		return usagef(u)
 	}
-	if err := c.client().AnswerQuestion(ctx(), id, text); err != nil {
+	to, err := c.client().AnswerQuestion(ctx(), id, text)
+	if err != nil {
 		return err
 	}
 	fmt.Fprintln(c.out, "Resposta registrada.")
+	if to == "product" {
+		fmt.Fprintln(c.err, "esta pergunta era para produto; a resposta fecha a pergunta no servidor do time")
+	}
 	return nil
 }
 
@@ -448,14 +452,20 @@ func (c *cli) status() error {
 			fmt.Fprintf(c.out, "  falta: %s\n", it.Label)
 		}
 	}
-	var open []string
+	var open, prod []string
 	for _, q := range k.Content.Questions {
-		if q.Answer == "" {
+		switch {
+		case q.OpenForYou():
 			open = append(open, fmt.Sprintf("- [%d] %s", q.ID, q.Text))
+		case q.ForProduct() && strings.TrimSpace(q.Answer) == "":
+			prod = append(prod, fmt.Sprintf("- [%d] %s", q.ID, q.Text))
 		}
 	}
 	if len(open) > 0 {
 		fmt.Fprintf(c.out, "Perguntas em aberto:\n%s\n", strings.Join(open, "\n"))
+	}
+	if len(prod) > 0 {
+		fmt.Fprintf(c.out, "Perguntas para produto:\n%s\n%s\n", strings.Join(prod, "\n"), resume.NotaProduto)
 	}
 	if plan := resume.PlanSection(k.Content.Plan); plan != "" {
 		fmt.Fprintf(c.out, "Plano:\n%s\n", plan)

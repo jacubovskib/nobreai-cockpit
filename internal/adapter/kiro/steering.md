@@ -49,7 +49,7 @@ Quando o contexto trouxer a frase "NobreAI Cockpit: esta pasta não está cadast
 - `nobre plan docs/plan-oauth.md --task "callback" --task "refresh token"`: liga o plano ao card e registra as tarefas em ordem; rode de novo quando o plano mudar (as tarefas de mesmo título mantêm o estado). Informe `--risco` ao registrar: `baixo` para mudança conhecida, pequena e com testes; `medio` para várias partes ou algo novo no repositório; `alto` para incerteza técnica, migração ou dependência externa. Sem `--risco`, o risco anterior fica.
 - `nobre task 2 andamento`: muda o estado da tarefa 2 (`a-fazer`, `andamento`, `revisao`, `concluida`).
 - `nobre ask "Usar cookie ou localStorage para o token?"`: registra uma pergunta que precisa do usuário.
-- `nobre ask --produto "O critério de aceite inclui login social?"`: use quando a decisão é de produto (escopo, critério de aceite, prioridade) e o card está ligado ao servidor do time; a pergunta aparece para produto no servidor.
+- `nobre ask --produto "O critério de aceite inclui login social?"`: use quando a decisão é de produto (escopo, critério de aceite, prioridade) e o card está ligado ao servidor do time; a pergunta aparece para produto no servidor, a resposta vem de lá e ela não segura o `nobre done`.
 - `nobre answer 4 "cookie httpOnly"`: responde a pergunta 4 do card (os ids aparecem em `nobre ask`, `nobre status` e no pacote de retomada como `- [4] <texto>`).
 - `nobre block NAC-4 --why "precisa do merge do NAC-4"`: marca que este card só continua depois do NAC-4 (o board mostra "bloqueado por NAC-4"); `nobre block --clear` remove.
 - `nobre branch feat/oauth`: informa o branch de trabalho do card; rode ao criar ou entrar no branch ou worktree do card. Recusa o branch base do projeto.

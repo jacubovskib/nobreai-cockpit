@@ -293,9 +293,14 @@ func (c *Client) Ask(ctx context.Context, text string, toProduct bool) (domain.Q
 	return q, err
 }
 
-// AnswerQuestion registra a resposta de uma pergunta do card da sessão.
-func (c *Client) AnswerQuestion(ctx context.Context, id int64, answer string) error {
-	return c.Do(ctx, "POST", "/api/me/answer", map[string]any{"id": id, "answer": answer}, nil)
+// AnswerQuestion registra a resposta de uma pergunta do card da sessão e
+// devolve o destino da pergunta ("dev" ou "product"; vazio num daemon antigo).
+func (c *Client) AnswerQuestion(ctx context.Context, id int64, answer string) (addressedTo string, err error) {
+	var out struct {
+		AddressedTo string `json:"addressed_to"`
+	}
+	err = c.Do(ctx, "POST", "/api/me/answer", map[string]any{"id": id, "answer": answer}, &out)
+	return out.AddressedTo, err
 }
 
 // Block marca o card que bloqueia o card da sessão (key vazia limpa) e devolve o card.

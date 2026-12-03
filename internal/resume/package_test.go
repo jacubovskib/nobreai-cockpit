@@ -48,6 +48,25 @@ func TestBuildPackageOrderAndOmissions(t *testing.T) {
 	}
 }
 
+// Pergunta para produto tem seção própria, depois das perguntas ao usuário.
+func TestBuildProductQuestionsSection(t *testing.T) {
+	c, ct := fixture()
+	ct.Questions = []domain.Question{
+		{ID: 1, Text: "rodo a migração?"},
+		{ID: 2, Text: "qual cor?", AddressedTo: "product"},
+		{ID: 3, Text: "feita?", AddressedTo: "product", Answer: "sim"},
+	}
+	out := Build(c, ct, nil, nil, "")
+	want := "## Perguntas em aberto\n- [1] rodo a migração?\n\n## Perguntas para produto\n- [2] qual cor?\n\n" + NotaProduto + "\n"
+	if !strings.Contains(out, want) || strings.Contains(out, "feita?") {
+		t.Fatalf("faltou %q em:\n%s", want, out)
+	}
+	ct.Questions = ct.Questions[1:2]
+	if out := Build(c, ct, nil, nil, ""); strings.Contains(out, "## Perguntas em aberto") || !strings.Contains(out, "- [2] qual cor?") {
+		t.Fatalf("só produto:\n%s", out)
+	}
+}
+
 func TestBuildEmptyWhereStopped(t *testing.T) {
 	out := Build(domain.Card{Key: "NAC-1", Title: "T"}, domain.Content{}, nil, []store.Total{}, "2 files changed")
 	if !strings.Contains(out, "## Onde parei\n(não registrado)") || !strings.Contains(out, "2 files changed") {

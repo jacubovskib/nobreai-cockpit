@@ -3,6 +3,7 @@ package domain
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 )
 
@@ -170,6 +171,13 @@ type Question struct {
 	AskedAt     time.Time  `json:"asked_at"`
 	AnsweredAt  *time.Time `json:"answered_at"`
 }
+
+// ForProduct diz se a pergunta é para produto: a resposta vem do servidor do time.
+func (q Question) ForProduct() bool { return q.AddressedTo == "product" }
+
+// OpenForYou diz se a pergunta espera quem usa o Cockpit local: sem resposta e
+// não endereçada a produto. Só essas seguram o done e contam em "aguardando você".
+func (q Question) OpenForYou() bool { return strings.TrimSpace(q.Answer) == "" && !q.ForProduct() }
 
 type UsageRow struct {
 	SessionID  string `json:"session_id"`

@@ -186,7 +186,7 @@ func TestMeAnswerOwnCardQuestion(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("answer = %d %s", rec.Code, rec.Body)
 	}
-	if got := decode[map[string]any](t, rec); got["id"] != q["id"] || got["answer"] != "cookie" {
+	if got := decode[map[string]any](t, rec); got["id"] != q["id"] || got["answer"] != "cookie" || got["addressed_to"] != "dev" {
 		t.Fatalf("resposta = %v", got)
 	}
 	ct, _ := a.st.CardContent(c.ID)
@@ -202,6 +202,21 @@ func TestMeAnswerOwnCardQuestion(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("eventos answer = %d (%+v)", n, evs)
+	}
+}
+
+// A resposta diz o destino da pergunta: o nobre answer avisa quando era para produto.
+func TestMeAnswerProductQuestionTellsDestination(t *testing.T) {
+	a := newTestAPI(t)
+	c := a.card(t)
+	a.liveSession(t, "claude:s", 4242, c.Key)
+	q, err := a.st.AddQuestion(domain.Question{CardID: c.ID, Text: "qual cor?", AddressedTo: "product"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := a.do(t, "POST", "/api/me/answer", map[string]any{"id": q.ID, "answer": "azul"}, 4242)
+	if got := decode[map[string]any](t, rec); rec.Code != http.StatusOK || got["addressed_to"] != "product" {
+		t.Fatalf("code = %d %v", rec.Code, got)
 	}
 }
 
@@ -300,6 +315,21 @@ func TestMeDoneRefusesOpenQuestion(t *testing.T) {
 	q, _ := a.st.AddQuestion(domain.Question{CardID: c.ID, Text: "?"})
 	a.wantDoneRefused(t, c, nil, "1 pergunta(s) sem resposta: responda com nobre answer <id>")
 	if err := a.st.AnswerQuestion(q.ID, "sim", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if rec := a.do(t, "POST", "/api/me/done", nil, 4242); rec.Code != http.StatusOK {
+		t.Fatalf("code = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Pergunta para produto não segura o done: a resposta vem do servidor do time.
+func TestMeDoneIgnoresProductQuestion(t *testing.T) {
+	a := newTestAPI(t)
+	c := a.doingCard(t)
+	if rec := a.do(t, "POST", "/api/me/test", map[string]string{"text": "go test"}, 4242); rec.Code != http.StatusOK {
+		t.Fatalf("test = %d %s", rec.Code, rec.Body)
+	}
+	if _, err := a.st.AddQuestion(domain.Question{CardID: c.ID, Text: "qual cor?", AddressedTo: "product"}); err != nil {
 		t.Fatal(err)
 	}
 	if rec := a.do(t, "POST", "/api/me/done", nil, 4242); rec.Code != http.StatusOK {

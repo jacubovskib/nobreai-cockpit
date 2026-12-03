@@ -112,6 +112,11 @@ func TestReadiness(t *testing.T) {
 		if r := Readiness(full, ct, true, nil, s2, now); !r.Ready || r.Total != 6 {
 			t.Fatalf("r = %+v", r)
 		}
+		// Pergunta para produto não segura: a resposta vem do servidor do time.
+		ct.Questions = []Question{{Text: "?", AddressedTo: "product"}}
+		if r := Readiness(full, ct, true, nil, s2, now); !r.Ready || r.Total != 6 {
+			t.Fatalf("r = %+v", r)
+		}
 	})
 }
 

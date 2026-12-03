@@ -133,13 +133,20 @@ func BuildWith(c domain.Card, project string, ct domain.Content, sessions []doma
 	}
 	section("Arquivos essenciais", strings.Join(files, "\n"))
 
-	var qs []string
+	var qs, prod []string
 	for _, q := range ct.Questions {
-		if q.Answer == "" {
+		switch {
+		case q.OpenForYou():
 			qs = append(qs, fmt.Sprintf("- [%d] %s", q.ID, q.Text))
+		case q.ForProduct() && strings.TrimSpace(q.Answer) == "":
+			prod = append(prod, fmt.Sprintf("- [%d] %s", q.ID, q.Text))
 		}
 	}
 	section("Perguntas em aberto", strings.Join(qs, "\n"))
+	if len(prod) > 0 {
+		prod = append(prod, "", NotaProduto)
+	}
+	section("Perguntas para produto", strings.Join(prod, "\n"))
 
 	section("Como testar", c.HowToTest)
 
@@ -149,6 +156,9 @@ func BuildWith(c domain.Card, project string, ct domain.Content, sessions []doma
 	section("Desde a última sessão", diffStat)
 	return b.String()
 }
+
+// NotaProduto fecha a lista de perguntas para produto: o dev não responde.
+const NotaProduto = "A resposta vem do servidor do time; não precisa responder aqui."
 
 // firstLine é a primeira linha não vazia do texto.
 func firstLine(s string) string {

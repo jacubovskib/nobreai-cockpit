@@ -224,8 +224,9 @@ func (s *server) cardSummary(c domain.Card, byCard map[string]store.Total, teamK
 		last = *sum.LastActivityAt
 	}
 	in := domain.SignalInput{Column: c.Column, LastActivity: last, Now: s.now(), BlockedBy: c.BlockedBy}
+	// Pergunta para produto não espera você: a resposta vem do servidor do time.
 	for _, q := range ct.Questions {
-		if q.Answer == "" {
+		if q.OpenForYou() {
 			in.OpenQuestions++
 		}
 	}
