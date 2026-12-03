@@ -33,6 +33,9 @@ type Client struct {
 	HC                 *http.Client
 	MinGap             time.Duration
 	Logf               func(string, ...any)
+	// AllowLoopbackHTTP aceita link de página em http://127.0.0.1 ou
+	// localhost (NOBRE_CONFLUENCE_INSECURE_LOOPBACK=1, o simulado).
+	AllowLoopbackHTTP bool
 
 	now func() time.Time // relógio do cache de espaços; nil = time.Now
 
@@ -448,7 +451,9 @@ func (c *Client) Page(ctx context.Context, id string) (knowledge.Page, error) {
 }
 
 // pageURL junta _links.base e _links.webui numa URL absoluta, sem âncora.
-// Sem base, usa o site + /wiki.
+// Sem base, usa o site + /wiki. Só vale link do próprio site (siteLink): fora
+// disso a página entra sem link (""), porque a web e os agentes abririam o
+// endereço como veio.
 func (c *Client) pageURL(base, webui string) (string, error) {
 	if webui == "" {
 		return "", badShape(http.StatusOK)
@@ -464,7 +469,28 @@ func (c *Client) pageURL(base, webui string) (string, error) {
 	if err != nil || !u.IsAbs() || u.Host == "" {
 		return "", badShape(http.StatusOK)
 	}
+	if !c.siteLink(u) {
+		c.logf("confluence: link de página fora do site; a página fica sem link")
+		return "", nil
+	}
 	return s, nil
+}
+
+// siteLink: o host (com a porta) é o do site configurado, e o esquema é
+// https, ou http em 127.0.0.1/localhost com AllowLoopbackHTTP.
+func (c *Client) siteLink(u *url.URL) bool {
+	site, err := url.Parse(c.Base)
+	if err != nil || !strings.EqualFold(u.Host, site.Host) {
+		return false
+	}
+	switch u.Scheme {
+	case "https":
+		return true
+	case "http":
+		h := u.Hostname()
+		return c.AllowLoopbackHTTP && (h == "127.0.0.1" || strings.EqualFold(h, "localhost"))
+	}
+	return false
 }
 
 // spaceKeyFor dá a chave do spaceId pela lista de espaços em memória. Lê a

@@ -85,6 +85,7 @@ func newSweepEnv(t *testing.T) *sweepEnv {
 	e.shared = &knowledge.SharedSource{CredsPath: e.credsPath, NewSource: func(c knowledge.Creds) knowledge.Source {
 		cl := confluence.New(c)
 		cl.MinGap = 0
+		cl.AllowLoopbackHTTP = true
 		cl.Logf = e.logf
 		return flaky{cl, e}
 	}}
@@ -480,6 +481,33 @@ func TestSweepRereadsGone(t *testing.T) {
 	}
 	if d := e.docs()["1"]; d.Status != domain.DocVerificado {
 		t.Errorf("página 1 = %+v, quer de volta a verificada", d)
+	}
+}
+
+// TestSweepUndoBringsOldPageBack: uma página antiga (fora da janela da
+// incremental) tirada da curadoria e desfeita volta na próxima varredura, sem
+// esperar a conferência completa do dia (FullEvery).
+func TestSweepUndoBringsOldPageBack(t *testing.T) {
+	e, _ := engEnv(t)
+	e.page("9", "Manual antigo", "ENG", 90*24*time.Hour)
+	e.sweepOnce("")
+	d := e.docs()["9"]
+	if d.Status != domain.DocVerificado {
+		t.Fatalf("página 9 = %+v, quer verificada na primeira varredura", d)
+	}
+	for _, action := range []string{"tirar", "desfazer"} {
+		if err := e.st.ReviewDocument(d.ID, action, nil, t0); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+	}
+	e.clk.Add(time.Hour)
+	sw := e.sweepOnce("")
+	got, ok := e.docs()["9"]
+	if !ok || got.Status != domain.DocVerificado {
+		t.Fatalf("depois de desfazer, a página 9 não voltou (%+v, varredura %+v)", got, sw)
+	}
+	if cql := e.f.CQLs()[len(e.f.CQLs())-1]; strings.Contains(cql, "lastmodified >=") {
+		t.Errorf("a conferência depois de desfazer precisa ser completa: %s", cql)
 	}
 }
 

@@ -62,6 +62,7 @@ func newKnowledgeAPI(t *testing.T) *kAPI {
 	shared := &knowledge.SharedSource{CredsPath: knowledge.DefaultCredsPath(), NewSource: func(c knowledge.Creds) knowledge.Source {
 		cl := confluence.New(c)
 		cl.MinGap = 0
+		cl.AllowLoopbackHTTP = true
 		cl.Logf = logf
 		return cl
 	}}

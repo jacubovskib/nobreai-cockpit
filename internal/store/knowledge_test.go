@@ -517,6 +517,33 @@ func TestReviewRemoveThenSweepIgnores(t *testing.T) {
 	e.apply(e.input("100", 2, "Página", kBlocks(v1Texts("beta")...), "base", eng.ID), kNow, ApplyNovo)
 }
 
+// TestReviewUndoForcesFullCheck: Desfazer limpa o last_full_at dos itens que
+// cobriam a página, e só deles. Assim a próxima varredura confere esses itens
+// por inteiro e lê de novo até a página antiga, que a incremental não lista.
+func TestReviewUndoForcesFullCheck(t *testing.T) {
+	e := newKEnv(t)
+	eng := e.interest(nil, "espaco", "ENG")
+	ops := e.interest(nil, "espaco", "OPS")
+	other := e.interest(nil, "label", "adr")
+	for _, in := range []domain.KnowledgeInterest{eng, ops, other} {
+		at := kNow
+		if err := e.s.SetInterestStats(in.ID, 1, 0, &at, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := e.apply(e.input("100", 1, "Página", kBlocks(v1Texts("alfa")...), "base", eng.ID, ops.ID), kNow, ApplyNovo)
+	e.review(id, "tirar")
+	e.review(id, "desfazer")
+	for _, in := range []domain.KnowledgeInterest{eng, ops} {
+		if got, _ := e.s.GetInterest(in.ID); got.LastFullAt != nil {
+			t.Errorf("item %s: last_full_at = %v, quer nulo depois de desfazer", in.Value, got.LastFullAt)
+		}
+	}
+	if got, _ := e.s.GetInterest(other.ID); got.LastFullAt == nil {
+		t.Error("item que não cobria a página perdeu o last_full_at")
+	}
+}
+
 func TestReviewApproveCreatesLinkInterest(t *testing.T) {
 	e := newKEnv(t)
 	id := e.apply(e.input("200", 5, "Achada", kBlocks(v1Texts("beta")[:2]...), "busca"), kNow, ApplyParaRevisar)

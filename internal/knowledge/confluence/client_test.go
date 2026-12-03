@@ -1,6 +1,7 @@
 package confluence
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -39,6 +40,7 @@ func newFake(t *testing.T) *confluencetest.Fake {
 func clientFor(base string) *Client {
 	c := New(knowledge.Creds{Site: base, Email: testEmail, Token: testToken})
 	c.MinGap = 0
+	c.AllowLoopbackHTTP = true // o simulado e o servidor de teste são http://127.0.0.1
 	return c
 }
 
@@ -91,7 +93,8 @@ func recordedServer(t *testing.T) (*httptest.Server, *[]url.Values) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/wiki/api/v2/pages/12" && r.URL.Query().Get("body-format") == "atlas_doc_format":
-			w.Write(recorded(t, "page.json"))
+			// O link gravado é do site de exemplo; aqui o site é este servidor.
+			w.Write(bytes.ReplaceAll(recorded(t, "page.json"), []byte("https://exemplo.atlassian.net"), []byte("http://"+r.Host)))
 		case r.URL.Path == "/wiki/api/v2/spaces":
 			w.Write(recorded(t, "spaces.json"))
 		case r.URL.Path == "/wiki/rest/api/user/current":
@@ -131,7 +134,7 @@ func TestClientDecodesRecorded(t *testing.T) {
 	if p.PageRef != wantRef {
 		t.Errorf("PageRef = %+v, quer %+v", p.PageRef, wantRef)
 	}
-	if p.URL != "https://exemplo.atlassian.net/wiki/spaces/ENG/pages/12/Guia+de+deploy" {
+	if p.URL != srv.URL+"/wiki/spaces/ENG/pages/12/Guia+de+deploy" {
 		t.Errorf("URL = %q", p.URL)
 	}
 	var doc struct {
@@ -714,5 +717,62 @@ func TestClientLockWaitHonorsContext(t *testing.T) {
 	release <- struct{}{}
 	if err := <-first; err != nil {
 		t.Errorf("a primeira falhou: %v", err)
+	}
+}
+
+// TestPageURLOnlyFromSite: o link da página só vale com o host do site
+// configurado e com https (ou http em 127.0.0.1/localhost, com
+// AllowLoopbackHTTP). Fora disso a página fica sem link, sem erro.
+func TestPageURLOnlyFromSite(t *testing.T) {
+	cloud := New(knowledge.Creds{Site: "https://exemplo.atlassian.net"})
+	loop := New(knowledge.Creds{Site: "http://127.0.0.1:8080"})
+	loop.AllowLoopbackHTTP = true
+	loopOff := New(knowledge.Creds{Site: "http://127.0.0.1:8080"})
+	const webui = "/spaces/ENG/pages/12/Guia"
+	cases := []struct {
+		name string
+		c    *Client
+		base string
+		want string
+	}{
+		{"https do site", cloud, "https://exemplo.atlassian.net/wiki", "https://exemplo.atlassian.net/wiki" + webui},
+		{"host em maiúsculas", cloud, "https://EXEMPLO.atlassian.net/wiki", "https://EXEMPLO.atlassian.net/wiki" + webui},
+		{"sem base usa o site", cloud, "", "https://exemplo.atlassian.net/wiki" + webui},
+		{"outro host", cloud, "https://outro.atlassian.net/wiki", ""},
+		{"host parecido", cloud, "https://exemplo.atlassian.net.mal.com/wiki", ""},
+		{"http no site de nuvem", cloud, "http://exemplo.atlassian.net/wiki", ""},
+		{"javascript", cloud, "javascript://exemplo.atlassian.net/wiki", ""},
+		{"loopback com a opção", loop, "http://127.0.0.1:8080/wiki", "http://127.0.0.1:8080/wiki" + webui},
+		{"loopback em outra porta", loop, "http://127.0.0.1:9090/wiki", ""},
+		{"loopback sem a opção", loopOff, "http://127.0.0.1:8080/wiki", ""},
+	}
+	for _, tc := range cases {
+		got, err := tc.c.pageURL(tc.base, webui)
+		if err != nil {
+			t.Errorf("%s: err = %v", tc.name, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s: pageURL = %q, quer %q", tc.name, got, tc.want)
+		}
+	}
+	// webui vazio continua sendo resposta fora do formato.
+	if _, err := cloud.pageURL("", ""); err == nil {
+		t.Error("webui vazio devia dar erro")
+	}
+}
+
+// TestClientPageForeignLink: a página com link de outro host entra sem link.
+func TestClientPageForeignLink(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(bytes.ReplaceAll(recorded(t, "page.json"), []byte("https://exemplo.atlassian.net"), []byte("https://outro.exemplo.com")))
+	}))
+	t.Cleanup(srv.Close)
+	p, err := clientFor(srv.URL).Page(context.Background(), "12")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.URL != "" || p.Title != "Guia de deploy" {
+		t.Errorf("página = %q com URL %q, quer sem link", p.Title, p.URL)
 	}
 }

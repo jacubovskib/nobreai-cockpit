@@ -35,6 +35,7 @@ func fixture(t *testing.T) (*confluencetest.Fake, *confluence.Client) {
 	f.AddPage(confluencetest.FakePage{ID: "20", Title: "ADR de operações", SpaceKey: "OPS", Labels: []string{"adr"}, Modified: t0.Add(3 * time.Hour)})
 	c := confluence.New(knowledge.Creds{Site: f.URL(), Email: "pessoa@exemplo.com", Token: "tok"})
 	c.MinGap = 0
+	c.AllowLoopbackHTTP = true
 	return f, c
 }
 
@@ -223,6 +224,7 @@ func TestFakeHTTPControls(t *testing.T) {
 	defer f.Close()
 	c := confluence.New(knowledge.Creds{Site: f.URL(), Email: "pessoa@exemplo.com", Token: "tok"})
 	c.MinGap = 0
+	c.AllowLoopbackHTTP = true
 	ctx := context.Background()
 
 	if s := post(t, f.URL()+"/_fake/bump?id=12"); s != http.StatusOK {

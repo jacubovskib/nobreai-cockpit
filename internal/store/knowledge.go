@@ -951,7 +951,10 @@ func (s *Store) PurgeKnowledge(now time.Time) (removed int, err error) {
 //     página (um igual que já existe passa a link e ativo), liga e volta para
 //     verificado com a referência;
 //   - recusar (só fora_da_base): recusado, sem blocos;
-//   - desfazer (só recusado): apaga a linha, e a próxima varredura lê a página.
+//   - desfazer (só recusado): apaga a linha e limpa o last_full_at dos itens
+//     que cobriam a página. A próxima varredura confere esses itens por
+//     inteiro e lê a página de novo, mesmo uma antiga, que a incremental não
+//     lista. A página de busca sem item não volta sozinha.
 //
 // Ação desconhecida ou fora do estado dá ErrKnowledge. expectVersion, quando
 // não é nil, é a versão que o usuário viu (a pendente, quando há uma; senão a
@@ -1035,6 +1038,10 @@ func (s *Store) ReviewDocument(id int64, action string, expectVersion *int, now 
 	case "desfazer":
 		if d.Status != domain.DocRecusado {
 			return knowledgeErr("só uma página tirada da curadoria pode ser desfeita")
+		}
+		if _, err := tx.Exec(`UPDATE knowledge_interests SET last_full_at = NULL
+			WHERE id IN (SELECT interest_id FROM knowledge_document_interests WHERE document_id = ?)`, id); err != nil {
+			return err
 		}
 		if err := deleteDocTx(tx, id); err != nil {
 			return err

@@ -198,8 +198,13 @@ func run(dbPath string, seedDemo bool) error {
 	var sweeper *knowledge.Sweeper
 	var kservice *knowledge.Service
 	if !seedDemo {
+		loopbackHTTP := os.Getenv("NOBRE_CONFLUENCE_INSECURE_LOOPBACK") == "1"
 		shared := &knowledge.SharedSource{CredsPath: knowledge.DefaultCredsPath(),
-			NewSource: func(c knowledge.Creds) knowledge.Source { return confluence.New(c) }}
+			NewSource: func(c knowledge.Creds) knowledge.Source {
+				cl := confluence.New(c)
+				cl.AllowLoopbackHTTP = loopbackHTTP
+				return cl
+			}}
 		sweeper = &knowledge.Sweeper{St: st, Source: shared.Get, IfCurrent: shared.IfCurrent, Now: time.Now,
 			Publish: hub.Publish, Logf: log.Printf}
 		// A pergunta roda o agente na pasta do conhecimento (os hooks dela são
@@ -215,7 +220,7 @@ func run(dbPath string, seedDemo bool) error {
 		// A pergunta em andamento para (e o agente morre) antes do st.Close.
 		defer asker.Close()
 		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Asker: asker, Now: time.Now, Logf: log.Printf,
-			AllowLoopbackHTTP: os.Getenv("NOBRE_CONFLUENCE_INSECURE_LOOPBACK") == "1"}
+			AllowLoopbackHTTP: loopbackHTTP}
 	}
 	handler := api.New(st, api.Deps{
 		Team:        apiTeam,
