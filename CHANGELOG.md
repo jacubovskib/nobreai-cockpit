@@ -55,6 +55,9 @@ Como escrever:
   de confiar na curadoria, rode `bash scripts/conferir-confluence.sh` com uma
   conta de teste: ele só faz leituras e confere as respostas gravadas.
   (NAC-78)
+- As perguntas pelo `claude -p` e pelo Kiro foram conferidas com saídas
+  gravadas e uma rodada real do Kiro; o `claude -p` não rodou de verdade de
+  ponta a ponta. (NAC-78)
 
 ## v0.4.0 — 2026-12-03
 

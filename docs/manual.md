@@ -353,7 +353,9 @@ ela e deixa os agentes consultarem só o que você aprovou.
 > foi montado pela documentação e testado contra um Confluence simulado.
 > Antes de confiar na curadoria, rode `bash scripts/conferir-confluence.sh`
 > com uma conta de teste. O script só faz leituras, lê o token sem eco e não
-> o grava em arquivo.
+> o grava em arquivo. As perguntas pelo `claude -p` e pelo Kiro foram
+> conferidas com saídas gravadas e uma rodada real do Kiro; o `claude -p` não
+> rodou de verdade de ponta a ponta.
 
 1. **Login, pelo terminal:** `nobre conhecimento login` pede o site
    (`empresa.atlassian.net`), o e-mail e um API token (crie em
@@ -372,15 +374,19 @@ ela e deixa os agentes consultarem só o que você aprovou.
    curadoria continua servindo, e o pé da página mostra `sem conexão desde`.
 4. **Revisar:** a página que mudou muito vai para **Revisar** e sai de tudo o
    que vai para os agentes até você clicar em **Aceitar a versão nova**.
-5. **Pergunte:** o Claude Code (ou o Kiro) responde só com os blocos da
-   curadoria e cita cada um. Os blocos citados vão para um pacote, e **Ver o
+5. **Pergunte:** o Claude Code (ou o Kiro) responde só com os blocos que o
+   Cockpit mandou e cita cada um. Com **Só blocos verificados entram na
+   resposta** desligado (o padrão), a resposta também pode usar blocos Para
+   revisar. Quando a curadoria acha poucos blocos, ou com **Buscar também no
+   Confluence**, o Cockpit lê algumas páginas no Confluence, e elas entram na
+   curadoria como Para revisar. Os blocos citados vão para um pacote, e **Ver o
    que o agente lê** mostra o texto exato. Do pacote, o texto vai para
    **Pôr na barra do terminal**, **Salvar em Prompts** (com as linhas
    `{{bloco.N}}`) ou **Copiar o texto**.
 
 Os agentes consultam sozinhos com `nobre blocos <termos>`. O início da sessão
-só diz quantas páginas a curadoria tem. Pacote, prompt, `nobre blocos` e o
-início da sessão entregam só blocos de páginas Verificadas.
+entrega só a contagem de páginas e as chaves dos espaços, nenhum bloco.
+Pacote, prompt e `nobre blocos` entregam só blocos de páginas Verificadas.
 
 A curadoria e o login ficam só nesta máquina, e nada vai para o servidor do
 time. O `make uninstall` não apaga o banco nem o `confluence.json`. Para tirar
@@ -405,7 +411,7 @@ Comandos para o agente (dentro de uma sessão):
 | `nobre branch <nome>` | Informa o branch de trabalho do card |
 | `nobre test "<como testar>"` | Registra como testar |
 | `nobre done [--force]` | Marca o card como pronto para revisão |
-| `nobre blocos <termos>` / `nobre blocos <id>` / `nobre blocos --pagina <id>` | Lista os blocos Verificados do Second Brain que valem para esta sessão; com o id, imprime o bloco no formato que o agente lê; com `--pagina`, a página inteira do bloco |
+| `nobre blocos <termos>` / `nobre blocos <id>` / `nobre blocos --pagina <id>` | Lista os blocos Verificados do Second Brain que valem para esta sessão; com o id (com ou sem `#`, como a lista mostra), imprime o bloco no formato que o agente lê; com `--pagina`, a página inteira do bloco |
 | `nobre status` | Mostra o card e o que falta para o handoff |
 
 Comandos de administração:
