@@ -1,0 +1,32 @@
+{
+ "version": 1,
+ "type": "doc",
+ "content": [
+  {"type": "paragraph", "content": [
+   {"type": "text", "text": "Fale com "},
+   {"type": "mention", "attrs": {"id": "ABCDE-12345", "text": "@Maria", "accessLevel": "CONTAINER"}},
+   {"type": "text", "text": " sobre o deploy"}
+  ]},
+  {"type": "paragraph", "content": [
+   {"type": "text", "text": "Estado: "},
+   {"type": "status", "attrs": {"text": "Em andamento", "color": "yellow", "localId": "abcdef12-abcd-abcd-abcd-abcdef123456"}}
+  ]},
+  {"type": "paragraph", "content": [
+   {"type": "text", "text": "Feito "},
+   {"type": "emoji", "attrs": {"shortName": ":grinning:", "text": "😀"}},
+   {"type": "text", "text": " e "},
+   {"type": "emoji", "attrs": {"shortName": ":awthanks:", "id": "atlassian-awthanks"}}
+  ]},
+  {"type": "paragraph", "content": [
+   {"type": "text", "text": "Prazo "},
+   {"type": "date", "attrs": {"timestamp": "1764547200000"}},
+   {"type": "text", "text": ", revisão "},
+   {"type": "date", "attrs": {"timestamp": "1582152559"}}
+  ]},
+  {"type": "paragraph", "content": [
+   {"type": "text", "text": "Ver"},
+   {"type": "inlineCard", "attrs": {"url": "https://exemplo.atlassian.net/wiki/x"}},
+   {"type": "text", "text": "para detalhes"}
+  ]}
+ ]
+}

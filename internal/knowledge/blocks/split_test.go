@@ -115,9 +115,10 @@ func TestSplitLongNoSentenceEnd(t *testing.T) {
 	}
 }
 
+// O cartão de link entra pelo endereço; macros e mídia ficam de fora.
 func TestSplitIgnoresMacrosAndMedia(t *testing.T) {
 	bs, _ := split(t, load(t, "macros_media"))
-	if len(bs) != 2 || bs[0].Text != "antes depois" || bs[1].Text != "fim" {
+	if len(bs) != 2 || bs[0].Text != "antes https://exemplo.atlassian.net/x depois" || bs[1].Text != "fim" {
 		t.Errorf("blocos = %+v", bs)
 	}
 }
@@ -175,5 +176,36 @@ func TestHashIgnoresCaseAndAccent(t *testing.T) {
 func TestSplitInvalidJSON(t *testing.T) {
 	if _, _, err := Split([]byte("{não é json")); err == nil {
 		t.Error("esperava erro")
+	}
+}
+
+// Os nós inline do ADF entram com o texto que a página mostra: a menção, o
+// estado, o emoji (ou o shortName), a data em AAAA-MM-DD (UTC; o timestamp
+// vem em milissegundos, ou em segundos no exemplo da documentação) e o
+// endereço do cartão de link.
+func TestSplitInlineNodes(t *testing.T) {
+	bs, _ := split(t, load(t, "inline_nodes"))
+	want := []string{
+		"Fale com @Maria sobre o deploy",
+		"Estado: Em andamento",
+		"Feito 😀 e :awthanks:",
+		"Prazo 2025-12-01, revisão 2020-02-19",
+		"Ver https://exemplo.atlassian.net/wiki/x para detalhes",
+	}
+	if len(bs) != len(want) {
+		t.Fatalf("blocos = %d: %+v", len(bs), bs)
+	}
+	for i, w := range want {
+		if bs[i].Text != w {
+			t.Errorf("bloco %d = %q, quero %q", i, bs[i].Text, w)
+		}
+	}
+}
+
+// Dois parágrafos numa célula não grudam: entre eles vai um espaço.
+func TestSplitTableCellParagraphs(t *testing.T) {
+	bs, _ := split(t, load(t, "cell_paragraphs"))
+	if len(bs) != 1 || bs[0].Text != "Limite | Nota\n10 req/s por cliente | fixo" {
+		t.Errorf("blocos = %+v", bs)
 	}
 }

@@ -5,7 +5,9 @@ package blocks
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/memory"
 )
@@ -31,7 +33,11 @@ type node struct {
 	Type  string `json:"type"`
 	Text  string `json:"text"`
 	Attrs struct {
-		Level int `json:"level"`
+		Level     int             `json:"level"`
+		Text      string          `json:"text"`      // mention, status, emoji
+		ShortName string          `json:"shortName"` // emoji sem text
+		Timestamp json.RawMessage `json:"timestamp"` // date: texto (ou número) com o tempo Unix
+		URL       string          `json:"url"`       // inlineCard
 	} `json:"attrs"`
 	Content []node `json:"content"`
 }
@@ -128,15 +134,30 @@ func clean(s string) string {
 	return out
 }
 
-// inline junta o texto dos filhos; macros, mídia e cartões ficam de fora.
+// inline junta o texto dos filhos. Menção, estado, emoji, data e cartão de
+// link entram com o texto que a página mostra; macros e mídia ficam de fora.
 func inline(n node) string {
 	switch n.Type {
 	case "text":
 		return n.Text
 	case "hardBreak":
 		return " "
+	case "mention", "status":
+		return n.Attrs.Text
+	case "emoji":
+		if n.Attrs.Text != "" {
+			return n.Attrs.Text
+		}
+		return n.Attrs.ShortName
+	case "date":
+		return dateText(n.Attrs.Timestamp)
+	case "inlineCard":
+		if n.Attrs.URL == "" {
+			return ""
+		}
+		return " " + n.Attrs.URL + " " // o endereço não gruda no texto vizinho
 	case "extension", "inlineExtension", "mediaSingle", "mediaGroup", "media",
-		"inlineCard", "blockCard", "embedCard":
+		"blockCard", "embedCard":
 		return ""
 	}
 	var b strings.Builder
@@ -144,6 +165,22 @@ func inline(n node) string {
 		b.WriteString(inline(c))
 	}
 	return b.String()
+}
+
+// dateText mostra o timestamp do nó date como AAAA-MM-DD, em UTC. O ADF guarda
+// um texto com o tempo Unix: em milissegundos no Confluence, e em segundos no
+// exemplo da documentação; valores abaixo de 10^11 contam como segundos.
+func dateText(raw json.RawMessage) string {
+	v := strings.Trim(strings.TrimSpace(string(raw)), `"`)
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return ""
+	}
+	t := time.UnixMilli(n)
+	if n < 1e11 && n > -1e11 {
+		t = time.Unix(n, 0)
+	}
+	return t.UTC().Format("2006-01-02")
 }
 
 // listLines devolve uma linha por item, com a lista aninhada recuada.
@@ -185,7 +222,7 @@ func tableText(t node) string {
 		var cells []string
 		any := false
 		for _, c := range r.Content {
-			text := clean(inline(c))
+			text := cellText(c)
 			any = any || text != ""
 			cells = append(cells, text)
 		}
@@ -194,6 +231,16 @@ func tableText(t node) string {
 		}
 	}
 	return strings.Join(rows, "\n")
+}
+
+// cellText junta os blocos da célula com um espaço entre eles, para dois
+// parágrafos não grudarem.
+func cellText(cell node) string {
+	parts := make([]string, 0, len(cell.Content))
+	for _, c := range cell.Content {
+		parts = append(parts, inline(c))
+	}
+	return clean(strings.Join(parts, " "))
 }
 
 // cut parte o texto em pedaços de até max caracteres, de preferência no fim de
