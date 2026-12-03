@@ -18,6 +18,8 @@ Como escrever:
 
 ## Ainda não lançado
 
+## v0.4.0 — 2026-12-03
+
 ### Novidades
 
 - O servidor do time passa a ter tipo, épico, prioridade, pontos e labels nos
