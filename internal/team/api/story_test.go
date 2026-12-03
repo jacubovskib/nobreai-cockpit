@@ -181,7 +181,7 @@ func TestRotasItem_CustoFiltradoNaResposta(t *testing.T) {
 	if err := e.st.SetColumn(key, domain.Revisao); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, e.do("POST", "/api/cards/"+key+"/accept", nil, caio, true), 409, "marque os 1 critérios que faltam antes de aceitar")
+	wantErr(t, e.do("POST", "/api/cards/"+key+"/accept", nil, caio, true), 409, "marque o critério que falta antes de aceitar")
 	if _, err := e.st.DB.Exec(`UPDATE criteria SET checked_at = ?, checked_by = ? WHERE card_id = ?`,
 		now.UTC().Format(time.RFC3339Nano), e.membro.ID, c.ID); err != nil {
 		t.Fatal(err)

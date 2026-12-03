@@ -344,4 +344,12 @@ func TestRender_ItemComExtra(t *testing.T) {
 		strings.Contains(got, "## Cards de implementação") {
 		t.Fatalf("got:\n%s", got)
 	}
+
+	// As cinco prioridades têm rótulo em pt-BR.
+	for prio, txt := range map[string]string{"mais_alta": "mais alta", "media": "média", "mais_baixa": "mais baixa"} {
+		c.Priority = prio
+		if got := Render(c, &p, m, qs, crit, &ItemExtra{}); !strings.Contains(got, "· prioridade: "+txt+" ·") {
+			t.Fatalf("%s: got:\n%s", prio, got)
+		}
+	}
 }

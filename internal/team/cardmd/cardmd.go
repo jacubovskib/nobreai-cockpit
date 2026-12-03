@@ -111,7 +111,8 @@ type ImplLine struct {
 
 var tipos = map[string]string{"historia": "história", "tarefa": "tarefa", "bug": "bug", "epico": "épico"}
 
-var prioridades = map[string]string{"alta": "alta", "media": "média", "baixa": "baixa"}
+// prioridades seguem PRIORITY_LABEL da web, em minúsculas.
+var prioridades = map[string]string{"mais_alta": "mais alta", "alta": "alta", "media": "média", "baixa": "baixa", "mais_baixa": "mais baixa"}
 
 var estadosImpl = map[string]string{
 	"ao_vivo": "ao vivo", "sem_noticia": "sem notícia", "pausado": "pausado", "revisao": "revisão",

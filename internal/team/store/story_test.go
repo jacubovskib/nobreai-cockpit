@@ -366,6 +366,12 @@ func TestAccept_ExigeCriterios(t *testing.T) {
 	if c, _ := s.Card(hist.Key); c.AcceptedAt != nil {
 		t.Fatalf("aceitou com critério desmarcado: %+v", c)
 	}
+	// Falta um só: a frase no singular.
+	if _, err := s.DB.Exec(`UPDATE criteria SET checked_at = ?, checked_by = ? WHERE card_id = ? AND text = 'b'`, fmtTime(t0), m.ID, hist.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Accept(hist.Key, m.ID, "web", at)
+	querErro(t, err, ErrConflict, "marque o critério que falta antes de aceitar")
 	marcaTodos(t, s, hist.ID, m.ID)
 	got, err := s.Accept(hist.Key, m.ID, "web", at)
 	if err != nil {
@@ -568,11 +574,11 @@ func TestReturnItem_PerguntaNoMaisRecenteEDevolveTodos(t *testing.T) {
 	_, _, err = s.ReturnItem(hist.Key, "de novo", m.ID, "web", at)
 	querErro(t, err, ErrConflict, msg)
 
-	// Estado revisao só com cards concluídos: nada a devolver, recusa igual.
+	// Estado revisao só com cards concluídos: nada a devolver, frase própria.
 	so := item(t, s, m)
 	implDe(t, s, d, m, p, so, 4, domain.Concluido, at)
 	_, _, err = s.ReturnItem(so.Key, "motivo", m.ID, "web", at)
-	querErro(t, err, ErrConflict, msg)
+	querErro(t, err, ErrConflict, "nenhum card de implementação em Revisão para devolver")
 
 	// Card que não é item.
 	_, _, err = s.ReturnItem(a.Key, "motivo", m.ID, "web", at)

@@ -149,6 +149,7 @@ var (
 	errSoAberto  = fmt.Errorf("%w: só dá para aceitar item aberto", ErrConflict)
 	errSoAtivo   = fmt.Errorf("%w: só dá para reabrir item aceito no sprint ativo", ErrConflict)
 	errSoRevisao = fmt.Errorf("%w: só dá para devolver item em revisão", ErrConflict)
+	errSemRev    = fmt.Errorf("%w: nenhum card de implementação em Revisão para devolver", ErrConflict)
 )
 
 // implCardsTx lista os cards de implementação do item: os cards com story_id
@@ -267,7 +268,10 @@ func (s *Store) Accept(key string, by int64, origin string, at time.Time) (Card,
 				faltam++
 			}
 		}
-		if faltam > 0 {
+		if faltam == 1 {
+			return fmt.Errorf("%w: marque o critério que falta antes de aceitar", ErrConflict)
+		}
+		if faltam > 1 {
 			return fmt.Errorf("%w: marque os %d critérios que faltam antes de aceitar", ErrConflict, faltam)
 		}
 		impl, err := implCardsTx(tx, c)
@@ -352,7 +356,8 @@ func (s *Store) ReturnItem(key, reason string, by int64, origin string, at time.
 }
 
 // returnItemTx é o corpo de ReturnItem para o item c, com o motivo já limpo.
-// Estado revisao só com cards concluídos não tem o que devolver: recusa igual.
+// Estado revisao só com cards concluídos não tem o que devolver: recusa com
+// frase própria.
 func returnItemTx(tx *sql.Tx, c Card, reason string, by int64, origin string, at time.Time) (Card, Question, error) {
 	if c.CanceledAt != nil {
 		return Card{}, Question{}, errSoRevisao
@@ -361,9 +366,12 @@ func returnItemTx(tx *sql.Tx, c Card, reason string, by int64, origin string, at
 	if err != nil {
 		return Card{}, Question{}, err
 	}
-	rev := inReview(impl)
-	if state != scrum.StateRevisao || len(rev) == 0 {
+	if state != scrum.StateRevisao {
 		return Card{}, Question{}, errSoRevisao
+	}
+	rev := inReview(impl)
+	if len(rev) == 0 {
+		return Card{}, Question{}, errSemRev
 	}
 	alvo, err := mostRecentTx(tx, rev)
 	if err != nil {
