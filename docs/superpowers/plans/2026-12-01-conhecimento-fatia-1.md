@@ -204,7 +204,15 @@ o `kiro-cli`.
 - Com ele, o modelo diz que não tem nenhuma ferramenta. Sobra só o `load_resource`, com o catálogo vazio.
 - O steering global (`~/.kiro/steering`, "nobreai-cockpit [Global]") continua entrando. Sem ferramentas, porém, nada roda.
 - O agente carregou sem `--trust-workspace`.
-- Na primeira execução, o Kiro reescreve o arquivo no formato V3: guarda um `.bak` e acrescenta `permissions` (`fs_read ./** allow`) e `kiroUpgrade`. Escrever o arquivo já no formato V3, sem o `kiroUpgrade`, evita a reescrita.
+- O Kiro reescreve no formato V3 qualquer arquivo de agente que não esteja na forma dele: guarda um `.bak` e acrescenta `permissions` (`fs_read ./** allow`) e `kiroUpgrade`.
+  - Isso vale também para o arquivo já em V3 sem o `kiroUpgrade` e com `permissions.rules` vazio, como conferido ao vivo.
+  - O resultado da reescrita é igual, byte a byte, ao `agent-upgraded.json`, e uma segunda execução não o muda mais. Essa é a forma que o kiro-cli 3.6.2 mantém estável.
+  - A regra `fs_read ./**` é inerte: o agente tem `"tools": []`, e nenhuma execução teve evento `tool_call`.
+
+**Hooks globais continuam rodando com o agente próprio.**
+- As gravações mostram os hooks de comando globais (`~/.kiro/hooks`, `nobreai-cockpit-UserPromptSubmit` e `nobreai-cockpit-Stop`, `actionType: runCommand`) disparando mesmo com `--agent nobre-pergunta`, com `sandboxStatus` `disabled`.
+- O arquivo do agente declara `hooks` vazio, mas isso não desliga os hooks globais.
+- Quem impede a sessão no quadro é a trava pela pasta da Tarefa 2 (item 6, conferido ao vivo), não o arquivo do agente.
 
 **9. Créditos: só com `--output-format stream-json`.**
 - O formato é JSON Lines e já implica `--no-interactive`. Em modo texto não há créditos.
@@ -225,7 +233,9 @@ o `kiro-cli`.
 - `KiroArgv` = `kiro-cli chat --v3 --no-interactive --agent nobre-pergunta --output-format stream-json [--model m] <prompt>`, sem `--trust*`.
 - **O agente:**
   - o daemon grava `<conhecimento>/.kiro/agents/nobre-pergunta.json` antes de cada execução do Kiro, só quando o conteúdo difere;
-  - o arquivo segue o formato V3, sem `kiroUpgrade`, com `tools`, `allowedTools`, `resources`, `hooks` e `mcpServers` vazios e `permissions.rules` vazio (sem o `fs_read ./**`);
+  - o conteúdo é o `agent-upgraded.json` sem nenhuma mudança: com `kiroUpgrade` e a regra `fs_read ./**`, e com `tools`, `allowedTools`, `resources`, `hooks` e `mcpServers` vazios. É a forma que o Kiro 3.6.2 mantém estável, então nem o Kiro nem o daemon a reescrevem. A regra `fs_read` não tem efeito, porque não há ferramenta;
+  - a cópia que o teste compara fica em `internal/knowledge/testdata/kiro_agent.json`;
+  - se `.kiro` ou `.kiro/agents` não for uma pasta de verdade (um symlink, por exemplo), a pergunta falha;
   - se não der para gravar, a pergunta falha.
 - **A resposta** é o último bloco ```json do `finalText` da última `runFinished`:
   - `status` diferente de `success` é erro com o `stopReason`;
