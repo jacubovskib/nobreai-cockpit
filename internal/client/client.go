@@ -641,3 +641,65 @@ func (c *Client) TeamLink(ctx context.Context, path string, uploadOpen bool) (in
 func (c *Client) TeamUnlink(ctx context.Context, path string) error {
 	return c.teamClient().Do(ctx, "POST", "/api/team/unlink", map[string]string{"path": path}, nil)
 }
+
+// KnowledgeTimeout é o prazo das chamadas /api/knowledge* que vão ao
+// Confluence: o nobred espera até 25 s, inclusive a vez atrás da varredura.
+const KnowledgeTimeout = 30 * time.Second
+
+// knowledgeClient devolve uma cópia com o prazo das rotas do Second Brain.
+func (c *Client) knowledgeClient() *Client {
+	cc := *c
+	cc.hc = &http.Client{Timeout: KnowledgeTimeout}
+	return &cc
+}
+
+// KnowledgeLoginResult é a resposta do login no Confluence: o site
+// normalizado (https://host) e o nome da conta.
+type KnowledgeLoginResult struct {
+	Site    string `json:"site"`
+	Account string `json:"account"`
+}
+
+// KnowledgeStatus é a resposta de GET /api/knowledge/status.
+type KnowledgeStatus struct {
+	Agent      string                     `json:"agent"`
+	AgentBin   string                     `json:"agent_bin"`
+	Installed  []string                   `json:"installed"`
+	KiroAsks   bool                       `json:"kiro_asks"`
+	Connection domain.KnowledgeConnection `json:"connection"`
+	LastSweep  *domain.KnowledgeSweep     `json:"last_sweep"`
+	Pages      int                        `json:"pages"`
+	ToReview   int                        `json:"to_review"`
+}
+
+// KnowledgeSweep é uma atualização da curadoria, como a API devolve.
+type KnowledgeSweep = domain.KnowledgeSweep
+
+// KnowledgeLogin manda o site, o e-mail e o token ao nobred, que valida no
+// Confluence e grava confluence.json. O token só vai no corpo.
+func (c *Client) KnowledgeLogin(ctx context.Context, site, email, token string) (KnowledgeLoginResult, error) {
+	var r KnowledgeLoginResult
+	err := c.knowledgeClient().Do(ctx, "POST", "/api/knowledge/login",
+		map[string]string{"site": site, "email": email, "token": token}, &r)
+	return r, err
+}
+
+// KnowledgeLogout apaga a credencial do Confluence (a curadoria fica).
+func (c *Client) KnowledgeLogout(ctx context.Context) error {
+	return c.Do(ctx, "POST", "/api/knowledge/logout", nil, nil)
+}
+
+// KnowledgeStatus lê o estado do Second Brain.
+func (c *Client) KnowledgeStatus(ctx context.Context) (KnowledgeStatus, error) {
+	var r KnowledgeStatus
+	err := c.Do(ctx, "GET", "/api/knowledge/status", nil, &r)
+	return r, err
+}
+
+// KnowledgeSweep pede a atualização da curadoria agora e devolve a linha
+// dela (ou a que já rodava).
+func (c *Client) KnowledgeSweep(ctx context.Context) (KnowledgeSweep, error) {
+	var r KnowledgeSweep
+	err := c.Do(ctx, "POST", "/api/knowledge/sweeps", nil, &r)
+	return r, err
+}

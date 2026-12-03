@@ -190,13 +190,19 @@ func run(dbPath string, seedDemo bool) error {
 			}}
 		apiTeam = syncer
 	}
-	// Agendador da curadoria do Confluence: o modo demo não varre. Um
-	// cliente só para o daemon (SharedSource), refeito quando o login muda.
+	// Agendador da curadoria do Confluence e o Service do Second Brain: o
+	// modo demo não varre nem faz login (Deps.Knowledge nil: as rotas que
+	// precisam dele respondem 503). Um cliente só para o daemon
+	// (SharedSource), trocado no login e no logout e dividido pelos dois.
 	var sweeper *knowledge.Sweeper
+	var kservice *knowledge.Service
 	if !seedDemo {
 		shared := &knowledge.SharedSource{CredsPath: knowledge.DefaultCredsPath(),
 			NewSource: func(c knowledge.Creds) knowledge.Source { return confluence.New(c) }}
-		sweeper = &knowledge.Sweeper{St: st, Source: shared.Get, Now: time.Now, Publish: hub.Publish, Logf: log.Printf}
+		sweeper = &knowledge.Sweeper{St: st, Source: shared.Get, IfCurrent: shared.IfCurrent, Now: time.Now,
+			Publish: hub.Publish, Logf: log.Printf}
+		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Now: time.Now, Logf: log.Printf,
+			AllowLoopbackHTTP: os.Getenv("NOBRE_CONFLUENCE_INSECURE_LOOPBACK") == "1"}
 	}
 	handler := api.New(st, api.Deps{
 		Team:        apiTeam,
@@ -211,6 +217,7 @@ func run(dbPath string, seedDemo bool) error {
 		Resources:   monitor,
 		Terminals:   terms,
 		RTK:         apiRTK,
+		Knowledge:   kservice,
 	})
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	// Streams SSE abertos impediriam o Shutdown de terminar.

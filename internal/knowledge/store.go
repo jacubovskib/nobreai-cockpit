@@ -33,6 +33,11 @@ type Store interface {
 	MarkGone(docID int64, reason string, now time.Time) error
 	PurgeKnowledge(now time.Time) (removed int, err error)
 	KnowledgeCounts() (pages, toReview int, err error)
+
+	// Do Service: os itens que o usuário põe e tira, e o estado.
+	AddInterest(in domain.KnowledgeInterest, now time.Time) (domain.KnowledgeInterest, error)
+	RemoveInterest(id int64, dry bool) (pagesOut int, err error)
+	LastSweep(okOnly bool) (*domain.KnowledgeSweep, error)
 }
 
 var _ Store = (*store.Store)(nil)

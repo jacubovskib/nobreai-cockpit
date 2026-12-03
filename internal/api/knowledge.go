@@ -1,0 +1,444 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
+)
+
+// knowledgeTimeout limita cada rota que vai ao Confluence. O cliente é um só
+// para o daemon (uma requisição por vez), então a rota pode esperar a vez
+// atrás da varredura; o nobre espera 30 s (client.KnowledgeTimeout).
+const knowledgeTimeout = 25 * time.Second
+
+const (
+	msgKnowledgeOff = "o Second Brain não está disponível neste daemon"
+	msgNoLogin      = "sem login no Confluence; rode nobre conhecimento login"
+	// knowledgeBlocksMax é quantos blocos a paleta e o editor recebem.
+	knowledgeBlocksMax = 20
+	// knowledgeSweepsMax é o registro das varreduras (o store guarda 50).
+	knowledgeSweepsMax = 50
+)
+
+// As rotas do Second Brain. Só as que usam o Service (o Confluence, o login
+// ou o agendador) respondem 503 sem ele, no modo demo; as que só leem ou
+// mudam a curadoria guardada funcionam com o store.
+func (s *server) knowledgeRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/knowledge/status", s.knowledgeOn(s.knowledgeStatus))
+	mux.HandleFunc("POST /api/knowledge/login", s.knowledgeOn(s.knowledgeLogin))
+	mux.HandleFunc("POST /api/knowledge/logout", s.knowledgeOn(s.knowledgeLogout))
+	mux.HandleFunc("GET /api/knowledge/interests", s.knowledgeInterests)
+	mux.HandleFunc("POST /api/knowledge/interests", s.knowledgeOn(s.knowledgeAddInterest))
+	mux.HandleFunc("DELETE /api/knowledge/interests/{id}", s.knowledgeOn(s.knowledgeRemoveInterest))
+	mux.HandleFunc("GET /api/knowledge/spaces", s.knowledgeOn(s.knowledgeSpaces))
+	mux.HandleFunc("GET /api/knowledge/pages", s.knowledgeOn(s.knowledgePages))
+	mux.HandleFunc("POST /api/knowledge/sweeps", s.knowledgeOn(s.knowledgeSweep))
+	mux.HandleFunc("GET /api/knowledge/sweeps", s.knowledgeSweeps)
+	mux.HandleFunc("GET /api/knowledge/documents", s.knowledgeDocuments)
+	mux.HandleFunc("GET /api/knowledge/documents/{id}", s.knowledgeDocument)
+	mux.HandleFunc("POST /api/knowledge/documents/{id}/review", s.knowledgeReview)
+	mux.HandleFunc("GET /api/knowledge/blocks", s.knowledgeBlocks)
+	mux.HandleFunc("PATCH /api/knowledge/blocks/{id}", s.knowledgeArchive)
+	mux.HandleFunc("DELETE /api/knowledge", s.knowledgeWipe)
+}
+
+// knowledgeOn devolve 503 sem o Service (modo demo).
+func (s *server) knowledgeOn(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.deps.Knowledge == nil {
+			writeError(w, http.StatusServiceUnavailable, msgKnowledgeOff)
+			return
+		}
+		h(w, r)
+	}
+}
+
+// writeKnowledgeError traduz os erros do Service e do store. As mensagens do
+// Confluence nunca levam o token (o cliente não o põe, e o Service limpa).
+func writeKnowledgeError(w http.ResponseWriter, err error) {
+	var rq knowledge.RequestError
+	var rl knowledge.RateLimitError
+	var gone knowledge.GoneError
+	switch {
+	case errors.Is(err, knowledge.ErrInput):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, knowledge.ErrLoginRejected), errors.Is(err, knowledge.ErrAuth):
+		writeError(w, http.StatusUnauthorized, knowledge.ErrAuth.Error())
+	case err == knowledge.ErrNoCreds:
+		writeError(w, http.StatusPreconditionFailed, msgNoLogin)
+	case errors.Is(err, knowledge.ErrNoCreds):
+		writeError(w, http.StatusPreconditionFailed, err.Error()) // arquivo aberto ou ilegível: o motivo
+	case errors.Is(err, store.ErrInterestExists), errors.Is(err, store.ErrDocChanged):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrKnowledge):
+		writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), store.ErrKnowledge.Error()+": "))
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "não encontrado")
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, "o Confluence demorou demais para responder")
+	case errors.Is(err, knowledge.ErrTransient), errors.As(err, &rq), errors.As(err, &rl), errors.As(err, &gone):
+		writeError(w, http.StatusBadGateway, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "erro interno: "+err.Error())
+	}
+}
+
+// knowledgeSite é o site da curadoria para o histórico e a confirmação de
+// apagar: o da conexão, ou o da fonte guardada quando a conexão não tem (a
+// varredura sem login grava a conexão sem site).
+func (s *server) knowledgeSite() (string, error) {
+	c, err := s.st.GetKnowledgeConnection()
+	if err != nil {
+		return "", err
+	}
+	if c.Site != "" {
+		return c.Site, nil
+	}
+	_, site, _, err := s.st.KnowledgeSource()
+	return site, err
+}
+
+// knowledgeScope lê ?project=: sem ele, a web vê tudo (AllScopes); com ele,
+// o projeto e a raiz da família (KnowledgeScope).
+func (s *server) knowledgeScope(w http.ResponseWriter, r *http.Request) (all bool, ids []int64, ok bool) {
+	raw := r.URL.Query().Get("project")
+	if raw == "" {
+		return true, nil, true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "project inválido")
+		return false, nil, false
+	}
+	ids, err = s.st.KnowledgeScope(&id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "projeto não encontrado")
+		return false, nil, false
+	}
+	if err != nil {
+		writeStoreError(w, err, "")
+		return false, nil, false
+	}
+	return false, ids, true
+}
+
+func (s *server) knowledgeStatus(w http.ResponseWriter, r *http.Request) {
+	st, err := s.deps.Knowledge.Status()
+	if err != nil {
+		writeKnowledgeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// knowledgeLogin recebe o token no corpo e nunca o devolve nem o registra: o
+// erro de JSON tem texto fixo (o do decodificador poderia citar o corpo).
+func (s *server) knowledgeLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Site  string `json:"site"`
+		Email string `json:"email"`
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&in); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), knowledgeTimeout)
+	defer cancel()
+	c, err := s.deps.Knowledge.Login(ctx, in.Site, in.Email, in.Token)
+	if err != nil {
+		writeKnowledgeError(w, err)
+		return
+	}
+	s.publish("knowledge")
+	s.logConfig(domain.LogKnowledgeLogin, map[string]string{"site": c.Site, "account": c.Account})
+	writeJSON(w, http.StatusOK, map[string]string{"site": c.Site, "account": c.Account})
+}
+
+func (s *server) knowledgeLogout(w http.ResponseWriter, r *http.Request) {
+	before, err := s.st.GetKnowledgeConnection()
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	if err := s.deps.Knowledge.Logout(); err != nil {
+		writeKnowledgeError(w, err)
+		return
+	}
+	s.publish("knowledge")
+	s.logConfig(domain.LogKnowledgeLogout, map[string]string{"site": before.Site, "account": before.Account})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *server) knowledgeInterests(w http.ResponseWriter, r *http.Request) {
+	l, err := s.st.ListInterests()
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, nonNil(l))
+}
+
+// interestLog são os dados do item no histórico de configuração.
+func interestLog(site string, in domain.KnowledgeInterest) map[string]any {
+	return map[string]any{"site": site, "id": in.ID, "kind": in.Kind, "value": in.Value, "space_key": in.SpaceKey,
+		"origin": in.Origin, "project_id": in.ProjectID}
+}
+
+func (s *server) knowledgeAddInterest(w http.ResponseWriter, r *http.Request) {
+	var in knowledge.AddInput
+	if !readJSON(w, r, &in) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), knowledgeTimeout)
+	defer cancel()
+	it, err := s.deps.Knowledge.AddInterest(ctx, in)
+	if err != nil {
+		writeKnowledgeError(w, err)
+		return
+	}
+	s.publish("knowledge")
+	site, _ := s.knowledgeSite()
+	s.logConfig(domain.LogKnowledgeInterestAdd, interestLog(site, it))
+	writeJSON(w, http.StatusCreated, it)
+}
+
+func (s *server) knowledgeRemoveInterest(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	it, err := s.st.GetInterest(id)
+	if err != nil {
+		writeStoreError(w, err, "item não encontrado")
+		return
+	}
+	dry := r.URL.Query().Get("dry_run") == "1"
+	n, err := s.deps.Knowledge.RemoveInterest(id, dry)
+	if err != nil {
+		writeKnowledgeError(w, err)
+		return
+	}
+	if !dry {
+		s.publish("knowledge")
+		site, _ := s.knowledgeSite()
+		data := interestLog(site, it)
+		data["pages"] = n
+		s.logConfig(domain.LogKnowledgeInterestRemove, data)
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"pages": n})
+}
+
+func (s *server) knowledgeSpaces(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), knowledgeTimeout)
+	defer cancel()
+	l, err := s.deps.Knowledge.Spaces(ctx)
+	if err != nil {
+		writeKnowledgeError(w, err)
+		return
+	}
+	type space struct {
+		Key  string `json:"key"`
+		Name string `json:"name"`
+	}
+	out := make([]space, len(l))
+	for i, sp := range l {
+		out[i] = space{sp.Key, sp.Name}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) knowledgePages(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), knowledgeTimeout)
+	defer cancel()
+	l, err := s.deps.Knowledge.FindPages(ctx, r.URL.Query().Get("title"))
+	if err != nil {
+		writeKnowledgeError(w, err)
+		return
+	}
+	type page struct {
+		ID       string `json:"id"`
+		Title    string `json:"title"`
+		SpaceKey string `json:"space_key"`
+	}
+	out := make([]page, len(l))
+	for i, p := range l {
+		out[i] = page{p.ID, p.Title, p.SpaceKey}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) knowledgeSweep(w http.ResponseWriter, r *http.Request) {
+	sw, err := s.deps.Knowledge.Sweep()
+	if err != nil {
+		writeKnowledgeError(w, err)
+		return
+	}
+	s.publish("knowledge")
+	writeJSON(w, http.StatusOK, sw)
+}
+
+func (s *server) knowledgeSweeps(w http.ResponseWriter, r *http.Request) {
+	l, err := s.st.ListSweeps(knowledgeSweepsMax)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, nonNil(l))
+}
+
+func (s *server) knowledgeDocuments(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	status := q.Get("status")
+	switch status {
+	case "", domain.DocVerificado, domain.DocParaRevisar, domain.DocSumiu, domain.DocRecusado:
+	default:
+		writeError(w, http.StatusBadRequest, "status inválido; use verificado, para_revisar, sumiu ou recusado")
+		return
+	}
+	all, ids, ok := s.knowledgeScope(w, r)
+	if !ok {
+		return
+	}
+	l, err := s.st.ListDocuments(store.DocFilter{Status: status, Term: q.Get("q"), AllScopes: all, ProjectIDs: ids})
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
+}
+
+func (s *server) knowledgeDocument(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	doc, cur, pending, err := s.st.GetDocument(id)
+	if err != nil {
+		writeStoreError(w, err, "página não encontrada")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"document": doc, "blocks": cur, "pending": pending})
+}
+
+// knowledgeReview aplica a ação da Curadoria. expect_version, quando vem, é
+// a versão que a tela mostrou: se a página já mudou, 409 e nada muda.
+func (s *server) knowledgeReview(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Action        string `json:"action"`
+		ExpectVersion *int   `json:"expect_version"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if err := s.st.ReviewDocument(id, in.Action, in.ExpectVersion, s.now()); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "página não encontrada")
+			return
+		}
+		writeKnowledgeError(w, err)
+		return
+	}
+	s.publish("knowledge")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// knowledgeBlocks é a busca da paleta e do editor de Prompts: só blocos
+// Verificados, até 20, cada um com a linha pronta (a web não monta o texto).
+// Sem termo, lista vazia.
+func (s *server) knowledgeBlocks(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if st := q.Get("status"); st != "" && st != domain.DocVerificado {
+		writeError(w, http.StatusBadRequest, "só status=verificado")
+		return
+	}
+	all, ids, ok := s.knowledgeScope(w, r)
+	if !ok {
+		return
+	}
+	bs, err := s.st.SearchKnowledge(store.KnowledgeQuery{FTS: blocks.FTSQuery(q.Get("q")), AllScopes: all, ProjectIDs: ids,
+		Limit: knowledgeBlocksMax})
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	type item struct {
+		domain.KnowledgeBlock
+		Line string `json:"line"`
+	}
+	out := make([]item, len(bs))
+	for i, b := range bs {
+		out[i] = item{b, blocks.Line(store.CiteOf(b))}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) knowledgeArchive(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Archived *bool `json:"archived"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	if in.Archived == nil {
+		writeError(w, http.StatusBadRequest, "informe archived")
+		return
+	}
+	if err := s.st.ArchiveBlock(id, *in.Archived); err != nil {
+		writeStoreError(w, err, "bloco não encontrado")
+		return
+	}
+	s.publish("knowledge")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// siteHost tira o esquema e a barra final, para comparar sites.
+func siteHost(site string) string {
+	h := strings.ToLower(strings.TrimSpace(site))
+	h = strings.TrimPrefix(strings.TrimPrefix(h, "https://"), "http://")
+	return strings.TrimRight(h, "/")
+}
+
+// knowledgeWipe é o "Apagar a curadoria": ?confirm= precisa ser o site, com
+// ou sem https://. O login (confluence.json) fica.
+func (s *server) knowledgeWipe(w http.ResponseWriter, r *http.Request) {
+	site, err := s.knowledgeSite()
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	confirm := siteHost(r.URL.Query().Get("confirm"))
+	if site == "" || confirm == "" || confirm != siteHost(site) {
+		msg := "para apagar a curadoria, confirme com o site do Confluence"
+		if site != "" {
+			msg += " (" + siteHost(site) + ")"
+		}
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if err := s.st.WipeKnowledge(); err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	s.publish("knowledge")
+	s.logConfig(domain.LogKnowledgeWipe, map[string]string{"site": site})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}

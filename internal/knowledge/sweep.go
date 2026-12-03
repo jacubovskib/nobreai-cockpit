@@ -58,17 +58,21 @@ const (
 // store garante).
 //
 // Source é a fonte compartilhada do daemon (SharedSource.Get): o Sweeper
-// nunca monta um cliente. Sem login, Source devolve ErrNoCreds. Sleep é a
+// nunca monta um cliente. Sem login, Source devolve ErrNoCreds. IfCurrent é
+// o SharedSource.IfCurrent: o estado da conexão do fim da varredura só é
+// gravado se a credencial com que ela começou ainda é a do arquivo (um login
+// feito no meio vale mais); nil = grava sempre. Sleep é a
 // única espera do pacote (o minuto do laço, o backoff e o Retry-After),
 // para o teste trocar pelo relógio falso; nil = espera de verdade,
 // respeitando o ctx. Now nil = time.Now.
 type Sweeper struct {
-	St      Store
-	Source  func() (Source, Creds, error)
-	Now     func() time.Time
-	Sleep   func(ctx context.Context, d time.Duration) error
-	Publish func(string)
-	Logf    func(string, ...any)
+	St        Store
+	Source    func() (Source, Creds, error)
+	IfCurrent func(cr Creds, write func()) bool
+	Now       func() time.Time
+	Sleep     func(ctx context.Context, d time.Duration) error
+	Publish   func(string)
+	Logf      func(string, ...any)
 
 	mu       sync.Mutex
 	pending  *domain.KnowledgeSweep // criada pelo Trigger, esperando o laço
@@ -746,8 +750,11 @@ func (s *Sweeper) finish(r *sweepRun, err error) {
 	}
 	sw.FinishedAt = &now
 	s.store(sw, now)
-	if conn != "" {
-		s.setConn(conn, r.creds, now)
+	if conn != "" && !s.connAfter(sw, conn, r.creds, now) && sw.Scope == "" {
+		// O login mudou no meio: a conferência foi com o velho, e o pedido de
+		// tudo do login novo foi dado como coberto por esta. Confere de novo.
+		d := time.Duration(0)
+		retryIn = &d
 	}
 	s.reschedule(sw, retryIn, now)
 	s.publish()
@@ -783,6 +790,21 @@ func scopeName(scope string) string {
 		return "tudo"
 	}
 	return "item " + scope
+}
+
+// connAfter grava o estado da conexão do fim da varredura, se a credencial
+// dela ainda é a do arquivo, e diz se gravou.
+func (s *Sweeper) connAfter(sw *domain.KnowledgeSweep, state string, cr Creds, now time.Time) bool {
+	write := func() { s.setConn(state, cr, now) }
+	if s.IfCurrent == nil {
+		write()
+		return true
+	}
+	if !s.IfCurrent(cr, write) {
+		s.logf("conhecimento: o login mudou durante a varredura %d; a conexão fica como o login novo deixou", sw.ID)
+		return false
+	}
+	return true
 }
 
 // setConn grava o estado da conexão quando ele muda; Since é desde quando o

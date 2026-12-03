@@ -54,6 +54,7 @@ type sweepEnv struct {
 	sw        *knowledge.Sweeper
 	src       int64
 	credsPath string
+	shared    *knowledge.SharedSource
 
 	mu        sync.Mutex
 	failPage  map[string]error // Page desses ids falha assim, antes de ir ao simulado
@@ -80,13 +81,14 @@ func newSweepEnv(t *testing.T) *sweepEnv {
 		AccountName: "Pessoa"}); err != nil {
 		t.Fatal(err)
 	}
-	shared := &knowledge.SharedSource{CredsPath: e.credsPath, NewSource: func(c knowledge.Creds) knowledge.Source {
+	e.shared = &knowledge.SharedSource{CredsPath: e.credsPath, NewSource: func(c knowledge.Creds) knowledge.Source {
 		cl := confluence.New(c)
 		cl.MinGap = 0
 		cl.Logf = e.logf
 		return flaky{cl, e}
 	}}
-	e.sw = &knowledge.Sweeper{St: st, Source: shared.Get, Now: e.clk.Now, Sleep: e.sleep, Publish: e.publish, Logf: e.logf}
+	e.sw = &knowledge.Sweeper{St: st, Source: e.shared.Get, IfCurrent: e.shared.IfCurrent, Now: e.clk.Now, Sleep: e.sleep,
+		Publish: e.publish, Logf: e.logf}
 	if e.src, err = st.EnsureKnowledgeSource(e.f.URL(), t0); err != nil {
 		t.Fatal(err)
 	}

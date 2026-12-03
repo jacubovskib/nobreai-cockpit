@@ -93,7 +93,7 @@ func (e *kEnv) doc(id int64) (domain.KnowledgeDocument, []domain.KnowledgeBlock,
 
 func (e *kEnv) review(id int64, action string) {
 	e.t.Helper()
-	if err := e.s.ReviewDocument(id, action, kNow); err != nil {
+	if err := e.s.ReviewDocument(id, action, nil, kNow); err != nil {
 		e.t.Fatalf("%s: %v", action, err)
 	}
 }
@@ -422,6 +422,34 @@ func TestReviewAccept(t *testing.T) {
 	}
 }
 
+func TestReviewExpectVersion(t *testing.T) {
+	e := newKEnv(t)
+	eng := e.interest(nil, "espaco", "ENG")
+	v1, v2, v3 := v1Texts("alfa"), v1Texts("omega"), v1Texts("sigma")
+	id := e.apply(e.input("100", 1, "Página", kBlocks(v1...), "base", eng.ID), kNow, ApplyNovo)
+	e.apply(e.input("100", 2, "Página", kBlocks(v2...), "base", eng.ID), kNow, ApplyParaRevisar)
+	// O usuário abriu com a v2 pendente; a varredura trouxe a v3 antes da decisão.
+	e.apply(e.input("100", 3, "Página", kBlocks(v3...), "base", eng.ID), kNow, ApplyParaRevisar)
+	two := 2
+	if err := e.s.ReviewDocument(id, "aceitar", &two, kNow); !errors.Is(err, ErrDocChanged) {
+		t.Fatalf("versão velha: err = %v", err)
+	}
+	if d, cur, _ := e.doc(id); d.Status != domain.DocParaRevisar || !reflect.DeepEqual(texts(cur), v1) {
+		t.Fatalf("a ação não podia ter sido aplicada: %+v", d)
+	}
+	three := 3
+	if err := e.s.ReviewDocument(id, "aceitar", &three, kNow); err != nil {
+		t.Fatal(err)
+	}
+	// Sem pendente, vale a versão atual.
+	if err := e.s.ReviewDocument(id, "tirar", &two, kNow); !errors.Is(err, ErrDocChanged) {
+		t.Fatalf("sem pendente, versão errada: err = %v", err)
+	}
+	if err := e.s.ReviewDocument(id, "tirar", &three, kNow); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReviewRemoveThenSweepIgnores(t *testing.T) {
 	e := newKEnv(t)
 	eng := e.interest(nil, "espaco", "ENG")
@@ -483,15 +511,15 @@ func TestReviewInvalidAction(t *testing.T) {
 	eng := e.interest(nil, "espaco", "ENG")
 	id := e.apply(e.input("100", 1, "Página", kBlocks("um texto"), "base", eng.ID), kNow, ApplyNovo)
 	for _, a := range []string{"aceitar", "aprovar", "recusar", "desfazer", "apagar"} {
-		if err := e.s.ReviewDocument(id, a, kNow); !errors.Is(err, ErrKnowledge) {
+		if err := e.s.ReviewDocument(id, a, nil, kNow); !errors.Is(err, ErrKnowledge) {
 			t.Errorf("%s numa verificada: err = %v", a, err)
 		}
 	}
-	if err := e.s.ReviewDocument(9999, "tirar", kNow); !errors.Is(err, ErrNotFound) {
+	if err := e.s.ReviewDocument(9999, "tirar", nil, kNow); !errors.Is(err, ErrNotFound) {
 		t.Errorf("documento inexistente: err = %v", err)
 	}
 	e.review(id, "tirar")
-	if err := e.s.ReviewDocument(id, "tirar", kNow); !errors.Is(err, ErrKnowledge) {
+	if err := e.s.ReviewDocument(id, "tirar", nil, kNow); !errors.Is(err, ErrKnowledge) {
 		t.Errorf("tirar uma recusada: err = %v", err)
 	}
 }

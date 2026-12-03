@@ -13,6 +13,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/rtk"
@@ -51,6 +52,9 @@ type Deps struct {
 	// Team é a sincronização com o servidor do time; nil (modo demo) = rotas
 	// /api/team* respondem 503.
 	Team TeamSync
+	// Knowledge é o Second Brain (login no Confluence, itens da base e o
+	// agendador); nil (modo demo) = as rotas que precisam dele respondem 503.
+	Knowledge *knowledge.Service
 	// Home é a raiz do seletor de pastas (vazio = os.UserHomeDir()); existe para os testes.
 	Home string
 }
@@ -99,6 +103,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.planLimitsRoutes(mux)
 	s.fsRoutes(mux)
 	s.teamRoutes(mux)
+	s.knowledgeRoutes(mux)
 	mux.Handle("/", spaHandler(distFS()))
 	return localOnly(mux)
 }

@@ -20,6 +20,10 @@ var ErrKnowledge = errors.New("curadoria")
 // ErrInterestExists é o item repetido na base (409 na API).
 var ErrInterestExists = errors.New("esse item já está na base")
 
+// ErrDocChanged: a página mudou de versão desde que o usuário a abriu (409 na
+// API); a ação não foi aplicada.
+var ErrDocChanged = errors.New("a página mudou desde que você a abriu; abra de novo antes de decidir")
+
 func knowledgeErr(msg string) error { return fmt.Errorf("%w: %s", ErrKnowledge, msg) }
 
 // knowledgeKeepDays é quanto uma página sumida, ou achada fora da base sem
@@ -949,8 +953,10 @@ func (s *Store) PurgeKnowledge(now time.Time) (removed int, err error) {
 //   - recusar (só fora_da_base): recusado, sem blocos;
 //   - desfazer (só recusado): apaga a linha, e a próxima varredura lê a página.
 //
-// Ação desconhecida ou fora do estado dá ErrKnowledge.
-func (s *Store) ReviewDocument(id int64, action string, now time.Time) error {
+// Ação desconhecida ou fora do estado dá ErrKnowledge. expectVersion, quando
+// não é nil, é a versão que o usuário viu (a pendente, quando há uma; senão a
+// atual): se a página já está em outra, dá ErrDocChanged sem mudar nada.
+func (s *Store) ReviewDocument(id int64, action string, expectVersion *int, now time.Time) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -959,6 +965,15 @@ func (s *Store) ReviewDocument(id int64, action string, now time.Time) error {
 	d, err := getDocTx(tx, id)
 	if err != nil {
 		return err
+	}
+	if expectVersion != nil {
+		shown := d.Version
+		if d.PendingVersion != nil {
+			shown = *d.PendingVersion
+		}
+		if shown != *expectVersion {
+			return ErrDocChanged
+		}
 	}
 	review := func(reason string) bool { return d.Status == domain.DocParaRevisar && d.ReviewReason == reason }
 	switch action {
