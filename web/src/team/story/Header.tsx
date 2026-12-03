@@ -30,16 +30,25 @@ function Campo({ texto, editavel, titulo, children }: {
   return <button type="button" style={campoBtn} onClick={() => setAberto(true)}>{texto}</button>
 }
 
-// Seletor do editor no lugar: muda e salva na hora; Esc ou sair do campo fecha sem salvar.
-function Seletor({ rotulo, valor, opcoes, onSalvar, fechar }: {
-  rotulo: string; valor: string; opcoes: { v: string; t: string }[]; onSalvar: (v: string) => void; fechar: () => void
+// Seletor do editor no lugar: a escolha fica só aqui até confirmar com o botão
+// ou Enter (setas no seletor focado não salvam); Esc ou sair do editor fecha sem salvar.
+function Seletor({ rotulo, valor, opcoes, onSalvar, fechar, acao = 'Salvar' }: {
+  rotulo: string; valor: string; opcoes: { v: string; t: string }[]; onSalvar: (v: string) => void; fechar: () => void; acao?: string
 }) {
+  const [escolha, setEscolha] = useState(valor)
+  const confirmar = () => { if (escolha !== valor) onSalvar(escolha); fechar() }
   return (
-    <select aria-label={rotulo} style={editor} value={valor} autoFocus onBlur={fechar}
-      onKeyDown={(e) => { if (e.key === 'Escape') fechar() }}
-      onChange={(e) => { if (e.target.value !== valor) onSalvar(e.target.value); fechar() }}>
-      {opcoes.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}
-    </select>
+    <span style={{ display: 'inline-flex', gap: 4 }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) fechar() }}
+      onKeyDown={(e) => { if (e.key === 'Escape') fechar() }}>
+      <select aria-label={rotulo} style={editor} value={escolha} autoFocus
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmar() } }}
+        onChange={(e) => setEscolha(e.target.value)}>
+        {opcoes.map((o) => <option key={o.v} value={o.v}>{o.t}</option>)}
+      </select>
+      {/* Sem roubar o foco no clique: o seletor não perde o foco antes do clique chegar. */}
+      <button type="button" style={{ ...editor, cursor: 'pointer' }} onMouseDown={(e) => e.preventDefault()} onClick={confirmar}>{acao}</button>
+    </span>
   )
 }
 
@@ -119,7 +128,7 @@ export function Header({ s, me, membros, poId, tz }: {
 
   const campos: ReactNode[] = [
     <Campo key="sprint" texto={trilha} editavel={podeSprint}>
-      {(fechar) => <Seletor rotulo="Sprint" valor={s.sprint ? String(s.sprint.id) : 'backlog'} opcoes={opcoesSprint} fechar={fechar}
+      {(fechar) => <Seletor rotulo="Sprint" acao="Mover" valor={s.sprint ? String(s.sprint.id) : 'backlog'} opcoes={opcoesSprint} fechar={fechar}
         onSalvar={(v) => { setErroLocal(''); mover.mutate(v === 'backlog' ? null : Number(v)) }} />}
     </Campo>,
     <Campo key="pontos" texto={`Pontos ${item.points == null ? '?' : num(item.points)}`} editavel={pode(me, 'estimar') && !cancelado}>

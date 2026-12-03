@@ -103,7 +103,25 @@ describe('História', () => {
     fn.mockClear()
     await userEvent.click(screen.getByRole('button', { name: 'Prioridade alta' }))
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Prioridade' }), 'baixa')
+    expect(chamou(fn, 'PATCH /api/cards/PRD-2')).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(body(fn, 'PATCH /api/cards/PRD-2')).toEqual({ priority: 'baixa' }))
+  })
+
+  it('seletores salvam com Enter e Esc fecha sem salvar', async () => {
+    const fn = mockFetch(routes(story(), { 'PATCH /api/cards/PRD-2': {} }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Responsável Beto' }))
+    const sel = screen.getByRole('combobox', { name: 'Responsável' })
+    await userEvent.selectOptions(sel, '')
+    await userEvent.keyboard('{Escape}')
+    expect(screen.queryByRole('combobox', { name: 'Responsável' })).not.toBeInTheDocument()
+    expect(chamou(fn, 'PATCH /api/cards/PRD-2')).toBe(false)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Responsável Beto' }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Responsável' }), '1')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(body(fn, 'PATCH /api/cards/PRD-2')).toEqual({ assignee_id: 1 }))
   })
 
   it('seletor de sprint tira do ativo e põe no planejado', async () => {
@@ -115,7 +133,14 @@ describe('História', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Sprint 1' }))
     const sel = screen.getByRole('combobox', { name: 'Sprint' })
     expect(within(sel).getAllByRole('option').map((o) => o.textContent)).toEqual(['Sprint 1', 'Sprint 2', 'backlog'])
+    // Escolher (ou passar pelas opções com as setas) não move: só o Mover.
     await userEvent.selectOptions(sel, '2')
+    sel.focus()
+    await userEvent.keyboard('{ArrowDown}{ArrowUp}')
+    expect(screen.getByRole('combobox', { name: 'Sprint' })).toBeInTheDocument()
+    expect(fn.mock.calls.some(([url]) => String(url).includes('/items/'))).toBe(false)
+    await userEvent.selectOptions(sel, '2')
+    await userEvent.click(screen.getByRole('button', { name: 'Mover' }))
     await waitFor(() => expect(chamou(fn, 'PUT /api/sprints/2/items/PRD-2')).toBe(true))
     const ordem = fn.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`).filter((k) => k.includes('/items/'))
     expect(ordem).toEqual(['DELETE /api/sprints/1/items/PRD-2', 'PUT /api/sprints/2/items/PRD-2'])
@@ -130,6 +155,15 @@ describe('História', () => {
     expect(screen.queryByRole('button', { name: 'Editar objetivo' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Editar critérios' })).not.toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Link expira em 1 hora' })).toBeDisabled()
+  })
+
+  it('sem editar_criterios não há Editar critérios, mas marcar continua', async () => {
+    mockFetch(routes(story(), { 'GET /api/me': { ...ana, can: ana.can.filter((a) => a !== 'editar_criterios') } }))
+    render()
+    const crit = await screen.findByRole('region', { name: 'Critérios de aceite' })
+    expect(within(crit).getByRole('checkbox', { name: 'Link expira em 1 hora' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Editar critérios' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Editar objetivo' })).toBeInTheDocument()
   })
 
   it('edita o objetivo', async () => {
@@ -218,13 +252,13 @@ describe('História', () => {
 
   it('mostra o 409 de critérios', async () => {
     mockFetch(routes(story(), {
-      'POST /api/cards/PRD-2/accept': () => ({ status: 409, body: { error: 'marque os 1 critérios que faltam antes de aceitar' } }),
+      'POST /api/cards/PRD-2/accept': () => ({ status: 409, body: { error: 'marque o critério que falta antes de aceitar' } }),
     }))
     render()
     await userEvent.click(await screen.findByRole('button', { name: 'Aceitar' }))
     const dlg = screen.getByRole('dialog')
     await userEvent.click(within(dlg).getByRole('button', { name: 'Aceitar' }))
-    expect(await within(dlg).findByRole('alert')).toHaveTextContent('marque os 1 critérios que faltam antes de aceitar')
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('marque o critério que falta antes de aceitar')
   })
 
   it('devolver exige motivo', async () => {

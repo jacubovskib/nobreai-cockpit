@@ -23,3 +23,7 @@ export function origemTexto(row: Origem, membros: Map<number, Member>): string {
     default: return `criada por ${autor}`
   }
 }
+
+// Por onde veio uma pergunta ou mudança, curto, para a linha de cabeçalho.
+const ORIGEM_CURTA: Record<string, string> = { web: 'web', mcp: 'MCP', terminal: 'terminal', markdown: 'markdown', agent: 'agente', sync: 'agente' }
+export const origemCurta = (o: string) => ORIGEM_CURTA[o] ?? (o || 'web')

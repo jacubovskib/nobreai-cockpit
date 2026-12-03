@@ -1,5 +1,5 @@
-import type { ActivityEvent, Card, Member } from './types'
-import { agente } from './ui'
+import { COLUMNS, type ActivityEvent, type Card, type CardType, type Member, type Priority } from './types'
+import { PRIORITY_LABEL, TYPE_LABEL, agente } from './ui'
 
 const num = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 2 })
 
@@ -41,7 +41,8 @@ export function activityParts(e: ActivityEvent, members: Member[]): [string, str
   const pessoa = nome(e.member_id) || 'alguém'
   const ag = doAgente(e.origin) ? agente(e.agent) : null
   const quem = ag?.nome ?? pessoa
-  const generico: [string, string] = [quem, `mudou ${e.field}`]
+  // Campo sem texto próprio: nunca o nome cru do campo.
+  const generico: [string, string] = [quem, 'editou o card']
 
   switch (e.kind) {
     case 'story_created':
@@ -59,32 +60,59 @@ export function activityParts(e: ActivityEvent, members: Member[]): [string, str
   }
 
   switch (e.field) {
+    case 'title':
+      return [quem, 'mudou o título']
+    case 'goal':
+      return [quem, 'mudou o objetivo']
+    case 'done_when':
+      return [quem, e.new.trim() ? 'mudou o pronto quando' : 'tirou o pronto quando']
+    case 'assignee_id':
+      return [quem, e.new ? `pôs ${nome(Number(e.new))} como responsável` : 'tirou o responsável']
+    case 'type':
+      return [quem, `mudou o tipo para ${(TYPE_LABEL[e.new as CardType] ?? e.new).toLowerCase()}`]
+    case 'priority':
+      return [quem, `mudou a prioridade para ${(PRIORITY_LABEL[e.new as Priority] ?? e.new).toLowerCase()}`]
+    case 'parent_id':
+      return [quem, e.new ? `pôs no épico ${e.new}` : 'tirou do épico']
+    case 'labels':
+      return [quem, e.new ? `mudou as labels para ${e.new.split(',').join(', ')}` : 'tirou as labels']
+    case 'project_id':
+      return [quem, e.new ? 'mudou o projeto' : 'tirou do projeto']
+    case 'backlog':
+      return [quem, e.new ? 'pôs no backlog' : 'tirou do backlog']
+    case 'sprint':
+      if (e.old && e.new) return [quem, `levou do Sprint ${e.old} para o Sprint ${e.new}`]
+      return e.new ? [quem, `pôs no Sprint ${e.new}`] : [quem, `tirou do Sprint ${e.old}`]
+    case 'canceled':
+      return [quem, 'cancelou']
     case 'points': {
-      if (e.new === '') return generico
+      if (e.new === '') return [quem, 'tirou a estimativa']
       const n = Number(e.new)
       return [quem, `estimou ${Number.isFinite(n) ? num(n) : e.new} pts`]
     }
     case 'plan': {
       const n = parseInt(e.new, 10)
-      if (!Number.isFinite(n)) return generico
+      if (!Number.isFinite(n)) return [quem, 'atualizou o plano']
       return [quem, `registrou o plano com ${n} ${n === 1 ? 'tarefa' : 'tarefas'}`]
     }
     case 'where_stopped':
-      return e.new.trim() ? [quem, `atualizou onde parei: ${inicio(e.new)}`] : generico
+      return [quem, e.new.trim() ? `atualizou onde parei: ${inicio(e.new)}` : 'limpou onde parei']
     case 'accepted':
       return [quem, e.new ? 'aceitou' : 'reabriu']
-    case 'column':
+    case 'column': {
       // Devolver não tem campo próprio: é a saída de revisão para pausado feita por
       // alguém de produto (origem que não é do agente). O dev tirando de revisão não é devolução.
       if (e.old === 'revisao' && e.new === 'pausado' && !doAgente(e.origin)) return [quem, 'devolveu']
-      return generico
+      const col = COLUMNS.find((c) => c.id === e.new)?.label
+      return col ? [quem, `moveu ${chave(e)} para ${col}`] : generico
+    }
     case 'criteria': {
       const m = /^([☐☑])\s?(.*)$/su.exec(e.new)
-      if (!m) return generico // "N critérios": a lista foi editada
+      if (!m) return [quem, 'editou os critérios'] // "N critérios": a lista foi editada
       return [quem, `${m[1] === '☑' ? 'marcou' : 'desmarcou'} o critério ${m[2]}`]
     }
     case 'story_id':
-      return e.new ? [quem, `ligou ${chave(e)} à história`] : generico
+      return e.new ? [quem, `ligou ${chave(e)} à história`] : [quem, `desligou ${chave(e)} da história`]
   }
   return generico
 }

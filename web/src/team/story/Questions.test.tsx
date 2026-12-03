@@ -106,6 +106,13 @@ describe('Perguntas da história', () => {
     expect(within(item).queryByRole('textbox')).not.toBeInTheDocument()
   })
 
+  it('origem da pergunta com rótulo, nunca o valor cru', () => {
+    mockFetch({})
+    render(story({ questions: [pergunta({ author_id: 1, origin: 'mcp' })] }))
+    const item = within(screen.getByRole('region', { name: 'Perguntas entre produto e dev' })).getAllByRole('listitem')[0]
+    expect(item).toHaveTextContent('Ana · MCP')
+  })
+
   it('perguntar ao meu agente copia markdown', async () => {
     mockFetch({})
     const s = story({ questions: [pergunta({})], markdown: '# PRD-2 · Recuperar senha\n\n## Critérios de aceite\n\n- [ ] Link expira\n' })

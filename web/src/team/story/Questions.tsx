@@ -2,6 +2,7 @@ import { useId, useState, type CSSProperties } from 'react'
 import { errText, teamApi } from '../api'
 import { doAgente } from '../activity'
 import { copyText } from '../clipboard'
+import { origemCurta } from '../origin'
 import { useStoryMutation } from '../queries'
 import { horaCurta } from '../signal'
 import { LIMITS, type Card, type Member, type Question, type StoryView } from '../types'
@@ -35,7 +36,7 @@ function Pergunta({ s, q, card, nomeDe, poNome, tz, now }: {
   const ag = agente(ultimoAgente(card))?.nome ?? 'agente'
   const cabeca = doAg
     ? `${ag} de ${nomeDe(card?.owner_member_id ?? q.author_id)}${chave ? ` · ${chave}` : ''} · ${hora}`
-    : `${nomeDe(q.author_id)} · ${q.origin || 'web'} · ${hora}`
+    : `${nomeDe(q.author_id)} · ${origemCurta(q.origin)} · ${hora}`
   const fechada = respondida(q)
   const estado = fechada ? 'respondida'
     : q.addressed_to === 'dev' ? 'esperando o dev'

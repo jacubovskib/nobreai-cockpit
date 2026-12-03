@@ -340,7 +340,7 @@ function ReviewActions({ card, me }: { card: Card; me: Me | undefined }) {
       <h2 style={{ fontSize: 15 }}>Revisão</h2>
       <div style={{ display: 'flex', gap: 8 }}>
         {!approving && pode(me, 'aceitar') && <button type="button" style={btnPrimary} disabled={busy} onClick={() => show(true, false)}>Aprovar</button>}
-        {!returning && !approving && !epicoDaWeb && !card.is_item && pode(me, 'devolver') && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
+        {!returning && !approving && !epicoDaWeb && pode(me, 'devolver') && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
       </div>
       {approving && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -410,7 +410,6 @@ type Fields = Pick<Parsed, 'title' | 'goal' | 'done_when'>
 
 // Colar markdown no card: mostra uma prévia só com o que mudou; o PATCH leva só esses campos e só depois de confirmar.
 function PasteOnCard({ card }: { card: Card }) {
-  const itemKeys = ['title', 'goal', 'done_when'] as const
   const qc = useQueryClient()
   const [preview, setPreview] = useState<Partial<Fields> | null>(null)
   const cur = { title: card.title.value, goal: card.goal.value, done_when: card.done_when.value }
@@ -424,7 +423,7 @@ function PasteOnCard({ card }: { card: Card }) {
   function onParsed(p: Parsed) {
     // Campo vazio no markdown colado não apaga o do card.
     const diff: Partial<Fields> = {}
-    for (const k of itemKeys) if (p[k] !== '' && p[k] !== cur[k]) diff[k] = p[k]
+    for (const k of ['title', 'goal', 'done_when'] as const) if (p[k] !== '' && p[k] !== cur[k]) diff[k] = p[k]
     save.reset()
     setPreview(diff)
   }
@@ -534,8 +533,8 @@ function ImplementsLine({ storyKeyOf }: { storyKeyOf: string }) {
   )
 }
 
-// Card avulso do dispositivo: não é item, não tem história, não é épico nem cancelado.
-const ehAvulso = (card: Card) => !card.is_item && !card.story_key && card.owner_member_id != null && card.type !== 'epico' && !card.canceled_at
+// Card avulso do dispositivo (o item já foi redirecionado): sem história, não é épico nem cancelado.
+const ehAvulso = (card: Card) => !card.story_key && card.owner_member_id != null && card.type !== 'epico' && !card.canceled_at
 
 // Trazer para o backlog ou ligar a uma história aberta. O seletor não salva ao trocar: Ligar confirma.
 function LooseActions({ card }: { card: Card }) {

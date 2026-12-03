@@ -48,7 +48,7 @@ describe('activityText', () => {
     expect(t({ card_key: 'PRD-3', local_key: 'NAC-61', field: 'column', old: 'revisao', new: 'pausado' })).toBe('Ana devolveu')
   })
   it('o dev tirar de revisão não é devolver', () => {
-    expect(doDev({ field: 'column', old: 'revisao', new: 'pausado' })).toBe('Claude Code mudou column')
+    expect(doDev({ field: 'column', old: 'revisao', new: 'pausado' })).toBe('Claude Code moveu NAC-61 para Pausado / Handoff')
   })
   it('marcou o critério', () => expect(t({ field: 'criteria', old: '☐ Link expira', new: '☑ Link expira' })).toBe('Ana marcou o critério Link expira'))
   it('desmarcou o critério', () => expect(t({ field: 'criteria', old: '☑ Link expira', new: '☐ Link expira' })).toBe('Ana desmarcou o critério Link expira'))
@@ -58,6 +58,40 @@ describe('activityText', () => {
   it('ligou card sem chave local', () => {
     expect(t({ card_key: 'PRD-3', field: 'story_id', old: '', new: 'PRD-2' })).toBe('Ana ligou PRD-3 à história')
   })
-  it('campo desconhecido', () => expect(t({ field: 'priority', old: 'media', new: 'alta' })).toBe('Ana mudou priority'))
-  it('lista de critérios editada cai no texto genérico', () => expect(t({ field: 'criteria', old: '2 critérios', new: '3 critérios' })).toBe('Ana mudou criteria'))
+  it('campo desconhecido cai no texto genérico', () => expect(t({ field: 'cor', old: 'azul', new: 'verde' })).toBe('Ana editou o card'))
+  it('lista de critérios editada', () => expect(t({ field: 'criteria', old: '2 critérios', new: '3 critérios' })).toBe('Ana editou os critérios'))
+
+  // Cada campo que o servidor grava em card_changes tem texto em pt-BR.
+  it.each<[Partial<ActivityEvent>, string]>([
+    [{ field: 'title', old: 'a', new: 'b' }, 'Ana mudou o título'],
+    [{ field: 'goal', old: 'a', new: 'b' }, 'Ana mudou o objetivo'],
+    [{ field: 'done_when', old: '', new: 'salva' }, 'Ana mudou o pronto quando'],
+    [{ field: 'done_when', old: 'salva', new: '' }, 'Ana tirou o pronto quando'],
+    [{ field: 'assignee_id', old: '', new: '2' }, 'Ana pôs Beto como responsável'],
+    [{ field: 'assignee_id', old: '2', new: '' }, 'Ana tirou o responsável'],
+    [{ field: 'type', old: 'tarefa', new: 'historia' }, 'Ana mudou o tipo para história'],
+    [{ field: 'priority', old: 'media', new: 'mais_alta' }, 'Ana mudou a prioridade para mais alta'],
+    [{ field: 'parent_id', old: '', new: 'PRD-9' }, 'Ana pôs no épico PRD-9'],
+    [{ field: 'parent_id', old: 'PRD-9', new: '' }, 'Ana tirou do épico'],
+    [{ field: 'labels', old: '', new: 'ux,api' }, 'Ana mudou as labels para ux, api'],
+    [{ field: 'labels', old: 'ux', new: '' }, 'Ana tirou as labels'],
+    [{ field: 'project_id', old: '1', new: '2' }, 'Ana mudou o projeto'],
+    [{ field: 'project_id', old: '1', new: '' }, 'Ana tirou do projeto'],
+    [{ field: 'backlog', old: '', new: 'backlog' }, 'Ana pôs no backlog'],
+    [{ field: 'backlog', old: 'backlog', new: '' }, 'Ana tirou do backlog'],
+    [{ field: 'sprint', old: '', new: '3' }, 'Ana pôs no Sprint 3'],
+    [{ field: 'sprint', old: '3', new: '4' }, 'Ana levou do Sprint 3 para o Sprint 4'],
+    [{ field: 'sprint', old: '3', new: '' }, 'Ana tirou do Sprint 3'],
+    [{ field: 'canceled', old: '', new: 'true' }, 'Ana cancelou'],
+    [{ field: 'points', old: '3', new: '' }, 'Ana tirou a estimativa'],
+    [{ field: 'story_id', card_key: 'PRD-3', local_key: 'NAC-61', old: 'PRD-2', new: '' }, 'Ana desligou NAC-61 da história'],
+    [{ field: 'plan', old: '', new: 'x' }, 'Ana atualizou o plano'],
+    [{ field: 'where_stopped', old: 'no handler', new: '  ' }, 'Ana limpou onde parei'],
+    [{ field: 'column', card_key: 'PRD-3', local_key: 'NAC-61', old: 'pausado', new: 'revisao' }, 'Ana moveu NAC-61 para Revisão'],
+  ])('%o', (o, txt) => {
+    const s = t(o)
+    expect(s).toBe(txt)
+    expect(s).not.toContain(`mudou ${o.field}`)
+    expect(s).not.toContain('_')
+  })
 })

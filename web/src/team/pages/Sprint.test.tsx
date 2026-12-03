@@ -20,7 +20,7 @@ function routes(board: SprintBoard | null = base, extra: Record<string, unknown>
 }
 
 const coluna = (nome: string) => screen.getByRole('region', { name: nome })
-const cartao = (key: string) => screen.getByRole('link', { name: new RegExp(`^${key}\\b`) })
+const cartao = (key: string) => screen.getByRole('link', { name: new RegExp(`\\b${key}\\b`) })
 
 describe('Sprint ativo', () => {
   it('mostra resumo, colunas e dicas', async () => {
@@ -60,6 +60,9 @@ describe('Sprint ativo', () => {
     expect(p1).toHaveTextContent('Beto')
     expect(p1).toHaveTextContent('Claude Code')
     expect(await within(p1).findByText('aceito por Ana em 21 nov')).toBeInTheDocument()
+    // O nome do link lê o cartão inteiro: sinal e aviso chegam ao leitor de tela.
+    expect(p1).toHaveAccessibleName(/aceito por Ana em 21 nov/)
+    expect(screen.getByRole('link', { name: /Agente perguntou: falta resposta de produto/ })).toBeInTheDocument()
     expect(within(coluna('Revisão')).getByText('Agente perguntou: falta resposta de produto')).toBeInTheDocument()
     const p3 = cartao('PRD-3')
     expect(p3).toHaveTextContent('?')

@@ -111,7 +111,7 @@ function Cartao({ i, membros, now, tz }: { i: SprintBoardItem; membros: Member[]
   const ag = agente(i.agent)
   const corEpico = CORES.find((c) => c.nome === i.epic_color)?.tom ?? 'var(--text-2)'
   return (
-    <Link to={`/historia/${i.key}`} aria-label={`${i.key} ${i.title}`} className="team-sprint-card"
+    <Link to={`/historia/${i.key}`} className="team-sprint-card"
       style={{ borderColor: i.product_questions > 0 ? 'var(--warn)' : undefined }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', ...sub }}>
         <span><span aria-hidden="true">{TYPE_ICON[i.type]}</span> {TYPE_LABEL[i.type]}</span>
