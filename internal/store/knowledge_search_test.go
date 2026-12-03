@@ -279,6 +279,24 @@ func TestSearchScope(t *testing.T) {
 	if got := docs(KnowledgeQuery{AllScopes: true, IncludeReview: true}); !reflect.DeepEqual(got, both) {
 		t.Errorf("AllScopes com IncludeReview = %v, quero %v", got, both)
 	}
+	// Uma página de P em revisão segue o escopo também com IncludeReview (a
+	// pergunta com projeto da Tarefa 13).
+	rev := e.apply(e.input("R", 1, "Revisão de P", kBlocks("escopo em revisão"), "base", ofP.ID), kNow, ApplyNovo)
+	e.apply(e.input("R", 2, "Revisão de P nova", kBlocks("escopo em revisão nova"), "base", ofP.ID), kNow, ApplyParaRevisar)
+	all := []int64{g, pp, rev}
+	slices.Sort(all)
+	if got := docs(KnowledgeQuery{ProjectIDs: []int64{q.ID}, IncludeReview: true}); !reflect.DeepEqual(got, []int64{g}) {
+		t.Errorf("Q com IncludeReview = %v, quero só o global %d", got, g)
+	}
+	if got := docs(KnowledgeQuery{IncludeReview: true}); !reflect.DeepEqual(got, []int64{g}) {
+		t.Errorf("sem projeto com IncludeReview = %v, quero só o global %d", got, g)
+	}
+	if got := docs(KnowledgeQuery{ProjectIDs: []int64{p.ID}, IncludeReview: true}); !reflect.DeepEqual(got, all) {
+		t.Errorf("P com IncludeReview = %v, quero %v", got, all)
+	}
+	if got := docs(KnowledgeQuery{ProjectIDs: []int64{p.ID}}); !reflect.DeepEqual(got, both) {
+		t.Errorf("P sem IncludeReview = %v, quero %v (sem a em revisão)", got, both)
+	}
 }
 
 // TestSearchSyntaxSafe é o Review Focus 2: pergunta só de sintaxe do FTS5 ou
