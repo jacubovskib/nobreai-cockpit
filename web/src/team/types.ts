@@ -225,15 +225,15 @@ export interface CardDetail {
 // Custo já filtrado pelo servidor: restrito vem com cost_usd null.
 export interface CostView { cost_usd: number | null; cost_restricted: boolean; partial?: boolean }
 
-export type SignalKind = 'aceito' | 'ao_vivo' | 'sem_noticia' | 'aguardando_aceite' | 'aberto' | 'pausado' | 'devolvido' | string
+export type SignalKind = 'aceito' | 'ao_vivo' | 'sem_noticia' | 'aguardando_aceite' | 'pausado' | 'atribuida' | 'aberto'
 export interface Signal {
   kind: SignalKind
   dot: 'cinza' | 'verde' | 'amarela'
   local_key?: string
-  member_id?: number
+  member_id?: number // quem aceitou, PO, responsável ou criador
   since?: string
-  reason?: string
-  origin?: string
+  reason?: string // motivo da pausa ou "sessão encerrada"
+  origin?: string // só em "aberto": rótulo da origem ("Web do time", "Claude · MCP"…)
 }
 
 export type ProductState = 'a_fazer' | 'em_andamento' | 'revisao' | 'concluido'
@@ -258,7 +258,7 @@ export interface SprintBoard {
   sprint: Sprint
   team_name: string
   days: number
-  days_kind: 'faltam' | 'passaram' | string
+  days_kind: 'faltam' | 'ultimo_dia' | 'passou'
   summary: {
     accepted_points: number; scope_points: number; review_points: number; unestimated: number
     cost: CostView; unshared_sessions: number; budget_usd: number | null

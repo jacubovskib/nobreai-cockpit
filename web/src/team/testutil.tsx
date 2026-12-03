@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { Action } from './types'
+import type { Action, SprintBoard } from './types'
 
 type Out = { status?: number; body?: unknown; text?: string; headers?: Record<string, string> }
 // O handler pode devolver uma Promise para segurar a resposta (veja gate).
@@ -65,7 +65,7 @@ export const card = (o: object = {}) => ({
 
 const zeroCost = { cost_usd: 0, cost_restricted: false }
 // Espelha o JSON de GET /api/sprint (internal/team/store/sprintboard.go).
-export const sprintBoardFixture = {
+export const sprintBoardFixture: SprintBoard = {
   sprint: {
     id: 1, number: 1, name: 'Sprint 1', goal: 'Login funcionando', state: 'ativo', scrum_master_id: null, ai_budget_usd: 300,
     started_at: '2026-11-19T08:00:00Z', ended_at: null, start_date: '2026-11-19', end_date: '2026-11-28',
@@ -76,11 +76,11 @@ export const sprintBoardFixture = {
   attention: { product_questions: 1, stale_cards: 1, stale_max_s: 10800 },
   items: [
     { key: 'PRD-1', title: 'Login social', type: 'historia', points: 3, epic_key: 'PRD-9', epic_title: 'Acesso', epic_color: 'azul', assignee_id: 2, state: 'concluido',
-      signal: { kind: 'aceito', dot: 'verde', member_id: 1, since: '2026-11-21T10:00:00Z' }, agent: 'claude', cost: { cost_usd: 1.5, cost_restricted: false }, product_questions: 0 },
+      signal: { kind: 'aceito', dot: 'cinza', member_id: 1, since: '2026-11-21T10:00:00Z' }, agent: 'claude', cost: { cost_usd: 1.5, cost_restricted: false }, product_questions: 0 },
     { key: 'PRD-2', title: 'Recuperar senha', type: 'historia', points: 5, epic_key: 'PRD-9', epic_title: 'Acesso', epic_color: 'azul', assignee_id: 2, state: 'revisao',
-      signal: { kind: 'aguardando_aceite', dot: 'amarela', member_id: 1, since: '2026-11-22T10:00:00Z' }, agent: 'codex', cost: { cost_usd: null, cost_restricted: true }, product_questions: 1 },
+      signal: { kind: 'aguardando_aceite', dot: 'cinza', member_id: 1, since: '2026-11-22T10:00:00Z' }, agent: 'codex', cost: { cost_usd: null, cost_restricted: true }, product_questions: 1 },
     { key: 'PRD-3', title: 'Exportar relatório', type: 'tarefa', points: null, epic_key: '', epic_title: '', epic_color: '', assignee_id: null, state: 'a_fazer',
-      signal: { kind: 'aberto', dot: 'cinza', origin: 'web' }, agent: '', cost: zeroCost, product_questions: 0 },
+      signal: { kind: 'aberto', dot: 'cinza', member_id: 1, origin: 'Web do time' }, agent: '', cost: zeroCost, product_questions: 0 },
   ],
   planned: null,
 }

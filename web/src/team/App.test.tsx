@@ -22,7 +22,7 @@ describe('App', () => {
   it('/ vai para /sprint com sprint ativo', async () => {
     mockFetch({ ...base, 'GET /api/me': beto, 'GET /api/sprint': sprintBoardFixture })
     wrap(<App />, '/')
-    expect(await screen.findByText('Sprint ativo', { selector: 'p' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sprint 1 · Nobre Dev' })).toBeInTheDocument()
     expect(screen.getByTestId('loc')).toHaveTextContent(/^\/sprint$/)
   })
   it('/ vai para /agentes sem sprint ativo', async () => {

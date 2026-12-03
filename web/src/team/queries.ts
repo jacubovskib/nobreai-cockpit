@@ -1,6 +1,6 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, teamApi, teamFetch } from './api'
-import type { CardDetail, Me, Member, Project, SprintBoard, StoryView } from './types'
+import type { CardDetail, Me, Member, Project, Sprint, SprintBoard, StoryView } from './types'
 
 // noRedirect: na tela de login um 401 é esperado e não deve redirecionar.
 export const useMe = (noRedirect = false) =>
@@ -44,6 +44,20 @@ export async function fetchSprintBoard(): Promise<SprintBoardResult> {
 }
 export const sprintBoardKey = ['sprint'] as const
 export const useSprintBoard = () => useQuery({ queryKey: sprintBoardKey, queryFn: fetchSprintBoard, retry: false })
+
+// Encerrar sprint: items leva o destino de cada item não aceito. Ao terminar, recarrega sprint e backlog.
+export type CloseChoice = 'next' | 'backlog'
+export function useCloseSprint() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, items }: { id: number; items: Record<string, CloseChoice> }) =>
+      teamApi<{ closed: Sprint; next: Sprint }>(`/api/sprints/${id}/close`, { method: 'POST', body: { items } }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: sprintBoardKey }),
+      qc.invalidateQueries({ queryKey: ['backlog'] }),
+    ]),
+  })
+}
 
 export const storyKey = (key: string) => ['story', key] as const
 export const useStory = (key: string) =>
