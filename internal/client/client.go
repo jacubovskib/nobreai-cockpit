@@ -703,3 +703,35 @@ func (c *Client) KnowledgeSweep(ctx context.Context) (KnowledgeSweep, error) {
 	err := c.Do(ctx, "POST", "/api/knowledge/sweeps", nil, &r)
 	return r, err
 }
+
+// MeBlock é um bloco Verificado como o nobre blocos o recebe: a linha que o
+// agente lê e a linha curta da lista.
+type MeBlock struct {
+	ID       int64  `json:"id"`
+	Line     string `json:"line"`
+	ListLine string `json:"list_line"`
+}
+
+// MeBlocks é a resposta de GET /api/me/blocks. Text é o pacote pronto
+// (Contexto: ... e uma linha por bloco), só para id e page.
+type MeBlocks struct {
+	Blocks []MeBlock `json:"blocks"`
+	Text   string    `json:"text"`
+}
+
+// MeBlocks lê os blocos Verificados do escopo da sessão: pelos termos q, um
+// bloco pelo id, ou a página do bloco page (só um dos três).
+func (c *Client) MeBlocks(ctx context.Context, q string, id, page int64) (MeBlocks, error) {
+	v := url.Values{}
+	switch {
+	case id > 0:
+		v.Set("id", strconv.FormatInt(id, 10))
+	case page > 0:
+		v.Set("page", strconv.FormatInt(page, 10))
+	default:
+		v.Set("q", q)
+	}
+	var out MeBlocks
+	err := c.Do(ctx, "GET", "/api/me/blocks?"+v.Encode(), nil, &out)
+	return out, err
+}

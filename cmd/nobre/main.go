@@ -43,6 +43,7 @@ Agente (use dentro de uma sessão de agente):
   nobre done [--force]                                    marca o card como pronto para revisão
   nobre lembrar "<regra>" --faca "<ação>"                 grava uma memória para as próximas sessões (--cat execucao|shell|dominio|diretiva; --escopo projeto|raiz|global; global vai para aprovação)
   nobre memorias [termo]                                  lista as memórias que valem para esta sessão
+  nobre blocos <termos> | <id> | --pagina <id>            lista os blocos verificados do Confluence; com o id, o bloco inteiro; com --pagina, a página dele
   nobre status                                            mostra o card e a prontidão do handoff
 
 Administração:
@@ -168,6 +169,8 @@ func (c *cli) run(args []string) int {
 		err = c.lembrar(rest)
 	case "memorias":
 		err = c.memorias(rest)
+	case "blocos":
+		err = c.blocos(rest)
 	case "status":
 		err = c.status()
 	case "project":

@@ -204,9 +204,15 @@ func (c *Core) sessionStart(sess domain.Session, ev Event) (Reply, error) {
 		fmt.Fprintf(&b, "\n\nEsta sessão foi ligada ao card %s. Continue a partir do pacote de retomada; não pergunte o que já está nele.\n\n%s", resumed.Key, pkg)
 	}
 	rest := b.String()
-	// Memórias (do driver que as tem) logo depois das instruções; usam o card
-	// final da sessão (o retomado já está em sess.CardID). O espaço é o que
-	// sobra do teto do contexto depois do resto e do "\n\n" que as separa.
+	// A linha da curadoria do Confluence vem logo depois das instruções, com
+	// o "\n\n" na frente; sem páginas, nada muda.
+	if sess.FullCapture {
+		head += c.curationLine(sess)
+	}
+	// Memórias (do driver que as tem) logo depois das instruções e da linha
+	// da curadoria; usam o card final da sessão (o retomado já está em
+	// sess.CardID). O espaço é o que sobra do teto do contexto depois do
+	// resto e do "\n\n" que as separa.
 	text := head + rest
 	if m, ok := c.d.(Memories); ok && sess.FullCapture {
 		room := maxContextRunes - utf8.RuneCountInString(head) - utf8.RuneCountInString(rest) - 2
@@ -215,6 +221,45 @@ func (c *Core) sessionStart(sess domain.Session, ev Event) (Reply, error) {
 		}
 	}
 	return Reply{Context: []string{text}}, nil
+}
+
+// knowledgeLine é a linha do início da sessão que avisa da curadoria do
+// Confluence. Os espaços vão separados por ", ".
+const knowledgeLine = "NobreAI Cockpit: há %d páginas do Confluence na curadoria deste projeto (espaços %s). Antes de afirmar regra de negócio, arquitetura ou processo do cliente, consulte: nobre blocos <termos>."
+
+// curationLine conta as páginas Verificadas no escopo da sessão (os globais
+// mais o projeto efetivo e a raiz dele) e devolve a linha com o "\n\n" na
+// frente, ou "" sem páginas. Só a contagem e as chaves de espaço: nenhum
+// texto de bloco. Falha de leitura só vai para o log (o início nunca falha
+// por isso).
+func (c *Core) curationLine(sess domain.Session) string {
+	p, err := c.st.EffectiveProject(sess)
+	if err != nil {
+		c.logf("curadoria da sessão %s: %v", sess.ID, err)
+		return ""
+	}
+	var pid *int64
+	if p != nil {
+		pid = &p.ID
+	}
+	scope, err := c.st.KnowledgeScope(pid)
+	if err != nil {
+		c.logf("curadoria da sessão %s: %v", sess.ID, err)
+		return ""
+	}
+	pages, spaces, err := c.st.KnowledgeSummary(scope)
+	if err != nil {
+		c.logf("curadoria da sessão %s: %v", sess.ID, err)
+		return ""
+	}
+	if pages < 1 {
+		return ""
+	}
+	line := fmt.Sprintf(knowledgeLine, pages, strings.Join(spaces, ", "))
+	if pages == 1 {
+		line = strings.Replace(line, "há 1 páginas", "há 1 página", 1)
+	}
+	return "\n\n" + line
 }
 
 // maxContextRunes é o teto do contexto do início da sessão, com folga: o

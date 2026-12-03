@@ -28,6 +28,8 @@ const (
 	knowledgeBlocksMax = 20
 	// knowledgeSweepsMax é o registro das varreduras (o store guarda 50).
 	knowledgeSweepsMax = 50
+	// meBlocksMax é quantos blocos o nobre blocos <termos> lista.
+	meBlocksMax = 8
 )
 
 // As rotas do Second Brain. Só as que usam o Service (o Confluence, o login
@@ -50,6 +52,7 @@ func (s *server) knowledgeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/knowledge/blocks", s.knowledgeBlocks)
 	mux.HandleFunc("PATCH /api/knowledge/blocks/{id}", s.knowledgeArchive)
 	mux.HandleFunc("DELETE /api/knowledge", s.knowledgeWipe)
+	mux.HandleFunc("GET /api/me/blocks", s.withSession(s.meBlocks))
 }
 
 // knowledgeOn devolve 503 sem o Service (modo demo).
@@ -451,4 +454,117 @@ func (s *server) knowledgeWipe(w http.ResponseWriter, r *http.Request) {
 	s.publish("knowledge")
 	s.logConfig(domain.LogKnowledgeWipe, map[string]string{"site": site})
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// meBlock é um bloco como o nobre blocos o recebe: a linha que o agente lê e
+// a linha curta da lista.
+type meBlock struct {
+	ID       int64  `json:"id"`
+	Line     string `json:"line"`
+	ListLine string `json:"list_line"`
+}
+
+// listLine é a linha do bloco no nobre blocos <termos>:
+// "#<id> <Página> › <Seção>: <Snippet> (<link>)". O "…" só vem do Snippet,
+// quando ele corta.
+func listLine(b domain.KnowledgeBlock) string {
+	link := b.URL
+	if b.SectionAnchor != "" {
+		link += "#" + b.SectionAnchor
+	}
+	return "#" + strconv.FormatInt(b.ID, 10) + " " + b.DocTitle + " › " + b.SectionPath + ": " +
+		blocks.Snippet(b.Text) + " (" + link + ")"
+}
+
+// meBlockID lê ?id= ou ?page= (0 quando não vem; 400 quando inválido).
+func meBlockID(w http.ResponseWriter, raw string) (int64, bool) {
+	if raw == "" {
+		return 0, true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id de bloco inválido")
+		return 0, false
+	}
+	return id, true
+}
+
+// meBlocks é o nobre blocos da sessão de agente: ?q= busca até 8 blocos
+// Verificados, ?id= lê um bloco e ?page= a página Verificada do bloco. Tudo
+// no escopo da sessão (os globais mais o projeto efetivo e a raiz dele): quem
+// escolhe o id é o agente, e um bloco fora da regra ou do escopo dá 404. Para
+// id e page, text é o pacote pronto (blocks.Pack), que o nobre só imprime.
+// Só lê o store: funciona no modo demo.
+func (s *server) meBlocks(w http.ResponseWriter, r *http.Request, sess domain.Session) {
+	q := r.URL.Query()
+	id, ok := meBlockID(w, q.Get("id"))
+	if !ok {
+		return
+	}
+	page, ok := meBlockID(w, q.Get("page"))
+	if !ok {
+		return
+	}
+	term := q.Get("q")
+	if (id > 0 && page > 0) || (term != "" && id+page > 0) {
+		writeError(w, http.StatusBadRequest, "use só um de q, id ou page")
+		return
+	}
+	p, err := s.st.EffectiveProject(sess)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	var pid *int64
+	if p != nil {
+		pid = &p.ID
+	}
+	scope, err := s.st.KnowledgeScope(pid)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	var bs []domain.KnowledgeBlock
+	name := ""
+	switch {
+	case id > 0 || page > 0:
+		n := max(id, page)
+		found, err := s.st.VerifiedBlocksInScope([]int64{n}, scope)
+		if err != nil {
+			writeStoreError(w, err, "")
+			return
+		}
+		b, ok := found[n]
+		if !ok {
+			writeError(w, http.StatusNotFound, "bloco "+strconv.FormatInt(n, 10)+" não está disponível")
+			return
+		}
+		bs, name = []domain.KnowledgeBlock{b}, "bloco "+strconv.FormatInt(n, 10)
+		if page > 0 {
+			if bs, err = s.st.DocumentVerifiedBlocks(n, scope); err != nil {
+				writeStoreError(w, err, "")
+				return
+			}
+			name = "página do bloco " + strconv.FormatInt(n, 10)
+		}
+	default:
+		if bs, err = s.st.SearchKnowledge(store.KnowledgeQuery{FTS: blocks.FTSQuery(term), ProjectIDs: scope,
+			Limit: meBlocksMax}); err != nil {
+			writeStoreError(w, err, "")
+			return
+		}
+	}
+	out := struct {
+		Blocks []meBlock `json:"blocks"`
+		Text   string    `json:"text,omitempty"`
+	}{Blocks: make([]meBlock, len(bs))}
+	cites := make([]blocks.Cite, len(bs))
+	for i, b := range bs {
+		cites[i] = store.CiteOf(b)
+		out.Blocks[i] = meBlock{ID: b.ID, Line: blocks.Line(cites[i]), ListLine: listLine(b)}
+	}
+	if name != "" {
+		out.Text = blocks.Pack(name, cites)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
