@@ -74,6 +74,11 @@ type Deps struct {
 	Now     func() time.Time
 	Git     gitinfo.GitInfo
 	Publish func(kind string)
+	// IgnoreDir é a pasta (absoluta e sem symlinks) cujos hooks o núcleo
+	// ignora: os da própria pasta e das subpastas, e todos os da sessão do
+	// agente que já mandou um de lá. São as perguntas do centro de
+	// conhecimento, que nunca viram sessão. Vazio = nenhuma.
+	IgnoreDir string
 }
 
 // Detection descreve o agente encontrado na máquina.

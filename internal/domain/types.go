@@ -112,6 +112,12 @@ const (
 	LogAgentNotified      = "agent_notified"
 	LogRTKOn              = "rtk_on"
 	LogRTKOff             = "rtk_off"
+	// Second Brain: os dados levam só o site, a conta e o item, nunca o token.
+	LogKnowledgeLogin          = "knowledge_login"
+	LogKnowledgeLogout         = "knowledge_logout"
+	LogKnowledgeInterestAdd    = "knowledge_interest_added"
+	LogKnowledgeInterestRemove = "knowledge_interest_removed"
+	LogKnowledgeWipe           = "knowledge_wiped"
 )
 
 // ConfigLogEntry é uma linha do registro de mudanças de configuração.

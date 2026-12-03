@@ -1,0 +1,53 @@
+{
+ "version": 1,
+ "type": "doc",
+ "content": [
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "antes "
+    },
+    {
+     "type": "inlineCard",
+     "attrs": {
+      "url": "https://exemplo.atlassian.net/x"
+     }
+    },
+    {
+     "type": "text",
+     "text": "depois"
+    }
+   ]
+  },
+  {
+   "type": "extension",
+   "attrs": {
+    "extensionType": "com.atlassian.confluence.macro.core",
+    "extensionKey": "toc"
+   }
+  },
+  {
+   "type": "mediaSingle",
+   "content": [
+    {
+     "type": "media",
+     "attrs": {
+      "id": "1",
+      "type": "file"
+     }
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "content": [
+    {
+     "type": "text",
+     "text": "fim"
+    }
+   ]
+  }
+ ]
+}

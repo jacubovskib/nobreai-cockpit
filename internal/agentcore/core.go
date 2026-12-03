@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -97,6 +99,10 @@ type Core struct {
 	// branch que a sessão tinha antes. Só em memória: perder a marca num
 	// restart só deixa o card onde estava.
 	outsideSwitch sync.Map
+	// ignoredSessions marca as sessões do agente (chave ProviderSessionID)
+	// que mandaram um hook de dentro de deps.IgnoreDir: os hooks seguintes
+	// delas são ignorados mesmo sem cwd. A marca sai no fim da sessão.
+	ignoredSessions sync.Map
 }
 
 // New cria o núcleo do driver d. deps.Now nil vira time.Now; Git e Publish
@@ -121,6 +127,10 @@ func (c *Core) Deps() *adapter.Deps { return &c.deps }
 // O store não recebe contexto: o trabalho de banco nunca é cancelado junto
 // com a requisição (o `nobre hook` desiste em 2 s, mas o daemon termina o que
 // começou).
+//
+// Hook vindo de deps.IgnoreDir (ou de sessão do agente já ignorada por isso)
+// é respondido vazio antes de qualquer sessão: nem o Router do driver nem a
+// medida do turno o veem.
 func (c *Core) Handle(_ context.Context, h adapter.HookCall) (adapter.HookReply, error) {
 	ev, err := c.d.Translate(h.Event, h.Payload)
 	if err != nil {
@@ -132,6 +142,9 @@ func (c *Core) Handle(_ context.Context, h adapter.HookCall) (adapter.HookReply,
 	ev.Agent, ev.PID, ev.Env = c.d.Name(), h.AgentPID, h.Env
 	if ev.At.IsZero() {
 		ev.At = c.deps.Now()
+	}
+	if c.ignored(ev) {
+		return adapter.HookReply{}, nil
 	}
 	sess, err := c.session(ev)
 	if errors.Is(err, ErrIgnore) {
@@ -150,6 +163,41 @@ func (c *Core) Handle(_ context.Context, h adapter.HookCall) (adapter.HookReply,
 		return adapter.HookReply{}, errors.Join(err, rerr)
 	}
 	return out, err
+}
+
+// ignored diz se o hook ev é de deps.IgnoreDir: o cwd é a pasta ou fica
+// dentro dela (depois de limpo e, quando existe, sem symlinks), ou a sessão
+// do agente já foi ignorada por isso. Marca a sessão ignorada e, no fim
+// dela, apaga a marca.
+func (c *Core) ignored(ev Event) bool {
+	dir := c.deps.IgnoreDir
+	if dir == "" {
+		return false
+	}
+	_, hit := c.ignoredSessions.Load(ev.ProviderSessionID)
+	if !hit && ev.Cwd != "" {
+		hit = insideDir(ev.Cwd, filepath.Clean(dir))
+	}
+	if !hit {
+		return false
+	}
+	if ev.Kind == Ended {
+		c.ignoredSessions.Delete(ev.ProviderSessionID)
+	} else {
+		c.ignoredSessions.Store(ev.ProviderSessionID, struct{}{})
+	}
+	return true
+}
+
+// insideDir diz se path é dir ou fica dentro dele. path é limpo e, se
+// existe, resolvido (symlinks); dir já vem assim. O prefixo exige o
+// separador: "<dir>-outro" não é dir.
+func insideDir(path, dir string) bool {
+	p := filepath.Clean(path)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
 }
 
 // apply roda as regras do evento e monta a resposta. Started grava o início

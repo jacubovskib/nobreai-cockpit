@@ -592,6 +592,51 @@ func (c *cli) memorias(args []string) error {
 	return nil
 }
 
+// blocos consulta a curadoria do Confluence: os termos listam os blocos
+// Verificados do escopo da sessão; um id sozinho imprime o bloco, e --pagina
+// a página do bloco, no pacote que o agente lê (montado pelo nobred).
+func (c *cli) blocos(args []string) error {
+	const u = `uso: nobre blocos <termos> | <id> | --pagina <id>  (o id pode ter # na frente)`
+	fs := flag.NewFlagSet("blocos", flag.ContinueOnError)
+	page := fs.String("pagina", "", "id de um bloco: imprime a página dele")
+	pos, err := c.parse(fs, args)
+	if err != nil {
+		return err
+	}
+	// O id pode vir como a lista o mostra, com "#" na frente ("#12").
+	blockID := func(s string) (int64, error) { return strconv.ParseInt(strings.TrimPrefix(s, "#"), 10, 64) }
+	var id, pg int64
+	if *page != "" {
+		if pg, err = blockID(*page); err != nil || pg <= 0 || len(pos) > 0 {
+			return usagef(u)
+		}
+	} else if len(pos) == 1 {
+		if n, err := blockID(pos[0]); err == nil && n > 0 {
+			id = n
+		}
+	}
+	terms := joinText(pos)
+	if id == 0 && pg == 0 && terms == "" {
+		return usagef(u)
+	}
+	r, err := c.client().MeBlocks(ctx(), terms, id, pg)
+	if err != nil {
+		return err
+	}
+	if id > 0 || pg > 0 {
+		fmt.Fprint(c.out, r.Text)
+		return nil
+	}
+	if len(r.Blocks) == 0 {
+		fmt.Fprintf(c.out, "Nenhum bloco verificado para \"%s\".\n", terms)
+		return nil
+	}
+	for _, b := range r.Blocks {
+		fmt.Fprintln(c.out, b.ListLine)
+	}
+	return nil
+}
+
 // listFlag é uma flag repetível: cada --task ou --label soma um item.
 type listFlag []string
 

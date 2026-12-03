@@ -138,11 +138,29 @@ func (s *Store) DeleteProject(id int64) error {
 	if n > 0 {
 		return familyErr("o projeto tem sub-projetos; desligue-os antes de excluir")
 	}
-	res, err := s.DB.Exec(`DELETE FROM projects WHERE id=?`, id)
+	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
-	return requireAffected(res)
+	defer tx.Rollback()
+	// Os itens do Second Brain do projeto saem por cascata; as páginas que só
+	// eles cobriam saem da curadoria junto, em qualquer estado, como no
+	// RemoveInterest (com os blocos e o FTS). A da busca segue o próprio ciclo.
+	docs, err := projectDocsTx(tx, id)
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`DELETE FROM projects WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if err := requireAffected(res); err != nil {
+		return err
+	}
+	if err := dropUnlinkedTx(tx, docs); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ProjectForPath retorna o projeto cujo path é o prefixo mais longo de cwd

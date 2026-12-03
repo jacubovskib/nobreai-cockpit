@@ -148,6 +148,17 @@ export interface Settings {
   agent_context_warnings: boolean
   model_windows: Record<string, number>
   plan_patterns: string[]
+  // Second Brain: quem responde (auto, claude ou kiro), o intervalo entre as
+  // atualizações da curadoria (15 a 1440 min), o máximo de páginas (até
+  // 20000), a ida ao Confluence, o modelo ("" = padrão) e o limite por
+  // pergunta em US$ (só no Claude Code). Opcionais: um daemon anterior ao
+  // Second Brain não os manda, e a tela usa os padrões do servidor.
+  knowledge_agent?: 'auto' | 'claude' | 'kiro' | string
+  knowledge_sweep_minutes?: number
+  knowledge_max_pages?: number
+  knowledge_go_to_source?: boolean
+  knowledge_model?: string
+  knowledge_max_usd?: number
 }
 
 // GET /api/sessions/{id}/context

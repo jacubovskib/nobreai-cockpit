@@ -114,3 +114,21 @@ describe('medidor de contexto ao vivo', () => {
     }
   })
 })
+
+describe('kind knowledge', () => {
+  async function keysFor(kind: string) {
+    const { invalidateForKind } = await import('./useStream')
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    invalidateForKind(qc, kind)
+    return spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])
+  }
+
+  it('knowledge invalida só o Second Brain', async () => {
+    expect(await keysFor('knowledge')).toEqual(['knowledge'])
+  })
+
+  it('config também invalida o Second Brain (o agente que responde muda com a configuração)', async () => {
+    expect(await keysFor('config')).toContain('knowledge')
+  })
+})

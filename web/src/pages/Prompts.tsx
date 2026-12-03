@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, del, patch, post } from '../api/client'
@@ -8,7 +8,9 @@ import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
 import { useProjectFilter } from '../app/project'
-import { KNOWN_VARS, splitVars, varName } from './prompts/highlight'
+import { KNOWN_VARS, isKnownVar, splitVars, varName } from './prompts/highlight'
+import { InsertBlock } from './prompts/InsertBlock'
+import { insertAt } from './terminals/inputModel'
 
 const ALL = 'Todos'
 const AGENT_IDS = ['claude', 'codex', 'kiro']
@@ -81,7 +83,7 @@ function Preview({ body, cardKey }: { body: string; cardKey: string }) {
         </p>
         <div style={{ whiteSpace: 'pre-wrap' }}>
           {splitVars(debounced).map((p, i) =>
-            p.isVar && unknown.includes(varName(p.text)) ? (
+            p.isVar && unknown.includes(varName(p.text)) && !isKnownVar(varName(p.text)) ? (
               <span key={i} style={{ color: 'var(--err)', textDecoration: 'underline wavy' }}>{p.text}</span>
             ) : (
               <span key={i}>{p.text}</span>
@@ -121,6 +123,8 @@ function Editor({ initial, isNew, onSaved, onDeleted, onDuplicate }: {
   const { project: chosenProject } = useProjectFilter()
   const [cardKey, setCardKey] = useState('')
   const previewCard = cardKey || cards[0]?.key || ''
+  const bodyRef = useRef<HTMLTextAreaElement>(null)
+  const caret = useRef<number | null>(null) // onde o cursor fica depois de inserir
   const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }))
   const save = useMutation({
     mutationFn: () => (isNew ? post<Prompt>('/api/prompts', d) : patch<Prompt>(`/api/prompts/${initial.slug}`, d)),
@@ -137,6 +141,24 @@ function Editor({ initial, isNew, onSaved, onDeleted, onDuplicate }: {
     },
   })
   const project = projects.find((p) => p.id === d.project_id)
+  // Depois de inserir, o foco volta ao texto, com o cursor depois do que entrou.
+  useEffect(() => {
+    if (caret.current === null || !bodyRef.current) return
+    bodyRef.current.focus()
+    bodyRef.current.setSelectionRange(caret.current, caret.current)
+    caret.current = null
+  }, [d.body])
+  // O painel não é modal: o cursor vale o de agora (o textarea desfocado guarda a seleção).
+  const cursor = () => {
+    const t = bodyRef.current
+    return t ? { start: t.selectionStart, end: t.selectionEnd } : { start: d.body.length, end: d.body.length }
+  }
+  const backToText = () => { const t = bodyRef.current; if (t) { const { start, end } = cursor(); t.focus(); t.setSelectionRange(start, end) } }
+  const insertBlock = (id: number) => {
+    const r = insertAt(d.body, cursor().start, cursor().end, `{{bloco.${id}}}`)
+    caret.current = r.caret
+    set({ body: r.text })
+  }
   return (
     <section aria-labelledby="ed-t" style={panel}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
@@ -167,12 +189,14 @@ function Editor({ initial, isNew, onSaved, onDeleted, onDuplicate }: {
       </label>
       <label style={field}>Texto
         <textarea
+          ref={bodyRef}
           style={{ ...input, padding: 10, minHeight: 150, resize: 'vertical', fontFamily: 'var(--mono)', fontSize: 13 }}
           rows={7}
           value={d.body}
           onChange={(e) => set({ body: e.target.value })}
         />
       </label>
+      <InsertBlock project={d.project_id ?? chosenProject?.id ?? null} global={d.project_id === null} onPick={insertBlock} onClose={backToText} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <span style={muted}>Variáveis disponíveis (preenchidas a partir do card na hora de usar)</span>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

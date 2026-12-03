@@ -154,3 +154,11 @@ func TestBlockWithin_BudgetWhenRoomIsLarge(t *testing.T) {
 		t.Fatal("sem itens deveria ficar vazio")
 	}
 }
+
+func TestSignificant(t *testing.T) {
+	for s, want := range map[string]bool{"de a o": false, "??? !!!": false, "": false, "Como é o deploy?": true, "de a deploy": true} {
+		if got := Significant(s); got != want {
+			t.Errorf("Significant(%q) = %v, quero %v", s, got, want)
+		}
+	}
+}

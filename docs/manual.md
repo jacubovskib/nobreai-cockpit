@@ -11,6 +11,7 @@ no [README](../README.md).
 - [Primeiros passos](#primeiros-passos)
 - [Usando no dia a dia](#usando-no-dia-a-dia)
 - [Monorepo e sub-projetos](#monorepo-e-sub-projetos)
+- [Second Brain (Confluence)](#second-brain-confluence)
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
 - [Atualizar](#atualizar)
 - [Onde ficam os arquivos](#onde-ficam-os-arquivos)
@@ -95,7 +96,8 @@ Abra com `nobre ui` (ou em `http://127.0.0.1:7420`):
 | Projetos | Repositórios cadastrados, com custo e cards por projeto |
 | Worktrees | Worktrees ligados a agentes e o consumo de recursos de cada um |
 | Terminais | Agentes rodando dentro da plataforma (`nobre run` ou "Continuar" em segundo plano) |
-| Prompts | Prompts salvos com variáveis |
+| Prompts | Prompts salvos com variáveis (inclusive `{{bloco.N}}`, um bloco do Second Brain) |
+| Second Brain | Perguntas à curadoria do Confluence, Curadoria, Base, Revisar e as Memórias |
 | Analytics | Tokens e custo por sessão, card, agente e dia |
 | Configuração | Agentes detectados, projetos, preços, moeda, limites e regras de handoff |
 
@@ -341,6 +343,57 @@ nobre project add ~/workspace/clientes --sem-filhos      # só o grupo; os repos
 - Na Configuração, "Adicionar projeto" abre o seletor de pasta. Escolha a pasta e o Cockpit varre os sub-projetos (repositório, monorepo ou grupo) e cadastra tudo de uma vez, com os sub-projetos que você marcar. "Varrer de novo" repete a varredura numa pasta já cadastrada.
 - Na página do projeto principal, a linha "geral" da tabela "Por app" mostra `(raiz)`: é o que caiu no principal e não em um app.
 
+## Second Brain (Confluence)
+
+A página **Second Brain** (`/conhecimento`) guarda no seu computador uma
+curadoria das páginas do Confluence que você escolheu e responde perguntas com
+ela. A pergunta pode usar também páginas Para revisar e ir ao Confluence (veja
+**Pergunte**, abaixo). Já os agentes, pelo `nobre blocos`, pelo pacote e pelos
+prompts, só recebem blocos Verificados.
+
+> **Aviso:** o cliente do Confluence ainda não rodou contra um site real. Ele
+> foi montado pela documentação e testado contra um Confluence simulado.
+> Antes de confiar na curadoria, rode `bash scripts/conferir-confluence.sh`
+> com uma conta de teste. O script só faz leituras, lê o token sem eco e não
+> o grava em arquivo. As perguntas pelo `claude -p` e pelo Kiro foram
+> conferidas com saídas gravadas e uma rodada real do Kiro; o `claude -p` não
+> rodou de verdade de ponta a ponta.
+
+1. **Login, pelo terminal:** `nobre conhecimento login` pede o site
+   (`empresa.atlassian.net`), o e-mail e um API token (crie em
+   id.atlassian.com, Segurança, Tokens de API). Só Confluence Cloud. O token
+   fica em `~/.config/nobreai-cockpit/confluence.json`, 0600, e nunca no
+   banco, no log ou na web. Um arquivo com permissão mais aberta é recusado:
+   rode `chmod 600` nele.
+2. **Base:** marque espaços, páginas (com as filhas) e labels, ou cole o link
+   de uma página. Cada item vale para todos os projetos ou para um. O que
+   entra pela base ou pelo link já é **Verificado**, o que quer dizer que você
+   escolheu a fonte, não que o Cockpit conferiu o texto.
+3. **Atualização:** o `nobred` atualiza a curadoria sozinho, de hora em hora
+   (de 15 a 1.440 minutos em **Configuração → Second Brain**), só com o que
+   mudou e sem chamar modelo nenhum. **Atualizar agora**, na Base, ou
+   `nobre conhecimento atualizar` atualizam na hora. Sem rede ou sem login, a
+   curadoria continua servindo, e o pé da página mostra `sem conexão desde`.
+4. **Revisar:** a página que mudou muito vai para **Revisar** e sai de tudo o
+   que vai para os agentes até você clicar em **Aceitar a versão nova**.
+5. **Pergunte:** o Claude Code (ou o Kiro) responde só com os blocos que o
+   Cockpit mandou e cita cada um. Com **Só blocos verificados entram na
+   resposta** desligado (o padrão), a resposta também pode usar blocos Para
+   revisar. Quando a curadoria acha poucos blocos, ou com **Buscar também no
+   Confluence**, o Cockpit lê algumas páginas no Confluence, e elas entram na
+   curadoria como Para revisar. Os blocos citados vão para um pacote, e **Ver o
+   que o agente lê** mostra o texto exato. Do pacote, o texto vai para
+   **Pôr na barra do terminal**, **Salvar em Prompts** (com as linhas
+   `{{bloco.N}}`) ou **Copiar o texto**.
+
+Os agentes consultam sozinhos com `nobre blocos <termos>`. O início da sessão
+entrega só a contagem de páginas e as chaves dos espaços, nenhum bloco.
+Pacote, prompt e `nobre blocos` entregam só blocos de páginas Verificadas.
+
+A curadoria e o login ficam só nesta máquina, e nada vai para o servidor do
+time. O `make uninstall` não apaga o banco nem o `confluence.json`. Para tirar
+tudo, use **Apagar a curadoria**, na Base, e `nobre conhecimento logout`.
+
 ## Referência do comando `nobre`
 
 Comandos para o agente (dentro de uma sessão):
@@ -360,6 +413,7 @@ Comandos para o agente (dentro de uma sessão):
 | `nobre branch <nome>` | Informa o branch de trabalho do card |
 | `nobre test "<como testar>"` | Registra como testar |
 | `nobre done [--force]` | Marca o card como pronto para revisão |
+| `nobre blocos <termos>` / `nobre blocos <id>` / `nobre blocos --pagina <id>` | Lista os blocos Verificados do Second Brain que valem para esta sessão; com o id (com ou sem `#`, como a lista mostra), imprime o bloco no formato que o agente lê; com `--pagina`, a página inteira do bloco |
 | `nobre status` | Mostra o card e o que falta para o handoff |
 
 Comandos de administração:
@@ -375,6 +429,10 @@ Comandos de administração:
 | `nobre project list` | Lista os projetos |
 | `nobre prompt list` / `use <slug> [--card KEY]` / `save --name <n> --tag <t>` | Prompts salvos |
 | `nobre run <agente> [args…]` | Roda o agente com o terminal visível na plataforma |
+| `nobre conhecimento login` | Entra no Confluence: pergunta o site, o e-mail e o API token (o token não aparece ao digitar; fora de um terminal, vêm três linhas do stdin). O token fica em `confluence.json` (0600) |
+| `nobre conhecimento logout` | Apaga a credencial do Confluence; a curadoria fica |
+| `nobre conhecimento status` | Mostra site, conta, estado da conexão, última atualização e páginas |
+| `nobre conhecimento atualizar` | Atualiza a curadoria agora (o mesmo que **Atualizar agora** na Base) |
 | `nobre ui` | Abre a interface no navegador |
 | `nobre setup [--dry-run] [--sem-statusline]` | Instala hooks, skill e status line e ativa o daemon |
 | `nobre setup --remover-statusline` | Desfaz só a integração da status line |
@@ -462,6 +520,8 @@ Só é preciso rodar `make setup` de novo se a skill ou os hooks mudarem (o
 | `~/.config/systemd/user/nobred.service` | Serviço do daemon |
 | `~/.claude/settings.json` | Hooks e status line (backup em `settings.json.bak-<data>`) |
 | `~/.claude/skills/nobre-cockpit/SKILL.md` | Skill do agente |
+| `~/.config/nobreai-cockpit/confluence.json` | Login do Confluence do Second Brain, 0600 (respeita `XDG_CONFIG_HOME`) |
+| `~/.local/share/nobreai-cockpit/conhecimento/` | Pasta onde o agente da pergunta roda (os hooks dela são ignorados) |
 
 Para fazer backup dos seus dados, copie o `cockpit.db` com o daemon parado.
 

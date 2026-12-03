@@ -498,3 +498,83 @@ func TestSettingsPlanPatterns(t *testing.T) {
 		t.Fatalf("corpo = %s", rec.Body)
 	}
 }
+
+func TestKnowledgeSettingsValidation(t *testing.T) {
+	a := newTestAPI(t)
+	got := decode[domain.Settings](t, a.do(t, "GET", "/api/settings", nil, 0))
+	if got.KnowledgeAgent != "auto" || got.KnowledgeSweepMinutes != 60 || got.KnowledgeMaxPages != 2000 ||
+		!got.KnowledgeGoToSource || got.KnowledgeModel != "" || got.KnowledgeMaxUSD != 0.50 {
+		t.Fatalf("padrões = %+v", got)
+	}
+	bad := []map[string]any{
+		{"knowledge_agent": "x"},
+		{"knowledge_agent": ""},
+		{"knowledge_sweep_minutes": 14},
+		{"knowledge_sweep_minutes": 1441},
+		{"knowledge_max_pages": 0},
+		{"knowledge_max_pages": 20001},
+		{"knowledge_max_usd": 0},
+		{"knowledge_max_usd": -1},
+		{"knowledge_max_usd": 0.004},
+		{"knowledge_model": "-x"},
+		{"knowledge_model": "a b"},
+		{"knowledge_model": "sonnet;rm"},
+		{"knowledge_model": strings.Repeat("a", 81)},
+	}
+	for _, b := range bad {
+		if rec := a.do(t, "PUT", "/api/settings", b, 0); rec.Code != http.StatusBadRequest {
+			t.Errorf("%v = %d, quer 400", b, rec.Code)
+		}
+	}
+	good := []map[string]any{
+		{"knowledge_model": "sonnet"},
+		{"knowledge_model": "claude-sonnet-5[1m]"},
+		{"knowledge_model": strings.Repeat("a", 80)},
+		{"knowledge_model": ""},
+		{"knowledge_agent": "claude"},
+		{"knowledge_agent": "kiro"},
+		{"knowledge_sweep_minutes": 15},
+		{"knowledge_sweep_minutes": 1440},
+		{"knowledge_max_pages": 1},
+		{"knowledge_max_pages": 20000},
+		{"knowledge_max_usd": 0.01},
+	}
+	for _, b := range good {
+		if rec := a.do(t, "PUT", "/api/settings", b, 0); rec.Code != http.StatusOK {
+			t.Errorf("%v = %d %s, quer 200", b, rec.Code, rec.Body)
+		}
+	}
+	if rec := a.do(t, "PUT", "/api/settings", map[string]any{"knowledge_model": "claude-sonnet-5[1m]", "knowledge_go_to_source": false}, 0); rec.Code != http.StatusOK {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+	}
+	got = decode[domain.Settings](t, a.do(t, "GET", "/api/settings", nil, 0))
+	if got.KnowledgeModel != "claude-sonnet-5[1m]" || got.KnowledgeGoToSource || got.KnowledgeAgent != "kiro" ||
+		got.KnowledgeSweepMinutes != 1440 || got.KnowledgeMaxPages != 20000 || got.KnowledgeMaxUSD != 0.01 {
+		t.Fatalf("depois = %+v", got)
+	}
+}
+
+// Apagar o projeto pode tirar páginas da curadoria (as que só os itens dele
+// cobriam): a web ouve o tópico knowledge além do config.
+func TestDeleteProjectPublishesKnowledge(t *testing.T) {
+	a := newTestAPI(t)
+	p, err := a.st.CreateProject("solo", "/w/solo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, stop := a.hub.Subscribe()
+	defer stop()
+	if rec := a.do(t, "DELETE", "/api/projects/"+strconv.FormatInt(p.ID, 10), nil, 0); rec.Code != http.StatusOK {
+		t.Fatalf("delete projeto = %d %s", rec.Code, rec.Body)
+	}
+	seen := map[string]bool{}
+	timeout := time.After(2 * time.Second)
+	for !seen["knowledge"] {
+		select {
+		case k := <-events:
+			seen[k] = true
+		case <-timeout:
+			t.Fatalf("tópicos publicados = %v, quero knowledge", seen)
+		}
+	}
+}

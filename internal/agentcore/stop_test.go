@@ -1,11 +1,14 @@
 package agentcore
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
 // cardSession cria o card com "Onde parei" em t0 e liga a sessão a ele pelo
@@ -321,5 +324,160 @@ func TestTurnEndPlanReminderInWorktree(t *testing.T) {
 		` ainda não tem as tarefas. Registre com nobre plan ` + rel + ` --task "<tarefa 1>" --task "<tarefa 2>" ...`
 	if got := holdReason(t, d); got != want {
 		t.Fatalf("motivo = %q\nquer      %q", got, want)
+	}
+}
+
+// seedPage grava uma página do Confluence num item espaço (do projeto
+// project, ou global com nil) e devolve os blocos atuais.
+func (e *env) seedPage(t *testing.T, ext, space string, project *int64, texts ...string) []domain.KnowledgeBlock {
+	t.Helper()
+	src, err := e.st.EnsureKnowledgeSource("https://exemplo.atlassian.net", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: src, Kind: "espaco", Value: space, ProjectID: project}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bs []blocks.Block
+	for i, tx := range texts {
+		bs = append(bs, blocks.Block{SectionPath: blocks.StartSection, Ordinal: i, Text: tx, Hash: blocks.Hash(tx)})
+	}
+	doc, _, err := e.st.ApplyPage(store.PageInput{SourceID: src, ExternalID: ext, Title: "Página " + ext, SpaceKey: space,
+		URL: "https://exemplo.atlassian.net/wiki/spaces/" + space + "/pages/" + ext, Version: 1, ModifiedAt: t0, Blocks: bs,
+		InterestIDs: []int64{it.ID}, Origin: "base"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cur, _, err := e.st.GetDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cur
+}
+
+// handoffWith acrescenta as linhas ao prompt fechar-handoff, faz a sessão
+// editar depois do "Onde parei" e devolve o motivo do turno segurado.
+func (e *env) handoffWith(t *testing.T, d *fakeDriver, lines ...string) string {
+	t.Helper()
+	p, err := e.st.GetPrompt(handoffSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Body += "\n" + strings.Join(lines, "\n")
+	if err := e.st.UpdatePrompt(p); err != nil {
+		t.Fatal(err)
+	}
+	e.at(time.Minute)
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/auth/oauth.go"}})
+	e.at(2 * time.Minute)
+	e.handle(t, d, Event{Kind: TurnEnd})
+	return holdReason(t, d)
+}
+
+func blockRef(id int64) string { return "{{bloco." + strconv.FormatInt(id, 10) + "}}" }
+
+// O prompt de handoff resolve {{bloco.N}} como o render da API (store.BlockVars):
+// o bloco Verificado vira a linha que o agente lê, o arquivado a mensagem.
+func TestTurnEndHandoffResolvesBlockVar(t *testing.T) {
+	e, d := newFake(t)
+	c := e.cardSession(t, d)
+	cur := e.seedPage(t, "1", "ENG", nil, "alfa verificado", "bravo arquivado")
+	if err := e.st.ArchiveBlock(cur[1].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	got := e.handoffWith(t, d, blockRef(cur[0].ID), blockRef(cur[1].ID))
+	b := strconv.FormatInt(cur[1].ID, 10)
+	want := "\n" + blocks.Line(store.CiteOf(cur[0])) + "\n(bloco " + b + " não está disponível)"
+	if !strings.HasPrefix(got, "Antes de encerrar, atualize o card "+c.Key) || !strings.HasSuffix(got, want) {
+		t.Fatalf("motivo = %q\nquero o fim %q", got, want)
+	}
+}
+
+// O handoff vai ao agente do card: um bloco de outro projeto não entra (é
+// "não está disponível", como um inexistente); o global entra.
+func TestTurnEndHandoffBlockVarScope(t *testing.T) {
+	e, d := newFake(t)
+	e.cardSession(t, d) // card do projeto api
+	other, err := e.st.CreateProject("outro", "/w/outro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := e.seedPage(t, "1", "ENG", nil, "bloco global")[0]
+	o := e.seedPage(t, "2", "OPS", &other.ID, "bloco do outro projeto")[0]
+	got := e.handoffWith(t, d, blockRef(g.ID), blockRef(o.ID))
+	want := "\n" + blocks.Line(store.CiteOf(g)) + "\n(bloco " + strconv.FormatInt(o.ID, 10) + " não está disponível)"
+	if !strings.HasSuffix(got, want) || strings.Contains(got, "outro projeto") {
+		t.Fatalf("motivo = %q\nquero o fim %q", got, want)
+	}
+}
+
+// O fim de turno é uma saída para agente que não passa por rota da API: o
+// prompt fechar-handoff com {{bloco.N}} de página Para revisar (mudou muito),
+// sumida, recusada, achada fora da base e de um bloco arquivado não leva o
+// texto de nenhum deles (a mesma regra de TestNothingUnverifiedReachesAgents).
+func TestTurnEndHandoffOnlyVerified(t *testing.T) {
+	e, d := newFake(t)
+	e.cardSession(t, d)
+	ok := e.seedPage(t, "A", "ENG", nil, "comum alfa", "comum eco")
+	if err := e.st.ArchiveBlock(ok[1].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	src, err := e.st.EnsureKnowledgeSource("https://exemplo.atlassian.net", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(ext string, v int, title, origin, text string, interest *int64) int64 {
+		t.Helper()
+		in := store.PageInput{SourceID: src, ExternalID: ext, Title: title, SpaceKey: "ENG",
+			URL: "https://exemplo.atlassian.net/wiki/spaces/ENG/pages/" + ext, Version: v, ModifiedAt: t0, Origin: origin,
+			Blocks: []blocks.Block{{SectionPath: blocks.StartSection, Text: text, Hash: blocks.Hash(text)}}}
+		if interest != nil {
+			in.InterestIDs = []int64{*interest}
+		}
+		id, _, err := e.st.ApplyPage(in, t0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	it, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: src, Kind: "espaco", Value: "OPS"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply("B", 1, "Página B", "base", "comum bravo", &it.ID)
+	apply("B", 2, "Página B nova", "base", "comum bravo nova", &it.ID) // mudou muito: Para revisar
+	c := apply("C", 1, "Página C", "base", "comum charlie", &it.ID)
+	dd := apply("D", 1, "Página D", "base", "comum delta", &it.ID)
+	apply("F", 1, "Página F", "busca", "comum foxtrot", nil) // fora da base: Para revisar
+	var all []int64
+	rows, err := e.st.DB.Query(`SELECT id FROM knowledge_blocks ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int64
+		rows.Scan(&id)
+		all = append(all, id)
+	}
+	rows.Close()
+	if err := e.st.MarkGone(c, domain.GoneNaoExiste, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ReviewDocument(dd, "tirar", nil, t0); err != nil {
+		t.Fatal(err)
+	}
+	refs := make([]string, len(all))
+	for i, id := range all {
+		refs[i] = blockRef(id)
+	}
+	got := e.handoffWith(t, d, refs...)
+	if !strings.Contains(got, blocks.Line(store.CiteOf(ok[0]))) {
+		t.Fatalf("o Verificado não entrou: %q", got)
+	}
+	for _, w := range []string{"bravo", "charlie", "delta", "foxtrot", "comum eco"} {
+		if strings.Contains(got, w) {
+			t.Errorf("%q chegou ao agente pelo fim de turno:\n%s", w, got)
+		}
 	}
 }

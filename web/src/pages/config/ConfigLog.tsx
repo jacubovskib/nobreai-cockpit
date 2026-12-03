@@ -3,11 +3,30 @@ import { get } from '../../api/client'
 import { useProjects } from '../../api/queries'
 import type { ConfigLogEntry, Project } from '../../api/types'
 import { displayName } from '../../app/project'
+import { interestText, siteHost } from '../../api/knowledge'
 import { muted, panel, h2 } from '../card/shared'
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 
 // Itens da integração: uma chave só ("key") ou várias ("keys").
+// knowledgeItem: o item da base no histórico ("espaço ENG", "label adr em OPS").
+function knowledgeItem(d: Record<string, unknown>): string {
+  return interestText({ kind: str(d.kind), value: str(d.value), space_key: str(d.space_key), origin: str(d.origin) })
+}
+
+function knowledgeScope(d: Record<string, unknown>, projects: Project[]): string {
+  if (typeof d.project_id !== 'number') return 'todos os projetos'
+  const p = projects.find((x) => x.id === d.project_id)
+  return p ? displayName(p, projects) : `projeto ${d.project_id}`
+}
+
+// knowledgeSite: " em exemplo.atlassian.net, conta de Pessoa" (o que houver).
+function knowledgeSite(d: Record<string, unknown>): string {
+  const host = siteHost(str(d.site))
+  const account = str(d.account)
+  return `${host ? ` em ${host}` : ''}${account ? `, conta de ${account}` : ''}`
+}
+
 function items(d: Record<string, unknown>): string {
   const keys = Array.isArray(d.keys) ? d.keys.map(str).filter(Boolean) : []
   if (keys.length > 0) return keys.join(', ')
@@ -37,6 +56,22 @@ export function logPhrase(e: ConfigLogEntry, projects: Project[]): string {
       return 'RTK desativado'
     case 'agent_notified':
       return `Sessão ${str(d.session).replace(/^[^:]+:/, '').slice(0, 8)} avisada`
+    case 'knowledge_login':
+      return `Login no Confluence${knowledgeSite(d)}`
+    case 'knowledge_logout':
+      return `Logout do Confluence${knowledgeSite(d)}`
+    case 'knowledge_interest_added':
+      // O escopo antes do item: o item pode terminar em parênteses ("link colado (página 12)").
+      return `Entrou na base do Second Brain (${knowledgeScope(d, projects)}): ${knowledgeItem(d)}`
+    case 'knowledge_interest_removed': {
+      const n = typeof d.pages === 'number' ? d.pages : 0
+      const left = n === 1 ? '1 página saiu' : `${n.toLocaleString('pt-BR')} páginas saíram`
+      return `Saiu da base do Second Brain (${knowledgeScope(d, projects)}): ${knowledgeItem(d)}; ${left} da curadoria`
+    }
+    case 'knowledge_wiped': {
+      const host = siteHost(str(d.site))
+      return `Curadoria do Second Brain apagada${host ? ` (${host})` : ''}`
+    }
     default:
       return e.kind
   }

@@ -8,6 +8,8 @@ export const btnPrimary: CSSProperties = { ...btn, border: 0, background: '#2A2F
 export const h2: CSSProperties = { fontSize: 15, fontWeight: 600 }
 export const input: CSSProperties = { minHeight: 40, padding: '0 10px', borderRadius: 8, border: '1px solid #3A3F4B', background: 'var(--bg)', color: 'var(--text)', font: 'inherit' }
 export const muted: CSSProperties = { fontSize: 13, color: 'var(--text-2)' }
+// srOnly: fora da vista, mas lido pelo leitor de tela (rótulos e regiões de anúncio vazias).
+export const srOnly: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', margin: 0 }
 
 export const errText = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : 'erro inesperado')
 

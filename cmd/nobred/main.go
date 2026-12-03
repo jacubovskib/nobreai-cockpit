@@ -24,6 +24,8 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/demo"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/integration"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge/confluence"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
 	"github.com/nobretech/nobreai-cockpit/internal/proc"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
@@ -105,9 +107,16 @@ func run(dbPath string, seedDemo bool) error {
 		}
 	}
 
+	// A pasta do conhecimento fica ao lado do banco em uso; os hooks vindos
+	// dela (as perguntas ao agente) não viram sessão.
+	kdir, err := knowledge.EnsureDir(knowledge.Dir(dbPath))
+	if err != nil {
+		return fmt.Errorf("pasta do conhecimento: %w", err)
+	}
+
 	hub := api.NewHub()
 	git := gitinfo.Exec{}
-	claudeAdapter := claude.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish})
+	claudeAdapter := claude.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
 	paths := claude.DefaultPaths()
 	// PATH das sessões e da busca do claude: o do shell de login do usuário,
 	// consultado na hora (a unidade do systemd só tem o mínimo, de reserva),
@@ -123,7 +132,7 @@ func run(dbPath string, seedDemo bool) error {
 	go userPATH.Get(0) // já na partida, sem atrasar o servidor
 	claudeAdapter.SetPaths(paths)
 	// O Claude vem primeiro: é o agente padrão quando o pedido não escolhe.
-	kiroAdapter := kiro.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish})
+	kiroAdapter := kiro.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
 	defer kiroAdapter.Wait()
 	registry := agents.New(claudeAdapter, kiroAdapter)
 	// RTK: comprime a saída dos comandos do Claude Code; o hook mora no mesmo
@@ -181,6 +190,38 @@ func run(dbPath string, seedDemo bool) error {
 			}}
 		apiTeam = syncer
 	}
+	// Agendador da curadoria do Confluence, as perguntas e o Service do
+	// Second Brain: o modo demo não varre, não pergunta nem faz login
+	// (Deps.Knowledge nil: as rotas que precisam dele respondem 503). Um
+	// cliente só para o daemon (SharedSource), trocado no login e no logout e
+	// dividido por todos.
+	var sweeper *knowledge.Sweeper
+	var kservice *knowledge.Service
+	if !seedDemo {
+		loopbackHTTP := os.Getenv("NOBRE_CONFLUENCE_INSECURE_LOOPBACK") == "1"
+		shared := &knowledge.SharedSource{CredsPath: knowledge.DefaultCredsPath(),
+			NewSource: func(c knowledge.Creds) knowledge.Source {
+				cl := confluence.New(c)
+				cl.AllowLoopbackHTTP = loopbackHTTP
+				return cl
+			}}
+		sweeper = &knowledge.Sweeper{St: st, Source: shared.Get, IfCurrent: shared.IfCurrent, Now: time.Now,
+			Publish: hub.Publish, Logf: log.Printf}
+		// A pergunta roda o agente na pasta do conhecimento (os hooks dela são
+		// ignorados), com o PATH das sessões.
+		asker := &knowledge.Asker{St: st, Run: knowledge.ExecRunner{}, Dir: kdir,
+			Env:       func() []string { return knowledge.AgentEnv(os.Environ(), userPATH.Get(time.Minute)) },
+			Bins:      func() (string, string) { return claudeAdapter.Binary(), kiroAdapter.Binary() },
+			Source:    shared.Get,
+			IfCurrent: shared.IfCurrent,
+			Now:       time.Now,
+			Publish:   hub.Publish,
+			Logf:      log.Printf}
+		// A pergunta em andamento para (e o agente morre) antes do st.Close.
+		defer asker.Close()
+		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Asker: asker, Now: time.Now, Logf: log.Printf,
+			AllowLoopbackHTTP: loopbackHTTP}
+	}
 	handler := api.New(st, api.Deps{
 		Team:        apiTeam,
 		Integration: integ,
@@ -194,6 +235,7 @@ func run(dbPath string, seedDemo bool) error {
 		Resources:   monitor,
 		Terminals:   terms,
 		RTK:         apiRTK,
+		Knowledge:   kservice,
 	})
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	// Streams SSE abertos impediriam o Shutdown de terminar.
@@ -207,6 +249,15 @@ func run(dbPath string, seedDemo bool) error {
 	// disputar os cursores do daemon real.
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		return err
+	}
+	// Com a porta nossa, nenhum outro nobred usa este banco: a varredura ou
+	// a pergunta que o daemon anterior deixou no meio fecha com erro, antes
+	// de qualquer laço (inclusive no modo demo).
+	if err := st.FailRunningSweeps(time.Now()); err != nil {
+		return err
+	}
+	if err := st.FailRunningAsks(time.Now()); err != nil {
 		return err
 	}
 
@@ -253,6 +304,14 @@ func run(dbPath string, seedDemo bool) error {
 			syncer.Run(ctx)
 		}()
 		defer func() { stop(); <-teamDone }()
+	}
+	if sweeper != nil {
+		sweepDone := make(chan struct{})
+		go func() {
+			defer close(sweepDone)
+			sweeper.Run(ctx)
+		}()
+		defer func() { stop(); <-sweepDone }()
 	}
 	go monitor.Sampler.Run(ctx, 5*time.Second)
 	go monitor.Meter.Run(ctx)
