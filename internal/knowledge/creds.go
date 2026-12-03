@@ -71,11 +71,15 @@ func LoadCreds(path string) (Creds, error) {
 	return c, nil
 }
 
-// SaveCreds grava com a pasta em 0700 e o arquivo em 0600, num temporário
-// que depois é renomeado.
+// SaveCreds grava com a pasta em 0700 (apertando uma que já existia mais
+// aberta) e o arquivo em 0600, num temporário que depois é renomeado.
 func SaveCreds(path string, c Creds) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	// O MkdirAll não mexe numa pasta que já existe; esta guarda o token.
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
 	raw, err := json.MarshalIndent(c, "", "  ")

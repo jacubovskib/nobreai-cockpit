@@ -617,3 +617,102 @@ func TestResolveShortLocation(t *testing.T) {
 		}
 	}
 }
+
+func TestClient5xxSaysOutOfService(t *testing.T) {
+	f := newFake(t)
+	f.FailNext(503, 0)
+	_, err := clientFor(f.URL()).Account(context.Background())
+	if !errors.Is(err, knowledge.ErrTransient) {
+		t.Fatalf("503: %v, quer ErrTransient", err)
+	}
+	if want := "o Confluence está fora do ar (respondeu 503)"; err.Error() != want {
+		t.Errorf("mensagem = %q, quer %q", err.Error(), want)
+	}
+	f.Close()
+	_, err = clientFor(f.URL()).Account(context.Background())
+	if !errors.Is(err, knowledge.ErrTransient) || !strings.HasPrefix(err.Error(), "sem conexão com o Confluence (") {
+		t.Errorf("rede: %v", err)
+	}
+}
+
+// Uma data fora do formato num resultado não derruba a busca: o resultado
+// fica, com ModifiedAt zero, e o log registra só o caminho do campo.
+func TestClientLenientDates(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/wiki/rest/api/content/search":
+			var m map[string]any
+			json.Unmarshal(recorded(t, "search.json"), &m)
+			res := m["results"].([]any)
+			res[0].(map[string]any)["version"].(map[string]any)["when"] = "20 de novembro"
+			res[1].(map[string]any)["version"].(map[string]any)["when"] = "2026-11-18T09:30:00Z" // sem fração
+			delete(m["_links"].(map[string]any), "next")
+			json.NewEncoder(w).Encode(m)
+		case "/wiki/api/v2/pages/12":
+			var m map[string]any
+			json.Unmarshal(recorded(t, "page.json"), &m)
+			m["version"].(map[string]any)["createdAt"] = "ontem"
+			json.NewEncoder(w).Encode(m)
+		case "/wiki/api/v2/spaces":
+			w.Write(recorded(t, "spaces.json"))
+		}
+	}))
+	defer srv.Close()
+	var logs strings.Builder
+	c := clientFor(srv.URL)
+	c.Logf = func(format string, args ...any) { fmt.Fprintf(&logs, format+"\n", args...) }
+
+	sp, err := c.Search(context.Background(), `space = "ENG" AND type = page`, "")
+	if err != nil {
+		t.Fatalf("uma data ruim derrubou a busca: %v", err)
+	}
+	if len(sp.Results) != 2 || sp.Results[0].ID != "12" || !sp.Results[0].ModifiedAt.IsZero() {
+		t.Errorf("resultados = %+v", sp.Results)
+	}
+	if want := time.Date(2026, 11, 18, 9, 30, 0, 0, time.UTC); !sp.Results[1].ModifiedAt.Equal(want) {
+		t.Errorf("data sem fração = %v", sp.Results[1].ModifiedAt)
+	}
+	p, err := c.Page(context.Background(), "12")
+	if err != nil || !p.ModifiedAt.IsZero() || p.Version != 2 {
+		t.Errorf("página com data ruim: %+v, %v", p.PageRef, err)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "results[0].version.when") || !strings.Contains(out, "version.createdAt") {
+		t.Errorf("o log não registra o campo:\n%s", out)
+	}
+	if strings.Contains(out, "20 de novembro") || strings.Contains(out, "ontem") {
+		t.Errorf("o log leva o valor:\n%s", out)
+	}
+}
+
+// Quem espera a vez (uma requisição por vez) desiste quando o ctx acaba.
+func TestClientLockWaitHonorsContext(t *testing.T) {
+	release := make(chan struct{})
+	arrived := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived <- struct{}{}
+		<-release
+		w.Write(recorded(t, "account.json"))
+	}))
+	defer srv.Close()
+	defer close(release)
+	c := clientFor(srv.URL)
+	first := make(chan error, 1)
+	go func() { _, err := c.Account(context.Background()); first <- err }()
+	<-arrived // a primeira segura a vez
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := c.Account(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("espera pela vez: %v, quer DeadlineExceeded", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("a espera durou %v", d)
+	}
+	release <- struct{}{}
+	if err := <-first; err != nil {
+		t.Errorf("a primeira falhou: %v", err)
+	}
+}

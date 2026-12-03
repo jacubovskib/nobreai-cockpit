@@ -54,7 +54,8 @@ type Source interface {
 var ErrAuth = errors.New("o Confluence recusou o e-mail ou o token")
 
 // ErrTransient é falha de rede, tempo esgotado ou 5xx: vale tentar de novo
-// mais tarde. O cliente embrulha com o motivo (fmt.Errorf("%w: …")).
+// mais tarde. O cliente devolve um erro com o motivo na mensagem que
+// embrulha este; confira com errors.Is.
 var ErrTransient = errors.New("sem conexão com o Confluence")
 
 // GoneError é o 403 ou o 404 ao ler uma página: ela não existe mais ou a

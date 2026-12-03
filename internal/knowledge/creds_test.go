@@ -122,3 +122,24 @@ func TestCredsInvalidNeverShowsContent(t *testing.T) {
 		t.Errorf("a mensagem leva o conteúdo do arquivo: %v", err)
 	}
 }
+
+// Uma pasta que já existia mais aberta fica em 0700 depois do SaveCreds.
+func TestCredsTightensExistingFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nobreai-cockpit")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { // sem depender do umask
+		t.Fatal(err)
+	}
+	if err := SaveCreds(filepath.Join(dir, "confluence.json"), Creds{Site: "https://exemplo.atlassian.net", Token: "tok"}); err != nil {
+		t.Fatal(err)
+	}
+	di, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if di.Mode().Perm() != 0o700 {
+		t.Errorf("pasta em %o, quer 700", di.Mode().Perm())
+	}
+}

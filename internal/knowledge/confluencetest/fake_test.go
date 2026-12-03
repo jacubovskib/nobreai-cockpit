@@ -2,8 +2,11 @@ package confluencetest_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -288,5 +291,114 @@ func TestFakeHTTPControls(t *testing.T) {
 			t.Fatalf("o simulado não fechou: %v", err)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Aspas e barras invertidas escapadas pelo cql.go chegam certas ao
+// simulado.
+func TestFakeEscapedValues(t *testing.T) {
+	f, c := fixture(t)
+	f.AddPage(confluencetest.FakePage{ID: "30", Title: `Caminho C:\dados "novo"`, SpaceKey: "ENG", Labels: []string{`a"b`}})
+	for _, cql := range []string{
+		knowledge.InterestCQL("label", `a"b`, "ENG", nil),
+		knowledge.TitleCQL(`C:\dados "novo"`),
+		knowledge.TextCQL([]string{`c:\dados`}),
+	} {
+		if got := strings.Join(all(t, c, cql), " "); got != "30" {
+			t.Errorf("%s = %q, quer 30", cql, got)
+		}
+	}
+}
+
+// Os campos que o simulado monta na busca passam pelo decodificador do
+// cliente.
+func TestFakeSearchFieldsDecode(t *testing.T) {
+	f, c := fixture(t)
+	f.Bump("20", nil)
+	sp, err := c.Search(context.Background(), knowledge.IDsCQL([]string{"12", "20"}), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sp.Results) != 2 {
+		t.Fatalf("resultados = %+v", sp.Results)
+	}
+	r0, r1 := sp.Results[0], sp.Results[1]
+	if r0.ID != "12" || r0.Title != "Guia de deploy" || r0.SpaceKey != "ENG" || r0.Version != 1 || !r0.ModifiedAt.Equal(t0.Add(2*time.Hour)) {
+		t.Errorf("página 12 = %+v", r0)
+	}
+	if r1.ID != "20" || r1.Title != "ADR de operações" || r1.SpaceKey != "OPS" || r1.Version != 2 || r1.ModifiedAt.IsZero() {
+		t.Errorf("página 20 = %+v", r1)
+	}
+}
+
+// rawGet lê uma rota do simulado sem o cliente.
+func rawGet(t *testing.T, url string) []byte {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	req.SetBasicAuth("pessoa@exemplo.com", "tok")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET %s: %d %v", url, resp.StatusCode, err)
+	}
+	return b
+}
+
+func recordedFile(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := confluencetest.Recorded.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// As respostas do simulado têm a forma das gravadas, nos mesmos caminhos
+// que a conferência ao vivo usa.
+func TestFakeShapeMatchesRecorded(t *testing.T) {
+	f, _ := fixture(t)
+	f.SetLimit(1)
+	base := f.URL()
+	cql := url.QueryEscape(knowledge.InterestCQL("espaco", "ENG", "", nil))
+	cases := []struct {
+		name, want, path string
+		paths            []string
+	}{
+		{"page", "page.json", "/wiki/api/v2/pages/12?body-format=atlas_doc_format", confluence.PagePaths},
+		{"search", "search.json", "/wiki/rest/api/content/search?limit=50&expand=version,space&cql=" + cql, confluence.SearchPaths},
+		{"search next", "search.json", "/wiki/rest/api/content/search?limit=50&expand=version,space&cql=" + cql, confluence.SearchNextPaths},
+		{"account", "account.json", "/wiki/rest/api/user/current", confluence.AccountPaths},
+		{"spaces", "spaces.json", "/wiki/api/v2/spaces?limit=250", confluence.SpacesPaths},
+	}
+	for _, cs := range cases {
+		got := rawGet(t, base+cs.path)
+		if diff := confluence.ShapeDiff(recordedFile(t, cs.want), got, cs.paths); diff != nil {
+			t.Errorf("%s: %v", cs.name, diff)
+		}
+	}
+
+	// O ADF dentro do texto também tem a forma gravada.
+	var page struct {
+		Body struct {
+			ADF struct {
+				Value string `json:"value"`
+			} `json:"atlas_doc_format"`
+		} `json:"body"`
+	}
+	json.Unmarshal(rawGet(t, base+"/wiki/api/v2/pages/12?body-format=atlas_doc_format"), &page)
+	var rec struct {
+		Body struct {
+			ADF struct {
+				Value string `json:"value"`
+			} `json:"atlas_doc_format"`
+		} `json:"body"`
+	}
+	json.Unmarshal(recordedFile(t, "page.json"), &rec)
+	if diff := confluence.ShapeDiff([]byte(rec.Body.ADF.Value), []byte(page.Body.ADF.Value), confluence.ADFPaths); diff != nil {
+		t.Errorf("ADF: %v", diff)
 	}
 }

@@ -36,8 +36,9 @@ type Client struct {
 
 	now func() time.Time // relógio do cache de espaços; nil = time.Now
 
-	reqMu sync.Mutex // uma requisição por vez
-	last  time.Time  // fim da última requisição
+	semOnce sync.Once
+	sem     chan struct{} // uma requisição por vez; a espera respeita o ctx
+	last    time.Time     // fim da última requisição (protegido pelo sem)
 
 	cacheMu  sync.Mutex
 	spaceKey map[string]string // spaceId → chave
@@ -97,8 +98,13 @@ type response struct {
 // só de transporte (ErrTransient ou o do ctx); o status fica para quem
 // chama, pelo statusError.
 func (c *Client) get(ctx context.Context, path string) (response, error) {
-	c.reqMu.Lock()
-	defer c.reqMu.Unlock()
+	c.semOnce.Do(func() { c.sem = make(chan struct{}, 1) })
+	select {
+	case c.sem <- struct{}{}:
+	case <-ctx.Done():
+		return response{}, ctx.Err()
+	}
+	defer func() { <-c.sem }()
 	logPath := pathOnly(path)
 	if err := c.waitGap(ctx); err != nil {
 		return response{}, err
@@ -129,7 +135,7 @@ func (c *Client) get(ctx context.Context, path string) (response, error) {
 		}
 		reason := netReason(err)
 		c.logf("confluence: GET %s falhou (%s)", logPath, reason)
-		return response{}, fmt.Errorf("%w (%s)", knowledge.ErrTransient, reason)
+		return response{}, transientError("sem conexão com o Confluence (" + reason + ")")
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
@@ -138,7 +144,7 @@ func (c *Client) get(ctx context.Context, path string) (response, error) {
 			return response{}, ctx.Err()
 		}
 		c.logf("confluence: GET %s → %d, resposta interrompida", logPath, resp.StatusCode)
-		return response{}, fmt.Errorf("%w (resposta interrompida)", knowledge.ErrTransient)
+		return response{}, transientError("sem conexão com o Confluence (resposta interrompida)")
 	}
 	c.logf("confluence: GET %s → %d (%s)", logPath, resp.StatusCode, time.Since(start).Round(time.Millisecond))
 	return response{status: resp.StatusCode, header: resp.Header, body: body}, nil
@@ -189,6 +195,40 @@ func netReason(err error) string {
 	return "falha de rede"
 }
 
+// transientError é um ErrTransient com o motivo próprio na mensagem
+// (errors.Is(err, knowledge.ErrTransient) vale).
+type transientError string
+
+func (e transientError) Error() string { return string(e) }
+func (e transientError) Unwrap() error { return knowledge.ErrTransient }
+
+// lenientTime lê uma data RFC 3339, com ou sem fração de segundo. Uma data
+// fora do formato não derruba a resposta inteira: fica zero, com bad, e
+// quem lê registra só o caminho do campo.
+type lenientTime struct {
+	t   time.Time
+	bad bool
+}
+
+func (l *lenientTime) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		l.bad = true
+		return nil
+	}
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999Z0700"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			l.t = t
+			return nil
+		}
+	}
+	l.bad = s != ""
+	return nil
+}
+
 // statusError traduz o status para os erros de knowledge. page diz se o
 // pedido é de uma página (403 e 404 viram GoneError).
 func statusError(r response, page bool) error {
@@ -202,8 +242,10 @@ func statusError(r response, page bool) error {
 		return knowledge.GoneError{Status: s}
 	case s == http.StatusTooManyRequests:
 		return knowledge.RateLimitError{After: retryAfter(r.header)}
-	case s >= 500 || s == http.StatusRequestTimeout:
-		return fmt.Errorf("%w (o Confluence respondeu %d)", knowledge.ErrTransient, s)
+	case s == http.StatusRequestTimeout:
+		return transientError(fmt.Sprintf("o Confluence demorou demais para responder (respondeu %d)", s))
+	case s >= 500:
+		return transientError(fmt.Sprintf("o Confluence está fora do ar (respondeu %d)", s))
 	}
 	return knowledge.RequestError{Status: s, Msg: requestMsg(s)}
 }
@@ -305,8 +347,8 @@ func (c *Client) Search(ctx context.Context, cql, cursor string) (knowledge.Sear
 				Key string `json:"key"`
 			} `json:"space"`
 			Version struct {
-				Number int       `json:"number"`
-				When   time.Time `json:"when"`
+				Number int         `json:"number"`
+				When   lenientTime `json:"when"`
 			} `json:"version"`
 		} `json:"results"`
 		Links struct {
@@ -317,13 +359,16 @@ func (c *Client) Search(ctx context.Context, cql, cursor string) (knowledge.Sear
 		return knowledge.SearchPage{}, err
 	}
 	var out knowledge.SearchPage
-	for _, it := range r.Results {
+	for i, it := range r.Results {
 		if it.ID == "" {
 			continue
 		}
+		if it.Version.When.bad {
+			c.logf("confluence: busca com data fora do formato em results[%d].version.when", i)
+		}
 		out.Results = append(out.Results, knowledge.PageRef{
 			ID: it.ID, Title: it.Title, SpaceKey: it.Space.Key,
-			Version: it.Version.Number, ModifiedAt: it.Version.When,
+			Version: it.Version.Number, ModifiedAt: it.Version.When.t,
 		})
 	}
 	if r.Links.Next != "" {
@@ -361,8 +406,8 @@ func (c *Client) Page(ctx context.Context, id string) (knowledge.Page, error) {
 		Title   string `json:"title"`
 		SpaceID string `json:"spaceId"`
 		Version struct {
-			Number    int       `json:"number"`
-			CreatedAt time.Time `json:"createdAt"`
+			Number    int         `json:"number"`
+			CreatedAt lenientTime `json:"createdAt"`
 		} `json:"version"`
 		Body struct {
 			ADF struct {
@@ -376,6 +421,9 @@ func (c *Client) Page(ctx context.Context, id string) (knowledge.Page, error) {
 	}
 	if err := c.getJSON(ctx, "/wiki/api/v2/pages/"+id+"?body-format=atlas_doc_format", true, &r); err != nil {
 		return knowledge.Page{}, err
+	}
+	if r.Version.CreatedAt.bad {
+		c.logf("confluence: página com data fora do formato em version.createdAt")
 	}
 	link, err := c.pageURL(r.Links.Base, r.Links.WebUI)
 	if err != nil {
@@ -392,7 +440,7 @@ func (c *Client) Page(ctx context.Context, id string) (knowledge.Page, error) {
 	return knowledge.Page{
 		PageRef: knowledge.PageRef{
 			ID: pid, Title: r.Title, SpaceKey: key,
-			Version: r.Version.Number, ModifiedAt: r.Version.CreatedAt,
+			Version: r.Version.Number, ModifiedAt: r.Version.CreatedAt.t,
 		},
 		URL:  link,
 		Body: []byte(r.Body.ADF.Value),
