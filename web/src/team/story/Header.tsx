@@ -112,7 +112,9 @@ export function Header({ s, me, membros, poId, tz }: {
   const opEpicos = epicos.map((e) => ({ v: String(e.id), t: e.label }))
   if (item.parent_id != null && !opEpicos.some((o) => o.v === String(item.parent_id))) opEpicos.unshift({ v: String(item.parent_id), t: tituloEpico })
   const nomeProjeto = projetos.data?.find((p) => p.id === item.project_id)?.name
-  const origem = origemTexto(item, new Map(membros.map((m) => [m.id, m])))
+  // Item trazido de um dispositivo: "aberto pelo agente de {dono}".
+  const dono = item.owner_member_id == null ? undefined : membros.find((m) => m.id === item.owner_member_id)?.name
+  const origem = origemTexto({ ...item, owner_name: dono }, new Map(membros.map((m) => [m.id, m])))
   const criada = `${origem.charAt(0).toUpperCase()}${origem.slice(1)}, em ${diaMes(item.created_at, tz)}`
 
   const campos: ReactNode[] = [

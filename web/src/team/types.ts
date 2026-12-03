@@ -116,6 +116,7 @@ export interface Card {
   story_id?: number | null
   story_key?: string // chave do item ligado; vazio = nenhum
   local_key?: string // chave do card no dispositivo dono; vazio = card da web
+  owner_member_id?: number | null // membro do dispositivo dono; ausente = card da web
   accepted_at?: string | null
   accepted_by?: number | null
   created_via?: string
@@ -281,7 +282,8 @@ export interface ImplView extends Card {
 
 export interface ActivityEvent {
   at: string
-  kind: 'change' | 'question' | 'answer' | 'impl_created'
+  // story_created não vem do servidor: a web monta do item (storyCreatedEvent).
+  kind: 'change' | 'question' | 'answer' | 'impl_created' | 'story_created'
   card_key: string
   local_key: string
   member_id: number | null
@@ -291,6 +293,7 @@ export interface ActivityEvent {
   new: string
   origin: string
   text: string
+  addressed_to?: 'product' | 'dev' // só em question
 }
 
 export interface Effort {

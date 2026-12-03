@@ -8,9 +8,9 @@ export const AVISO_SEM_REVISAO = 'nenhum card de implementação chegou a Revis�
 const MOTIVO_VAZIO = 'explique por que está devolvendo'
 const texto = { margin: 0, fontSize: 13, color: 'var(--text-2)' } as const
 
-// Diálogo de confirmação: título ligado ao diálogo e foco no primeiro campo ou botão
+// Diálogo da história: título ligado ao diálogo e foco no primeiro campo ou botão
 // (ou no marcado com data-autofocus). Esc fecha, menos com o pedido pendente.
-function Dialogo({ titulo, ocupado, onFechar, children }: { titulo: string; ocupado: boolean; onFechar: () => void; children: ReactNode }) {
+export function Dialogo({ titulo, ocupado, onFechar, children }: { titulo: string; ocupado: boolean; onFechar: () => void; children: ReactNode }) {
   const id = useId()
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {

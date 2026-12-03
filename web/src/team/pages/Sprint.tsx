@@ -4,7 +4,7 @@ import { errText } from '../api'
 import { useMe, useMembers, useSettings, useSprintBoard } from '../queries'
 import { MESES, signalText, staleText } from '../signal'
 import type { CostView, Member, ProductState, SprintBoard, SprintBoardItem } from '../types'
-import { CORES, CUSTO_RESTRITO, ErrorLine, btn, btnPrimary, panel, pode, TYPE_ICON, TYPE_LABEL, usdCurto } from '../ui'
+import { CORES, CUSTO_RESTRITO, ErrorLine, agente, btn, btnPrimary, panel, pode, TYPE_ICON, TYPE_LABEL, usdCurto } from '../ui'
 import { CloseSprintDialog } from './CloseSprintDialog'
 
 const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
@@ -19,15 +19,6 @@ const COLUNAS: { id: ProductState; label: string; dot: string; dica: string }[] 
   { id: 'concluido', label: 'Concluído', dot: 'var(--ok)', dica: 'Aceito por produto' },
 ]
 const TOM_SINAL: Record<string, string> = { verde: 'var(--ok)', amarela: 'var(--warn)', cinza: 'var(--text-2)' }
-
-function agente(a: string): { nome: string; cor: string } | null {
-  const s = a.toLowerCase()
-  if (!s) return null
-  if (s.includes('claude')) return { nome: 'Claude Code', cor: 'var(--claude)' }
-  if (s.includes('codex')) return { nome: 'Codex', cor: 'var(--codex)' }
-  if (s.includes('kiro')) return { nome: 'Kiro', cor: 'var(--kiro)' }
-  return { nome: a, cor: 'var(--text-2)' }
-}
 
 // "19 nov" de uma data AAAA-MM-DD, sem passar por fuso.
 function dataCurta(ymd?: string) {

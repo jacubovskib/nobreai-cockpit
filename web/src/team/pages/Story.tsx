@@ -3,8 +3,11 @@ import { useParams } from 'react-router-dom'
 import { errText, teamApi } from '../api'
 import { useMe, useMembers, useSettings, useStory, useStoryMutation } from '../queries'
 import { Actions } from '../story/Actions'
+import { Activity } from '../story/Activity'
 import { Criteria } from '../story/Criteria'
 import { Header } from '../story/Header'
+import { Questions } from '../story/Questions'
+import { Side } from '../story/Side'
 import { LIMITS, type Card } from '../types'
 import { ErrorLine, btn, btnPrimary, input, label, panel, pode } from '../ui'
 
@@ -47,8 +50,8 @@ function Objetivo({ item, editavel }: { item: Card; editavel: boolean }) {
   )
 }
 
-// Página da história (/historia/:key): cabeçalho, ações e a coluna principal.
-// A coluna lateral, as perguntas e a atividade chegam na parte 2.
+// Página da história (/historia/:key): cabeçalho, ações, a coluna principal
+// (objetivo, critérios, perguntas e atividade) e a coluna lateral.
 export function Story() {
   const { key = '' } = useParams()
   const q = useStory(key)
@@ -68,8 +71,12 @@ export function Story() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           <Objetivo item={s.item} editavel={!cancelado && pode(me, 'editar_backlog')} />
           <Criteria s={s} me={me} nomeDe={nomeDe} />
+          <Questions s={s} membros={membros} poId={settings.data?.po_member_id} tz={settings.data?.timezone} />
+          <Activity s={s} membros={membros} tz={settings.data?.timezone} />
         </div>
-        <aside aria-label="Lateral da história" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }} />
+        <aside aria-label="Lateral da história" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+          <Side s={s} membros={membros} />
+        </aside>
       </div>
     </div>
   )

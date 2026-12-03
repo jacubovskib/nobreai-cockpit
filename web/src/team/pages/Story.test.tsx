@@ -311,4 +311,35 @@ describe('História', () => {
     expect(inval).toHaveBeenCalledWith({ queryKey: ['sprint'] })
     expect(inval).toHaveBeenCalledWith({ queryKey: ['backlog'] })
   })
+
+  it('item trazido de um dispositivo mostra o dono na origem', async () => {
+    mockFetch(routes(story({}, { created_origin: 'sync', owner_member_id: 2, backlog_by: 1, local_key: 'NAC-61' })))
+    render()
+    const meta = await screen.findByRole('group', { name: 'Metadados' })
+    expect(meta).toHaveTextContent('Aberto pelo agente de Beto, aprovado por Ana, em 19 nov')
+  })
+
+  it('mostra perguntas, atividade e a coluna lateral', async () => {
+    const s = story({
+      activity: [
+        ...storyFixture.activity,
+        // Devolver dois cards de uma vez: uma linha só.
+        { at: '2026-11-22T09:00:00Z', kind: 'change', card_key: 'PRD-3', local_key: 'NAC-61', member_id: 1, agent: '', field: 'column', old: 'revisao', new: 'pausado', origin: 'web', text: '' },
+        { at: '2026-11-22T09:00:00Z', kind: 'change', card_key: 'PRD-4', local_key: 'NAC-62', member_id: 1, agent: '', field: 'column', old: 'revisao', new: 'pausado', origin: 'web', text: '' },
+      ],
+    })
+    mockFetch(routes(s))
+    render()
+    expect(await screen.findByRole('region', { name: 'Perguntas entre produto e dev' })).toBeInTheDocument()
+    const atividade = screen.getByRole('region', { name: 'Atividade' })
+    const linhas = within(atividade).getAllByRole('listitem').map((li) => li.textContent ?? '')
+    expect(linhas).toHaveLength(4)
+    expect(linhas[0]).toContain('Ana criou a história no Claude, pelo conector do Cockpit')
+    expect(linhas[1]).toContain('o Cockpit local de Beto criou NAC-61')
+    expect(linhas[2]).toContain('Claude Code perguntou para produto sobre O link vale para qualquer navegador?')
+    expect(linhas[3]).toContain('Ana devolveu')
+    const lateral = screen.getByRole('complementary', { name: 'Lateral da história' })
+    expect(within(lateral).getByRole('region', { name: 'Cards de implementação' })).toHaveTextContent('Plano · 2 de 4 tarefas')
+    expect(within(lateral).getByRole('region', { name: 'Esforço até agora' })).toHaveTextContent('agente trabalhando 30min · parado esperando o dev 30min')
+  })
 })

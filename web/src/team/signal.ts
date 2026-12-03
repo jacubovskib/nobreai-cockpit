@@ -29,6 +29,19 @@ export function diaMes(iso: string, tz?: string): string {
   return `${d.getDate()} ${MESES[d.getMonth()]}`
 }
 
+// Hora de um evento no fuso do time: "hoje, 10:15" no mesmo dia; senão "21 nov, 10:15".
+export function horaCurta(iso: string, tz: string | undefined, now: Date): string {
+  const d = new Date(iso)
+  let hm: string
+  try {
+    hm = new Intl.DateTimeFormat('pt-BR', { timeZone: tz || undefined, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d)
+  } catch {
+    hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  }
+  const dia = diaMes(iso, tz)
+  return `${dia === diaMes(now.toISOString(), tz) && Math.abs(now.getTime() - d.getTime()) < 86_400_000 ? 'hoje' : dia}, ${hm}`
+}
+
 // Rótulo de origem que o servidor manda para a web (store.originWeb).
 const ORIGEM_WEB = 'Web do time'
 

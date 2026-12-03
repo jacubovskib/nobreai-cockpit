@@ -1,4 +1,4 @@
-import { ago, signalText, staleText } from './signal'
+import { ago, horaCurta, signalText, staleText } from './signal'
 import type { Member, Signal } from './types'
 
 const now = new Date('2026-11-24T15:00:00Z')
@@ -7,6 +7,12 @@ const membros = [m(1, 'Ana'), m(3, 'Carla')]
 const antes = (ms: number) => new Date(now.getTime() - ms).toISOString()
 const MIN = 60_000
 const H = 60 * MIN
+
+describe('horaCurta', () => {
+  it('hoje no fuso do time', () => expect(horaCurta('2026-11-24T13:15:00Z', 'America/Sao_Paulo', now)).toBe('hoje, 10:15'))
+  it('outro dia leva dia e mês', () => expect(horaCurta('2026-11-21T13:15:00Z', 'America/Sao_Paulo', now)).toBe('21 nov, 10:15'))
+  it('mesmo dia em UTC, mas véspera no fuso', () => expect(horaCurta('2026-11-24T01:00:00Z', 'America/Sao_Paulo', now)).toBe('23 nov, 22:00'))
+})
 
 describe('ago', () => {
   it('minutos abaixo de 1 h, horas abaixo de 48 h e dias a partir daí', () => {
