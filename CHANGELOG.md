@@ -18,8 +18,6 @@ Como escrever:
 
 ## Ainda não lançado
 
-## v0.4.0 — 2026-12-03
-
 ### Novidades
 
 - **Second Brain** (`/conhecimento`) no lugar de Memórias no menu, abrindo
@@ -46,6 +44,22 @@ Como escrever:
   o estado da curadoria. (NAC-78)
 - `{{bloco.N}}` nos prompts entra com o texto atual do bloco e o endereço da
   página. Bloco que não está Verificado fica de fora, com o motivo. (NAC-78)
+
+### Atenção ao atualizar
+
+- O Cockpit local roda sozinho a migração 027, que cria as tabelas do
+  Second Brain. Elas não têm gatilho do time: nada da curadoria vai para o
+  servidor do time. (NAC-78)
+- **O cliente do Confluence ainda não rodou contra um site real.** Ele foi
+  montado pela documentação e testado contra um Confluence simulado. Antes
+  de confiar na curadoria, rode `bash scripts/conferir-confluence.sh` com uma
+  conta de teste: ele só faz leituras e confere as respostas gravadas.
+  (NAC-78)
+
+## v0.4.0 — 2026-12-03
+
+### Novidades
+
 - O servidor do time passa a ter tipo, épico, prioridade, pontos e labels nos
   cards: nos cards criados na web você edita, e nos cards do dev eles vêm do
   Cockpit dele. (NAC-88)
@@ -90,14 +104,6 @@ Como escrever:
   tempo ativo da sessão. (NAC-53)
 - No servidor do time, o `GET /api/cards` ganha os campos `owner_member_id`,
   `story_key` e `local_key`. (NAC-53)
-- O Cockpit local roda sozinho a migração 027, que cria as tabelas do
-  Second Brain. Elas não têm gatilho do time: nada da curadoria vai para o
-  servidor do time. (NAC-78)
-- **O cliente do Confluence ainda não rodou contra um site real.** Ele foi
-  montado pela documentação e testado contra um Confluence simulado. Antes
-  de confiar na curadoria, rode `bash scripts/conferir-confluence.sh` com uma
-  conta de teste: ele só faz leituras e confere as respostas gravadas.
-  (NAC-78)
 
 ## v0.3.0 — 2026-12-01
 
