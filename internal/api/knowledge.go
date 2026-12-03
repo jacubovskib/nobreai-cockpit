@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
@@ -30,6 +31,10 @@ const (
 	knowledgeSweepsMax = 50
 	// meBlocksMax é quantos blocos o nobre blocos <termos> lista.
 	meBlocksMax = 8
+	// packTag é a etiqueta do prompt que o "Salvar em Prompts" cria.
+	packTag = "Conhecimento"
+	// slugTries é quantos sufixos (-2, -3…) o "Salvar em Prompts" tenta.
+	slugTries = 1000
 )
 
 // As rotas do Second Brain. Só as que usam o Service (o Confluence, o login
@@ -52,6 +57,8 @@ func (s *server) knowledgeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/knowledge/blocks", s.knowledgeBlocks)
 	mux.HandleFunc("PATCH /api/knowledge/blocks/{id}", s.knowledgeArchive)
 	mux.HandleFunc("DELETE /api/knowledge", s.knowledgeWipe)
+	mux.HandleFunc("POST /api/knowledge/render", s.knowledgeRender)
+	mux.HandleFunc("POST /api/knowledge/prompts", s.knowledgeSavePrompt)
 	mux.HandleFunc("GET /api/me/blocks", s.withSession(s.meBlocks))
 }
 
@@ -567,4 +574,124 @@ func (s *server) meBlocks(w http.ResponseWriter, r *http.Request, sess domain.Se
 		out.Text = blocks.Pack(name, cites)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// packInput é o pacote da página do Second Brain: o nome e os blocos, na
+// ordem do pacote.
+type packInput struct {
+	Name      string  `json:"name"`
+	BlockIDs  []int64 `json:"block_ids"`
+	ProjectID *int64  `json:"project_id"`
+}
+
+// read lê o pacote; o nome é obrigatório. Em caso de erro já respondeu.
+func (in *packInput) read(w http.ResponseWriter, r *http.Request) bool {
+	if !readJSON(w, r, in) {
+		return false
+	}
+	if in.Name = strings.TrimSpace(in.Name); in.Name == "" {
+		writeError(w, http.StatusBadRequest, "nome obrigatório")
+		return false
+	}
+	return true
+}
+
+// verified separa os blocos do pacote, na ordem pedida e sem repetir: os
+// Verificados (o que vai ao agente) e os ids que ficam de fora (Para revisar,
+// arquivado, de página sumida ou recusada, ou inexistente). Sem o escopo: o
+// usuário escolheu os ids. excluded nunca é nil.
+func (s *server) verified(ids []int64) (in []domain.KnowledgeBlock, excluded []int64, err error) {
+	found, err := s.st.VerifiedBlocks(ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	excluded = []int64{}
+	seen := map[int64]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if b, ok := found[id]; ok {
+			in = append(in, b)
+		} else {
+			excluded = append(excluded, id)
+		}
+	}
+	return in, excluded, nil
+}
+
+// knowledgeRender é o "Ver o que o agente lê" e o tamanho do pacote: o texto
+// montado (blocks.Pack) só com os Verificados, os tokens estimados e os ids
+// que ficaram de fora. Só lê o store: funciona no modo demo.
+func (s *server) knowledgeRender(w http.ResponseWriter, r *http.Request) {
+	var in packInput
+	if !in.read(w, r) {
+		return
+	}
+	bs, excluded, err := s.verified(in.BlockIDs)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	cites := make([]blocks.Cite, len(bs))
+	for i, b := range bs {
+		cites[i] = store.CiteOf(b)
+	}
+	text := blocks.Pack(in.Name, cites)
+	writeJSON(w, http.StatusOK, map[string]any{"text": text, "tokens": blocks.Tokens(text), "excluded": excluded})
+}
+
+// knowledgeSavePrompt é o "Salvar em Prompts": cria um prompt com o cabeçalho
+// do pacote e uma linha {{bloco.N}} por bloco Verificado (o texto não é
+// guardado; o render lê o atual). Etiqueta Conhecimento, para todos os
+// agentes; o slug vem do nome (slugify), com -2, -3… se já existir. Sem
+// nenhum bloco Verificado, 400 e nada é criado.
+func (s *server) knowledgeSavePrompt(w http.ResponseWriter, r *http.Request) {
+	var in packInput
+	if !in.read(w, r) {
+		return
+	}
+	bs, _, err := s.verified(in.BlockIDs)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	if len(bs) == 0 {
+		writeError(w, http.StatusBadRequest, "o pacote não tem bloco Verificado")
+		return
+	}
+	var body strings.Builder
+	body.WriteString(blocks.Pack(in.Name, nil)) // só o cabeçalho, o mesmo do render
+	for _, b := range bs {
+		body.WriteString("{{bloco." + strconv.FormatInt(b.ID, 10) + "}}\n")
+	}
+	p := domain.Prompt{Name: in.Name, Tag: packTag, Body: body.String(), Agents: agents.Known, ProjectID: in.ProjectID}
+	base := slugify(in.Name)
+	for n := 1; n <= slugTries; n++ {
+		p.Slug = base
+		if n > 1 {
+			p.Slug += "-" + strconv.Itoa(n)
+		}
+		if p.Slug == slugNone {
+			continue // reservado ao Continuar sem prompt
+		}
+		_, err = s.st.CreatePrompt(p)
+		if !isConstraint(err, "UNIQUE") {
+			break
+		}
+	}
+	switch {
+	case isConstraint(err, "FOREIGN KEY"):
+		writeError(w, http.StatusNotFound, "projeto não encontrado")
+		return
+	case isConstraint(err, "UNIQUE"):
+		writeError(w, http.StatusConflict, "já existem prompts demais com esse nome")
+		return
+	case err != nil:
+		writeStoreError(w, err, "")
+		return
+	}
+	s.publish("prompts")
+	s.writePrompt(w, http.StatusCreated, p.Slug)
 }

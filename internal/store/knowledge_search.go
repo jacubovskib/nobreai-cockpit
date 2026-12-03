@@ -1,8 +1,12 @@
 package store
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
+	"github.com/nobretech/nobreai-cockpit/internal/prompts"
 )
 
 // verifiedWhere é a regra Verificado sobre o bloco b e o documento d. É o
@@ -227,6 +231,47 @@ func (s *Store) BlockStates(ids []int64) (map[int64]string, error) {
 		rows.Close()
 		if err := rows.Err(); err != nil {
 			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// BlockVars resolve as referências {{bloco.N}} do corpo de um prompt (o
+// render da API e o handoff do agentcore passam por aqui): o bloco
+// Verificado vira a linha que o agente lê, com o texto atual; o da página Para
+// revisar, "(bloco N fora: em revisão no Second Brain)"; o arquivado, o de
+// página sumida ou recusada e o inexistente, "(bloco N não está disponível)".
+// As chaves são as de prompts.BlockNames. Sem o escopo: o id foi escolhido
+// pelo usuário no prompt (a sessão de agente usa VerifiedBlocksInScope). Sem
+// referência, não consulta o banco.
+func (s *Store) BlockVars(body string) (prompts.Vars, error) {
+	names := prompts.BlockNames(body)
+	out := make(prompts.Vars, len(names))
+	if len(names) == 0 {
+		return out, nil
+	}
+	ids := prompts.BlockRefs(body)
+	states, err := s.BlockStates(ids)
+	if err != nil {
+		return nil, err
+	}
+	verified, err := s.VerifiedBlocks(ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		n := strings.TrimPrefix(name, "bloco.")
+		out[name] = "(bloco " + n + " não está disponível)"
+		id, err := strconv.ParseInt(n, 10, 64)
+		if err != nil {
+			continue // não cabe em int64: nenhum bloco tem esse id
+		}
+		// Entre as duas leituras o bloco pode ter saído da regra: só vira
+		// linha o que VerifiedBlocks devolveu.
+		if b, ok := verified[id]; ok {
+			out[name] = blocks.Line(CiteOf(b))
+		} else if states[id] == BlockRevisao {
+			out[name] = "(bloco " + n + " fora: em revisão no Second Brain)"
 		}
 	}
 	return out, nil

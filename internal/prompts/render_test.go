@@ -72,3 +72,49 @@ func TestSeedsRenderWithAllVars(t *testing.T) {
 		t.Fatalf("defaults = %d", defaults)
 	}
 }
+
+func TestRenderBlockVarAccepted(t *testing.T) {
+	got, err := Render("{{bloco.12}}", Vars{"bloco.12": "x"})
+	if err != nil || got != "x" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	// Zeros à esquerda são o mesmo bloco: a chave é a forma canônica.
+	got, err = Render("{{ bloco.012 }}|{{bloco.0}}", Vars{"bloco.12": "x"})
+	if err != nil || got != "x|" {
+		t.Fatalf("zeros: got %q, %v", got, err)
+	}
+	// R13: o nome válido continua sem dígito; card.x1 fica intacto, sem erro.
+	got, err = Render("{{card.x1}} {{bloco.1x}}", Vars{})
+	if err != nil || got != "{{card.x1}} {{bloco.1x}}" {
+		t.Fatalf("card.x1: got %q, %v", got, err)
+	}
+	// Fora de bloco.<número>, um nome válido novo segue desconhecido.
+	var ue *UnknownVarsError
+	if _, err := Render("{{bloco.x}} {{bloco}}", Vars{}); !errors.As(err, &ue) || !reflect.DeepEqual(ue.Names, []string{"bloco.x", "bloco"}) {
+		t.Fatalf("bloco.x: %v", err)
+	}
+	// Um número que não cabe em int64 também é bloco.N: a chave é o número
+	// sem os zeros à esquerda, e quem monta as variáveis (BlockNames) o vê.
+	got, err = Render("{{bloco.0099999999999999999999}}", Vars{"bloco.99999999999999999999": "(fora)"})
+	if err != nil || got != "(fora)" {
+		t.Fatalf("enorme: got %q, %v", got, err)
+	}
+}
+
+func TestBlockNames(t *testing.T) {
+	got := BlockNames("{{bloco.3}} {{ bloco.003 }} {{bloco.0}} {{bloco.00}} {{card.id}} {{bloco.99999999999999999999}}")
+	want := []string{"bloco.3", "bloco.0", "bloco.99999999999999999999"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("names = %v", got)
+	}
+}
+
+func TestBlockRefs(t *testing.T) {
+	got := BlockRefs("{{bloco.3}} {{ bloco.3 }} {{bloco.10}} {{bloco.03}} {{card.id}} {{bloco.99999999999999999999}}")
+	if !reflect.DeepEqual(got, []int64{3, 10}) {
+		t.Fatalf("refs = %v", got)
+	}
+	if got := BlockRefs("sem blocos {{card.id}}"); got != nil {
+		t.Fatalf("sem refs = %v", got)
+	}
+}

@@ -3,6 +3,7 @@ package agentcore
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -230,6 +231,13 @@ func (c *Core) handoffPrompt(card domain.Card, sessionID string, set domain.Sett
 		}
 	}
 	vars := resume.Vars(card, ct, pkg, readiness)
+	// Os {{bloco.N}} do prompt salvo, resolvidos como no render da API. O
+	// corpo de fábrica (seed) não tem nenhum.
+	bv, err := c.st.BlockVars(body)
+	if err != nil {
+		return "", err
+	}
+	maps.Copy(vars, bv)
 	out, err := prompts.Render(body, vars)
 	if err != nil {
 		if out, err = prompts.Render(seed, vars); err != nil {

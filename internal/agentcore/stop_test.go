@@ -1,11 +1,14 @@
 package agentcore
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
 // cardSession cria o card com "Onde parei" em t0 e liga a sessão a ele pelo
@@ -321,5 +324,55 @@ func TestTurnEndPlanReminderInWorktree(t *testing.T) {
 		` ainda não tem as tarefas. Registre com nobre plan ` + rel + ` --task "<tarefa 1>" --task "<tarefa 2>" ...`
 	if got := holdReason(t, d); got != want {
 		t.Fatalf("motivo = %q\nquer      %q", got, want)
+	}
+}
+
+// O prompt de handoff resolve {{bloco.N}} como o render da API (store.BlockVars):
+// o bloco Verificado vira a linha que o agente lê, o arquivado a mensagem.
+func TestTurnEndHandoffResolvesBlockVar(t *testing.T) {
+	e, d := newFake(t)
+	c := e.cardSession(t, d)
+	src, err := e.st.EnsureKnowledgeSource("https://exemplo.atlassian.net", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: src, Kind: "espaco", Value: "ENG"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bs []blocks.Block
+	for i, tx := range []string{"alfa verificado", "bravo arquivado"} {
+		bs = append(bs, blocks.Block{SectionPath: blocks.StartSection, Ordinal: i, Text: tx, Hash: blocks.Hash(tx)})
+	}
+	doc, _, err := e.st.ApplyPage(store.PageInput{SourceID: src, ExternalID: "1", Title: "Arquitetura", SpaceKey: "ENG",
+		URL: "https://exemplo.atlassian.net/wiki/spaces/ENG/pages/1", Version: 1, ModifiedAt: t0, Blocks: bs,
+		InterestIDs: []int64{eng.ID}, Origin: "base"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cur, _, err := e.st.GetDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.ArchiveBlock(cur[1].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.st.GetPrompt(handoffSlug)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := strconv.FormatInt(cur[0].ID, 10), strconv.FormatInt(cur[1].ID, 10)
+	p.Body += "\n{{bloco." + a + "}}\n{{bloco." + b + "}}"
+	if err := e.st.UpdatePrompt(p); err != nil {
+		t.Fatal(err)
+	}
+	e.at(time.Minute)
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/auth/oauth.go"}})
+	e.at(2 * time.Minute)
+	e.handle(t, d, Event{Kind: TurnEnd})
+	got := holdReason(t, d)
+	want := "\n" + blocks.Line(store.CiteOf(cur[0])) + "\n(bloco " + b + " não está disponível)"
+	if !strings.HasPrefix(got, "Antes de encerrar, atualize o card "+c.Key) || !strings.HasSuffix(got, want) {
+		t.Fatalf("motivo = %q\nquero o fim %q", got, want)
 	}
 }

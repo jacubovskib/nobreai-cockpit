@@ -707,3 +707,35 @@ func TestCiteOf(t *testing.T) {
 		t.Fatalf("CiteOf = %+v, quero %+v", got, want)
 	}
 }
+
+// TestBlockVars: cada {{bloco.N}} do corpo vira a linha do bloco Verificado
+// (o texto atual) ou a mensagem do estado; o resto do corpo não conta.
+func TestBlockVars(t *testing.T) {
+	fx := newSearchFix(t)
+	n := func(id int64) string { return fmt.Sprint(id) }
+	body := "{{bloco." + n(fx.a) + "}} {{ bloco.0" + n(fx.b) + " }} {{bloco." + n(fx.c) + "}} {{bloco." + n(fx.eco) + "}}" +
+		" {{bloco." + n(fx.f) + "}} {{bloco.9999}} {{bloco.99999999999999999999}} {{card.id}}"
+	v, err := fx.e.s.BlockVars(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vb, err := fx.e.s.VerifiedBlocks([]int64{fx.a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"bloco." + n(fx.a):           blocks.Line(CiteOf(vb[fx.a])),
+		"bloco." + n(fx.b):           "(bloco " + n(fx.b) + " fora: em revisão no Second Brain)",
+		"bloco." + n(fx.c):           "(bloco " + n(fx.c) + " não está disponível)",
+		"bloco." + n(fx.eco):         "(bloco " + n(fx.eco) + " não está disponível)",
+		"bloco." + n(fx.f):           "(bloco " + n(fx.f) + " fora: em revisão no Second Brain)",
+		"bloco.9999":                 "(bloco 9999 não está disponível)",
+		"bloco.99999999999999999999": "(bloco 99999999999999999999 não está disponível)",
+	}
+	if !reflect.DeepEqual(map[string]string(v), want) {
+		t.Fatalf("BlockVars =\n%v\nquero\n%v", v, want)
+	}
+	if v, err := fx.e.s.BlockVars("sem blocos {{card.id}}"); err != nil || len(v) != 0 {
+		t.Fatalf("sem refs = %v, %v", v, err)
+	}
+}
