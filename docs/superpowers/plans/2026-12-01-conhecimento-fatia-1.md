@@ -176,6 +176,65 @@ o `kiro-cli`.
 | 5 | Limites de taxa e formato do 429 | `Retry-After` em segundos | `429 Too Many Requests`, com `Retry-After` em segundos (exemplo `Retry-After: 1847`). O `Retry-After` vem só no 429 e às vezes em 5xx como o 503. Outros cabeçalhos: `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` (data ISO 8601, como `2025-10-08T15:00:00Z`), `X-RateLimit-NearLimit` (`true` com menos de 20% da cota) e `RateLimit-Reason`, mais os `Beta-RateLimit*` e `X-Beta-RateLimit-*`, só informativos. **Ambíguo:** o texto dá `conf-global-based` e `conf-tenant-based` para o `RateLimit-Reason`, e o exemplo mostra `confluence-quota-global-based`; o cliente não deve depender desse valor. O exemplo não mostra corpo; o `429.txt` copia a linha de status e os cabeçalhos do exemplo. A recomendação é repetir só com `Retry-After`, com backoff exponencial e jitter (no exemplo, de 5 s a 30 s, 4 tentativas). Escolha: `RateLimitError{After: Retry-After}`; sem `Retry-After`, vale o backoff dos erros (30 s em diante). Da documentação, não conferido ao vivo. URL: https://developer.atlassian.com/cloud/confluence/rate-limiting/ |
 | 6 | Lista de espaços acessíveis, com chave e nome | candidato: `GET /wiki/api/v2/spaces` | `GET /wiki/api/v2/spaces` (operação `getSpaces`), só com os espaços que a conta pode ver, em ordem de id crescente. Campos: `results[].id` (texto), `results[].key` e `results[].name`, mais `type`, `status`, `homepageId` e `_links.webui`. Filtros `keys` e `ids`, até 250 cada. O `limit` tem padrão 25, de 1 a 250. A próxima página vem no cabeçalho `Link` e em `_links.next` ("relative URL … using a cursor query parameter", ausente quando não há mais), ao lado de `_links.base`. Escolha: seguir `_links.next`, com o mesmo cuidado do item 2 quanto ao `/wiki`. O `spaces.json` tem ENG e OPS, sem próxima página. Da documentação, não conferido ao vivo. URL: https://developer.atlassian.com/cloud/confluence/rest/v2/api-group-space/#api-spaces-get, esquema https://dac-static.atlassian.com/cloud/confluence/openapi-v2.v3.json |
 
+
+## Achados da Tarefa 15
+
+> Portão rodado pelo controlador em 2026-12-03, com o aval do usuário, no
+> kiro-cli 3.6.2. Nenhum `claude` rodou.
+
+**Ambiente.**
+- Um `nobred` isolado rodou em `127.0.0.1:7499`, com `XDG_CONFIG_HOME` próprio.
+- O kiro-cli rodou em `<dados>/conhecimento`, com `NOBRE_ADDR=127.0.0.1:7499`.
+- As sessões do `nobred` real (7420) foram comparadas antes e depois de cada execução:
+  - nenhuma sessão kiro nova;
+  - duas sessões claude novas, do usuário, sem relação com o teste.
+
+**6. Trava pela pasta: OK.**
+- Numa pasta de controle, o `nobred` isolado registrou a sessão kiro. Isso mostra que os hooks do Kiro repassam o `NOBRE_ADDR`.
+- Dentro de `conhecimento`, nenhuma sessão foi registrada.
+
+**7. Ferramenta não liberada: recusa imediata, sem espera.**
+- O stderr diz `[denied] tool permission approval is not supported in non-interactive mode. Use --trust-tools=read_file …`.
+- Foram recusados o shell (`run_command`), a leitura fora do workspace e o `web_search` (MCP `@remote`).
+- Cada execução levou de 7 a 12 s, e o limite de 120 s cobre com folga.
+- Rodaram sem pedir só ferramentas internas inofensivas: "Get current date and time" e "Tool Load".
+
+**8. `--agent` próprio: tira as ferramentas e o MCP, mas não o steering global.**
+- O agente de workspace fica em `<pasta>/.kiro/agents/nobre-pergunta.json`, com `"tools": []`, `"mcpServers": {}` e `"resources": []`.
+- Com ele, o modelo diz que não tem nenhuma ferramenta. Sobra só o `load_resource`, com o catálogo vazio.
+- O steering global (`~/.kiro/steering`, "nobreai-cockpit [Global]") continua entrando. Sem ferramentas, porém, nada roda.
+- O agente carregou sem `--trust-workspace`.
+- Na primeira execução, o Kiro reescreve o arquivo no formato V3: guarda um `.bak` e acrescenta `permissions` (`fs_read ./** allow`) e `kiroUpgrade`. Escrever o arquivo já no formato V3, sem o `kiroUpgrade`, evita a reescrita.
+
+**9. Créditos: só com `--output-format stream-json`.**
+- O formato é JSON Lines e já implica `--no-interactive`. Em modo texto não há créditos.
+- Os créditos vêm em `{"type":"metadata","data":{"meteringUsage":[{"value":0.0358,"unit":"credit"}],…}}`.
+- A resposta vem em `{"type":"runFinished","data":{"status":"success","stopReason":"end_turn","finalText":"…```json {…}```","finalTextTruncated":false}}`.
+
+**10. JSON estável: OK.**
+- Em 3 de 3 execuções veio um bloco ```json válido no fim, com `situacao` ok.
+- As citações foram `b1`, depois `b1,b2` e `b1,b2`.
+- Cada pergunta custou de 0,036 a 0,055 crédito.
+
+**Falha passageira.** Aconteceu uma vez:
+- exit 1 em 4 s, com stderr `Error: Kiro could not load the available models. Please try again. (code -32000): {"errorType":"ModelRegistryUnavailableError",…}`;
+- a segunda tentativa funcionou.
+
+**Decisão (R19, critérios do Step 3 aplicados pelo controlador).** Os itens 6, 7 e 10 estão bons, e as ferramentas foram recusadas sem executar.
+- `KiroAsks = true`.
+- `KiroArgv` = `kiro-cli chat --v3 --no-interactive --agent nobre-pergunta --output-format stream-json [--model m] <prompt>`, sem `--trust*`.
+- **O agente:**
+  - o daemon grava `<conhecimento>/.kiro/agents/nobre-pergunta.json` antes de cada execução do Kiro, só quando o conteúdo difere;
+  - o arquivo segue o formato V3, sem `kiroUpgrade`, com `tools`, `allowedTools`, `resources`, `hooks` e `mcpServers` vazios e `permissions.rules` vazio (sem o `fs_read ./**`);
+  - se não der para gravar, a pergunta falha.
+- **A resposta** é o último bloco ```json do `finalText` da última `runFinished`:
+  - `status` diferente de `success` é erro com o `stopReason`;
+  - `finalTextTruncated` é "resposta fora do formato";
+  - sem nenhuma linha de evento, vale a leitura em texto das gravações antigas.
+- **Os créditos** são a soma de `metadata.meteringUsage` com unidade `credit`, mostrados em `Cost` como "0,04 crédito" (duas casas, vírgula, plural a partir de 2).
+- **`ModelRegistryUnavailableError`** no stderr, com saída diferente de 0, faz o Kiro rodar de novo uma vez, no mesmo prazo.
+- **As saídas reais anonimizadas** (sessões, caminhos e usuário trocados) estão em `internal/knowledge/testdata/kiro_stream_*.jsonl` e são lidas pelo `TestParseKiroRecorded`.
+
 ---
 
 ## Parte A — Fundação
