@@ -617,3 +617,49 @@ func TestWipeDuringSourceTripLeavesNoSearchPages(t *testing.T) {
 		}
 	}
 }
+
+// Apagar a curadoria entre o começo da pergunta e a ida à fonte (aqui, na
+// conferência do login que decide se ela vai): a ida à fonte não lê nem grava
+// nada, porque vale o número de Halts do começo da pergunta.
+func TestWipeBeforeSourceTripLeavesNoSearchPages(t *testing.T) {
+	e := newSweepEnv(t)
+	a, _ := e.asker()
+	svc := &knowledge.Service{St: e.st, Shared: e.shared, Sweeper: e.sw, Asker: a, AllowLoopbackHTTP: true, Now: e.clk.Now, Logf: e.logf}
+	e.fakePage("50", "Escala", "OPS", "rodizio de plantao")
+	var once sync.Once
+	a.Source = func() (knowledge.Source, knowledge.Creds, error) {
+		once.Do(func() {
+			if err := svc.Wipe(); err != nil {
+				t.Errorf("Wipe: %v", err)
+			}
+		})
+		return e.shared.Get()
+	}
+	reads := 0
+	e.mu.Lock()
+	e.onPage = func(string) { reads++ }
+	e.mu.Unlock()
+	if _, _, err := a.Start(context.Background(), knowledge.AskRequest{Question: "rodizio de plantao", AllScopes: true}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, _, err := a.Start(context.Background(), knowledge.AskRequest{Question: "outra pergunta", AllScopes: true, OnlyVerified: true})
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, knowledge.ErrAskRunning) || time.Now().After(deadline) {
+			t.Fatalf("esperando o fim da pergunta: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	a.Close()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if reads != 0 {
+		t.Errorf("%d leitura(s) no Confluence depois do Apagar a curadoria", reads)
+	}
+	if docs := e.docs(); len(docs) != 0 {
+		t.Errorf("a curadoria apagada tem %d página(s): %v", len(docs), docs)
+	}
+}

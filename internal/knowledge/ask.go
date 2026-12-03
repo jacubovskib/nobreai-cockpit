@@ -198,7 +198,8 @@ type askJob struct {
 	maxUSD       float64
 	onlyVerified bool
 	forceSource  bool
-	goToSource   bool // knowledge_go_to_source
+	goToSource   bool   // knowledge_go_to_source
+	halts        uint64 // Asker.halts no começo da pergunta (a ida à fonte vale só sem Halt desde então)
 }
 
 // Start valida a pergunta (de 3 a 500 caracteres, senão store.ErrKnowledge),
@@ -259,7 +260,7 @@ func (a *Asker) startLocked(q string, req AskRequest, job askJob) (domain.Knowle
 	if err != nil {
 		return domain.KnowledgeAsk{}, nil, err
 	}
-	job.query, job.hits = query, hits
+	job.query, job.hits, job.halts = query, hits, a.halts
 	ctx, cancel := context.WithCancelCause(context.Background())
 	run := &askRun{id: ask.ID, cancel: cancel, done: make(chan struct{})}
 	a.cur = run

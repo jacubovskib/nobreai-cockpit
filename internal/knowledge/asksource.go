@@ -48,10 +48,11 @@ func (a *Asker) wantSource(job askJob) bool {
 // com a curadoria; refused diz que o Confluence recusou o token, e aí a
 // conexão fica token_recusado (se a credencial ainda é a do arquivo).
 func (a *Asker) goToSource(ctx context.Context, ask *domain.KnowledgeAsk, job *askJob) (refused bool) {
-	// A ida à fonte fica presa aos Halts de agora: um logout ou um Apagar a
-	// curadoria cancela a leitura em curso e impede as seguintes.
+	// A ida à fonte fica presa aos Halts do começo da pergunta: um logout ou
+	// um Apagar a curadoria desde então cancela a leitura em curso e impede as
+	// seguintes.
 	a.mu.Lock()
-	guard := sourceGuard{a: a, halts: a.halts}
+	guard := sourceGuard{a: a, halts: job.halts}
 	srcCtx, cancel := context.WithCancel(ctx)
 	a.srcCancel = cancel
 	a.mu.Unlock()
@@ -61,6 +62,10 @@ func (a *Asker) goToSource(ctx context.Context, ask *domain.KnowledgeAsk, job *a
 		a.mu.Unlock()
 		cancel()
 	}()
+	if !guard.live() {
+		a.logf("conhecimento: pergunta %d: %s; a resposta usa só a curadoria", ask.ID, errSourceHalted)
+		return false
+	}
 	src, cr, err := a.Source()
 	if err != nil {
 		a.logf("conhecimento: pergunta %d, ida à fonte: %s", ask.ID, a.clean(err.Error()))
