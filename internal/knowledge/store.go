@@ -24,7 +24,7 @@ type Store interface {
 	// Itens da base e documentos da curadoria.
 	ListInterests() ([]domain.KnowledgeInterest, error)
 	SetInterestStats(id int64, pageCount, overLimit int, lastFullAt *time.Time, lastErr string) error
-	DocStates(externalIDs []string) (map[string]store.DocState, error)
+	DocStates(sourceID int64, externalIDs []string) (map[string]store.DocState, error)
 	GetDocument(id int64) (doc domain.KnowledgeDocument, current, pending []domain.KnowledgeBlock, err error)
 	ApplyPage(in store.PageInput, now time.Time) (docID int64, res store.ApplyResult, err error)
 	LinkInterest(docID, interestID int64) error

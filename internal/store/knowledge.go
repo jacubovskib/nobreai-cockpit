@@ -425,18 +425,20 @@ func docReview(q querier, id int64) (refTitle string, ref []blocks.RefBlock, pen
 }
 
 // DocStates devolve, pelo id da página no Confluence, o estado dos documentos
-// já guardados. Status sumiu pede uma leitura nova mesmo com a versão igual.
-func (s *Store) DocStates(externalIDs []string) (map[string]DocState, error) {
+// já guardados da fonte sourceID. Status sumiu pede uma leitura nova mesmo
+// com a versão igual.
+func (s *Store) DocStates(sourceID int64, externalIDs []string) (map[string]DocState, error) {
 	out := map[string]DocState{}
 	const chunk = 500
 	for start := 0; start < len(externalIDs); start += chunk {
 		part := externalIDs[start:min(start+chunk, len(externalIDs))]
-		args := make([]any, len(part))
-		for i, id := range part {
-			args[i] = id
+		args := make([]any, 0, len(part)+1)
+		args = append(args, sourceID)
+		for _, id := range part {
+			args = append(args, id)
 		}
 		rows, err := s.DB.Query(`SELECT external_id, id, COALESCE(pending_version, version), status FROM knowledge_documents
-			WHERE external_id IN (`+placeholders(len(part))+`)`, args...)
+			WHERE source_id = ? AND external_id IN (`+placeholders(len(part))+`)`, args...)
 		if err != nil {
 			return nil, err
 		}

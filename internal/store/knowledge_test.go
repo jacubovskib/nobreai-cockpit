@@ -250,7 +250,7 @@ func TestApplyNewFromBaseVerified(t *testing.T) {
 	}
 	e.checkFTSSync("novo")
 
-	st, err := e.s.DocStates([]string{"100", "404"})
+	st, err := e.s.DocStates(e.src, []string{"100", "404"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestApplyBigChangeHoldsOldBlocks(t *testing.T) {
 		t.Fatal("o FTS deve ter só os blocos atuais")
 	}
 	// A versão pendente conta como vista: a varredura não a lê de novo.
-	st, _ := e.s.DocStates([]string{"100"})
+	st, _ := e.s.DocStates(e.src, []string{"100"})
 	if st["100"].Version != 2 || st["100"].Status != domain.DocParaRevisar {
 		t.Fatalf("DocStates = %+v", st)
 	}
@@ -825,7 +825,7 @@ func TestGoneAndPurge(t *testing.T) {
 	if ds, _ := e.s.ListDocuments(DocFilter{Status: domain.DocVerificado, AllScopes: true}); !reflect.DeepEqual(docIDs(ds), []int64{kept}) {
 		t.Fatalf("Verificadas = %v", docIDs(ds))
 	}
-	st, _ := e.s.DocStates([]string{"1"})
+	st, _ := e.s.DocStates(e.src, []string{"1"})
 	if st["1"].Status != domain.DocSumiu {
 		t.Fatalf("DocStates = %+v", st)
 	}
@@ -1097,7 +1097,7 @@ func TestApplySmallAfterBigReturnsVerified(t *testing.T) {
 	if !reflect.DeepEqual(texts(cur), v3) || !reflect.DeepEqual(ids(cur), ids(cur1)) {
 		t.Fatalf("blocos = %v, ids %v (v1 %v)", texts(cur), ids(cur), ids(cur1))
 	}
-	if st, _ := e.s.DocStates([]string{"100"}); st["100"].Version != 3 {
+	if st, _ := e.s.DocStates(e.src, []string{"100"}); st["100"].Version != 3 {
 		t.Fatalf("DocStates = %+v", st)
 	}
 	e.checkFTSSync("pequena depois de grande")
@@ -1234,4 +1234,32 @@ func TestDropOrphans(t *testing.T) {
 		t.Error("o FTS ainda acha o texto apagado")
 	}
 	e.checkFTSSync("DropOrphans")
+}
+
+// DocStates é da fonte dada: o mesmo id de página em outro site não conta.
+func TestDocStatesPerSource(t *testing.T) {
+	e := newKEnv(t)
+	other, err := e.s.EnsureKnowledgeSource("https://outro.atlassian.net", kNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := e.interest(nil, "espaco", "ENG")
+	mine := e.apply(e.input("100", 1, "Daqui", kBlocks("texto daqui"), "base", a.ID), kNow, ApplyNovo)
+	in := e.input("100", 7, "De lá", kBlocks("texto de la"), "busca")
+	in.SourceID = other
+	theirs := e.apply(in, kNow, ApplyParaRevisar)
+	st, err := e.s.DocStates(e.src, []string{"100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st["100"]; got.ID != mine || got.Version != 1 {
+		t.Errorf("DocStates(fonte daqui) = %+v, quero o documento %d na versão 1", got, mine)
+	}
+	st, err = e.s.DocStates(other, []string{"100"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st["100"]; got.ID != theirs || got.Version != 7 {
+		t.Errorf("DocStates(outra fonte) = %+v, quero o documento %d na versão 7", got, theirs)
+	}
 }

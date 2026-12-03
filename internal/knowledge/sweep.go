@@ -467,7 +467,7 @@ func (r *sweepRun) list(cql string, each func(ref PageRef, st store.DocState, kn
 		for i, ref := range pg.Results {
 			ids[i] = ref.ID
 		}
-		states, err := r.s.St.DocStates(ids)
+		states, err := r.s.St.DocStates(r.sourceID, ids)
 		if err != nil {
 			return err
 		}

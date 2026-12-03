@@ -129,7 +129,7 @@ func (a *Asker) readSource(ctx context.Context, guard sourceGuard, askID int64, 
 	for i, ref := range res.Results {
 		ids[i] = ref.ID
 	}
-	known, err := a.St.DocStates(ids)
+	known, err := a.St.DocStates(sourceID, ids)
 	if err != nil {
 		return 0, err
 	}
