@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
-import { ApiError, get } from './client'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { ApiError, get, post } from './client'
 
 // Os tipos do Second Brain, iguais aos JSON de internal/api/knowledge.go e
 // internal/knowledge/service.go. Toda chave de query começa com 'knowledge':
@@ -227,6 +227,27 @@ export const useKnowledgeAsk = (id: number | null) =>
     queryKey: ['knowledge', 'ask', id],
     queryFn: () => get<KnowledgeAskDetail>(`/api/knowledge/asks/${id}`),
     enabled: id !== null,
+  })
+
+// POST /api/knowledge/asks: 202 com o id e os blocos que a busca achou; a
+// resposta chega pelo stream (knowledge), na leitura da pergunta.
+export interface KnowledgeAskStarted { id: number; blocks: KnowledgeBlock[] }
+
+// POST /api/knowledge/render: o texto que o agente lê (só os Verificados), os
+// tokens estimados e os ids que ficaram de fora (Para revisar, arquivado…).
+export interface KnowledgeRender { text: string; tokens: number; excluded: number[] }
+
+// O pacote montado pelo daemon. É uma leitura (não grava nada), então vive
+// como query: o stream (knowledge) a refaz, e o bloco arquivado em outra tela
+// passa para excluded. Pacote vazio não pergunta nada. O resultado leva os
+// ids pedidos: enquanto o novo chega, a tela sabe se o anterior (mantido)
+// ainda é do mesmo pacote.
+export const useKnowledgeRender = (name: string, ids: number[]) =>
+  useQuery({
+    queryKey: ['knowledge', 'render', name, ids],
+    queryFn: async () => ({ ...(await post<KnowledgeRender>('/api/knowledge/render', { name, block_ids: ids })), block_ids: ids }),
+    enabled: ids.length > 0,
+    placeholderData: keepPreviousData,
   })
 
 // ---- textos comuns ----

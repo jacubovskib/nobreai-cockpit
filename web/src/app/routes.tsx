@@ -15,6 +15,7 @@ import { Terminals } from '../pages/Terminals'
 import { Projects } from '../pages/Projects'
 import { ProjectPage } from '../pages/ProjectPage'
 import { Knowledge } from '../pages/Knowledge'
+import { Ask } from '../pages/knowledge/Ask'
 import { Base } from '../pages/knowledge/Base'
 import { Curation } from '../pages/knowledge/Curation'
 import { Review } from '../pages/knowledge/Review'
@@ -40,9 +41,8 @@ export function AppRoutes() {
         <Route path="worktrees/detalhe" element={<WorktreeDetailPage />} />
         <Route path="terminals" element={<Terminals />} />
         <Route path="prompts" element={<Prompts />} />
-        {/* Pergunte chega na Tarefa 18. */}
         <Route path="conhecimento" element={<Knowledge />}>
-          <Route index element={<Placeholder title="Pergunte" />} />
+          <Route index element={<Ask />} />
           <Route path="curadoria" element={<Curation />} />
           <Route path="revisar" element={<Review />} />
           <Route path="base" element={<Base />} />
