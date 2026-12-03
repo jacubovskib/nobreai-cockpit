@@ -190,10 +190,11 @@ func run(dbPath string, seedDemo bool) error {
 			}}
 		apiTeam = syncer
 	}
-	// Agendador da curadoria do Confluence e o Service do Second Brain: o
-	// modo demo não varre nem faz login (Deps.Knowledge nil: as rotas que
-	// precisam dele respondem 503). Um cliente só para o daemon
-	// (SharedSource), trocado no login e no logout e dividido pelos dois.
+	// Agendador da curadoria do Confluence, as perguntas e o Service do
+	// Second Brain: o modo demo não varre, não pergunta nem faz login
+	// (Deps.Knowledge nil: as rotas que precisam dele respondem 503). Um
+	// cliente só para o daemon (SharedSource), trocado no login e no logout e
+	// dividido por todos.
 	var sweeper *knowledge.Sweeper
 	var kservice *knowledge.Service
 	if !seedDemo {
@@ -201,7 +202,18 @@ func run(dbPath string, seedDemo bool) error {
 			NewSource: func(c knowledge.Creds) knowledge.Source { return confluence.New(c) }}
 		sweeper = &knowledge.Sweeper{St: st, Source: shared.Get, IfCurrent: shared.IfCurrent, Now: time.Now,
 			Publish: hub.Publish, Logf: log.Printf}
-		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Now: time.Now, Logf: log.Printf,
+		// A pergunta roda o agente na pasta do conhecimento (os hooks dela são
+		// ignorados), com o PATH das sessões.
+		asker := &knowledge.Asker{St: st, Run: knowledge.ExecRunner{}, Dir: kdir,
+			Env:     func() []string { return knowledge.AgentEnv(os.Environ(), userPATH.Get(time.Minute)) },
+			Bins:    func() (string, string) { return claudeAdapter.Binary(), kiroAdapter.Binary() },
+			Source:  shared.Get,
+			Now:     time.Now,
+			Publish: hub.Publish,
+			Logf:    log.Printf}
+		// A pergunta em andamento para (e o agente morre) antes do st.Close.
+		defer asker.Close()
+		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Asker: asker, Now: time.Now, Logf: log.Printf,
 			AllowLoopbackHTTP: os.Getenv("NOBRE_CONFLUENCE_INSECURE_LOOPBACK") == "1"}
 	}
 	handler := api.New(st, api.Deps{

@@ -16,13 +16,14 @@ import (
 // ao Confluence passa pelo Shared, o mesmo do Sweeper: um cliente só para o
 // daemon, trocado no login e no logout.
 //
-// Sweeper nil (testes) = os itens novos e o login não pedem varredura. Os
-// campos do agente no Status ficam vazios até a Tarefa 13 (o Asker).
+// Sweeper nil (testes) = os itens novos e o login não pedem varredura.
+// Asker nil (testes) = os campos do agente no Status ficam vazios.
 type Service struct {
 	St                Store
 	Shared            *SharedSource
 	AllowLoopbackHTTP bool // http://127.0.0.1 ou localhost (NOBRE_CONFLUENCE_INSECURE_LOOPBACK=1)
 	Sweeper           *Sweeper
+	Asker             *Asker
 	Now               func() time.Time
 	Logf              func(string, ...any)
 }
@@ -63,13 +64,21 @@ func scrub(err error, cr Creds) error {
 	if err == nil || cr.Token == "" {
 		return err
 	}
-	basic := base64.StdEncoding.EncodeToString([]byte(cr.Email + ":" + cr.Token))
 	msg := err.Error()
-	clean := strings.NewReplacer(basic, "***", cr.Token, "***").Replace(msg)
+	clean := scrubText(msg, cr)
 	if clean == msg {
 		return err
 	}
 	return cleanError{clean, err}
+}
+
+// scrubText troca o token, e o Basic dele, por ***.
+func scrubText(s string, cr Creds) string {
+	if cr.Token == "" || s == "" {
+		return s
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte(cr.Email + ":" + cr.Token))
+	return strings.NewReplacer(basic, "***", cr.Token, "***").Replace(s)
 }
 
 func (s *Service) now() time.Time {
@@ -192,8 +201,10 @@ func (s *Service) halted(reason string, fn func() error) error {
 	return s.Sweeper.Halt(reason, fn)
 }
 
-// Status é o estado do Second Brain. Os campos do agente ficam vazios até a
-// Tarefa 13. LastSweep é a varredura mais nova (pode estar rodando).
+// Status é o estado do Second Brain. Agent e AgentBin são quem responderia a
+// pergunta agora ("" sem agente), Installed os agentes instalados e KiroAsks
+// se o Kiro pode responder. LastSweep é a varredura mais nova (pode estar
+// rodando).
 type Status struct {
 	Agent      string                     `json:"agent"`
 	AgentBin   string                     `json:"agent_bin"`
@@ -212,7 +223,10 @@ type Status struct {
 // Com o arquivo aberto ou ilegível, dá o erro dele (ErrNoCreds, com o motivo
 // e o chmod), como as outras rotas: nunca um ok velho.
 func (s *Service) Status() (Status, error) {
-	out := Status{Installed: []string{}}
+	out := Status{Installed: []string{}, KiroAsks: KiroAsks}
+	if s.Asker != nil {
+		out.Agent, out.AgentBin, out.Installed = s.Asker.Agents()
+	}
 	c, err := s.St.GetKnowledgeConnection()
 	if err != nil {
 		return out, err

@@ -39,6 +39,13 @@ type Store interface {
 	RemoveInterest(id int64, dry bool) (pagesOut int, err error)
 	LastSweep(okOnly bool) (*domain.KnowledgeSweep, error)
 	WipeKnowledge() error
+
+	// Da pergunta: a busca, os vizinhos, o escopo e o registro.
+	SearchKnowledge(q store.KnowledgeQuery) ([]domain.KnowledgeBlock, error)
+	NeighborBlocks(id int64, rule store.BlockRule) (prev, next *domain.KnowledgeBlock, err error)
+	KnowledgeScope(projectID *int64) ([]int64, error)
+	CreateAsk(a domain.KnowledgeAsk) (domain.KnowledgeAsk, error)
+	FinishAsk(a domain.KnowledgeAsk) error
 }
 
 var _ Store = (*store.Store)(nil)

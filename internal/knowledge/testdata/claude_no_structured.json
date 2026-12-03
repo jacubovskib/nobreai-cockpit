@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":false,"duration_ms":3000,"num_turns":1,"result":"O deploy roda às sextas.","session_id":"00000000-0000-0000-0000-000000000000","total_cost_usd":0.01,"modelUsage":{"claude-sonnet-4-5":{"inputTokens":900,"outputTokens":34,"cacheReadInputTokens":0,"cacheCreationInputTokens":0,"costUSD":0.01,"contextWindow":200000}}}

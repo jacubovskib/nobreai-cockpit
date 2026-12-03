@@ -1,0 +1,465 @@
+package knowledge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
+)
+
+// KiroAsks diz se o Kiro responde perguntas. Fica falso até o portão da
+// Tarefa 15 confirmar que o kiro-cli sem tela não roda ferramenta sozinho;
+// falso, a página diz "a pergunta precisa do Claude Code nesta versão".
+var KiroAsks = false
+
+// Erros da pergunta; a mensagem é a que a página mostra.
+var (
+	ErrNoAgent    = errors.New("precisa do Claude Code ou do Kiro")
+	ErrBudget     = errors.New("a pergunta passou do limite de custo (Configuração)")
+	ErrTimeout    = errors.New("demorou mais de 2 minutos")
+	ErrFormat     = errors.New("resposta fora do formato")
+	ErrAskRunning = errors.New("já há uma pergunta em andamento") // 409 na API
+)
+
+// timeoutError é o tempo esgotado com outro limite (3 minutos com a ida à
+// fonte); errors.Is com ErrTimeout.
+type timeoutError struct{ minutes int }
+
+func (e timeoutError) Error() string        { return fmt.Sprintf("demorou mais de %d minutos", e.minutes) }
+func (e timeoutError) Is(target error) bool { return target == ErrTimeout }
+
+// timeoutErr é o erro do tempo esgotado para o limite dado.
+func timeoutErr(limit time.Duration) error {
+	if limit == askTimeout {
+		return ErrTimeout
+	}
+	return timeoutError{int(limit / time.Minute)}
+}
+
+const (
+	// askTimeout é o tempo limite da pergunta; askSourceTimeout, com a ida à
+	// fonte (Tarefa 14).
+	askTimeout       = 120 * time.Second
+	askSourceTimeout = 180 * time.Second
+	// askMinRunes e askMaxRunes são o tamanho aceito da pergunta.
+	askMinRunes = 3
+	askMaxRunes = 500
+	// maxErrorRunes é o tamanho máximo do erro gravado na pergunta.
+	maxErrorRunes = 300
+)
+
+// Estados da pergunta (knowledge_asks.status).
+const (
+	askSearching = "buscando"
+	askReady     = "pronta"
+	askError     = "erro"
+	askCanceled  = "cancelada"
+)
+
+// msgNoBlocks é a resposta quando a busca não acha bloco nenhum: o agente nem
+// roda.
+const msgNoBlocks = "Nenhum bloco da curadoria trata dessa pergunta."
+
+// msgNoResult é a resposta sem_resultado que veio sem texto.
+const msgNoResult = "Os blocos achados não bastam para responder."
+
+// Causas do fim antes da hora (context.Cause).
+var (
+	errAskCanceled = errors.New("pergunta cancelada")
+	errAskStopped  = errors.New(stoppedMessage)
+	errAskClosed   = errors.New("o Cockpit está encerrando")
+)
+
+// ChooseAgent escolhe quem responde pela configuração (auto, claude ou kiro)
+// e pelos binários achados ("" = não instalado). auto é o Claude Code se ele
+// existe, senão o Kiro. O Kiro só responde com KiroAsks. Sem nenhum, ErrNoAgent.
+func ChooseAgent(setting, claudeBin, kiroBin string) (name, bin string, err error) {
+	kiroOK := KiroAsks && kiroBin != ""
+	switch setting {
+	case "claude":
+		if claudeBin != "" {
+			return "claude", claudeBin, nil
+		}
+	case "kiro":
+		if kiroOK {
+			return "kiro", kiroBin, nil
+		}
+	default: // auto
+		if claudeBin != "" {
+			return "claude", claudeBin, nil
+		}
+		if kiroOK {
+			return "kiro", kiroBin, nil
+		}
+	}
+	return "", "", ErrNoAgent
+}
+
+// Asker faz as perguntas ao Second Brain: busca na curadoria, manda os blocos
+// ao agente instalado (sem ferramentas, na pasta do conhecimento, que os
+// hooks ignoram) e guarda a resposta validada. Uma pergunta por vez no daemon.
+//
+// Source é a fonte do login (SharedSource.Get), a mesma do Sweeper: a
+// pergunta usa o token só para tirá-lo das mensagens de erro (e, na Tarefa
+// 14, para a ida à fonte).
+type Asker struct {
+	St      Store
+	Run     Runner
+	Dir     string
+	Env     func() []string
+	Bins    func() (claude, kiro string)
+	Source  func() (Source, Creds, error)
+	Now     func() time.Time
+	Publish func(string)
+	Logf    func(string, ...any)
+
+	limit time.Duration // testes: troca o tempo limite (0 = askTimeout)
+
+	mu     sync.Mutex
+	cur    *askRun
+	closed bool
+	wg     sync.WaitGroup
+}
+
+// askRun é a pergunta em andamento.
+type askRun struct {
+	id     int64
+	cancel context.CancelCauseFunc
+	done   chan struct{}
+}
+
+// AskRequest é a pergunta da web. ProjectID nil é a web sem filtro de
+// projeto, que vê tudo. OnlyVerified deixa de fora os Para revisar (e a ida
+// à fonte); ForceSource é o "Buscar também no Confluence" (Tarefa 14).
+type AskRequest struct {
+	Question     string
+	ProjectID    *int64
+	OnlyVerified bool
+	ForceSource  bool
+}
+
+// askJob é o que a goroutine da pergunta precisa.
+type askJob struct {
+	question string
+	query    store.KnowledgeQuery
+	hits     []domain.KnowledgeBlock
+	agent    string
+	bin      string
+	model    string
+	maxUSD   float64
+}
+
+// Start valida a pergunta (de 3 a 500 caracteres, senão store.ErrKnowledge),
+// escolhe o agente (ErrNoAgent), busca na curadoria e grava a pergunta
+// buscando. Devolve na hora a pergunta e os blocos achados; o agente roda
+// numa goroutine. Com outra pergunta em andamento, ErrAskRunning.
+//
+// ctx é o da requisição: a pergunta continua depois dela.
+func (a *Asker) Start(ctx context.Context, req AskRequest) (domain.KnowledgeAsk, []domain.KnowledgeBlock, error) {
+	q := strings.TrimSpace(req.Question)
+	if n := utf8.RuneCountInString(q); n < askMinRunes || n > askMaxRunes {
+		return domain.KnowledgeAsk{}, nil, fmt.Errorf("%w: a pergunta precisa ter de %d a %d caracteres", store.ErrKnowledge, askMinRunes, askMaxRunes)
+	}
+	if err := ctx.Err(); err != nil {
+		return domain.KnowledgeAsk{}, nil, err
+	}
+	set, err := a.St.GetSettings()
+	if err != nil {
+		return domain.KnowledgeAsk{}, nil, err
+	}
+	claudeBin, kiroBin := a.bins()
+	name, bin, err := ChooseAgent(set.KnowledgeAgent, claudeBin, kiroBin)
+	if err != nil {
+		return domain.KnowledgeAsk{}, nil, err
+	}
+
+	a.mu.Lock()
+	ask, hits, err := a.startLocked(q, req, askJob{question: q, agent: name, bin: bin, model: set.KnowledgeModel, maxUSD: set.KnowledgeMaxUSD})
+	a.mu.Unlock()
+	if err != nil {
+		return domain.KnowledgeAsk{}, nil, err
+	}
+	a.publish()
+	return ask, hits, nil
+}
+
+// startLocked faz, com a trava, a busca, a gravação e o início da goroutine:
+// duas perguntas nunca passam juntas pela conferência.
+func (a *Asker) startLocked(q string, req AskRequest, job askJob) (domain.KnowledgeAsk, []domain.KnowledgeBlock, error) {
+	if a.closed {
+		return domain.KnowledgeAsk{}, nil, errAskClosed
+	}
+	if a.cur != nil {
+		return domain.KnowledgeAsk{}, nil, ErrAskRunning
+	}
+	query, err := a.query(q, req)
+	if err != nil {
+		return domain.KnowledgeAsk{}, nil, err
+	}
+	hits, err := a.St.SearchKnowledge(query)
+	if err != nil {
+		return domain.KnowledgeAsk{}, nil, err
+	}
+	ask, err := a.St.CreateAsk(domain.KnowledgeAsk{ProjectID: req.ProjectID, Question: q, OnlyVerified: req.OnlyVerified,
+		Agent: job.agent, Status: askSearching, BlockIDs: blockIDs(hits), StartedAt: a.now()})
+	if err != nil {
+		return domain.KnowledgeAsk{}, nil, err
+	}
+	job.query, job.hits = query, hits
+	ctx, cancel := context.WithCancelCause(context.Background())
+	run := &askRun{id: ask.ID, cancel: cancel, done: make(chan struct{})}
+	a.cur = run
+	a.wg.Add(1)
+	go a.run(ctx, run, ask, job)
+	return ask, hits, nil
+}
+
+// query é a busca da pergunta: 20 blocos, até 5 por página, os Para revisar
+// só sem OnlyVerified. Com projeto, o escopo dele (KnowledgeScope); sem
+// projeto, a web sem filtro, que vê tudo. Os vizinhos seguem a mesma regra.
+func (a *Asker) query(q string, req AskRequest) (store.KnowledgeQuery, error) {
+	kq := store.KnowledgeQuery{FTS: blocks.FTSQuery(q), IncludeReview: !req.OnlyVerified, Limit: 20, PerDoc: 5}
+	if req.ProjectID == nil {
+		kq.AllScopes = true
+		return kq, nil
+	}
+	scope, err := a.St.KnowledgeScope(req.ProjectID)
+	if err != nil {
+		return kq, err
+	}
+	kq.ProjectIDs = scope
+	return kq, nil
+}
+
+// run é a goroutine da pergunta: monta a resposta, grava o fim, libera a vaga
+// e publica, nesta ordem.
+func (a *Asker) run(ctx context.Context, r *askRun, ask domain.KnowledgeAsk, job askJob) {
+	defer a.wg.Done()
+	base := askTimeout
+	limit := base
+	if a.limit > 0 {
+		limit = a.limit
+	}
+	ctx, stop := context.WithTimeoutCause(ctx, limit, timeoutErr(base))
+	defer stop()
+	a.answer(ctx, &ask, job)
+	now := a.now()
+	ask.FinishedAt = &now
+	// ErrNotFound: a pergunta foi apagada (ou saiu da retenção) enquanto
+	// rodava. É um fim normal.
+	if err := a.St.FinishAsk(ask); err != nil && !errors.Is(err, store.ErrNotFound) {
+		a.logf("conhecimento: gravando a pergunta %d: %v", ask.ID, err)
+	}
+	a.mu.Lock()
+	a.cur = nil
+	a.mu.Unlock()
+	close(r.done)
+	a.publish()
+}
+
+// answer roda o agente e preenche o estado, a resposta, as citações, os
+// blocos mandados, o erro e o custo.
+func (a *Asker) answer(ctx context.Context, ask *domain.KnowledgeAsk, job askJob) {
+	items, err := BuildItems(job.hits, func(id int64) (*domain.KnowledgeBlock, *domain.KnowledgeBlock, error) {
+		return a.St.NeighborBlocks(id, job.query.Rule())
+	}, maxAskChars)
+	if err != nil {
+		a.fail(ask, "lendo os blocos: "+err.Error())
+		return
+	}
+	if len(items) == 0 {
+		ask.Status, ask.Answer, ask.BlockIDs = askReady, msgNoBlocks, []int64{}
+		return
+	}
+	prompt, n := buildPrompt(job.agent == "kiro", job.question, items)
+	items = items[:n]
+	sent := make(map[string]int64, n)
+	ask.BlockIDs = make([]int64, 0, n)
+	for _, it := range items {
+		sent[it.LocalID] = it.Block.ID
+		ask.BlockIDs = append(ask.BlockIDs, it.Block.ID)
+	}
+	var argv []string
+	if job.agent == "kiro" {
+		argv = KiroArgv(job.bin, prompt, job.model)
+	} else {
+		argv = ClaudeArgv(job.bin, prompt, job.model, job.maxUSD)
+	}
+	stdout, stderr, exit, err := a.Run.Run(ctx, argv, a.Dir, a.env())
+	if len(stderr) > 0 {
+		a.logf("conhecimento: pergunta %d, stderr do %s: %s", ask.ID, job.agent, a.clean(string(stderr)))
+	}
+	if ctx.Err() != nil {
+		switch cause := context.Cause(ctx); {
+		case errors.Is(cause, errAskCanceled):
+			ask.Status = askCanceled
+		case errors.Is(cause, ErrTimeout):
+			a.fail(ask, cause.Error())
+		default:
+			a.fail(ask, stoppedMessage)
+		}
+		return
+	}
+	if err != nil {
+		a.fail(ask, "não consegui rodar o "+agentName(job.agent)+": "+err.Error())
+		return
+	}
+	var ans Answer
+	if job.agent == "kiro" {
+		if exit != 0 {
+			msg := firstLine(string(stderr))
+			if msg == "" {
+				msg = fmt.Sprintf("o Kiro saiu com o código %d", exit)
+			}
+			a.fail(ask, msg)
+			return
+		}
+		ans, err = ParseKiro(stdout)
+	} else {
+		ans, ask.Cost, err = ParseClaude(stdout)
+		if errors.Is(err, ErrFormat) && exit != 0 {
+			if msg := firstLine(string(stderr)); msg != "" {
+				err = errors.New(msg)
+			}
+		}
+	}
+	if err != nil {
+		a.fail(ask, err.Error())
+		return
+	}
+	resp, cits, dropped, noCitation := Validate(ans, sent)
+	if dropped > 0 {
+		a.logf("conhecimento: pergunta %d: %d citação(ões) inválida(s) descartada(s)", ask.ID, dropped)
+	}
+	ask.Status, ask.Citations, ask.Answer = askReady, cits, a.clean(resp)
+	switch {
+	case noCitation:
+		// A resposta sem citação válida não é guardada: a página mostra só
+		// os blocos achados.
+		ask.Answer = ""
+	case ans.Situacao == situacaoSemResultado && resp == "":
+		ask.Answer = msgNoResult
+	}
+}
+
+// fail fecha a pergunta com erro; a mensagem é a primeira linha, sem o token
+// e com até 300 caracteres.
+func (a *Asker) fail(ask *domain.KnowledgeAsk, msg string) {
+	ask.Status = askError
+	ask.Error = cutRunes(firstLine(a.clean(msg)), maxErrorRunes)
+}
+
+// clean tira o token do login (e o Basic dele) de um texto que vai para o
+// banco ou o log. O agente nunca recebe o token; aqui é a segunda trava.
+func (a *Asker) clean(s string) string {
+	if a.Source == nil || s == "" {
+		return s
+	}
+	_, cr, err := a.Source()
+	if err != nil {
+		return s
+	}
+	return scrubText(s, cr)
+}
+
+// agentName é o nome do agente na mensagem.
+func agentName(agent string) string {
+	if agent == "kiro" {
+		return "Kiro"
+	}
+	return "Claude Code"
+}
+
+// Cancel cancela a pergunta id se é a que está em andamento e espera o fim
+// dela (cancelada, com o processo morto). false se ela não está rodando.
+func (a *Asker) Cancel(id int64) bool {
+	a.mu.Lock()
+	r := a.cur
+	a.mu.Unlock()
+	if r == nil || r.id != id {
+		return false
+	}
+	r.cancel(errAskCanceled)
+	<-r.done
+	return true
+}
+
+// Close é o desligamento: recusa perguntas novas, para a que está em
+// andamento (erro "o Cockpit parou antes do fim") e espera o fim dela.
+func (a *Asker) Close() {
+	a.mu.Lock()
+	a.closed = true
+	if a.cur != nil {
+		a.cur.cancel(errAskStopped)
+	}
+	a.mu.Unlock()
+	a.wg.Wait()
+}
+
+// Agents diz quem responderia agora (pela configuração e pelos binários), o
+// caminho do binário e quais agentes estão instalados, para o Status. Sem
+// agente que responda, agent e bin vêm vazios.
+func (a *Asker) Agents() (agent, bin string, installed []string) {
+	claudeBin, kiroBin := a.bins()
+	installed = []string{}
+	if claudeBin != "" {
+		installed = append(installed, "claude")
+	}
+	if kiroBin != "" {
+		installed = append(installed, "kiro")
+	}
+	setting := "auto"
+	if set, err := a.St.GetSettings(); err == nil {
+		setting = set.KnowledgeAgent
+	}
+	agent, bin, _ = ChooseAgent(setting, claudeBin, kiroBin)
+	return agent, bin, installed
+}
+
+func (a *Asker) bins() (string, string) {
+	if a.Bins == nil {
+		return "", ""
+	}
+	return a.Bins()
+}
+
+func (a *Asker) env() []string {
+	if a.Env == nil {
+		return nil
+	}
+	return a.Env()
+}
+
+func (a *Asker) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+func (a *Asker) publish() {
+	if a.Publish != nil {
+		a.Publish("knowledge")
+	}
+}
+
+func (a *Asker) logf(format string, args ...any) {
+	if a.Logf != nil {
+		a.Logf(format, args...)
+	}
+}
+
+func blockIDs(bs []domain.KnowledgeBlock) []int64 {
+	ids := make([]int64, 0, len(bs))
+	for _, b := range bs {
+		ids = append(ids, b.ID)
+	}
+	return ids
+}
