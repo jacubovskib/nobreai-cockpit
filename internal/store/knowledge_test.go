@@ -3,11 +3,13 @@ package store
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
@@ -389,6 +391,51 @@ func TestApplyBigChangeHoldsOldBlocks(t *testing.T) {
 	e.apply(e.input("101", 2, "Depois", kBlocks(v1...), "base", eng.ID), kNow, ApplyParaRevisar)
 	if d, _, _ := e.doc(other); d.Title != "Antes" || d.ReviewReason != domain.ReviewMudouMuito {
 		t.Fatalf("título mudado: %+v", d)
+	}
+}
+
+// TestReviewChangePct: o GetDocument dá a parte do texto que mudou desde a
+// referência (a de ChangedALot) enquanto há versão pendente, e 0 sem ela.
+func TestReviewChangePct(t *testing.T) {
+	e := newKEnv(t)
+	eng := e.interest(nil, "espaco", "ENG")
+	v1 := v1Texts("alfa")
+	// Três dos quatro parágrafos trocados: nem 0 nem 100.
+	v2 := []string{v1[0], kPara("omegab", 300), kPara("omegac", 300), kPara("omegad", 300)}
+	id := e.apply(e.input("100", 1, "Página", kBlocks(v1...), "base", eng.ID), kNow, ApplyNovo)
+	if d, _, _ := e.doc(id); d.ChangePct != 0 {
+		t.Fatalf("sem pendente: change_pct = %d", d.ChangePct)
+	}
+	e.apply(e.input("100", 2, "Página", kBlocks(v2...), "base", eng.ID), kNow, ApplyParaRevisar)
+
+	runes := func(ss ...string) int {
+		n := 0
+		for _, s := range ss {
+			n += utf8.RuneCountInString(s)
+		}
+		return n
+	}
+	total := runes(v1...)
+	changed := max(runes(v1[1:]...), runes(v2[1:]...))
+	want := int(math.Round(float64(changed) * 100 / float64(total)))
+	if want <= 30 || want >= 100 {
+		t.Fatalf("o caso precisa de uma mudança parcial acima de 30%%: %d", want)
+	}
+	if d, _, _ := e.doc(id); d.ChangePct != want {
+		t.Fatalf("change_pct = %d, quero %d", d.ChangePct, want)
+	}
+
+	// Aceita, a versão nova vira a referência e não há mais o que comparar.
+	e.review(id, "aceitar")
+	if d, _, _ := e.doc(id); d.ChangePct != 0 {
+		t.Fatalf("depois de aceitar: change_pct = %d", d.ChangePct)
+	}
+
+	// Reescrita inteira: 100%.
+	other := e.apply(e.input("101", 1, "Outra", kBlocks(v1Texts("beta")...), "base", eng.ID), kNow, ApplyNovo)
+	e.apply(e.input("101", 2, "Outra", kBlocks(v1Texts("gama")...), "base", eng.ID), kNow, ApplyParaRevisar)
+	if d, _, _ := e.doc(other); d.ChangePct != 100 {
+		t.Fatalf("reescrita: change_pct = %d", d.ChangePct)
 	}
 }
 

@@ -85,6 +85,9 @@ export interface KnowledgeDocument {
   origins: string[]
   global: boolean
   project_ids: number[]
+  // Só no detalhe (GET /documents/{id}) com versão pendente: quanto do texto
+  // mudou desde a referência, em %; senão 0.
+  change_pct: number
 }
 
 // Bloco com a linha pronta (line), como a paleta, o editor e as perguntas
@@ -279,6 +282,18 @@ export function interestText(it: { kind: string; value: string; space_key: strin
       return name
   }
 }
+
+// docLabel: "Espaço › Página", como a Curadoria e o Revisar mostram.
+export const docLabel = (d: { space_key: string; title: string }) => (d.space_key ? `${d.space_key} › ${d.title}` : d.title)
+
+// originLabel: a origem de uma página como a tela mostra. O Go manda o texto
+// do item ("espaço ENG", "link colado"); o que não é link colado veio da base.
+export const originLabel = (o: string) => (o === 'link colado' ? o : `da sua base: ${o}`)
+
+const GONE_REASON: Record<string, string> = { nao_existe: 'a página não existe mais', sem_permissao: 'sem permissão para ler' }
+
+// goneReason: o motivo de a página ter sumido da origem ('' sem motivo).
+export const goneReason = (r: string) => GONE_REASON[r] ?? ''
 
 const SWEEP_STATUS: Record<string, string> = {
   rodando: 'em andamento', ok: 'concluída', parcial: 'parcial', erro: 'erro', sem_conexao: 'sem conexão', sem_credencial: 'sem login',

@@ -1,0 +1,167 @@
+import { useState, type CSSProperties } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { post } from '../../api/client'
+import {
+  docLabel, originLabel, useKnowledgeDocument, useKnowledgeDocuments,
+  type KnowledgeDocBlock, type KnowledgeDocument,
+} from '../../api/knowledge'
+import { ErrorLine, btn, btnPrimary, h2, muted, panel } from '../card/shared'
+import { ConfBadge, ConfluenceLink } from './BlockItem'
+
+const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }
+const blockList: CSSProperties = { margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }
+const bar: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }
+const h4: CSSProperties = { ...h2, fontSize: 13, color: 'var(--text-2)' }
+
+// blockDiff: os blocos atuais sem igual na versão nova (saíram) e os da nova
+// sem igual nos atuais (entraram), pelo hash, contando repetidos como o
+// servidor (multiconjunto).
+function blockDiff(current: KnowledgeDocBlock[], pending: KnowledgeDocBlock[]) {
+  const left = (from: KnowledgeDocBlock[], other: KnowledgeDocBlock[]) => {
+    const pool = new Map<string, number>()
+    for (const b of other) pool.set(b.hash, (pool.get(b.hash) ?? 0) + 1)
+    return from.filter((b) => {
+      const n = pool.get(b.hash) ?? 0
+      if (n > 0) pool.set(b.hash, n - 1)
+      return n === 0
+    })
+  }
+  return { out: left(current, pending), in: left(pending, current) }
+}
+
+// Os blocos da versão pendente não têm id: a chave é a posição na página.
+const blockKey = (b: KnowledgeDocBlock) => `${b.section_n}-${b.ordinal}`
+
+function Blocks({ label, blocks }: { label: string; blocks: KnowledgeDocBlock[] }) {
+  if (blocks.length === 0) return null
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <h4 style={h4}>{label}</h4>
+      <ul aria-label={label} style={blockList}>
+        {blocks.map((b) => <li key={blockKey(b)} style={{ whiteSpace: 'pre-wrap' }}>{b.text}</li>)}
+      </ul>
+    </div>
+  )
+}
+
+// useReview manda a ação da Revisão e relê o Second Brain mesmo no erro: o
+// 409 (a página mudou de novo) traz a versão nova para a tela, e a mensagem
+// do daemon fica na linha de erro.
+function useReview(id: number, onDone?: () => void) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { action: string; expect_version?: number }) => post(`/api/knowledge/documents/${id}/review`, body),
+    onSuccess: onDone,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['knowledge'] }),
+  })
+}
+
+// ReviewCard: uma página Para revisar, com o motivo, os blocos e as ações. A
+// versão esperada é a que o cartão mostra (a pendente, quando há).
+function ReviewCard({ doc }: { doc: KnowledgeDocument }) {
+  const detail = useKnowledgeDocument(doc.id)
+  const review = useReview(doc.id)
+  const d = detail.data?.document ?? doc
+  const shown = d.pending_version ?? d.version
+  const act = (action: string) => review.mutate({ action, expect_version: shown })
+  const busy = review.isPending || !detail.data
+  const titleId = `kr-doc-${doc.id}`
+  const diff = detail.data ? blockDiff(detail.data.blocks, detail.data.pending) : null
+  return (
+    <li>
+      <article aria-labelledby={titleId} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 10, border: '1px solid var(--border)' }}>
+        <div style={bar}>
+          <ConfBadge />
+          <h3 id={titleId} style={h2}>{docLabel(d)}</h3>
+        </div>
+        {d.origins.length > 0 && <span style={muted}>{d.origins.map(originLabel).join(' · ')}</span>}
+        {d.review_reason === 'mudou_muito' && detail.data && (
+          <p style={{ margin: 0 }}>{`Mudou muito desde a versão ${d.ref_version ?? '?'} (agora ${d.pending_version ?? d.version}): ${d.change_pct}% do texto mudou.`}</p>
+        )}
+        {d.review_reason === 'fora_da_base' && <p style={{ margin: 0 }}>Veio de uma busca no Confluence, fora da sua base.</p>}
+        <ErrorLine error={detail.error} />
+        {detail.isPending && <p style={{ ...muted, margin: 0 }}>Carregando…</p>}
+        {diff && d.review_reason === 'mudou_muito' && (
+          <>
+            <Blocks label="Saíram" blocks={diff.out} />
+            <Blocks label="Entraram" blocks={diff.in} />
+          </>
+        )}
+        {detail.data && d.review_reason !== 'mudou_muito' && <Blocks label="Blocos" blocks={detail.data.blocks} />}
+        <div style={bar}>
+          {d.review_reason === 'fora_da_base' ? (
+            <>
+              <button type="button" style={btnPrimary} disabled={busy} onClick={() => act('aprovar')}>Aprovar</button>
+              <button type="button" style={btn} disabled={busy} onClick={() => act('recusar')}>Recusar</button>
+            </>
+          ) : (
+            <>
+              {d.review_reason === 'mudou_muito' && (
+                <button type="button" style={btnPrimary} disabled={busy} onClick={() => act('aceitar')}>Aceitar a versão nova</button>
+              )}
+              <button type="button" style={btn} disabled={busy} onClick={() => act('tirar')}>Tirar da curadoria</button>
+            </>
+          )}
+          <ConfluenceLink href={d.url} />
+        </div>
+        <ErrorLine error={review.error} />
+      </article>
+    </li>
+  )
+}
+
+function RemovedRow({ doc, onUndone }: { doc: KnowledgeDocument; onUndone: () => void }) {
+  const undo = useReview(doc.id, onUndone)
+  return (
+    <li style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+      <ConfBadge />
+      <span style={{ flex: 1, minWidth: 180 }}>{docLabel(doc)}</span>
+      <button type="button" style={btn} disabled={undo.isPending} onClick={() => undo.mutate({ action: 'desfazer' })}>Desfazer</button>
+      <div style={{ flexBasis: '100%' }}><ErrorLine error={undo.error} /></div>
+    </li>
+  )
+}
+
+// A tela Revisar do Second Brain: um cartão por página Para revisar e a lista
+// das Tiradas, com Desfazer. Mostra todas as páginas, sem o filtro de
+// projeto, como a contagem do trilho.
+export function Review() {
+  const toReview = useKnowledgeDocuments({ status: 'para_revisar' })
+  const removed = useKnowledgeDocuments({ status: 'recusado' })
+  const [undone, setUndone] = useState(false)
+  const cards = toReview.data ?? []
+  const gone = removed.data ?? []
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <section aria-labelledby="kr-rev" style={panel}>
+        <div>
+          <h2 id="kr-rev" style={h2}>Revisar</h2>
+          <p style={{ ...muted, margin: '4px 0 0' }}>Páginas que mudaram muito ou que vieram de fora da base. Nenhum bloco delas vai para os agentes até a decisão.</p>
+        </div>
+        <ErrorLine error={toReview.error} />
+        {toReview.isPending && <p className="placeholder">Carregando…</p>}
+        {toReview.data && cards.length === 0 && <p style={{ ...muted, margin: 0 }}>Nada para revisar.</p>}
+        {cards.length > 0 && (
+          <ul aria-label="Páginas para revisar" style={list}>
+            {cards.map((d) => <ReviewCard key={d.id} doc={d} />)}
+          </ul>
+        )}
+      </section>
+      {(gone.length > 0 || undone || removed.error) && (
+        <section aria-labelledby="kr-out" style={panel}>
+          <div>
+            <h2 id="kr-out" style={h2}>Tiradas</h2>
+            <p style={{ ...muted, margin: '4px 0 0' }}>Páginas tiradas da curadoria. Elas não voltam pela base até você desfazer.</p>
+          </div>
+          <ErrorLine error={removed.error} />
+          {undone && <span role="status" style={{ ...muted, color: 'var(--ok)' }}>A página volta na próxima atualização da curadoria.</span>}
+          {gone.length > 0 && (
+            <ul aria-label="Tiradas" style={{ ...list, gap: 8 }}>
+              {gone.map((d) => <RemovedRow key={d.id} doc={d} onUndone={() => setUndone(true)} />)}
+            </ul>
+          )}
+        </section>
+      )}
+    </div>
+  )
+}

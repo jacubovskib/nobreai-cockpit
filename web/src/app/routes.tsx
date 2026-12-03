@@ -16,6 +16,8 @@ import { Projects } from '../pages/Projects'
 import { ProjectPage } from '../pages/ProjectPage'
 import { Knowledge } from '../pages/Knowledge'
 import { Base } from '../pages/knowledge/Base'
+import { Curation } from '../pages/knowledge/Curation'
+import { Review } from '../pages/knowledge/Review'
 
 // KeepSearch redireciona levando a query (?projeto=…): link antigo de /memorias
 // cai em /conhecimento/memorias com o mesmo filtro.
@@ -38,11 +40,11 @@ export function AppRoutes() {
         <Route path="worktrees/detalhe" element={<WorktreeDetailPage />} />
         <Route path="terminals" element={<Terminals />} />
         <Route path="prompts" element={<Prompts />} />
-        {/* Pergunte, Curadoria e Revisar chegam nas Tarefas 17 e 18. */}
+        {/* Pergunte chega na Tarefa 18. */}
         <Route path="conhecimento" element={<Knowledge />}>
           <Route index element={<Placeholder title="Pergunte" />} />
-          <Route path="curadoria" element={<Placeholder title="Curadoria" />} />
-          <Route path="revisar" element={<Placeholder title="Revisar" />} />
+          <Route path="curadoria" element={<Curation />} />
+          <Route path="revisar" element={<Review />} />
           <Route path="base" element={<Base />} />
           <Route path="memorias" element={<Memories />} />
         </Route>

@@ -1229,7 +1229,8 @@ func scanKBlock(sc interface{ Scan(...any) error }) (domain.KnowledgeBlock, erro
 }
 
 // GetDocument lê a página, os blocos atuais em ordem e os da versão pendente
-// (sem id), quando há uma em revisão. As listas nunca são nil.
+// (sem id), quando há uma em revisão, com doc.ChangePct comparando essa
+// versão à referência. As listas nunca são nil.
 func (s *Store) GetDocument(id int64) (doc domain.KnowledgeDocument, current, pending []domain.KnowledgeBlock, err error) {
 	doc, err = getDocTx(s.DB, id)
 	if err != nil {
@@ -1257,12 +1258,13 @@ func (s *Store) GetDocument(id int64) (doc domain.KnowledgeDocument, current, pe
 	if err := rows.Err(); err != nil {
 		return doc, nil, nil, err
 	}
-	_, _, pv, err := docReview(s.DB, id)
+	refTitle, ref, pv, err := docReview(s.DB, id)
 	if err != nil {
 		return doc, nil, nil, err
 	}
 	pending = []domain.KnowledgeBlock{}
 	if pv != nil {
+		_, doc.ChangePct = blocks.ChangedALot(refTitle, ref, pv.Title, pv.Blocks)
 		for _, b := range pv.Blocks {
 			pending = append(pending, domain.KnowledgeBlock{
 				DocumentID: id, SectionN: b.SectionN, SectionPath: b.SectionPath, SectionAnchor: b.SectionAnchor,

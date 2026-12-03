@@ -45,7 +45,9 @@ type KnowledgeInterest struct {
 
 // KnowledgeDocument é uma página da curadoria. Blocks, Origins, Global e
 // ProjectIDs são calculados na leitura: Origins traz textos prontos ("espaço
-// ENG", "página Arquitetura e filhas", "label adr", "link colado").
+// ENG", "página Arquitetura e filhas", "label adr", "link colado"). ChangePct
+// só vem no GetDocument, com versão pendente: quanto do texto mudou desde a
+// referência (o pct de blocks.ChangedALot); senão 0.
 type KnowledgeDocument struct {
 	ID             int64      `json:"id"`
 	SourceID       int64      `json:"source_id"`
@@ -69,6 +71,7 @@ type KnowledgeDocument struct {
 	Origins        []string   `json:"origins"`
 	Global         bool       `json:"global"`
 	ProjectIDs     []int64    `json:"project_ids"`
+	ChangePct      int        `json:"change_pct"`
 }
 
 // KnowledgeBlock é um Bloco, com o endereço do documento de onde veio.
