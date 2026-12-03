@@ -24,6 +24,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/demo"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/integration"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
 	"github.com/nobretech/nobreai-cockpit/internal/proc"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
@@ -105,9 +106,16 @@ func run(dbPath string, seedDemo bool) error {
 		}
 	}
 
+	// A pasta do conhecimento fica ao lado do banco em uso; os hooks vindos
+	// dela (as perguntas ao agente) não viram sessão.
+	kdir, err := knowledge.EnsureDir(knowledge.Dir(dbPath))
+	if err != nil {
+		return fmt.Errorf("pasta do conhecimento: %w", err)
+	}
+
 	hub := api.NewHub()
 	git := gitinfo.Exec{}
-	claudeAdapter := claude.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish})
+	claudeAdapter := claude.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
 	paths := claude.DefaultPaths()
 	// PATH das sessões e da busca do claude: o do shell de login do usuário,
 	// consultado na hora (a unidade do systemd só tem o mínimo, de reserva),
@@ -123,7 +131,7 @@ func run(dbPath string, seedDemo bool) error {
 	go userPATH.Get(0) // já na partida, sem atrasar o servidor
 	claudeAdapter.SetPaths(paths)
 	// O Claude vem primeiro: é o agente padrão quando o pedido não escolhe.
-	kiroAdapter := kiro.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish})
+	kiroAdapter := kiro.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
 	defer kiroAdapter.Wait()
 	registry := agents.New(claudeAdapter, kiroAdapter)
 	// RTK: comprime a saída dos comandos do Claude Code; o hook mora no mesmo

@@ -22,6 +22,8 @@ package contracttest
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -78,6 +80,7 @@ type harness struct {
 	fx         Fixtures
 	now        time.Time
 	transcript string
+	cwd        string // valor de {{cwd}}: Cwd, salvo nos cenários da pasta ignorada
 	sid        string // id da sessão no Cockpit
 	project    domain.Project
 }
@@ -88,15 +91,17 @@ func Run(t *testing.T, newAdapter func(st *store.Store, deps adapter.Deps) adapt
 	if fx.DecodeContext == nil {
 		t.Fatal("contracttest: Fixtures.DecodeContext é obrigatório")
 	}
-	setup := func(t *testing.T) *harness {
+	// setupIgnoring monta o cenário com adapter.Deps.IgnoreDir = ignoreDir
+	// ("" = nenhuma pasta ignorada).
+	setupIgnoring := func(t *testing.T, ignoreDir string) *harness {
 		t.Helper()
 		st, err := store.Open(filepath.Join(t.TempDir(), "cockpit.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { st.Close() })
-		h := &harness{t: t, st: st, fx: fx, now: t0, transcript: filepath.Join(t.TempDir(), "transcript.jsonl")}
-		h.a = newAdapter(st, adapter.Deps{Now: func() time.Time { return h.now }, Git: fakeGit{}})
+		h := &harness{t: t, st: st, fx: fx, now: t0, transcript: filepath.Join(t.TempDir(), "transcript.jsonl"), cwd: Cwd}
+		h.a = newAdapter(st, adapter.Deps{Now: func() time.Time { return h.now }, Git: fakeGit{}, IgnoreDir: ignoreDir})
 		if w, ok := h.a.(interface{ Wait() }); ok {
 			// Cleanup roda ao contrário: espera a leitura antes de fechar o banco.
 			t.Cleanup(w.Wait)
@@ -107,6 +112,57 @@ func Run(t *testing.T, newAdapter func(st *store.Store, deps adapter.Deps) adapt
 		}
 		return h
 	}
+	setup := func(t *testing.T) *harness {
+		t.Helper()
+		return setupIgnoring(t, "")
+	}
+	// knowledgeDir cria a pasta ignorada de um cenário, já resolvida (como o
+	// nobred a passa).
+	knowledgeDir := func(t *testing.T) string {
+		t.Helper()
+		base, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(base, "conhecimento")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	t.Run("hooks da pasta ignorada nao criam sessao", func(t *testing.T) {
+		dir := knowledgeDir(t)
+		h := setupIgnoring(t, dir)
+		h.cwd = dir
+		steps := []struct {
+			event   string
+			payload []byte
+		}{
+			{fx.Events.Start, fx.Start}, {fx.Events.Prompt, fx.Prompt}, {fx.Events.ReadAfter, fx.ReadAfter},
+			{fx.Events.EditAfter, fx.EditAfter}, {fx.Events.CommandAfter, fx.CommandAfter},
+			{fx.Events.Stop, fx.Stop}, {fx.Events.End, fx.End},
+		}
+		for i, s := range steps {
+			if r := h.call(s.event, s.payload, nil); r != (adapter.HookReply{}) {
+				t.Fatalf("hook %d da pasta ignorada respondeu %+v", i, r)
+			}
+		}
+		h.noSessions()
+	})
+
+	// O fim de uma conversa que o Cockpit não conhece cria a sessão em alguns
+	// drivers (o Route do Claude: o daemon esteve fora a sessão inteira). Vindo
+	// da pasta ignorada, nem ele.
+	t.Run("End sozinho da pasta ignorada nao cria sessao", func(t *testing.T) {
+		dir := knowledgeDir(t)
+		h := setupIgnoring(t, dir)
+		h.cwd = dir
+		if r := h.call(fx.Events.End, fx.End, nil); r != (adapter.HookReply{}) {
+			t.Fatalf("End da pasta ignorada respondeu %+v", r)
+		}
+		h.noSessions()
+	})
 
 	t.Run("sessao nasce no Start", func(t *testing.T) {
 		h := setup(t)
@@ -341,7 +397,7 @@ func (h *harness) call(event string, payload []byte, env map[string]string) adap
 	if len(payload) == 0 {
 		h.t.Fatalf("contracttest: payload vazio para o evento %q", event)
 	}
-	body := strings.NewReplacer("{{session}}", SessionID, "{{cwd}}", Cwd, "{{transcript}}", h.transcript).Replace(string(payload))
+	body := strings.NewReplacer("{{session}}", SessionID, "{{cwd}}", h.cwd, "{{transcript}}", h.transcript).Replace(string(payload))
 	reply, err := h.a.HandleHook(context.Background(), adapter.HookCall{
 		Event: event, Payload: json.RawMessage(body), AgentPID: agentPID, Env: env,
 	})
@@ -349,6 +405,21 @@ func (h *harness) call(event string, payload []byte, env map[string]string) adap
 		h.t.Fatalf("hook %q: %v", event, err)
 	}
 	return reply
+}
+
+// noSessions confere que o banco não tem sessão nenhuma, nem a do cenário.
+func (h *harness) noSessions() {
+	h.t.Helper()
+	if _, err := h.st.GetSession(h.sid); !errors.Is(err, store.ErrNotFound) {
+		h.t.Fatalf("sessão %s: err = %v, quer ErrNotFound", h.sid, err)
+	}
+	all, err := h.st.RecentSessions(1000)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if len(all) != 0 {
+		h.t.Fatalf("%d sessões criadas: %+v", len(all), all)
+	}
 }
 
 func (h *harness) session() domain.Session {
