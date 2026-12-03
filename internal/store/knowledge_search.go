@@ -1,0 +1,306 @@
+package store
+
+import (
+	"strings"
+
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
+)
+
+// verifiedWhere é a regra Verificado sobre o bloco b e o documento d. É o
+// único lugar da regra: toda consulta que serve a agentes passa por ela.
+const verifiedWhere = "d.status = 'verificado' AND b.archived = 0"
+
+// reviewWhere são os blocos Para revisar que a pergunta da web aceita quando
+// não pede só Verificados (inclusive os da busca, que contam como globais).
+const reviewWhere = "d.status = 'para_revisar' AND b.archived = 0"
+
+// Números da busca quando a consulta não diz: 20 blocos, até 5 por página.
+const (
+	searchLimit  = 20
+	searchPerDoc = 5
+)
+
+// idBatch é o tamanho dos lotes de ids num IN (...), abaixo do limite de
+// variáveis do SQLite.
+const idBatch = 500
+
+// KnowledgeQuery é uma busca nos blocos. FTS é a consulta já montada por
+// blocks.FTSQuery ("" dá lista vazia). AllScopes só é usado pela web sem
+// filtro de projeto; a sessão e a pergunta com projeto passam ProjectIDs de
+// KnowledgeScope, e sem projeto nil, que vale só os globais. IncludeReview
+// junta os blocos Para revisar não arquivados. Limit e PerDoc ≤ 0 valem 20 e 5.
+type KnowledgeQuery struct {
+	FTS           string
+	AllScopes     bool
+	ProjectIDs    []int64
+	IncludeReview bool
+	Limit, PerDoc int
+}
+
+const kBlockFrom = ` FROM knowledge_blocks b JOIN knowledge_documents d ON d.id = b.document_id`
+
+// SearchKnowledge busca os blocos pela consulta FTS5, do mais relevante ao
+// menos (bm25 com peso 3 no título, 2 na seção e 1 no texto). Lê Limit*5
+// linhas e corta em Go em PerDoc blocos por página e Limit no total. O
+// resultado nunca é nil.
+func (s *Store) SearchKnowledge(q KnowledgeQuery) ([]domain.KnowledgeBlock, error) {
+	out := []domain.KnowledgeBlock{}
+	if q.FTS == "" {
+		return out, nil // MATCH '' é erro de sintaxe no FTS5: nenhuma palavra, nenhum bloco
+	}
+	limit, perDoc := q.Limit, q.PerDoc
+	if limit <= 0 {
+		limit = searchLimit
+	}
+	if perDoc <= 0 {
+		perDoc = searchPerDoc
+	}
+	rule := "(" + verifiedWhere + ")"
+	if q.IncludeReview {
+		rule = "((" + verifiedWhere + ") OR (" + reviewWhere + "))"
+	}
+	conds, args := []string{"knowledge_fts MATCH ?", rule}, []any{q.FTS}
+	if !q.AllScopes {
+		cond, scopeArgs := docScopeCond(q.ProjectIDs)
+		conds = append(conds, cond)
+		args = append(args, scopeArgs...)
+	}
+	args = append(args, limit*5)
+	rows, err := s.DB.Query(`SELECT `+kBlockCols+` FROM knowledge_fts
+		JOIN knowledge_blocks b ON b.id = knowledge_fts.rowid
+		JOIN knowledge_documents d ON d.id = b.document_id
+		WHERE `+strings.Join(conds, " AND ")+`
+		ORDER BY bm25(knowledge_fts, 3.0, 2.0, 1.0), b.id LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	perDocCount := map[int64]int{}
+	for rows.Next() {
+		b, err := scanKBlock(rows)
+		if err != nil {
+			return nil, err
+		}
+		if len(out) >= limit || perDocCount[b.DocumentID] >= perDoc {
+			continue
+		}
+		perDocCount[b.DocumentID]++
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// readBlocks lê os blocos dos ids (em lotes) que passam por where, com os
+// argumentos extra depois dos ids, e chama each para cada um.
+func (s *Store) readBlocks(ids []int64, where string, extra []any, each func(domain.KnowledgeBlock)) error {
+	for start := 0; start < len(ids); start += idBatch {
+		chunk := ids[start:min(start+idBatch, len(ids))]
+		args := make([]any, 0, len(chunk)+len(extra))
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		args = append(args, extra...)
+		q := `SELECT ` + kBlockCols + kBlockFrom + ` WHERE b.id IN (` + placeholders(len(chunk)) + `)`
+		if where != "" {
+			q += ` AND ` + where
+		}
+		rows, err := s.DB.Query(q, args...)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			b, err := scanKBlock(rows)
+			if err != nil {
+				rows.Close()
+				return err
+			}
+			each(b)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) verifiedBlocks(ids []int64, where string, extra []any) (map[int64]domain.KnowledgeBlock, error) {
+	out := map[int64]domain.KnowledgeBlock{}
+	err := s.readBlocks(ids, where, extra, func(b domain.KnowledgeBlock) { out[b.ID] = b })
+	return out, err
+}
+
+// VerifiedBlocks devolve, dos ids, só os blocos que passam pela regra
+// Verificado. Não olha o escopo: é para o render e os prompts, em que o
+// usuário escolheu o id. Na sessão de agente, use VerifiedBlocksInScope.
+func (s *Store) VerifiedBlocks(ids []int64) (map[int64]domain.KnowledgeBlock, error) {
+	return s.verifiedBlocks(ids, verifiedWhere, nil)
+}
+
+// VerifiedBlocksInScope é o VerifiedBlocks da sessão de agente, em que quem
+// escolhe o id é o agente: só entram os blocos cujo documento está no escopo
+// (os globais mais os dos projectIDs de KnowledgeScope; nil = só os globais).
+func (s *Store) VerifiedBlocksInScope(ids []int64, projectIDs []int64) (map[int64]domain.KnowledgeBlock, error) {
+	cond, args := docScopeCond(projectIDs)
+	return s.verifiedBlocks(ids, "("+verifiedWhere+") AND "+cond, args)
+}
+
+// BlocksByID lê os blocos dos ids na ordem pedida (os inexistentes ficam de
+// fora), sem a regra Verificado: entram os Para revisar, os arquivados e os
+// de página sumida. É só para a web (a pergunta com as citações) e nunca deve
+// alimentar um agente. O resultado nunca é nil.
+func (s *Store) BlocksByID(ids []int64) ([]domain.KnowledgeBlock, error) {
+	found := map[int64]domain.KnowledgeBlock{}
+	if err := s.readBlocks(ids, "", nil, func(b domain.KnowledgeBlock) { found[b.ID] = b }); err != nil {
+		return nil, err
+	}
+	out := []domain.KnowledgeBlock{}
+	for _, id := range ids {
+		if b, ok := found[id]; ok {
+			out = append(out, b)
+			delete(found, id) // um id repetido sai uma vez só
+		}
+	}
+	return out, nil
+}
+
+// Estados de um bloco citado num prompt (BlockStates).
+const (
+	BlockVerificado   = "verificado"
+	BlockRevisao      = "revisao"      // a página está para revisar
+	BlockIndisponivel = "indisponivel" // arquivado, sumido, recusado ou inexistente
+)
+
+// BlockStates diz o estado de cada id pedido: verificado, revisao ou
+// indisponivel. Todo id pedido tem um valor.
+func (s *Store) BlockStates(ids []int64) (map[int64]string, error) {
+	out := make(map[int64]string, len(ids))
+	for _, id := range ids {
+		out[id] = BlockIndisponivel
+	}
+	for start := 0; start < len(ids); start += idBatch {
+		chunk := ids[start:min(start+idBatch, len(ids))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		rows, err := s.DB.Query(`SELECT b.id, CASE WHEN `+verifiedWhere+` THEN ? WHEN `+reviewWhere+` THEN ? ELSE ? END`+
+			kBlockFrom+` WHERE b.id IN (`+placeholders(len(chunk))+`)`,
+			append([]any{BlockVerificado, BlockRevisao, BlockIndisponivel}, args...)...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int64
+			var st string
+			if err := rows.Scan(&id, &st); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = st
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// scanPlus lê colunas a mais depois das de kBlockCols.
+type scanPlus struct {
+	sc    interface{ Scan(...any) error }
+	extra []any
+}
+
+func (p scanPlus) Scan(dest ...any) error { return p.sc.Scan(append(dest, p.extra...)...) }
+
+// NeighborBlocks devolve os vizinhos de cima e de baixo do bloco: mesmo
+// documento, mesma seção, ordinal exatamente ±1 e não arquivado (um vizinho
+// arquivado fica nil, sem pular para o seguinte). O estado do documento não é
+// olhado de novo, porque é o mesmo do bloco dado, que já passou pela busca.
+// Um bloco inexistente dá nil, nil.
+func (s *Store) NeighborBlocks(id int64) (prev, next *domain.KnowledgeBlock, err error) {
+	rows, err := s.DB.Query(`SELECT `+kBlockCols+`, b.ordinal < c.ordinal`+kBlockFrom+`
+		JOIN knowledge_blocks c ON c.document_id = b.document_id AND c.section_n = b.section_n
+		WHERE c.id = ? AND b.archived = 0 AND b.ordinal IN (c.ordinal - 1, c.ordinal + 1)`, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var above bool
+		b, err := scanKBlock(scanPlus{rows, []any{&above}})
+		if err != nil {
+			return nil, nil, err
+		}
+		if above {
+			prev = &b
+		} else {
+			next = &b
+		}
+	}
+	return prev, next, rows.Err()
+}
+
+// DocumentVerifiedBlocks devolve os blocos Verificados da página do bloco, em
+// ordem, para o "nobre blocos --pagina". Sem a página, ou com ela fora da
+// regra, a lista vem vazia (nunca nil). Não olha o escopo: na sessão de
+// agente, confira antes o bloco com VerifiedBlocksInScope.
+func (s *Store) DocumentVerifiedBlocks(blockID int64) ([]domain.KnowledgeBlock, error) {
+	rows, err := s.DB.Query(`SELECT `+kBlockCols+kBlockFrom+`
+		WHERE b.document_id = (SELECT document_id FROM knowledge_blocks WHERE id = ?) AND `+verifiedWhere+`
+		ORDER BY b.section_n, b.ordinal`, blockID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.KnowledgeBlock{}
+	for rows.Next() {
+		b, err := scanKBlock(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// KnowledgeSummary conta as páginas Verificadas no escopo (os globais mais os
+// projectIDs; nil = só os globais) e devolve as chaves de espaço delas em
+// ordem alfabética. Uma página conta quando tem algum bloco que passa pela
+// regra Verificado. A lista nunca é nil.
+func (s *Store) KnowledgeSummary(projectIDs []int64) (pages int, spaces []string, err error) {
+	cond, args := docScopeCond(projectIDs)
+	rows, err := s.DB.Query(`SELECT d.space_key, count(*) FROM knowledge_documents d
+		WHERE EXISTS (SELECT 1 FROM knowledge_blocks b WHERE b.document_id = d.id AND `+verifiedWhere+`) AND `+cond+`
+		GROUP BY d.space_key ORDER BY d.space_key`, args...)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer rows.Close()
+	spaces = []string{}
+	for rows.Next() {
+		var key string
+		var n int
+		if err := rows.Scan(&key, &n); err != nil {
+			return 0, nil, err
+		}
+		pages += n
+		if key != "" {
+			spaces = append(spaces, key)
+		}
+	}
+	return pages, spaces, rows.Err()
+}
+
+// CiteOf monta a citação que a linha do bloco mostra ao agente. Fica no
+// store, e não como método do domain.KnowledgeBlock, porque o domain não
+// importa nada do projeto.
+func CiteOf(b domain.KnowledgeBlock) blocks.Cite {
+	return blocks.Cite{
+		Text: b.Text, DocTitle: b.DocTitle, SectionPath: b.SectionPath, URL: b.URL,
+		Anchor: b.SectionAnchor, Version: b.Version,
+	}
+}
