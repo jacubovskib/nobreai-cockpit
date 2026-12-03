@@ -1,0 +1,6 @@
+HTTP/1.1 429 Too Many Requests
+Retry-After: 1847
+X-RateLimit-Limit: 40000
+X-RateLimit-Remaining: 0
+X-RateLimit-Reset: 2025-10-08T15:00:00Z
+RateLimit-Reason: confluence-quota-global-based

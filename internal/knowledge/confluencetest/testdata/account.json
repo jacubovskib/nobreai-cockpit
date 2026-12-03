@@ -1,0 +1,23 @@
+{
+  "type": "known",
+  "accountId": "000000:00000000-0000-0000-0000-000000000001",
+  "accountType": "atlassian",
+  "email": "pessoa@exemplo.com",
+  "publicName": "Pessoa Exemplo",
+  "profilePicture": {
+    "path": "/wiki/aa-avatar/exemplo",
+    "width": 48,
+    "height": 48,
+    "isDefault": true
+  },
+  "displayName": "Pessoa Exemplo",
+  "timeZone": "America/Sao_Paulo",
+  "isExternalCollaborator": false,
+  "isGuest": false,
+  "_expandable": {
+    "operations": "",
+    "details": "",
+    "personalSpace": ""
+  },
+  "_links": {}
+}

@@ -1,0 +1,67 @@
+{
+  "results": [
+    {
+      "id": "14",
+      "type": "page",
+      "status": "current",
+      "title": "Decisões de arquitetura",
+      "space": {
+        "id": 1,
+        "key": "ENG",
+        "name": "Engenharia",
+        "type": "global",
+        "status": "current",
+        "_expandable": {
+          "settings": "",
+          "metadata": "",
+          "operations": "",
+          "lookAndFeel": "",
+          "permissions": "",
+          "icon": "",
+          "description": "",
+          "theme": "",
+          "history": "",
+          "homepage": "",
+          "identifiers": ""
+        },
+        "_links": {}
+      },
+      "version": {
+        "by": {
+          "type": "known",
+          "accountId": "000000:00000000-0000-0000-0000-000000000001",
+          "accountType": "atlassian",
+          "email": "pessoa@exemplo.com",
+          "publicName": "Pessoa Exemplo",
+          "displayName": "Pessoa Exemplo"
+        },
+        "when": "2026-11-10T16:45:00.000Z",
+        "friendlyWhen": "10 nov., 2026",
+        "message": "",
+        "number": 1,
+        "minorEdit": false
+      },
+      "_expandable": {
+        "childTypes": "",
+        "container": "",
+        "metadata": "",
+        "operations": "",
+        "children": "",
+        "restrictions": "",
+        "history": "",
+        "ancestors": "",
+        "body": "",
+        "descendants": ""
+      }
+    }
+  ],
+  "start": 2,
+  "limit": 2,
+  "size": 1,
+  "_links": {
+    "base": "https://exemplo.atlassian.net/wiki",
+    "context": "/wiki",
+    "prev": "/rest/api/content/search?cql=space+%3D+%22ENG%22+AND+type+%3D+page&limit=2&expand=version,space&cursor=cursorExemplo1",
+    "self": "https://exemplo.atlassian.net/wiki/rest/api/content/search?cql=space+%3D+%22ENG%22+AND+type+%3D+page&limit=2&expand=version,space&cursor=cursorExemplo2"
+  }
+}

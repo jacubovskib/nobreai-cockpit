@@ -1,0 +1,32 @@
+{
+  "id": "12",
+  "status": "current",
+  "title": "Guia de deploy",
+  "spaceId": "1",
+  "parentId": "10",
+  "parentType": "page",
+  "position": 1,
+  "authorId": "000000:00000000-0000-0000-0000-000000000001",
+  "ownerId": "000000:00000000-0000-0000-0000-000000000001",
+  "lastOwnerId": null,
+  "createdAt": "2026-11-02T13:00:00.000Z",
+  "version": {
+    "createdAt": "2026-11-25T15:20:00.000Z",
+    "message": "Contatos do time",
+    "number": 3,
+    "minorEdit": false,
+    "authorId": "000000:00000000-0000-0000-0000-000000000001"
+  },
+  "body": {
+    "atlas_doc_format": {
+      "representation": "atlas_doc_format",
+      "value": "{\"version\":1,\"type\":\"doc\",\"content\":[{\"type\":\"heading\",\"attrs\":{\"level\":1},\"content\":[{\"type\":\"text\",\"text\":\"Visão geral\"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Este guia descreve como publicar o serviço de exemplo em produção.\"}]},{\"type\":\"heading\",\"attrs\":{\"level\":2},\"content\":[{\"type\":\"text\",\"text\":\"Passos\"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Gere a versão, confira os testes e publique pelo pipeline de exemplo.\"}]},{\"type\":\"heading\",\"attrs\":{\"level\":2},\"content\":[{\"type\":\"text\",\"text\":\"Volta atrás\"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Se algo der errado, publique de novo a versão anterior.\"}]},{\"type\":\"heading\",\"attrs\":{\"level\":2},\"content\":[{\"type\":\"text\",\"text\":\"Contatos\"}]},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Em caso de dúvida, fale com o time de plataforma de exemplo.\"}]}]}"
+    }
+  },
+  "_links": {
+    "webui": "/spaces/ENG/pages/12/Guia+de+deploy",
+    "editui": "/pages/resumedraft.action?draftId=12",
+    "tinyui": "/x/DAAAAA",
+    "base": "https://exemplo.atlassian.net/wiki"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "results": [
+    {
+      "id": "1",
+      "key": "ENG",
+      "name": "Engenharia",
+      "type": "global",
+      "status": "current",
+      "authorId": "000000:00000000-0000-0000-0000-000000000001",
+      "createdAt": "2026-10-01T12:00:00.000Z",
+      "homepageId": "10",
+      "_links": {
+        "webui": "/spaces/ENG"
+      }
+    },
+    {
+      "id": "2",
+      "key": "OPS",
+      "name": "Operações",
+      "type": "global",
+      "status": "current",
+      "authorId": "000000:00000000-0000-0000-0000-000000000001",
+      "createdAt": "2026-10-01T12:00:00.000Z",
+      "homepageId": "20",
+      "_links": {
+        "webui": "/spaces/OPS"
+      }
+    }
+  ],
+  "_links": {
+    "base": "https://exemplo.atlassian.net/wiki"
+  }
+}
