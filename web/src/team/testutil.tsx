@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { Action, SprintBoard } from './types'
+import type { Action, Card, ImplView, SprintBoard, StoryView } from './types'
 
 type Out = { status?: number; body?: unknown; text?: string; headers?: Record<string, string> }
 // O handler pode devolver uma Promise para segurar a resposta (veja gate).
@@ -86,8 +86,8 @@ export const sprintBoardFixture: SprintBoard = {
 }
 
 // Espelha o JSON de GET /api/cards/{key}/story (internal/team/store/story.go).
-export const storyFixture = {
-  item: card({ key: 'PRD-2', title: field('Recuperar senha'), is_item: true, type: 'historia', points: 5, column: 'revisao', backlog_rank: 1 }),
+export const storyFixture: StoryView = {
+  item: card({ key: 'PRD-2', title: field('Recuperar senha'), is_item: true, type: 'historia', points: 5, column: 'revisao', backlog_rank: 1 }) as Card,
   state: 'revisao',
   sprint: sprintBoardFixture.sprint,
   criteria: [
@@ -100,7 +100,7 @@ export const storyFixture = {
       { n: 1, title: 'Rota', status: 'concluida' }, { n: 2, title: 'E-mail', status: 'concluida' },
       { n: 3, title: 'Tela', status: 'em_revisao' }, { n: 4, title: 'Testes', status: 'a_fazer' },
     ] }, sessions: 2,
-  }],
+  } as ImplView],
   questions: [{
     id: 1, card_id: 1, author_id: 2, text: 'O link vale para qualquer navegador?', origin: 'web', asked_by_side: 'dev', addressed_to: 'product',
     created_at: '2026-11-22T08:00:00Z', asked_at: null, answer: '', answered_by: null, answered_at: null, answer_origin: '',

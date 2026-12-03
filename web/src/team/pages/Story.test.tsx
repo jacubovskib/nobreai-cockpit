@@ -1,0 +1,275 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { Route, Routes } from 'react-router-dom'
+import { Story } from './Story'
+import { CAN_MEMBRO, ana, beto, card, field, mockFetch, sprintBoardFixture, storyFixture, wrap, type Handler } from '../testutil'
+import type { Card, Criterion, StoryView } from '../types'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const settings = { name: 'Nobre Dev', key_prefix: 'PRD', timezone: 'America/Sao_Paulo', po_member_id: 1 }
+const ativo = sprintBoardFixture.sprint
+const planejado = { ...ativo, id: 2, number: 2, name: 'Sprint 2', state: 'planejado' as const, started_at: null, start_date: '', end_date: '' }
+const epico = card({ id: 9, key: 'PRD-9', type: 'epico', title: field('Acesso'), epic_color: 'azul' }) as Card
+
+// História base: item no sprint ativo, com épico, responsável e objetivo no formato "Como X".
+function story(o: Partial<StoryView> = {}, item: Partial<Card> = {}): StoryView {
+  return {
+    ...storyFixture,
+    item: { ...storyFixture.item, parent_id: 9, parent_key: 'PRD-9', assignee_id: 2, priority: 'alta',
+      goal: field('Como usuário sem acesso, quero recuperar a senha, para voltar a entrar'), ...item },
+    ...o,
+  }
+}
+
+const URL_STORY = 'GET /api/cards/PRD-2/story'
+
+function routes(s: StoryView | Handler = story(), extra: Record<string, unknown> = {}) {
+  return {
+    'GET /api/me': ana,
+    'GET /api/members': [ana, beto],
+    'GET /api/settings': settings,
+    'GET /api/projects': [{ id: 1, name: 'Portal', repo_url: '', created_at: '2026-11-01T00:00:00Z' }],
+    'GET /api/cards': [epico],
+    'GET /api/sprints': [ativo, planejado],
+    [URL_STORY]: s,
+    ...extra,
+  }
+}
+
+const render = () => wrap(<Routes><Route path="/historia/:key" element={<Story />} /></Routes>, '/historia/PRD-2')
+const body = (fn: ReturnType<typeof mockFetch>, key: string) => {
+  const call = fn.mock.calls.find(([url, init]) => `${init?.method ?? 'GET'} ${url}` === key)
+  return call ? JSON.parse(String(call[1]?.body ?? 'null')) : undefined
+}
+const chamou = (fn: ReturnType<typeof mockFetch>, key: string) => fn.mock.calls.some(([url, init]) => `${init?.method ?? 'GET'} ${url}` === key)
+
+describe('História', () => {
+  it('mostra trilha, chips e metadados', async () => {
+    mockFetch(routes())
+    render()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Recuperar senha' })).toBeInTheDocument()
+    const trilha = screen.getByRole('navigation', { name: 'Trilha' })
+    expect(within(trilha).getByRole('link', { name: 'Sprint 1' })).toHaveAttribute('href', '/sprint')
+    expect(trilha).toHaveTextContent('Sprint 1 / PRD-2')
+
+    const chips = screen.getByRole('list', { name: 'Classificação' })
+    expect(chips).toHaveTextContent('PRD-2')
+    expect(chips).toHaveTextContent('História')
+    expect(chips).toHaveTextContent('Revisão')
+    expect(await within(chips).findByText('Acesso')).toBeInTheDocument()
+
+    const meta = screen.getByRole('group', { name: 'Metadados' })
+    expect(meta).toHaveTextContent('Sprint 1')
+    expect(meta).toHaveTextContent('Pontos 5')
+    expect(meta).toHaveTextContent('Prioridade alta')
+    expect(await within(meta).findByText('PO Ana')).toBeInTheDocument()
+    expect(meta).toHaveTextContent('Responsável Beto')
+    expect(meta).toHaveTextContent('Épico Acesso')
+    expect(meta).toHaveTextContent('Projeto Portal')
+    // O PO é só texto.
+    expect(within(meta).queryByRole('button', { name: /PO/ })).not.toBeInTheDocument()
+
+    const historia = screen.getByRole('region', { name: 'História' })
+    expect(within(historia).getByText('usuário sem acesso').tagName).toBe('STRONG')
+    expect(historia).toHaveTextContent('Como usuário sem acesso, quero recuperar a senha, para voltar a entrar')
+  })
+
+  it('trilha leva ao backlog fora do sprint ativo', async () => {
+    mockFetch(routes(story({ sprint: planejado })))
+    render()
+    const trilha = await screen.findByRole('navigation', { name: 'Trilha' })
+    expect(within(trilha).getByRole('link', { name: 'Sprint 2' })).toHaveAttribute('href', '/backlog')
+  })
+
+  it('item no backlog mostra Backlog na trilha', async () => {
+    mockFetch(routes(story({ sprint: null })))
+    render()
+    const trilha = await screen.findByRole('navigation', { name: 'Trilha' })
+    expect(within(trilha).getByRole('link', { name: 'Backlog' })).toHaveAttribute('href', '/backlog')
+    expect(trilha).toHaveTextContent('Backlog / PRD-2')
+  })
+
+  it('edita pontos e prioridade no lugar', async () => {
+    const fn = mockFetch(routes(story(), { 'PATCH /api/cards/PRD-2': {} }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Pontos 5' }))
+    const pts = screen.getByRole('spinbutton', { name: 'Pontos' })
+    await userEvent.clear(pts)
+    await userEvent.type(pts, '8{Enter}')
+    await waitFor(() => expect(body(fn, 'PATCH /api/cards/PRD-2')).toEqual({ points: 8 }))
+
+    fn.mockClear()
+    await userEvent.click(screen.getByRole('button', { name: 'Prioridade alta' }))
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Prioridade' }), 'baixa')
+    await waitFor(() => expect(body(fn, 'PATCH /api/cards/PRD-2')).toEqual({ priority: 'baixa' }))
+  })
+
+  it('seletor de sprint tira do ativo e põe no planejado', async () => {
+    const fn = mockFetch(routes(story(), {
+      'DELETE /api/sprints/1/items/PRD-2': () => ({ status: 204 }),
+      'PUT /api/sprints/2/items/PRD-2': () => ({ status: 204 }),
+    }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Sprint 1' }))
+    const sel = screen.getByRole('combobox', { name: 'Sprint' })
+    expect(within(sel).getAllByRole('option').map((o) => o.textContent)).toEqual(['Sprint 1', 'Sprint 2', 'backlog'])
+    await userEvent.selectOptions(sel, '2')
+    await waitFor(() => expect(chamou(fn, 'PUT /api/sprints/2/items/PRD-2')).toBe(true))
+    const ordem = fn.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`).filter((k) => k.includes('/items/'))
+    expect(ordem).toEqual(['DELETE /api/sprints/1/items/PRD-2', 'PUT /api/sprints/2/items/PRD-2'])
+  })
+
+  it('sem editar_backlog nem estimar, os metadados são só texto', async () => {
+    mockFetch(routes(story(), { 'GET /api/me': { ...beto, can: [] } }))
+    render()
+    const meta = await screen.findByRole('group', { name: 'Metadados' })
+    expect(await within(meta).findByText('Pontos 5')).toBeInTheDocument()
+    expect(within(meta).queryAllByRole('button')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: 'Editar objetivo' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Editar critérios' })).not.toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Link expira em 1 hora' })).toBeDisabled()
+  })
+
+  it('edita o objetivo', async () => {
+    const fn = mockFetch(routes(story(), { 'PATCH /api/cards/PRD-2': {} }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar objetivo' }))
+    const txt = screen.getByRole('textbox', { name: 'Objetivo' })
+    await userEvent.clear(txt)
+    await userEvent.type(txt, 'Como PO, quero isto, para aquilo')
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar objetivo' }))
+    await waitFor(() => expect(body(fn, 'PATCH /api/cards/PRD-2')).toEqual({ goal: 'Como PO, quero isto, para aquilo' }))
+  })
+
+  it('marca critério e mostra aceito por', async () => {
+    let atual = story()
+    const fn = mockFetch(routes(() => ({ body: atual }), {
+      'POST /api/criteria/2/check': () => {
+        const criteria: Criterion[] = atual.criteria.map((c) => (c.id === 2 ? { ...c, checked_at: '2026-11-23T10:00:00Z', checked_by: 1, checked_origin: 'web' } : c))
+        atual = { ...atual, criteria }
+        return { body: criteria[1] }
+      },
+    }))
+    render()
+    const crit = await screen.findByRole('region', { name: 'Critérios de aceite' })
+    expect(within(crit).getByText('1 de 2')).toBeInTheDocument()
+    expect(await within(crit).findByText('aceito por Beto')).toBeInTheDocument()
+    expect(within(crit).getByText('falta aceite de produto')).toBeInTheDocument()
+
+    await userEvent.click(within(crit).getByRole('checkbox', { name: 'Link expira em 1 hora' }))
+    await waitFor(() => expect(body(fn, 'POST /api/criteria/2/check')).toEqual({ checked: true }))
+    expect(await within(crit).findByText('aceito por Ana')).toBeInTheDocument()
+    expect(within(crit).getByText('2 de 2')).toBeInTheDocument()
+    expect(within(crit).queryByText('falta aceite de produto')).not.toBeInTheDocument()
+  })
+
+  it('edita, reordena, acrescenta e remove critérios com o PUT', async () => {
+    const fn = mockFetch(routes(story(), { 'PUT /api/cards/PRD-2/criteria': { criteria: [] } }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar critérios' }))
+    const t2 = screen.getByRole('textbox', { name: 'Critério 2' })
+    await userEvent.clear(t2)
+    await userEvent.type(t2, 'Link expira em 30 minutos')
+    await userEvent.click(screen.getByRole('button', { name: 'Subir critério 2' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Acrescentar critério' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Critério 3' }), 'Avisa por e-mail')
+    await userEvent.click(screen.getByRole('button', { name: 'Remover critério 2' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Salvar critérios' }))
+    await waitFor(() => expect(body(fn, 'PUT /api/cards/PRD-2/criteria')).toEqual([
+      { id: 2, text: 'Link expira em 30 minutos' },
+      { text: 'Avisa por e-mail' },
+    ]))
+  })
+
+  it('aceitar em revisão pede confirmação simples', async () => {
+    const fn = mockFetch(routes(story(), { 'POST /api/cards/PRD-2/accept': {} }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Aceitar' }))
+    const dlg = screen.getByRole('dialog', { name: 'Aceitar PRD-2 e mover para Concluído?' })
+    expect(dlg).not.toHaveTextContent('nenhum card de implementação chegou a Revisão')
+    expect(dlg).toContainElement(document.activeElement as HTMLElement)
+    expect(chamou(fn, 'POST /api/cards/PRD-2/accept')).toBe(false)
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Aceitar' }))
+    await waitFor(() => expect(chamou(fn, 'POST /api/cards/PRD-2/accept')).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  it('aceitar fora de revisão avisa', async () => {
+    mockFetch(routes(story({ state: 'em_andamento' })))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Aceitar' }))
+    const dlg = screen.getByRole('dialog')
+    expect(dlg).toHaveTextContent('nenhum card de implementação chegou a Revisão; aceitar mesmo assim?')
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Voltar' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('mostra o 409 de critérios', async () => {
+    mockFetch(routes(story(), {
+      'POST /api/cards/PRD-2/accept': () => ({ status: 409, body: { error: 'marque os 1 critérios que faltam antes de aceitar' } }),
+    }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Aceitar' }))
+    const dlg = screen.getByRole('dialog')
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Aceitar' }))
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('marque os 1 critérios que faltam antes de aceitar')
+  })
+
+  it('devolver exige motivo', async () => {
+    const fn = mockFetch(routes(story(), { 'POST /api/cards/PRD-2/return': {} }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Devolver' }))
+    const dlg = screen.getByRole('dialog', { name: 'Devolver PRD-2 ao dev' })
+    const motivo = within(dlg).getByRole('textbox', { name: 'Motivo' })
+    expect(motivo).toHaveFocus()
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Devolver' }))
+    expect(within(dlg).getByRole('alert')).toHaveTextContent('explique por que está devolvendo')
+    expect(chamou(fn, 'POST /api/cards/PRD-2/return')).toBe(false)
+    await userEvent.type(motivo, 'O link não expira')
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Devolver' }))
+    await waitFor(() => expect(body(fn, 'POST /api/cards/PRD-2/return')).toEqual({ reason: 'O link não expira' }))
+  })
+
+  it('devolver só aparece com card de implementação em revisão', async () => {
+    const impl = storyFixture.impl.map((c) => ({ ...c, status: 'concluido' as const }))
+    mockFetch(routes(story({ impl })))
+    render()
+    expect(await screen.findByRole('button', { name: 'Aceitar' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Devolver' })).not.toBeInTheDocument()
+  })
+
+  it('esconde Aceitar sem aceitar em can', async () => {
+    mockFetch(routes(story(), { 'GET /api/me': { ...beto, can: CAN_MEMBRO.filter((a) => a !== 'aceitar') } }))
+    render()
+    expect(await screen.findByRole('button', { name: 'Devolver' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Aceitar' })).not.toBeInTheDocument()
+  })
+
+  it('reabrir só em concluído', async () => {
+    const fn = mockFetch(routes(story({ state: 'concluido' }, { accepted_at: '2026-11-23T10:00:00Z', accepted_by: 1 }), {
+      'POST /api/cards/PRD-2/reopen': {},
+    }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Reabrir' }))
+    expect(screen.queryByRole('button', { name: 'Aceitar' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Devolver' })).not.toBeInTheDocument()
+    await waitFor(() => expect(chamou(fn, 'POST /api/cards/PRD-2/reopen')).toBe(true))
+  })
+
+  it('cancelar pede confirmação e usa a rota existente', async () => {
+    const fn = mockFetch(routes(story(), { 'POST /api/cards/PRD-2/cancel': {} }))
+    render()
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar item' }))
+    const dlg = screen.getByRole('dialog', { name: 'Cancelar PRD-2?' })
+    await userEvent.click(within(dlg).getByRole('button', { name: 'Cancelar item' }))
+    await waitFor(() => expect(chamou(fn, 'POST /api/cards/PRD-2/cancel')).toBe(true))
+  })
+
+  it('item cancelado não tem ações', async () => {
+    mockFetch(routes(story({}, { canceled_at: '2026-11-23T10:00:00Z' })))
+    render()
+    expect(await screen.findByText('cancelado')).toBeInTheDocument()
+    for (const n of ['Aceitar', 'Devolver', 'Reabrir', 'Cancelar item']) expect(screen.queryByRole('button', { name: n })).not.toBeInTheDocument()
+  })
+})

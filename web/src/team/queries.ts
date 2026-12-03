@@ -62,3 +62,24 @@ export function useCloseSprint() {
 export const storyKey = (key: string) => ['story', key] as const
 export const useStory = (key: string) =>
   useQuery({ queryKey: storyKey(key), queryFn: () => teamApi<StoryView>(`/api/cards/${encodeURIComponent(key)}/story`), enabled: !!key, retry: false })
+
+// Sprints do time; a história usa o ativo e o planejado no seletor de sprint.
+export const useSprints = (enabled = true) =>
+  useQuery({ queryKey: ['sprints'], queryFn: () => teamApi<Sprint[]>('/api/sprints'), enabled })
+
+// Mutação da página da história: ao terminar, com sucesso ou não (um PUT que
+// falha depois do DELETE já mudou o item), recarrega a história, o card, o
+// sprint, o backlog e a lista de cards.
+export function useStoryMutation<V = void>(key: string, fn: (v: V) => Promise<unknown>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSettled: () => Promise.all([
+      qc.invalidateQueries({ queryKey: storyKey(key) }),
+      qc.invalidateQueries({ queryKey: cardDetailKey(key) }),
+      qc.invalidateQueries({ queryKey: sprintBoardKey }),
+      qc.invalidateQueries({ queryKey: ['backlog'] }),
+      qc.invalidateQueries({ queryKey: ['cards'] }),
+    ]),
+  })
+}

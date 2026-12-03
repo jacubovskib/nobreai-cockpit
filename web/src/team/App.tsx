@@ -13,6 +13,7 @@ import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
 import { ResetPassword } from './pages/ResetPassword'
 import { Sprint } from './pages/Sprint'
+import { Story } from './pages/Story'
 import { btn, pode, voltaPara } from './ui'
 
 const secao = { margin: '0 8px 4px', fontSize: 11, textTransform: 'uppercase' as const, letterSpacing: '0.06em', color: 'var(--text-2)' }
@@ -105,6 +106,7 @@ export function App() {
         <Route path="/sprint" element={<Sprint />} />
         <Route path="/backlog" element={<Backlog />} />
         <Route path="/card/:key" element={<CardPage />} />
+        <Route path="/historia/:key" element={<Story />} />
         <Route path="/dispositivo" element={<Device />} />
         <Route path="/novo" element={<NewCard />} />
         <Route path="/time" element={<Admin />} />
