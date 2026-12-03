@@ -191,7 +191,7 @@ o `kiro-cli`.
 
 **Files:**
 - Modify: este plano, seção "Achados da Tarefa 1"
-- Create: `internal/knowledge/confluence/testdata/` com `page.json`,
+- Create: `internal/knowledge/confluencetest/testdata/` (embutido e exportado como `confluencetest.Recorded`, R1) com `page.json`,
   `page_v2.json` (mesma página, versão maior), `search.json`,
   `search_page2.json`, `account.json`, `spaces.json` e `429.txt` (cabeçalhos)
 - Create: `internal/knowledge/confluence/live_test.go` (build tag
