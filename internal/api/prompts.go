@@ -204,15 +204,15 @@ func (s *server) renderBody(w http.ResponseWriter, r *http.Request, body, cardKe
 // renderCardBody é renderBody com a escolha de montar o pacote de retomada;
 // sem ele, {{card.pacote}} vira vazio. Os {{bloco.N}} vêm do store
 // (BlockVars): com card, no escopo do projeto do card; sem card e pedido de
-// uma sessão de agente com projeto (nobre prompt use), no escopo do projeto
-// efetivo dela; senão, sem escopo.
+// uma sessão de agente (nobre prompt use), no escopo do projeto efetivo dela,
+// ou só os globais se ela não tem projeto; sem sessão (a web), sem escopo.
 // r só é lido sem card (pode ser nil com card).
 func (s *server) renderCardBody(w http.ResponseWriter, r *http.Request, body, cardKey string, withPackage bool) (string, bool) {
 	vars := prompts.Vars{}
 	// Sem card, é a prévia do usuário: os blocos sem escopo. Com card, o texto
 	// vai ao agente do card (Continuar): só o escopo do projeto dele. Sem card
 	// numa sessão de agente, o texto vai ao agente da sessão: o escopo do
-	// projeto dela.
+	// projeto dela, ou só os globais sem projeto.
 	rule := store.BlockRule{AllScopes: true}
 	if cardKey == "" {
 		sess, err := s.requestSession(r)
@@ -226,11 +226,13 @@ func (s *server) renderCardBody(w http.ResponseWriter, r *http.Request, body, ca
 				writeStoreError(w, err, "")
 				return "", false
 			}
+			var pid int64 // sessão sem projeto: só os globais (CardBlockRule(0))
 			if p != nil {
-				if rule, err = s.st.CardBlockRule(p.ID); err != nil {
-					writeStoreError(w, err, "")
-					return "", false
-				}
+				pid = p.ID
+			}
+			if rule, err = s.st.CardBlockRule(pid); err != nil {
+				writeStoreError(w, err, "")
+				return "", false
 			}
 		}
 	}

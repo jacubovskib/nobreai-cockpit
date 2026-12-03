@@ -313,7 +313,8 @@ func TestKnowledgeRenderNameOneLine(t *testing.T) {
 
 // O render sem card pedido de uma sessão de agente (nobre prompt use) usa o
 // escopo do projeto efetivo da sessão: um bloco do projeto P não entra na
-// sessão do projeto Q. A prévia da web, sem sessão, continua vendo tudo.
+// sessão do projeto Q, nem na sessão sem projeto (só os globais). A prévia da
+// web, sem sessão, continua vendo tudo.
 func TestPromptRenderSessionScope(t *testing.T) {
 	a := newKnowledgeAPI(t)
 	s := newMeScene(t, a)
@@ -335,7 +336,15 @@ func TestPromptRenderSessionScope(t *testing.T) {
 			t.Fatalf("%s da sessão em Q: %d\n%s\nquero\n%s", path, rec.Code, got, want)
 		}
 	}
-	rec := a.req(t, "POST", "/api/prompts/ctx/render", map[string]any{})
+	// Sessão sem projeto (e sem card): só os globais, como no nobre blocos.
+	if err := a.st.StartSession(domain.Session{ID: "claude:solta", Agent: "claude", PID: 5050, Cwd: "/tmp", StartedAt: testNow}); err != nil {
+		t.Fatal(err)
+	}
+	rec := a.do(t, "POST", "/api/prompts/ctx/render", map[string]any{}, 5050)
+	if got := decode[map[string]string](t, rec)["text"]; rec.Code != 200 || got != want {
+		t.Fatalf("sessão sem projeto: %d\n%s\nquero\n%s", rec.Code, got, want)
+	}
+	rec = a.req(t, "POST", "/api/prompts/ctx/render", map[string]any{})
 	if got := decode[map[string]string](t, rec)["text"]; got != a.lineOf(t, fromP)+"\n"+a.lineOf(t, global) {
 		t.Fatalf("prévia da web: %q", got)
 	}
