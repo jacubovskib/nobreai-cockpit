@@ -384,9 +384,21 @@ func TestSweepFullDailyRemovesAndGone(t *testing.T) {
 	if d := docs["1"]; d.Status != domain.DocVerificado {
 		t.Errorf("página 1 = %+v, quer verificada", d)
 	}
+	// Nas completas seguintes, a sumida não é lida de novo e continua ligada.
+	e.clk.Add(25 * time.Hour)
+	reads := e.f.PageReads()
+	if sw := e.sweepOnce(""); sw.Status != "ok" || sw.Fetched != 0 {
+		t.Errorf("terceira varredura = %+v, quer ok sem leituras", sw)
+	}
+	if n := e.f.PageReads() - reads; n != 0 {
+		t.Errorf("a sumida foi lida de novo: %d leituras", n)
+	}
+	if d := e.docs()["2"]; d.Status != domain.DocSumiu || len(d.Origins) == 0 {
+		t.Errorf("página 2 = %+v, quer sumiu e ligada", d)
+	}
 	got := e.getInterest(in.ID)
 	// A sumida continua na curadoria, ligada ao item, e entra na conta.
-	if got.LastFullAt == nil || !got.LastFullAt.Equal(t0.Add(25*time.Hour)) || got.PageCount != 2 {
+	if got.LastFullAt == nil || !got.LastFullAt.Equal(t0.Add(50*time.Hour)) || got.PageCount != 2 {
 		t.Errorf("item = %+v, quer last_full_at=agora e page_count=2 (a 1 e a sumida)", got)
 	}
 }

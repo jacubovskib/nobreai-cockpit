@@ -137,8 +137,10 @@ func (s *Sweeper) refused() error {
 
 // Trigger pede uma varredura na hora: scope "" é tudo; senão, o id do item
 // em texto. Se já há uma rodando (ou na fila), devolve essa e não enfileira
-// outra: um pedido de item feito durante uma completa fica com a completa,
-// que já confere o item. Senão cria a linha rodando, entrega ao laço (Run),
+// outra: o pedido feito durante uma varredura fica com ela. Se ela é a
+// completa e ainda não leu a lista de itens, o item novo vai junto; senão
+// (a lista já foi lida, ou a rodando é de outro item) ele espera a próxima
+// completa. Senão cria a linha rodando, entrega ao laço (Run),
 // que a roda assim que puder, e a devolve. O pedido não espera o backoff
 // nem o Retry-After: é o usuário pedindo. Com o token recusado dá ErrAuth,
 // sem criar linha. Precisa do Run no ar para a linha sair de rodando.
@@ -762,8 +764,15 @@ func (r *sweepRun) recheck(ir *itemRun, docID int64) error {
 	if err != nil {
 		return err
 	}
-	if doc.Status == domain.DocRecusado {
+	switch doc.Status {
+	case domain.DocRecusado:
 		return nil // fica, desligada, para não voltar
+	case domain.DocSumiu:
+		// Já confirmada sumida: continua ligada, sem ler de novo a cada
+		// completa (centenas delas prenderiam a varredura no limite de
+		// leituras). Se voltar ao item, a listagem a traz e ela é lida.
+		ir.pages++
+		return r.s.St.LinkInterest(docID, ir.in.ID)
 	}
 	_, err = r.fetch(doc.ExternalID)
 	var gone GoneError
