@@ -473,7 +473,9 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, me store.Member)
 		writeError(w, http.StatusNotFound, "não encontrado")
 		return
 	}
-	if cur, err := s.st.Question(id); err == nil && cur.FromDevice {
+	// Pergunta do dispositivo ao dev só com a descida; a de produto se responde
+	// aqui e fica guardada até a descida levá-la ao card (P6).
+	if cur, err := s.st.Question(id); err == nil && cur.FromDevice && cur.AddressedTo != "product" {
 		writeError(w, http.StatusConflict, msgDescida)
 		return
 	}

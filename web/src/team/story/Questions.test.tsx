@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Questions } from './Questions'
+import { useStory } from '../queries'
 import { ana, beto, card, dev, field, mockFetch, storyFixture, wrap } from '../testutil'
 import type { ImplView, Member, Question, StoryView } from '../types'
 
@@ -59,15 +60,40 @@ describe('Perguntas da história', () => {
     expect(within(item).getByRole('textbox', { name: 'Sua resposta' })).toBeInTheDocument()
   })
 
-  it('recusa do servidor ao responder pergunta do dispositivo aparece', async () => {
+  it('responde pergunta do dispositivo para produto e mostra a caminho do card', async () => {
+    const aberta = pergunta({ id: 9, card_id: 3, origin: 'agent', asked_by_side: 'dev', from_device: true })
+    let respondeu = false
+    const fn = mockFetch({
+      'POST /api/questions/9/answer': () => { respondeu = true; return { body: {} } },
+      'GET /api/cards/PRD-2/story': () => ({ body: story({ questions: [respondeu
+        ? { ...aberta, answer: 'Não.', answered_by: 1, answered_at: '2026-11-22T09:00:00Z', answer_origin: 'web' }
+        : aberta] }) }),
+    })
+    // A página lê a história pela consulta; a resposta invalida e recarrega.
+    function Pagina() {
+      const q = useStory('PRD-2')
+      return q.data ? <Questions s={q.data} membros={membros} poId={1} tz={TZ} /> : null
+    }
+    wrap(<Pagina />)
+    const campo = await screen.findByRole('textbox', { name: 'Sua resposta' })
+    expect(screen.queryByText(/a caminho/)).not.toBeInTheDocument()
+    await userEvent.type(campo, 'Não.')
+    await userEvent.click(screen.getByRole('button', { name: 'Responder e enviar ao card' }))
+    await waitFor(() => expect(body(fn, 'POST /api/questions/9/answer')).toEqual({ answer: 'Não.' }))
+    expect(await screen.findByText('a caminho do NAC-61')).toBeInTheDocument()
+    expect(screen.getByText('respondida')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Sua resposta' })).not.toBeInTheDocument()
+  })
+
+  it('recusa do servidor ao responder aparece', async () => {
     mockFetch({
-      'POST /api/questions/9/answer': () => ({ status: 409, body: { error: 'disponível quando a descida chegar (plano 2b)' } }),
+      'POST /api/questions/9/answer': () => ({ status: 409, body: { error: 'a pergunta já foi respondida' } }),
       'GET /api/cards/PRD-2/story': story(),
     })
     render(story({ questions: [pergunta({ id: 9, card_id: 3, origin: 'agent', asked_by_side: 'dev', from_device: true })] }))
     await userEvent.type(screen.getByRole('textbox', { name: 'Sua resposta' }), 'Sim.')
     await userEvent.click(screen.getByRole('button', { name: 'Responder e enviar ao card' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('disponível quando a descida chegar (plano 2b)')
+    expect(await screen.findByRole('alert')).toHaveTextContent('a pergunta já foi respondida')
     expect(screen.queryByText(/a caminho/)).not.toBeInTheDocument()
   })
 

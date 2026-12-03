@@ -176,17 +176,33 @@ func TestRespostaEmPerguntaDoDispositivo409(t *testing.T) {
 	e := novoEnv(t)
 	tk := e.pareia("nb")
 	s := retrato(e.proj.ID)
-	s.Questions = []syncproto.Question{{LocalID: 3, Text: "posso?"}}
+	s.Questions = []syncproto.Question{
+		{LocalID: 3, Text: "posso?"},
+		{LocalID: 4, Text: "inclui cancelados?", AddressedTo: "product"},
+	}
 	if rr := e.bearer("PUT", "/api/sync/v1/cards/7", tk.Token, s); rr.Code != 200 {
 		t.Fatalf("push: %d %s", rr.Code, rr.Body)
 	}
 	c, _ := e.st.Card("PRD-1")
 	qs, _ := e.st.Questions(c.ID)
-	if len(qs) != 1 || !qs[0].FromDevice {
+	if len(qs) != 2 || !qs[0].FromDevice || qs[0].AddressedTo != "dev" || qs[1].AddressedTo != "product" {
 		t.Fatalf("qs = %+v", qs)
 	}
+	// Pergunta do dispositivo ao dev: a resposta só com a descida.
 	wantErr(t, e.mem("POST", "/api/questions/"+itoa(qs[0].ID)+"/answer", map[string]string{"answer": "sim"}), 409,
 		"disponível quando a descida chegar (plano 2b)")
+	// Pergunta do dispositivo a produto: produto responde na web (P6); a resposta fica guardada.
+	if rr := e.mem("POST", "/api/questions/"+itoa(qs[1].ID)+"/answer", map[string]string{"answer": "não"}); rr.Code != 200 {
+		t.Fatalf("answer produto = %d %s", rr.Code, rr.Body)
+	}
+	// O próximo retrato, com a pergunta ainda sem resposta no dispositivo, não apaga a da web.
+	if rr := e.bearer("PUT", "/api/sync/v1/cards/7", tk.Token, s); rr.Code != 200 {
+		t.Fatalf("push 2: %d %s", rr.Code, rr.Body)
+	}
+	qs, _ = e.st.Questions(c.ID)
+	if qs[1].Answer != "não" || qs[1].AnswerOrigin != "web" || qs[1].AnsweredAt == nil {
+		t.Fatalf("resposta da web perdida: %+v", qs[1])
+	}
 	// pergunta comum continua respondível
 	q, _ := e.st.AddQuestion(c.ID, e.membro.ID, "e agora?", "web", "product", "dev", time.Now())
 	if rr := e.mem("POST", "/api/questions/"+itoa(q.ID)+"/answer", map[string]string{"answer": "ok"}); rr.Code != 200 {
