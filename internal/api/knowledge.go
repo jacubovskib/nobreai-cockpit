@@ -834,6 +834,10 @@ func (s *server) knowledgeGetAsk(w http.ResponseWriter, r *http.Request) {
 // se ela não está rodando, a apaga do histórico (status apagada). Um
 // cancelamento que chega depois do fim apaga a pergunta: quem cancela não
 // quer a resposta. Sem o Asker (modo demo), só apaga.
+//
+// Com ?cancel=1 (o Cancelar da página), só cancela: a pergunta que já
+// terminou dá 409 e fica, para a resposta que chegou junto do clique não se
+// perder.
 func (s *server) knowledgeDeleteAsk(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -841,6 +845,14 @@ func (s *server) knowledgeDeleteAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	if k := s.deps.Knowledge; k != nil && k.Asker != nil && k.Asker.Cancel(id) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "cancelada"})
+		return
+	}
+	if r.URL.Query().Get("cancel") == "1" {
+		if _, err := s.st.GetAsk(id); err != nil {
+			writeStoreError(w, err, "pergunta não encontrada")
+			return
+		}
+		writeError(w, http.StatusConflict, "a pergunta já terminou")
 		return
 	}
 	if err := s.st.DeleteAsk(id); err != nil {

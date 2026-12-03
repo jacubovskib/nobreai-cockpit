@@ -216,6 +216,65 @@ func TestAskRoutes(t *testing.T) {
 	}
 }
 
+// DELETE ?cancel=1 só cancela: durante a pergunta, cancela; depois do fim,
+// 409 e a pergunta fica (a resposta que chegou junto do clique não se perde).
+// Sem cancel, o DELETE depois do fim continua apagando.
+func TestAskCancelOnly(t *testing.T) {
+	a := newKnowledgeAPI(t)
+	run := &askRunner{}
+	a.withAsker(t, run)
+	a.seed(t, a.space(t, "ENG", nil).ID, "1", "Guia", 1, "pagamento via pix")
+	path := func(id int64) string { return "/api/knowledge/asks/" + strconv.FormatInt(id, 10) }
+
+	run.hold.Store(true)
+	rec := a.req(t, "POST", "/api/knowledge/asks", map[string]any{"question": "pagamento"})
+	if rec.Code != 202 {
+		t.Fatalf("POST: %d %s", rec.Code, rec.Body)
+	}
+	running := decode[askCreated](t, rec).ID
+	waitFor(t, "o agente rodar", func() bool { return run.calls.Load() == 1 })
+	rec = a.req(t, "DELETE", path(running)+"?cancel=1", nil)
+	if rec.Code != 200 || decode[map[string]string](t, rec)["status"] != "cancelada" {
+		t.Fatalf("cancel=1 durante: %d %s", rec.Code, rec.Body)
+	}
+	if got, err := a.st.GetAsk(running); err != nil || got.Status != "cancelada" {
+		t.Fatalf("depois do cancelamento: %+v %v", got, err)
+	}
+
+	run.hold.Store(false)
+	rec = a.req(t, "POST", "/api/knowledge/asks", map[string]any{"question": "pagamento"})
+	if rec.Code != 202 {
+		t.Fatalf("POST: %d %s", rec.Code, rec.Body)
+	}
+	done := decode[askCreated](t, rec).ID
+	if got := a.waitAsk(t, done); got.Status != "pronta" {
+		t.Fatalf("pergunta = %+v", got)
+	}
+	rec = a.req(t, "DELETE", path(done)+"?cancel=1", nil)
+	if rec.Code != 409 || decode[map[string]string](t, rec)["error"] != "a pergunta já terminou" {
+		t.Fatalf("cancel=1 depois do fim: %d %s", rec.Code, rec.Body)
+	}
+	if d := a.askDetail(t, done); d.Ask.Status != "pronta" || d.Ask.Answer != "Resposta [1]." {
+		t.Fatalf("a pergunta devia ficar: %+v", d.Ask)
+	}
+	// A cancelada também já terminou: 409, sem apagar.
+	if rec = a.req(t, "DELETE", path(running)+"?cancel=1", nil); rec.Code != 409 {
+		t.Fatalf("cancel=1 da cancelada: %d %s", rec.Code, rec.Body)
+	}
+	if rec = a.req(t, "DELETE", path(9999)+"?cancel=1", nil); rec.Code != 404 {
+		t.Fatalf("cancel=1 da que não existe: %d %s", rec.Code, rec.Body)
+	}
+
+	// Sem cancel, o DELETE depois do fim apaga.
+	rec = a.req(t, "DELETE", path(done), nil)
+	if rec.Code != 200 || decode[map[string]string](t, rec)["status"] != "apagada" {
+		t.Fatalf("DELETE: %d %s", rec.Code, rec.Body)
+	}
+	if rec = a.req(t, "GET", path(done), nil); rec.Code != 404 {
+		t.Fatalf("GET da apagada: %d", rec.Code)
+	}
+}
+
 // project_id escolhe o escopo do projeto; sem ele, a web vê tudo
 // (AllScopes). Projeto que não existe dá 404.
 func TestAskRouteScope(t *testing.T) {
