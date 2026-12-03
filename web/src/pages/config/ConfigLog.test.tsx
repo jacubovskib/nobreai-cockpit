@@ -11,14 +11,20 @@ describe('logPhrase do Second Brain', () => {
     [entry('knowledge_login', { site, account: 'Pessoa' }), 'Login no Confluence em exemplo.atlassian.net, conta de Pessoa'],
     [entry('knowledge_logout', { site, account: 'Pessoa' }), 'Logout do Confluence em exemplo.atlassian.net, conta de Pessoa'],
     [entry('knowledge_logout', { site: '', account: '' }), 'Logout do Confluence'],
-    [entry('knowledge_interest_added', item), 'Entrou na base do Second Brain: espaço ENG (todos os projetos)'],
-    [entry('knowledge_interest_added', { ...item, kind: 'label', value: 'adr', space_key: 'OPS', project_id: 3 }), 'Entrou na base do Second Brain: label adr em OPS (loja)'],
-    [entry('knowledge_interest_added', { ...item, kind: 'pagina', value: '12', origin: 'link' }), 'Entrou na base do Second Brain: link colado (página 12) (todos os projetos)'],
-    [entry('knowledge_interest_removed', { ...item, kind: 'arvore', value: '12', pages: 312 }), 'Saiu da base do Second Brain: página 12 e filhas; 312 páginas saíram da curadoria'],
-    [entry('knowledge_interest_removed', { ...item, pages: 1 }), 'Saiu da base do Second Brain: espaço ENG; 1 página saiu da curadoria'],
+    [entry('knowledge_interest_added', item), 'Entrou na base do Second Brain (todos os projetos): espaço ENG'],
+    [entry('knowledge_interest_added', { ...item, kind: 'label', value: 'adr', space_key: 'OPS', project_id: 3 }), 'Entrou na base do Second Brain (loja): label adr em OPS'],
+    [entry('knowledge_interest_added', { ...item, kind: 'pagina', value: '12', origin: 'link' }), 'Entrou na base do Second Brain (todos os projetos): link colado (página 12)'],
+    [entry('knowledge_interest_removed', { ...item, kind: 'arvore', value: '12', pages: 312 }), 'Saiu da base do Second Brain (todos os projetos): página 12 e filhas; 312 páginas saíram da curadoria'],
+    [entry('knowledge_interest_removed', { ...item, project_id: 3, pages: 1 }), 'Saiu da base do Second Brain (loja): espaço ENG; 1 página saiu da curadoria'],
     [entry('knowledge_wiped', { site }), 'Curadoria do Second Brain apagada (exemplo.atlassian.net)'],
   ])('%#', (e, want) => {
     expect(logPhrase(e, projects)).toBe(want)
+  })
+
+  it('nenhuma frase tem dois parênteses seguidos', () => {
+    for (const k of ['knowledge_interest_added', 'knowledge_interest_removed']) {
+      expect(logPhrase(entry(k, { ...item, kind: 'pagina', value: '12', origin: 'link', pages: 2 }), projects)).not.toMatch(/\) \(/)
+    }
   })
 
   it('nenhuma frase mostra o kind cru', () => {

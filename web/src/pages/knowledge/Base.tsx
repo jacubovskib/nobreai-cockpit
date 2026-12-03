@@ -29,7 +29,8 @@ const when = (at: string) => new Date(at).toLocaleString('pt-BR', { day: '2-digi
 // sweepLine: uma atualização numa linha, sem a palavra do código.
 function sweepLine(sw: KnowledgeSweep, items: KnowledgeInterest[]): string {
   const it = items.find((i) => String(i.id) === sw.scope)
-  const scope = sw.scope === '' ? 'tudo' : it ? interestText(it) : `item ${sw.scope}`
+  // Sem o item na lista, ele já saiu da base.
+  const scope = sw.scope === '' ? 'tudo' : it ? interestText(it) : 'algo que já saiu da base'
   const head = `${when(sw.finished_at ?? sw.started_at)} · ${sweepStatus(sw.status)} · ${scope}`
   if (sw.status === 'rodando') return head
   return [
@@ -44,12 +45,12 @@ function scopeName(projectId: number | null, projects: Project[]): string {
   return p ? displayName(p, projects) : `projeto ${projectId}`
 }
 
-// useRefresh relê o Second Brain depois de uma mudança da Base, menos os
-// espaços e a busca por título: eles vão ao Confluence, esperam na fila atrás
-// da atualização que a mudança acabou de pedir (até 25 s), e não mudam com ela.
+// useRefresh relê o Second Brain depois de uma mudança da Base. Os espaços e
+// a busca por título ficam de fora sozinhos (staleTime 'static' em
+// api/knowledge.ts).
 function useRefresh() {
   const qc = useQueryClient()
-  return () => qc.invalidateQueries({ queryKey: ['knowledge'], predicate: (q) => q.queryKey[1] !== 'spaces' && q.queryKey[1] !== 'pages' })
+  return () => qc.invalidateQueries({ queryKey: ['knowledge'] })
 }
 
 // ---- Itens ----
@@ -77,11 +78,12 @@ function InterestRow({ it, projects, reading }: { it: KnowledgeInterest; project
         {it.last_error && <span style={{ ...muted, color: 'var(--warn)' }}>{it.last_error}</span>}
       </div>
       {leaving === null ? (
-        <button type="button" style={btn} aria-label={`Tirar ${name}`} disabled={dry.isPending} onClick={() => dry.mutate()}>Tirar</button>
+        <button type="button" style={btn} aria-label={`Tirar ${name} da base`} disabled={dry.isPending} onClick={() => dry.mutate()}>Tirar</button>
       ) : (
         <div style={bar}>
-          <span>{leaveText(leaving)}</span>
-          <button type="button" style={btnPrimary} disabled={remove.isPending} onClick={() => remove.mutate()}>Tirar da base</button>
+          <span role="status">{leaveText(leaving)}</span>
+          {/* O foco vai para a confirmação: o botão Tirar acabou de sumir. */}
+          <button type="button" style={btnPrimary} autoFocus disabled={remove.isPending} onClick={() => remove.mutate()}>Tirar da base</button>
           <button type="button" style={btn} onClick={() => { setLeaving(null); remove.reset() }}>Cancelar</button>
         </div>
       )}
@@ -125,6 +127,8 @@ function AddForm({ onDone }: { onDone: () => void }) {
       }
       case 'arvore':
         if (isLink(page)) add.mutate(scoped({ kind: 'arvore', link: page.trim() }))
+        // O mesmo título de novo busca de novo (a busca não se renova sozinha).
+        else if (page.trim() === searched) void pages.refetch()
         else setSearched(page.trim())
         return
       case 'label':
@@ -261,9 +265,11 @@ function Wipe() {
     mutationFn: () => del(`/api/knowledge?confirm=${encodeURIComponent(typed.trim())}`),
     onSuccess: async () => { setTyped(''); await refresh() },
   })
-  // Sem o site conhecido (depois do logout, ou sem o Second Brain no daemon),
-  // quem confere é o daemon: o 400 aparece na linha de erro.
-  const ok = typed.trim() !== '' && (host === '' || siteHost(typed) === host)
+  // Enquanto o estado não chega, ou com o estado em erro e sem site, não há o
+  // que conferir: o botão fica desligado. Com o estado lido e sem site (depois
+  // do logout), quem confere é o daemon: o 400 aparece na linha de erro.
+  const unknown = status.isPending || (status.isError && host === '')
+  const ok = !unknown && typed.trim() !== '' && (host === '' || siteHost(typed) === host)
   return (
     <section aria-labelledby="kb-wipe" style={panel}>
       <h2 id="kb-wipe" style={h2}>Apagar a curadoria</h2>
@@ -320,7 +326,7 @@ export function Base() {
         <ErrorLine error={interests.error} />
         {interests.isPending && <p className="placeholder">Carregando…</p>}
         {interests.data && items.length === 0 && <p style={{ ...muted, margin: 0 }}>A base está vazia. Adicione um espaço, uma página ou um link.</p>}
-        <ul aria-label="Itens da base" style={list}>
+        <ul aria-label="O que a curadoria lê" style={list}>
           {items.map((it) => <InterestRow key={it.id} it={it} projects={projects} reading={reading(it)} />)}
         </ul>
       </section>

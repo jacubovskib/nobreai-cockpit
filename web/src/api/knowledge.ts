@@ -158,19 +158,24 @@ export const useKnowledgeStatus = () =>
 export const useKnowledgeInterests = () =>
   useQuery({ queryKey: ['knowledge', 'interests'], queryFn: () => get<KnowledgeInterest[]>('/api/knowledge/interests') })
 
-// Os espaços vêm do Confluence (até 25 s na fila do daemon): só com o
-// formulário de espaço aberto.
-export const useKnowledgeSpaces = (enabled: boolean) =>
-  useQuery({ queryKey: ['knowledge', 'spaces'], queryFn: () => get<KnowledgeSpace[]>('/api/knowledge/spaces'), enabled, retry: false })
+// Os espaços e a busca por título vão ao Confluence e esperam na fila do
+// daemon atrás da atualização (até 25 s). staleTime 'static': nem o stream
+// (knowledge, config) nem a volta do foco os pedem de novo, só o refetch
+// explícito; gcTime 0: o formulário reaberto lê de novo.
+const confluenceLookup = { staleTime: 'static', gcTime: 0, retry: false } as const
 
-// Até 10 páginas pelo título, para escolher a página com as filhas. Também
-// vai ao Confluence: só com o título enviado (não a cada tecla).
+// Os espaços, só com o formulário de espaço aberto.
+export const useKnowledgeSpaces = (enabled: boolean) =>
+  useQuery({ queryKey: ['knowledge', 'spaces'], queryFn: () => get<KnowledgeSpace[]>('/api/knowledge/spaces'), enabled, ...confluenceLookup })
+
+// Até 10 páginas pelo título, para escolher a página com as filhas: só com o
+// título enviado (não a cada tecla).
 export const useKnowledgePages = (title: string) =>
   useQuery({
     queryKey: ['knowledge', 'pages', title],
     queryFn: () => get<KnowledgePage[]>(`/api/knowledge/pages?title=${encodeURIComponent(title)}`),
     enabled: title.trim() !== '',
-    retry: false,
+    ...confluenceLookup,
   })
 
 export const useKnowledgeSweeps = () =>

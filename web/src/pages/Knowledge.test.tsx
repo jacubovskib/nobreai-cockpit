@@ -1,24 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AppRoutes } from '../app/routes'
-import { hhmm } from '../api/knowledge'
-
-type Reply = unknown
-function mock(routes: Record<string, Reply>) {
-  const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
-    const m = init?.method ?? 'GET'
-    const r = routes[`${m} ${url}`] ?? (m === 'GET' ? routes[url] : undefined)
-    if (r === undefined) return new Response('{}', { status: 404 })
-    if (r && typeof r === 'object' && 'status' in r && 'body' in r) {
-      const o = r as { status: number; body: unknown }
-      return new Response(JSON.stringify(o.body), { status: o.status })
-    }
-    return new Response(JSON.stringify(r), { status: 200 })
-  })
-  vi.stubGlobal('fetch', fn)
-  return fn
-}
+import { COPIED_MS } from './knowledge/SourceFooter'
+import { gets, mockApi as mock, reply } from './knowledge/testutil'
 
 function Where() {
   const loc = useLocation()
@@ -36,7 +21,8 @@ function renderAt(path: string) {
 
 afterEach(() => vi.unstubAllGlobals())
 
-const finished = '2026-12-03T10:42:00Z'
+// 10:42 no fuso de quem roda o teste: a tela mostra a hora local.
+const finished = new Date(2026, 11, 3, 10, 42).toISOString()
 const status = (o: object = {}) => ({
   agent: 'claude', agent_bin: '/usr/bin/claude', installed: ['claude'], kiro_asks: true,
   connection: { site: 'https://exemplo.atlassian.net', account: 'Pessoa', state: 'ok', since: finished },
@@ -76,13 +62,13 @@ describe('Second Brain', () => {
   it('o pé mostra a fonte conectada', async () => {
     mock(base(status()))
     renderAt('/conhecimento')
-    expect(await screen.findByText(`Confluence · pela API · atualizado às ${hhmm(finished)} · 1.234 páginas`)).toBeInTheDocument()
+    expect(await screen.findByText('Confluence · pela API · atualizado às 10:42 · 1.234 páginas')).toBeInTheDocument()
   })
 
   it('o pé mostra sem conexão desde', async () => {
     mock(base(status({ connection: { site: 'https://exemplo.atlassian.net', account: 'Pessoa', state: 'sem_conexao', since: finished } })))
     renderAt('/conhecimento')
-    expect(await screen.findByText(`Confluence: sem conexão desde ${hhmm(finished)}`)).toBeInTheDocument()
+    expect(await screen.findByText('Confluence: sem conexão desde 10:42')).toBeInTheDocument()
   })
 
   it('o pé mostra a faixa de login com o comando e Verificar de novo', async () => {
@@ -90,10 +76,43 @@ describe('Second Brain', () => {
     renderAt('/conhecimento')
     expect(await screen.findByText('Confluence: precisa de login')).toBeInTheDocument()
     expect(screen.getByText('nobre conhecimento login')).toBeInTheDocument()
-    const n = () => fn.mock.calls.filter(([u]) => u === '/api/knowledge/status').length
+    const n = () => gets(fn, '/api/knowledge/status')
     const before = n()
     fireEvent.click(screen.getByRole('button', { name: 'Verificar de novo' }))
     await waitFor(() => expect(n()).toBeGreaterThan(before))
+  })
+
+  describe('copiar o comando de login', () => {
+    const noCreds = () => base(status({ connection: { site: '', account: '', state: 'sem_credencial', since: null } }))
+    const clip = (writeText: () => Promise<void>) =>
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn(writeText) }, configurable: true })
+    afterEach(() => {
+      vi.useRealTimers()
+      Reflect.deleteProperty(navigator, 'clipboard')
+    })
+
+    it('copia, anuncia e volta a "Copiar" depois de 2 s', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      clip(async () => {})
+      mock(noCreds())
+      renderAt('/conhecimento')
+      fireEvent.click(await screen.findByRole('button', { name: 'Copiar' }))
+      expect(await screen.findByRole('button', { name: 'Copiado' })).toBeInTheDocument()
+      expect(screen.getByText('Comando copiado.')).toHaveAttribute('role', 'status')
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith('nobre conhecimento login')
+      act(() => { vi.advanceTimersByTime(COPIED_MS) })
+      expect(await screen.findByRole('button', { name: 'Copiar' })).toBeInTheDocument()
+      expect(screen.queryByText('Comando copiado.')).not.toBeInTheDocument()
+    })
+
+    it('sem a área de transferência, diz para digitar', async () => {
+      clip(async () => { throw new Error('negado') })
+      mock(noCreds())
+      renderAt('/conhecimento')
+      fireEvent.click(await screen.findByRole('button', { name: 'Copiar' }))
+      expect(await screen.findByText('Não foi possível copiar; digite o comando no terminal.')).toHaveAttribute('role', 'status')
+      expect(screen.getByRole('button', { name: 'Copiar' })).toBeInTheDocument()
+    })
   })
 
   it('token recusado também pede login', async () => {
@@ -103,13 +122,13 @@ describe('Second Brain', () => {
   })
 
   it('o 503 mostra que o daemon não tem o Second Brain', async () => {
-    mock(base({ status: 503, body: { error: 'o Second Brain não está disponível neste daemon' } }))
+    mock(base(reply(503, { error: 'o Second Brain não está disponível neste daemon' })))
     renderAt('/conhecimento')
     expect(await screen.findByText('O Second Brain não está disponível neste daemon.')).toBeInTheDocument()
   })
 
   it('outro erro do estado (arquivo aberto) mostra a mensagem do daemon', async () => {
-    mock(base({ status: 412, body: { error: 'confluence.json com permissão aberta; rode chmod 600 /c/confluence.json' } }))
+    mock(base(reply(412, { error: 'confluence.json com permissão aberta; rode chmod 600 /c/confluence.json' })))
     renderAt('/conhecimento')
     expect(await screen.findByText(/rode chmod 600 \/c\/confluence\.json/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Verificar de novo' })).toBeInTheDocument()

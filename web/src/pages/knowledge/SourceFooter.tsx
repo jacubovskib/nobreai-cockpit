@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { hhmm, knowledgeOff, pagesText, useKnowledgeStatus, type KnowledgeStatus } from '../../api/knowledge'
 import { btn, errText, muted } from '../card/shared'
@@ -16,10 +16,18 @@ function connectedText(st: KnowledgeStatus): string {
   return parts.join(' · ')
 }
 
+// COPIED_MS: quanto tempo o "Copiado" fica no botão antes de voltar a "Copiar".
+export const COPIED_MS = 2000
+
 // O token nunca é digitado na web: o login é pelo terminal, e a faixa dá o
-// comando para copiar.
+// comando para copiar. O resultado da cópia é anunciado (role="status").
 function LoginBand({ refused }: { refused: boolean }) {
   const [copied, setCopied] = useState<'ok' | 'fail' | null>(null)
+  useEffect(() => {
+    if (copied !== 'ok') return
+    const t = setTimeout(() => setCopied(null), COPIED_MS)
+    return () => clearTimeout(t)
+  }, [copied])
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(LOGIN_CMD)
@@ -30,20 +38,23 @@ function LoginBand({ refused }: { refused: boolean }) {
   }
   return (
     <>
-      <strong style={{ color: 'var(--warn)', fontWeight: 500 }}>Confluence: precisa de login</strong>
+      <strong role="status" style={{ color: 'var(--warn)', fontWeight: 500 }}>Confluence: precisa de login</strong>
       {refused && <span style={muted}>O Confluence recusou o token guardado.</span>}
       <span style={muted}>No terminal:</span>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         <code className="mono">{LOGIN_CMD}</code>
         <button type="button" style={{ ...btn, minHeight: 32 }} onClick={copy}>{copied === 'ok' ? 'Copiado' : 'Copiar'}</button>
       </div>
-      {copied === 'fail' && <span role="status" style={{ ...muted, color: 'var(--warn)' }}>Não foi possível copiar; digite o comando no terminal.</span>}
+      <span role="status" aria-live="polite" style={{ ...muted, color: copied === 'fail' ? 'var(--warn)' : 'var(--ok)' }}>
+        {copied === 'ok' ? 'Comando copiado.' : copied === 'fail' ? 'Não foi possível copiar; digite o comando no terminal.' : ''}
+      </span>
     </>
   )
 }
 
 // O pé do trilho: o estado da fonte, a faixa de login ou o aviso de que o
-// daemon não tem o Second Brain.
+// daemon não tem o Second Brain. Só a linha do estado é anunciada; os botões
+// ficam fora do role="status".
 export function SourceFooter() {
   const qc = useQueryClient()
   const status = useKnowledgeStatus()
@@ -53,14 +64,14 @@ export function SourceFooter() {
         onClick={() => qc.invalidateQueries({ queryKey: ['knowledge', 'status'] })}>Verificar de novo</button>
     </div>
   )
-  if (status.isPending) return <div style={box} aria-live="polite"><span style={muted}>verificando a fonte…</span></div>
+  if (status.isPending) return <div style={box}><span role="status" style={muted}>verificando a fonte…</span></div>
   if (status.isError) {
     if (knowledgeOff(status.error)) {
-      return <div role="status" style={box}><span style={muted}>O Second Brain não está disponível neste daemon.</span></div>
+      return <div style={box}><span role="status" style={muted}>O Second Brain não está disponível neste daemon.</span></div>
     }
     return (
-      <div role="status" style={box}>
-        <span style={{ color: 'var(--warn)' }}>Confluence: {errText(status.error)}</span>
+      <div style={box}>
+        <span role="status" style={{ color: 'var(--warn)' }}>Confluence: {errText(status.error)}</span>
         {again}
       </div>
     )
@@ -68,14 +79,14 @@ export function SourceFooter() {
   const st = status.data
   const c = st.connection
   if (c.state === 'sem_credencial' || c.state === 'token_recusado') {
-    return <div role="status" style={box}><LoginBand refused={c.state === 'token_recusado'} />{again}</div>
+    return <div style={box}><LoginBand refused={c.state === 'token_recusado'} />{again}</div>
   }
   if (c.state === 'sem_conexao') {
     return (
-      <div role="status" style={box}>
-        <span style={{ color: 'var(--warn)' }}>{c.since ? `Confluence: sem conexão desde ${hhmm(c.since)}` : 'Confluence: sem conexão'}</span>
+      <div style={box}>
+        <span role="status" style={{ color: 'var(--warn)' }}>{c.since ? `Confluence: sem conexão desde ${hhmm(c.since)}` : 'Confluence: sem conexão'}</span>
       </div>
     )
   }
-  return <div role="status" style={box}><span style={muted}>{connectedText(st)}</span></div>
+  return <div style={box}><span role="status" style={muted}>{connectedText(st)}</span></div>
 }

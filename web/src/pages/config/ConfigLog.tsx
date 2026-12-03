@@ -61,11 +61,12 @@ export function logPhrase(e: ConfigLogEntry, projects: Project[]): string {
     case 'knowledge_logout':
       return `Logout do Confluence${knowledgeSite(d)}`
     case 'knowledge_interest_added':
-      return `Entrou na base do Second Brain: ${knowledgeItem(d)} (${knowledgeScope(d, projects)})`
+      // O escopo antes do item: o item pode terminar em parênteses ("link colado (página 12)").
+      return `Entrou na base do Second Brain (${knowledgeScope(d, projects)}): ${knowledgeItem(d)}`
     case 'knowledge_interest_removed': {
       const n = typeof d.pages === 'number' ? d.pages : 0
       const left = n === 1 ? '1 página saiu' : `${n.toLocaleString('pt-BR')} páginas saíram`
-      return `Saiu da base do Second Brain: ${knowledgeItem(d)}; ${left} da curadoria`
+      return `Saiu da base do Second Brain (${knowledgeScope(d, projects)}): ${knowledgeItem(d)}; ${left} da curadoria`
     }
     case 'knowledge_wiped': {
       const host = siteHost(str(d.site))

@@ -2,24 +2,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { KnowledgeSettings } from './KnowledgeSettings'
 import type { Settings } from '../../api/types'
+import { bodies, mockApi, reply } from '../knowledge/testutil'
 
-type Reply = unknown
-function mock(put: Reply) {
-  const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
-    if (url === '/api/settings' && init?.method === 'PUT') {
-      if (put && typeof put === 'object' && 'status' in put && 'body' in put) {
-        const o = put as { status: number; body: unknown }
-        return new Response(JSON.stringify(o.body), { status: o.status })
-      }
-      return new Response(JSON.stringify(put), { status: 200 })
-    }
-    return new Response('{}', { status: 404 })
-  })
-  vi.stubGlobal('fetch', fn)
-  return fn
-}
-const puts = (fn: ReturnType<typeof mock>) =>
-  fn.mock.calls.filter(([u, i]) => u === '/api/settings' && i?.method === 'PUT').map(([, i]) => JSON.parse(i?.body ?? '{}'))
+const mock = (put: unknown) => mockApi({ 'PUT /api/settings': put })
+const puts = (fn: ReturnType<typeof mock>) => bodies(fn, 'PUT', '/api/settings')
 
 function show(s: Partial<Settings>) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -64,7 +50,7 @@ describe('KnowledgeSettings', () => {
   })
 
   it('o 400 do daemon aparece na ErrorLine', async () => {
-    mock({ status: 400, body: { error: 'knowledge_sweep_minutes deve ficar entre 15 e 1440' } })
+    mock(reply(400, { error: 'knowledge_sweep_minutes deve ficar entre 15 e 1440' }))
     show(settings)
     fireEvent.change(screen.getByRole('textbox', { name: 'Atualizar a curadoria a cada (minutos)' }), { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar Second Brain' }))

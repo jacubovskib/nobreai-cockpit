@@ -12,7 +12,8 @@ const parseInt10 = (s: string) => (s.trim() === '' ? NaN : Number(s.trim().repla
 const parseDec = (s: string) => (s.trim() === '' ? NaN : Number(s.trim().replace(',', '.')))
 const showDec = (n: number) => String(n).replace('.', ',')
 
-type KnowledgeFields = Pick<Settings, 'knowledge_agent' | 'knowledge_sweep_minutes' | 'knowledge_max_pages' | 'knowledge_go_to_source' | 'knowledge_model' | 'knowledge_max_usd'>
+// O salvar manda sempre os seis.
+type KnowledgeFields = Required<Pick<Settings, 'knowledge_agent' | 'knowledge_sweep_minutes' | 'knowledge_max_pages' | 'knowledge_go_to_source' | 'knowledge_model' | 'knowledge_max_usd'>>
 
 // Seção "Second Brain" da Configuração. Os limites são conferidos pelo
 // daemon (validateKnowledgeSettings): o 400 aparece na linha de erro. Os

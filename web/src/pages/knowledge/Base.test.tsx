@@ -2,31 +2,14 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Base } from './Base'
-
-type Reply = unknown
-function mock(routes: Record<string, Reply>) {
-  const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
-    const m = init?.method ?? 'GET'
-    const r = routes[`${m} ${url}`] ?? (m === 'GET' ? routes[url] : undefined)
-    if (r === undefined) return new Response('{}', { status: 404 })
-    if (r && typeof r === 'object' && 'status' in r && 'body' in r) {
-      const o = r as { status: number; body: unknown }
-      return new Response(JSON.stringify(o.body), { status: o.status })
-    }
-    return new Response(JSON.stringify(r), { status: 200 })
-  })
-  vi.stubGlobal('fetch', fn)
-  return fn
-}
-const calls = (fn: ReturnType<typeof mock>, method: string, url: string) =>
-  fn.mock.calls.filter(([u, i]) => u === url && (i?.method ?? 'GET') === method).map(([, i]) => JSON.parse(i?.body ?? '{}'))
+import { bodies as calls, gets, mockApi as mock, reply } from './testutil'
 
 function wrap(at = '/conhecimento/base?projeto=3') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}><Base /></MemoryRouter></QueryClientProvider>)
 }
 afterEach(() => vi.unstubAllGlobals())
-const items = async () => within(await screen.findByRole('list', { name: 'Itens da base' })).findAllByRole('listitem')
+const items = async () => within(await screen.findByRole('list', { name: 'O que a curadoria lê' })).findAllByRole('listitem')
 
 const at = '2026-12-03T10:42:00Z'
 const projects = [{ id: 3, name: 'loja', path: '/w/loja', capture: true, parent_id: null, kind: 'repo' }]
@@ -39,10 +22,10 @@ const interest = (o: object = {}) => ({
   id: 7, source_id: 1, project_id: null, kind: 'espaco', value: 'ENG', space_key: '', origin: 'base', status: 'ativo',
   title: 'Engenharia', reason: '', page_count: 312, over_limit: 0, last_full_at: at, last_error: '', created_at: at, ...o,
 })
-const routes = (o: Record<string, Reply> = {}) => ({
+const routes = (o: Record<string, unknown> = {}) => ({
   '/api/projects': projects, '/api/knowledge/status': status, '/api/knowledge/interests': [interest()], '/api/knowledge/sweeps': [],
   '/api/knowledge/spaces': [{ key: 'ENG', name: 'Engenharia' }, { key: 'OPS', name: 'Operações' }],
-  'POST /api/knowledge/interests': { status: 201, body: interest({ id: 8 }) },
+  'POST /api/knowledge/interests': reply(201, interest({ id: 8 })),
   ...o,
 })
 
@@ -87,12 +70,12 @@ describe('Base', () => {
     const sel = await screen.findByRole('combobox', { name: 'Espaço' })
     await screen.findByRole('option', { name: 'ENG · Engenharia' })
     fireEvent.change(sel, { target: { value: 'ENG' } })
-    const lists = () => fn.mock.calls.filter(([u]) => u === '/api/knowledge/interests').length
+    const lists = () => gets(fn, '/api/knowledge/interests')
     const before = lists()
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar à base' }))
     await waitFor(() => expect(screen.queryByRole('form', { name: 'Adicionar à base' })).not.toBeInTheDocument())
     expect(lists()).toBeGreaterThan(before)
-    expect(fn.mock.calls.filter(([u]) => u === '/api/knowledge/spaces')).toHaveLength(1)
+    expect(gets(fn, '/api/knowledge/spaces')).toBe(1)
   })
 
   it('sem filtro de projeto, o item vale para todos', async () => {
@@ -139,8 +122,9 @@ describe('Base', () => {
     }))
     wrap()
     const row = (await items())[0]
-    fireEvent.click(within(row).getByRole('button', { name: 'Tirar Engenharia' }))
-    expect(await screen.findByText('312 páginas saem da curadoria')).toBeInTheDocument()
+    fireEvent.click(within(row).getByRole('button', { name: 'Tirar Engenharia da base' }))
+    expect(await screen.findByText('312 páginas saem da curadoria')).toHaveAttribute('role', 'status')
+    expect(screen.getByRole('button', { name: 'Tirar da base' })).toHaveFocus()
     expect(calls(fn, 'DELETE', '/api/knowledge/interests/7?dry_run=1')).toHaveLength(1)
     expect(calls(fn, 'DELETE', '/api/knowledge/interests/7')).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'Tirar da base' }))
@@ -149,7 +133,7 @@ describe('Base', () => {
 
   it('o 400 do link de outro site aparece na ErrorLine', async () => {
     const fn = mock(routes({
-      'POST /api/knowledge/interests': { status: 400, body: { error: 'o link não é do site https://exemplo.atlassian.net' } },
+      'POST /api/knowledge/interests': reply(400, { error: 'o link não é do site https://exemplo.atlassian.net' }),
     }))
     wrap()
     fireEvent.click(await screen.findByRole('button', { name: 'Adicionar' }))
@@ -180,6 +164,52 @@ describe('Base', () => {
     expect(btn).toBeEnabled()
     fireEvent.click(btn)
     await waitFor(() => expect(calls(fn, 'DELETE', '/api/knowledge?confirm=exemplo.atlassian.net')).toHaveLength(1))
+  })
+
+  it('Buscar de novo com o mesmo título busca de novo', async () => {
+    const fn = mock(routes({ '/api/knowledge/pages?title=Arquitetura': [{ id: '12', title: 'Arquitetura', space_key: 'ENG' }] }))
+    wrap()
+    fireEvent.click(await screen.findByRole('button', { name: 'Adicionar' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Página com as filhas' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Link ou título da página' }), { target: { value: 'Arquitetura' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
+    await screen.findByRole('button', { name: 'Escolher Arquitetura (ENG)' })
+    expect(gets(fn, '/api/knowledge/pages?title=Arquitetura')).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
+    await waitFor(() => expect(gets(fn, '/api/knowledge/pages?title=Arquitetura')).toBe(2))
+  })
+
+  it('o 409 de item repetido aparece na ErrorLine', async () => {
+    mock(routes({ 'POST /api/knowledge/interests': reply(409, { error: 'isso já está na base' }) }))
+    wrap()
+    fireEvent.click(await screen.findByRole('button', { name: 'Adicionar' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Colar link' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Link da página' }), { target: { value: 'https://exemplo.atlassian.net/wiki/spaces/ENG/pages/12/A' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar à base' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('isso já está na base')
+    expect(screen.getByRole('form', { name: 'Adicionar à base' })).toBeInTheDocument()
+  })
+
+  it('no modo demo (503 no estado e nos espaços) a lista aparece e Apagar fica desligado', async () => {
+    const off = reply(503, { error: 'o Second Brain não está disponível neste daemon' })
+    mock(routes({ '/api/knowledge/status': off, '/api/knowledge/spaces': off }))
+    wrap()
+    expect((await items())[0]).toHaveTextContent('Engenharia')
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('o Second Brain não está disponível neste daemon')
+    expect(screen.getByRole('combobox', { name: 'Espaço' })).toBeDisabled()
+    const box = screen.getByRole('textbox', { name: 'Digite o site para confirmar' })
+    fireEvent.change(box, { target: { value: 'exemplo.atlassian.net' } })
+    expect(screen.getByRole('button', { name: 'Apagar a curadoria' })).toBeDisabled()
+  })
+
+  it('Apagar a curadoria fica desligado enquanto o estado não chega', async () => {
+    mock(routes())
+    wrap()
+    const box = screen.getByRole('textbox', { name: 'Digite o site para confirmar' })
+    fireEvent.change(box, { target: { value: 'exemplo.atlassian.net' } })
+    expect(screen.getByRole('button', { name: 'Apagar a curadoria' })).toBeDisabled()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apagar a curadoria' })).toBeEnabled())
   })
 
   it('a ajuda diz o que fica na máquina e o que o make uninstall não apaga', async () => {
