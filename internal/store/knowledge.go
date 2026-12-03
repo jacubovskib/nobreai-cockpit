@@ -916,6 +916,31 @@ func projectDocsTx(q querier, projectID int64) ([]int64, error) {
 	return ids, rows.Err()
 }
 
+// dropUnlinkedTx apaga, dentre os dados, os documentos que ficaram sem
+// nenhum item, em qualquer estado, menos os de origem busca: a regra do
+// RemoveInterest, para quando os itens saem por cascata.
+func dropUnlinkedTx(tx querier, docIDs []int64) error {
+	for _, id := range docIDs {
+		var drop bool
+		err := tx.QueryRow(`SELECT origin <> 'busca'
+			AND NOT EXISTS (SELECT 1 FROM knowledge_document_interests WHERE document_id = d.id)
+			FROM knowledge_documents d WHERE id = ?`, id).Scan(&drop)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if !drop {
+			continue
+		}
+		if err := deleteDocTx(tx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // dropUncoveredTx é o DropUncovered dentro de uma transação.
 func dropUncoveredTx(tx querier, docIDs []int64) (removed int, err error) {
 	for _, id := range docIDs {

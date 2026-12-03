@@ -1166,8 +1166,8 @@ func TestReviewRemoveFromReviewAndGone(t *testing.T) {
 }
 
 // Página que saiu de todos os itens sai da curadoria: apagar o projeto leva os
-// itens dele por cascata, e a página que só eles cobriam sai junto, com os
-// blocos e as linhas do FTS. A coberta também por um item global fica, e a da
+// itens dele por cascata, e a página que só eles cobriam sai junto, em
+// qualquer estado (como no RemoveInterest), com os blocos e as linhas do FTS. A coberta também por um item global fica, e a da
 // busca sem item segue o próprio ciclo.
 func TestDeleteProjectDropsOrphanPages(t *testing.T) {
 	e := newKEnv(t)
@@ -1180,12 +1180,21 @@ func TestDeleteProjectDropsOrphanPages(t *testing.T) {
 	orphan := e.apply(e.input("1", 1, "Só do projeto", kBlocks("zebraorfa texto do projeto"), "base", only.ID), kNow, ApplyNovo)
 	shared := e.apply(e.input("2", 1, "Também global", kBlocks("girafacompartilhada texto"), "base", only.ID, global.ID), kNow, ApplyNovo)
 	search := e.apply(e.input("3", 1, "Da busca", kBlocks("lontrabusca texto"), "busca"), kNow, ApplyParaRevisar)
+	// A sumida e a recusada do projeto saem também, como no RemoveInterest.
+	gone := e.apply(e.input("4", 1, "Sumida", kBlocks("texto sumido"), "base", only.ID), kNow, ApplyNovo)
+	if err := e.s.MarkGone(gone, domain.GoneNaoExiste, kNow); err != nil {
+		t.Fatal(err)
+	}
+	refused := e.apply(e.input("5", 1, "Recusada", kBlocks("texto recusado"), "base", only.ID), kNow, ApplyNovo)
+	e.review(refused, "tirar")
 
 	if err := e.s.DeleteProject(p.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := e.s.GetDocument(orphan); !errors.Is(err, ErrNotFound) {
-		t.Errorf("a página só do projeto ficou: %v", err)
+	for name, id := range map[string]int64{"só do projeto": orphan, "sumida": gone, "recusada": refused} {
+		if _, _, _, err := e.s.GetDocument(id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("a página %s ficou: %v", name, err)
+		}
 	}
 	var n int
 	if err := e.s.DB.QueryRow(`SELECT count(*) FROM knowledge_blocks WHERE document_id = ?`, orphan).Scan(&n); err != nil || n != 0 {

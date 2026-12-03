@@ -144,7 +144,8 @@ func (s *Store) DeleteProject(id int64) error {
 	}
 	defer tx.Rollback()
 	// Os itens do Second Brain do projeto saem por cascata; as páginas que só
-	// eles cobriam saem da curadoria junto (com os blocos e o FTS).
+	// eles cobriam saem da curadoria junto, em qualquer estado, como no
+	// RemoveInterest (com os blocos e o FTS). A da busca segue o próprio ciclo.
 	docs, err := projectDocsTx(tx, id)
 	if err != nil {
 		return err
@@ -156,7 +157,7 @@ func (s *Store) DeleteProject(id int64) error {
 	if err := requireAffected(res); err != nil {
 		return err
 	}
-	if _, err := dropUncoveredTx(tx, docs); err != nil {
+	if err := dropUnlinkedTx(tx, docs); err != nil {
 		return err
 	}
 	return tx.Commit()
