@@ -25,6 +25,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/integration"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
+	"github.com/nobretech/nobreai-cockpit/internal/knowledge/confluence"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
 	"github.com/nobretech/nobreai-cockpit/internal/proc"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
@@ -189,6 +190,14 @@ func run(dbPath string, seedDemo bool) error {
 			}}
 		apiTeam = syncer
 	}
+	// Agendador da curadoria do Confluence: o modo demo não varre. Um
+	// cliente só para o daemon (SharedSource), refeito quando o login muda.
+	var sweeper *knowledge.Sweeper
+	if !seedDemo {
+		shared := &knowledge.SharedSource{CredsPath: knowledge.DefaultCredsPath(),
+			NewSource: func(c knowledge.Creds) knowledge.Source { return confluence.New(c) }}
+		sweeper = &knowledge.Sweeper{St: st, Source: shared.Get, Now: time.Now, Publish: hub.Publish, Logf: log.Printf}
+	}
 	handler := api.New(st, api.Deps{
 		Team:        apiTeam,
 		Integration: integ,
@@ -215,6 +224,15 @@ func run(dbPath string, seedDemo bool) error {
 	// disputar os cursores do daemon real.
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		return err
+	}
+	// Com a porta nossa, nenhum outro nobred usa este banco: a varredura ou
+	// a pergunta que o daemon anterior deixou no meio fecha com erro, antes
+	// de qualquer laço (inclusive no modo demo).
+	if err := st.FailRunningSweeps(time.Now()); err != nil {
+		return err
+	}
+	if err := st.FailRunningAsks(time.Now()); err != nil {
 		return err
 	}
 
@@ -261,6 +279,14 @@ func run(dbPath string, seedDemo bool) error {
 			syncer.Run(ctx)
 		}()
 		defer func() { stop(); <-teamDone }()
+	}
+	if sweeper != nil {
+		sweepDone := make(chan struct{})
+		go func() {
+			defer close(sweepDone)
+			sweeper.Run(ctx)
+		}()
+		defer func() { stop(); <-sweepDone }()
 	}
 	go monitor.Sampler.Run(ctx, 5*time.Second)
 	go monitor.Meter.Run(ctx)
