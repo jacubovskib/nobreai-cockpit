@@ -1,10 +1,12 @@
 package knowledge
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -99,9 +101,12 @@ func TestParseClaudeCost(t *testing.T) {
 func TestParseKiroLastBlock(t *testing.T) {
 	out := "Vou responder.\n```json\n{\"situacao\":\"sem_resultado\",\"resposta\":\"primeiro\",\"citacoes\":[]}\n```\n" +
 		"Corrigindo:\n\x1b[32m```json\n{\"situacao\":\"ok\",\"resposta\":\"O deploy é às sextas [1].\",\"citacoes\":[{\"n\":1,\"bloco\":\"b12\"}]}\n```\x1b[0m\n"
-	a, err := ParseKiro([]byte(out))
+	a, cost, err := ParseKiro([]byte(out))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cost != "" {
+		t.Fatalf("modo texto não tem créditos: %q", cost)
 	}
 	if a.Situacao != "ok" || a.Resposta != "O deploy é às sextas [1]." || len(a.Citacoes) != 1 || a.Citacoes[0].Bloco != "b12" {
 		t.Fatalf("resposta = %+v", a)
@@ -115,7 +120,7 @@ func TestParseKiroNoBlock(t *testing.T) {
 		"json inválido":   "```json\n{situacao: ok}\n```",
 		"situacao errada": "```json\n{\"situacao\":\"sim\",\"resposta\":\"x\",\"citacoes\":[]}\n```",
 	} {
-		if _, err := ParseKiro([]byte(out)); !errors.Is(err, ErrFormat) {
+		if _, _, err := ParseKiro([]byte(out)); !errors.Is(err, ErrFormat) {
 			t.Fatalf("%s: err = %v", name, err)
 		}
 	}
@@ -155,5 +160,91 @@ func TestValidateNoCitation(t *testing.T) {
 	}
 	if _, _, dropped, _ := Validate(Answer{Situacao: "ok", Citacoes: []Citacao{{N: 0, Bloco: "b1"}}}, sent); dropped != 1 {
 		t.Fatal("n < 1 é descartado")
+	}
+}
+
+// As saídas reais do kiro-cli 3.6.2 com --output-format stream-json
+// (Tarefa 15, anonimizadas): resposta ok, citações válidas e créditos.
+func TestParseKiroRecorded(t *testing.T) {
+	files, err := filepath.Glob("testdata/kiro_stream_*.jsonl")
+	if err != nil || len(files) != 3 {
+		t.Fatalf("gravações = %v, %v", files, err)
+	}
+	sent := map[string]int64{"b1": 11, "b2": 12}
+	for _, f := range files {
+		out, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, cost, err := ParseKiro(out)
+		if err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+		if a.Situacao != "ok" || a.Resposta == "" {
+			t.Fatalf("%s: resposta = %+v", f, a)
+		}
+		_, cits, dropped, noCitation := Validate(a, sent)
+		if dropped != 0 || noCitation || len(cits) == 0 {
+			t.Fatalf("%s: citações %+v, descartadas %d", f, a.Citacoes, dropped)
+		}
+		credits, ok := strings.CutSuffix(cost, " crédito")
+		if !ok || !regexp.MustCompile(`^\d+,\d\d$`).MatchString(credits) || credits == "0,00" {
+			t.Fatalf("%s: custo = %q", f, cost)
+		}
+	}
+}
+
+// kiroLine monta uma linha do stream-json.
+func kiroLine(typ string, data any) string {
+	b, _ := json.Marshal(map[string]any{"type": typ, "data": data})
+	return string(b) + "\n"
+}
+
+func kiroDone(status, stop, text string, truncated bool) string {
+	return kiroLine("runFinished", map[string]any{"status": status, "stopReason": stop, "finalText": text, "finalTextTruncated": truncated})
+}
+
+const kiroOKText = "Texto.\n```json\n{\"situacao\":\"ok\",\"resposta\":\"Sexta [1].\",\"citacoes\":[{\"n\":1,\"bloco\":\"b1\"}]}\n```"
+
+func TestParseKiroStream(t *testing.T) {
+	meter := func(v float64, unit string) string {
+		return kiroLine("metadata", map[string]any{"meteringUsage": []any{map[string]any{"value": v, "unit": unit}}})
+	}
+	// Créditos: soma de todos os metadata em credit; a última runFinished vale.
+	out := kiroLine("runStarted", map[string]any{}) + "lixo que não é JSON\n" + meter(0.02, "credit") + meter(9, "token") +
+		kiroDone("success", "end_turn", "```json\n{\"situacao\":\"sem_resultado\",\"resposta\":\"x\",\"citacoes\":[]}\n```", false) +
+		meter(0.031, "credit") + kiroDone("success", "end_turn", kiroOKText, false)
+	a, cost, err := ParseKiro([]byte(out))
+	if err != nil || a.Situacao != "ok" || a.Resposta != "Sexta [1]." || cost != "0,05 crédito" {
+		t.Fatalf("stream = %+v, %q, %v", a, cost, err)
+	}
+	// Sem metadata: custo vazio ("créditos não medidos").
+	if _, cost, err := ParseKiro([]byte(kiroDone("success", "end_turn", kiroOKText, false))); err != nil || cost != "" {
+		t.Fatalf("sem metadata: %q, %v", cost, err)
+	}
+	// Sem sucesso: erro com o motivo, e o custo continua.
+	_, cost, err = ParseKiro([]byte(meter(0.01, "credit") + kiroDone("error", "max_tokens", "", false)))
+	if err == nil || errors.Is(err, ErrFormat) || !strings.Contains(err.Error(), "max_tokens") || cost != "0,01 crédito" {
+		t.Fatalf("sem sucesso: %q, %v", cost, err)
+	}
+	for name, out := range map[string]string{
+		"texto cortado":   kiroDone("success", "end_turn", kiroOKText, true),
+		"sem runFinished": meter(0.01, "credit"),
+		"sem bloco":       kiroDone("success", "end_turn", "Só texto.", false),
+	} {
+		if _, _, err := ParseKiro([]byte(out)); !errors.Is(err, ErrFormat) {
+			t.Fatalf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestCreditsCost(t *testing.T) {
+	for v, want := range map[float64]string{
+		0.0358: "0,04 crédito", 0.05: "0,05 crédito", 1: "1,00 crédito", 1.994: "1,99 crédito",
+		1.996: "2,00 créditos", 2.5: "2,50 créditos", 12.346: "12,35 créditos",
+	} {
+		if got := creditsCost(v); got != want {
+			t.Errorf("creditsCost(%v) = %q, quero %q", v, got, want)
+		}
 	}
 }

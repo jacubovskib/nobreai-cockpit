@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -193,15 +194,111 @@ var (
 	jsonFence = regexp.MustCompile("(?s)```json[ \t]*\r?\n(.*?)```")
 )
 
-// ParseKiro lê o último bloco ```json … ``` do texto do Kiro (sem as cores do
-// terminal). Sem bloco completo, ou com ele fora do formato, ErrFormat.
-func ParseKiro(out []byte) (Answer, error) {
-	text := ansiEscape.ReplaceAll(out, nil)
+// kiroEvent é uma linha do kiro-cli --output-format stream-json.
+type kiroEvent struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+// kiroFinished é o dado do evento runFinished.
+type kiroFinished struct {
+	Status             string `json:"status"`
+	StopReason         string `json:"stopReason"`
+	FinalText          string `json:"finalText"`
+	FinalTextTruncated bool   `json:"finalTextTruncated"`
+}
+
+// kiroMetadata é o dado do evento metadata, com o consumo da execução.
+type kiroMetadata struct {
+	MeteringUsage []struct {
+		Value float64 `json:"value"`
+		Unit  string  `json:"unit"`
+	} `json:"meteringUsage"`
+}
+
+// ParseKiro lê a saída do Kiro. No stream-json (JSON Lines, Tarefa 15):
+//   - a resposta é o último bloco ```json do finalText da última runFinished;
+//     status diferente de success é erro com o stopReason, e o texto cortado
+//     (finalTextTruncated) ou sem bloco é ErrFormat;
+//   - cost é a soma dos meteringUsage em credit de todos os metadata
+//     ("0,04 crédito"); sem nenhum, "" (créditos não medidos). Sai também nos
+//     erros.
+//
+// Sem nenhuma linha de evento (um objeto JSON com type), lê como o modo texto
+// das gravações antigas: o último bloco ```json, sem as cores do terminal, e
+// sem créditos.
+func ParseKiro(out []byte) (a Answer, cost string, err error) {
+	var fin *kiroFinished
+	events, credits, metered := 0, 0.0, false
+	for _, line := range bytes.Split(out, []byte("\n")) {
+		var ev kiroEvent
+		if json.Unmarshal(bytes.TrimSpace(line), &ev) != nil || ev.Type == "" {
+			continue
+		}
+		events++
+		switch ev.Type {
+		case "runFinished":
+			var f kiroFinished
+			if json.Unmarshal(ev.Data, &f) == nil {
+				fin = &f
+			}
+		case "metadata":
+			var m kiroMetadata
+			if json.Unmarshal(ev.Data, &m) != nil {
+				continue
+			}
+			for _, u := range m.MeteringUsage {
+				if u.Unit == "credit" {
+					credits += u.Value
+					metered = true
+				}
+			}
+		}
+	}
+	if events == 0 {
+		a, err = lastFence(ansiEscape.ReplaceAll(out, nil))
+		return a, "", err
+	}
+	if metered {
+		cost = creditsCost(credits)
+	}
+	switch {
+	case fin == nil, fin.FinalTextTruncated && fin.Status == "success":
+		return Answer{}, cost, ErrFormat
+	case fin.Status != "success":
+		why := fin.StopReason
+		if why == "" {
+			why = fin.Status
+		}
+		if why == "" {
+			why = "sem motivo"
+		}
+		return Answer{}, cost, fmt.Errorf("o Kiro não terminou a resposta (%s)", why)
+	}
+	a, err = lastFence([]byte(fin.FinalText))
+	return a, cost, err
+}
+
+// lastFence lê o último bloco ```json … ``` completo do texto; sem bloco, ou
+// com ele fora do formato, ErrFormat.
+func lastFence(text []byte) (Answer, error) {
 	m := jsonFence.FindAllSubmatch(text, -1)
 	if len(m) == 0 {
 		return Answer{}, ErrFormat
 	}
 	return decodeAnswer(m[len(m)-1][1])
+}
+
+// creditsCost formata os créditos com duas casas e vírgula: "0,04 crédito",
+// "2,50 créditos". O plural começa no 2, como em português (0,5 crédito,
+// 1,5 crédito), igual ao "0,4 crédito" da spec.
+func creditsCost(v float64) string {
+	s := strconv.FormatFloat(v, 'f', 2, 64)
+	unit := " crédito"
+	if n, _ := strconv.ParseFloat(s, 64); n >= 2 {
+		unit = " créditos"
+	}
+	return strings.Replace(s, ".", ",", 1) + unit
 }
 
 // Validate confere a resposta contra os blocos mandados (sent: id local →

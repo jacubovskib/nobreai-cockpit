@@ -56,10 +56,11 @@ func TestClaudeArgvBudgetFloor(t *testing.T) {
 }
 
 func TestKiroArgv(t *testing.T) {
-	if got, want := KiroArgv("/x/kiro-cli", "Regras: r", ""), []string{"/x/kiro-cli", "chat", "--v3", "--no-interactive", "Regras: r"}; !slices.Equal(got, want) {
+	base := []string{"/x/kiro-cli", "chat", "--v3", "--no-interactive", "--agent", "nobre-pergunta", "--output-format", "stream-json"}
+	if got, want := KiroArgv("/x/kiro-cli", "Regras: r", ""), append(slices.Clone(base), "Regras: r"); !slices.Equal(got, want) {
 		t.Fatalf("sem modelo = %q", got)
 	}
-	if got, want := KiroArgv("/x/kiro-cli", "Regras: r", "m1"), []string{"/x/kiro-cli", "chat", "--v3", "--no-interactive", "--model", "m1", "Regras: r"}; !slices.Equal(got, want) {
+	if got, want := KiroArgv("/x/kiro-cli", "Regras: r", "m1"), append(slices.Clone(base), "--model", "m1", "Regras: r"); !slices.Equal(got, want) {
 		t.Fatalf("com modelo = %q", got)
 	}
 }

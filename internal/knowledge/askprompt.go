@@ -2,6 +2,8 @@ package knowledge
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -178,12 +180,67 @@ func ClaudeArgv(bin, prompt, model string, maxUSD float64) []string {
 	}
 }
 
-// KiroArgv é o argv do kiro-cli, sem --trust-tools nem --trust-all-tools. O
-// --agent sem ferramentas só entra se a Tarefa 15 confirmar.
+// KiroAgent é o agente do Kiro que a pergunta usa (--agent), gravado em
+// <Dir>/.kiro/agents/ antes de cada execução (writeKiroAgent).
+const KiroAgent = "nobre-pergunta"
+
+// KiroArgv é o argv do kiro-cli: o agente sem ferramentas e a saída em
+// stream-json (JSON Lines, a única que traz os créditos), sem --trust-tools
+// nem --trust-all-tools (Tarefa 15).
 func KiroArgv(bin, prompt, model string) []string {
-	argv := []string{bin, "chat", "--v3", "--no-interactive"}
+	argv := []string{bin, "chat", "--v3", "--no-interactive", "--agent", KiroAgent, "--output-format", "stream-json"}
 	if model != "" {
 		argv = append(argv, "--model", model)
 	}
 	return append(argv, prompt)
+}
+
+// kiroAgentJSON é o agente sem ferramentas, sem MCP, sem recursos, sem hooks
+// e sem regra de permissão, já no formato V3 que o kiro-cli 3.6.2 grava (o
+// agent-upgraded.json da Tarefa 15), sem o kiroUpgrade e sem a regra
+// fs_read ./** que o Kiro acrescenta sozinho.
+const kiroAgentJSON = `{
+  "name": "nobre-pergunta",
+  "description": "Responde perguntas a partir dos blocos dados, sem ferramentas.",
+  "prompt": null,
+  "mcpServers": {},
+  "tools": [],
+  "allowedTools": [],
+  "resources": [],
+  "hooks": [],
+  "useLegacyMcpJson": false,
+  "permissions": {
+    "rules": []
+  }
+}
+`
+
+// writeKiroAgent grava o agente do Kiro em <dir>/.kiro/agents/, só quando o
+// conteúdo difere (o Kiro pode reescrevê-lo), num temporário renomeado.
+func writeKiroAgent(dir string) error {
+	agents := filepath.Join(dir, ".kiro", "agents")
+	path := filepath.Join(agents, KiroAgent+".json")
+	if cur, err := os.ReadFile(path); err == nil && string(cur) == kiroAgentJSON {
+		return nil
+	}
+	if err := os.MkdirAll(agents, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(agents, "."+KiroAgent+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // depois do Rename, não acha mais nada
+	if _, err := tmp.WriteString(kiroAgentJSON); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

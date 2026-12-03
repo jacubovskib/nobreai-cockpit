@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -579,10 +580,10 @@ func TestAskProjectScope(t *testing.T) {
 	}
 }
 
-// O Kiro, quando liberado: argv do Kiro, prompt com as regras, leitura do
-// último bloco json e o erro pela primeira linha do stderr.
+// O Kiro: argv com o agente sem ferramentas e o stream-json, prompt com as
+// regras, o agente gravado na pasta, a resposta da runFinished, os créditos
+// e o erro pela primeira linha do stderr.
 func TestAskKiro(t *testing.T) {
-	setKiroAsks(t, true)
 	e := newAskEnv(t)
 	bs := e.page("Deploy", "base", nil, "deploy toda sexta")
 	if err := e.st.PutSettings(withAgent(t, e.st, "kiro")); err != nil {
@@ -590,16 +591,22 @@ func TestAskKiro(t *testing.T) {
 	}
 	e.run.reply = func(argv []string) ([]byte, []byte, int) {
 		id := firstBlock.FindStringSubmatch(argv[len(argv)-1])[1]
-		return []byte("Resposta:\n```json\n{\"situacao\":\"ok\",\"resposta\":\"Sexta [1].\",\"citacoes\":[{\"n\":1,\"bloco\":\"" + id + "\"}]}\n```\n"), nil, 0
+		return []byte(kiroStream(id, 0.0358)), nil, 0
 	}
 	ask, _ := e.start(AskRequest{Question: "deploy"})
 	got := e.wait(ask.ID)
-	if got.Agent != "kiro" || got.Status != "pronta" || got.Answer != "Sexta [1]." || len(got.Citations) != 1 || got.Citations[0].BlockID != bs[0].ID || got.Cost != "" {
+	if got.Agent != "kiro" || got.Status != "pronta" || got.Answer != "Sexta [1]." || len(got.Citations) != 1 ||
+		got.Citations[0].BlockID != bs[0].ID || got.Cost != "0,04 crédito" {
 		t.Fatalf("Kiro: %+v", got)
 	}
 	argv := e.run.last().argv
-	if argv[0] != "/x/kiro-cli" || argv[1] != "chat" || !strings.HasPrefix(argv[len(argv)-1], "Regras:") {
-		t.Fatalf("argv do Kiro = %q", argv[:4])
+	if !slices.Equal(argv[:8], []string{"/x/kiro-cli", "chat", "--v3", "--no-interactive", "--agent", "nobre-pergunta", "--output-format", "stream-json"}) ||
+		!strings.HasPrefix(argv[len(argv)-1], "Regras:") {
+		t.Fatalf("argv do Kiro = %q", argv[:8])
+	}
+	agentFile := filepath.Join(e.a.Dir, ".kiro", "agents", "nobre-pergunta.json")
+	if b, err := os.ReadFile(agentFile); err != nil || string(b) != kiroAgentJSON {
+		t.Fatalf("agente do Kiro = %q, %v", b, err)
 	}
 	e.run.reply = func([]string) ([]byte, []byte, int) { return nil, []byte("\nerro: sem login no Kiro\ndetalhe"), 2 }
 	ask, _ = e.start(AskRequest{Question: "deploy"})
@@ -610,6 +617,133 @@ func TestAskKiro(t *testing.T) {
 	ask, _ = e.start(AskRequest{Question: "deploy"})
 	if got := e.wait(ask.ID); got.Status != "erro" || got.Error != "o Kiro saiu com o código 2" {
 		t.Fatalf("Kiro sem stderr: %+v", got)
+	}
+	// A saída em texto (gravações antigas) continua sendo lida, sem créditos.
+	e.run.reply = func(argv []string) ([]byte, []byte, int) {
+		id := firstBlock.FindStringSubmatch(argv[len(argv)-1])[1]
+		return []byte("Resposta:\n```json\n{\"situacao\":\"ok\",\"resposta\":\"Sexta [1].\",\"citacoes\":[{\"n\":1,\"bloco\":\"" + id + "\"}]}\n```\n"), nil, 0
+	}
+	ask, _ = e.start(AskRequest{Question: "deploy"})
+	if got := e.wait(ask.ID); got.Status != "pronta" || got.Answer != "Sexta [1]." || got.Cost != "" {
+		t.Fatalf("Kiro em texto: %+v", got)
+	}
+}
+
+// kiroStream é uma saída stream-json do Kiro que cita o bloco id.
+func kiroStream(id string, credits float64) string {
+	text := "Sexta.\n```json\n{\"situacao\":\"ok\",\"resposta\":\"Sexta [1].\",\"citacoes\":[{\"n\":1,\"bloco\":\"" + id + "\"}]}\n```"
+	meta, _ := json.Marshal(map[string]any{"type": "metadata", "data": map[string]any{
+		"meteringUsage": []any{map[string]any{"value": credits, "unit": "credit", "unitPlural": "credits"}}}})
+	fin, _ := json.Marshal(map[string]any{"type": "runFinished", "data": map[string]any{
+		"status": "success", "stopReason": "end_turn", "finalText": text, "finalTextTruncated": false}})
+	return `{"type":"runStarted","data":{"engine":"v3"}}` + "\n" + string(meta) + "\n" + string(fin) + "\n"
+}
+
+// O agente do Kiro só é regravado quando o conteúdo difere.
+func TestKiroAgentFileIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeKiroAgent(dir); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, ".kiro", "agents", "nobre-pergunta.json")
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeKiroAgent(dir); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(old) {
+		t.Fatalf("regravou o agente igual: %v %v", info.ModTime(), err)
+	}
+	// O Kiro reescreveu (formato antigo, kiroUpgrade): volta ao nosso.
+	if err := os.WriteFile(path, []byte(`{"name":"nobre-pergunta","kiroUpgrade":{}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeKiroAgent(dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != kiroAgentJSON {
+		t.Fatalf("agente = %s", b)
+	}
+	var agent map[string]any
+	if err := json.Unmarshal([]byte(kiroAgentJSON), &agent); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := agent["kiroUpgrade"]; ok || len(agent["tools"].([]any)) != 0 || len(agent["allowedTools"].([]any)) != 0 ||
+		len(agent["resources"].([]any)) != 0 || len(agent["hooks"].([]any)) != 0 || len(agent["mcpServers"].(map[string]any)) != 0 ||
+		len(agent["permissions"].(map[string]any)["rules"].([]any)) != 0 || agent["name"] != "nobre-pergunta" {
+		t.Fatalf("agente fora do combinado: %s", kiroAgentJSON)
+	}
+}
+
+// Sem conseguir gravar o agente, a pergunta pelo Kiro falha antes de rodar.
+func TestAskKiroAgentFileError(t *testing.T) {
+	e := newAskEnv(t)
+	e.page("Deploy", "base", nil, "deploy toda sexta")
+	if err := e.st.PutSettings(withAgent(t, e.st, "kiro")); err != nil {
+		t.Fatal(err)
+	}
+	// .kiro como arquivo: a pasta dos agentes não pode ser criada.
+	if err := os.WriteFile(filepath.Join(e.a.Dir, ".kiro"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ask, _ := e.start(AskRequest{Question: "deploy"})
+	if got := e.wait(ask.ID); got.Status != "erro" || !strings.HasPrefix(got.Error, "não consegui gravar o agente do Kiro") {
+		t.Fatalf("pergunta = %+v", got)
+	}
+	if n := e.run.count(); n != 0 {
+		t.Fatalf("o Kiro rodou %d vez(es)", n)
+	}
+}
+
+// ModelRegistryUnavailableError (visto na Tarefa 15) é passageiro: o Kiro
+// roda de novo uma vez, no mesmo prazo.
+func TestAskKiroRetriesModelRegistry(t *testing.T) {
+	e := newAskEnv(t)
+	e.page("Deploy", "base", nil, "deploy toda sexta")
+	if err := e.st.PutSettings(withAgent(t, e.st, "kiro")); err != nil {
+		t.Fatal(err)
+	}
+	const transient = "Error: Kiro could not load the available models. Please try again. (code -32000): {\"errorType\":\"ModelRegistryUnavailableError\"}"
+	calls := 0
+	e.run.reply = func(argv []string) ([]byte, []byte, int) {
+		calls++
+		if calls == 1 {
+			return nil, []byte(transient), 1
+		}
+		return []byte(kiroStream(firstBlock.FindStringSubmatch(argv[len(argv)-1])[1], 0.05)), nil, 0
+	}
+	ask, _ := e.start(AskRequest{Question: "deploy"})
+	if got := e.wait(ask.ID); got.Status != "pronta" || got.Answer != "Sexta [1]." || e.run.count() != 2 {
+		t.Fatalf("pergunta = %+v, chamadas %d", got, e.run.count())
+	}
+	e.run.mu.Lock()
+	first, second := e.run.calls[0], e.run.calls[1]
+	e.run.mu.Unlock()
+	d1, _ := first.ctx.Deadline()
+	d2, _ := second.ctx.Deadline()
+	if !d1.Equal(d2) {
+		t.Fatalf("a segunda tentativa ganhou outro prazo: %v x %v", d1, d2)
+	}
+	// Duas vezes seguidas: só uma nova tentativa, e o erro é o do stderr.
+	e.run.reply = func([]string) ([]byte, []byte, int) { return nil, []byte(transient), 1 }
+	ask, _ = e.start(AskRequest{Question: "deploy"})
+	if got := e.wait(ask.ID); got.Status != "erro" || !strings.Contains(got.Error, "could not load the available models") || e.run.count() != 4 {
+		t.Fatalf("pergunta = %+v, chamadas %d", got, e.run.count())
+	}
+	// Outro erro não é repetido.
+	e.run.reply = func([]string) ([]byte, []byte, int) { return nil, []byte("erro: sem login"), 1 }
+	ask, _ = e.start(AskRequest{Question: "deploy"})
+	if got := e.wait(ask.ID); got.Status != "erro" || e.run.count() != 5 {
+		t.Fatalf("pergunta = %+v, chamadas %d", got, e.run.count())
+	}
+}
+
+// Depois da Tarefa 15 (R19), o Kiro responde perguntas.
+func TestKiroAsksOn(t *testing.T) {
+	if !KiroAsks {
+		t.Fatal("KiroAsks devia ser true depois do portão da Tarefa 15")
 	}
 }
 

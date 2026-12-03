@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -15,10 +16,17 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
-// KiroAsks diz se o Kiro responde perguntas. Fica falso até o portão da
-// Tarefa 15 confirmar que o kiro-cli sem tela não roda ferramenta sozinho;
-// falso, a página diz "a pergunta precisa do Claude Code nesta versão".
-var KiroAsks = false
+// KiroAsks diz se o Kiro responde perguntas; falso, a página diz "a
+// pergunta precisa do Claude Code nesta versão". O portão da Tarefa 15
+// (kiro-cli 3.6.2) confirmou que, sem tela, toda ferramenta não liberada é
+// recusada na hora, sem rodar, e que o agente próprio (KiroAgent) tira as
+// ferramentas e o MCP: verdadeiro desde então.
+var KiroAsks = true
+
+// kiroTransient é o erro passageiro do Kiro visto na Tarefa 15 ("could not
+// load the available models"): a pergunta roda de novo uma vez, no mesmo
+// prazo.
+const kiroTransient = "ModelRegistryUnavailableError"
 
 // Erros da pergunta; a mensagem é a que a página mostra.
 var (
@@ -360,13 +368,18 @@ func (a *Asker) answer(ctx context.Context, ask *domain.KnowledgeAsk, job askJob
 	}
 	var argv []string
 	if job.agent == "kiro" {
+		if err := writeKiroAgent(a.Dir); err != nil {
+			a.fail(ask, "não consegui gravar o agente do Kiro: "+err.Error())
+			return
+		}
 		argv = KiroArgv(job.bin, prompt, job.model)
 	} else {
 		argv = ClaudeArgv(job.bin, prompt, job.model, job.maxUSD)
 	}
-	stdout, stderr, exit, err := a.Run.Run(ctx, argv, a.Dir, a.env())
-	if len(stderr) > 0 {
-		a.logf("conhecimento: pergunta %d, stderr do %s: %s", ask.ID, job.agent, a.clean(string(stderr)))
+	stdout, stderr, exit, err := a.runAgent(ctx, ask.ID, job.agent, argv)
+	if job.agent == "kiro" && err == nil && exit != 0 && ctx.Err() == nil && bytes.Contains(stderr, []byte(kiroTransient)) {
+		a.logf("conhecimento: pergunta %d: o Kiro não carregou os modelos; tentando de novo", ask.ID)
+		stdout, stderr, exit, err = a.runAgent(ctx, ask.ID, job.agent, argv)
 	}
 	if a.stopped(ctx, ask) {
 		return
@@ -385,7 +398,7 @@ func (a *Asker) answer(ctx context.Context, ask *domain.KnowledgeAsk, job askJob
 			a.fail(ask, msg)
 			return
 		}
-		ans, err = ParseKiro(stdout)
+		ans, ask.Cost, err = ParseKiro(stdout)
 	} else {
 		ans, ask.Cost, err = ParseClaude(stdout)
 		if errors.Is(err, ErrFormat) && exit != 0 {
@@ -411,6 +424,16 @@ func (a *Asker) answer(ctx context.Context, ask *domain.KnowledgeAsk, job askJob
 	case ans.Situacao == situacaoSemResultado && resp == "":
 		ask.Answer = msgNoResult
 	}
+}
+
+// runAgent roda o agente na pasta do conhecimento e manda o stderr ao log,
+// sem o token.
+func (a *Asker) runAgent(ctx context.Context, askID int64, agent string, argv []string) (stdout, stderr []byte, exit int, err error) {
+	stdout, stderr, exit, err = a.Run.Run(ctx, argv, a.Dir, a.env())
+	if len(stderr) > 0 {
+		a.logf("conhecimento: pergunta %d, stderr do %s: %s", askID, agent, a.clean(string(stderr)))
+	}
+	return stdout, stderr, exit, err
 }
 
 // wantSource diz se a pergunta vai à fonte: nunca com OnlyVerified nem sem
