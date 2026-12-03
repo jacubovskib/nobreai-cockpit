@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useKnowledgeBlocks, type KnowledgeBlock } from '../../api/knowledge'
+import { canPack } from '../knowledge/BlockItem'
 import { useCards, useMemories, usePrompts } from '../../api/queries'
 import type { Card, Memory, Project, Prompt } from '../../api/types'
-import { MAX_GROUP, cardPiece, memoryPiece, paletteCards, paletteMemories, promptsFor } from './inputModel'
+import { MAX_GROUP, blockLabel, cardPiece, memoryPiece, paletteCards, paletteMemories, promptsFor } from './inputModel'
 import { inputFor } from './inputRegistry'
 
 export interface PaletteProps {
@@ -15,6 +17,7 @@ export interface PaletteProps {
 const NO_PROMPTS: Prompt[] = []
 const NO_CARDS: Card[] = []
 const NO_MEMS: Memory[] = []
+const NO_BLOCKS: KnowledgeBlock[] = []
 
 interface Item { key: string; label: string; hint: string; pick(h: NonNullable<ReturnType<typeof inputFor>>): void }
 interface Group { title: string; items: Item[] }
@@ -38,6 +41,9 @@ export function Palette({ targetId, targetLabel, agent, project, onClose }: Pale
   const prompts = Array.isArray(promptsQ.data) ? promptsQ.data : NO_PROMPTS
   const cards = Array.isArray(cardsQ.data) ? cardsQ.data : NO_CARDS
   const mems = Array.isArray(memsQ.data) ? memsQ.data : NO_MEMS
+  // Modo demo (503) ou erro: sem dados, o grupo some e a paleta segue.
+  const blocksQ = useKnowledgeBlocks(query.trim(), project?.id ?? null)
+  const blocks = Array.isArray(blocksQ.data) ? blocksQ.data : NO_BLOCKS
   const usable = inputFor(targetId) !== null
   const q = query.trim()
 
@@ -63,9 +69,13 @@ export function Palette({ targetId, targetLabel, agent, project, onClose }: Pale
         title: 'Memórias',
         items: paletteMemories(mems, project, q).map((m) => ({ key: 'm' + m.id, label: memoryPiece(m), hint: '', pick: (h) => h.insert(memoryPiece(m)) })),
       })
+      out.push({
+        title: 'Blocos',
+        items: blocks.filter(canPack).slice(0, MAX_GROUP).map((b) => ({ key: 'b' + b.id, label: blockLabel(b), hint: '', pick: (h) => h.insert(b.line) })),
+      })
     }
     return out.filter((g) => g.items.length > 0)
-  }, [prompts, cards, mems, targetId, agent, project, q])
+  }, [prompts, cards, mems, blocks, targetId, agent, project, q])
 
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups])
   const mark = Math.min(active, Math.max(flat.length - 1, 0))

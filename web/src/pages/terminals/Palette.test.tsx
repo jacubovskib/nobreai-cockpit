@@ -11,6 +11,8 @@ const prompt = (o: object) => ({ id: 1, name: 'Revisar', slug: 'revisar', tag: '
 const card = (o: object) => ({ id: 1, key: 'NAC-7', title: 'Título', where_stopped: 'x', column: 'em_andamento', updated_at: '2026-11-20T10:00:00Z', ...o })
 const mem = (o: object) => ({ id: 1, project_id: null, rule: 'regra', do: 'fazer', status: 'ativa', ...o })
 
+const blk = (o: object) => ({ id: 7, document_id: 1, section_n: 1, section_path: 'Limites', section_anchor: '', ordinal: 0, text: 'x', hash: 'h', archived: false, doc_title: 'Guia', space_key: 'ENG', url: '', doc_status: 'verificado', review_reason: '', version: 1, line: '- texto [Confluence · Guia › Limites · versão 1 · u]', ...o })
+
 function mount(over: Partial<React.ComponentProps<typeof Palette>> = {}) {
   const onClose = vi.fn()
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -34,6 +36,7 @@ beforeEach(() => {
     if (url === '/api/prompts') return json([prompt({}), prompt({ id: 2, name: 'Outro agente', slug: 'kiro-only', agents: ['kiro'] })])
     if (url === '/api/cards') return json([card({}), card({ id: 2, key: 'NAC-8', title: 'Pronto', column: 'concluido' })])
     if (url.startsWith('/api/memories')) return json([mem({})])
+    if (url.startsWith('/api/knowledge/blocks')) return json([blk({}), blk({ id: 9, archived: true })])
     return json([])
   }))
 })
@@ -154,5 +157,26 @@ describe('Palette', () => {
     await screen.findByText('Revisar')
     fireEvent.change(screen.getByLabelText('Buscar', { selector: 'input' }), { target: { value: 'zzzz' } })
     await waitFor(() => expect(screen.getByText('Nada encontrado.')).toBeInTheDocument())
+  })
+
+  it('bloco só aparece com busca; escolher insere a line do daemon', async () => {
+    mount()
+    await screen.findByText('Revisar')
+    expect(screen.queryByText('Blocos')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Buscar', { selector: 'input' }), { target: { value: 'limite' } })
+    fireEvent.click(await screen.findByText('#7 Guia › Limites'))
+    expect(h.insert).toHaveBeenCalledWith('- texto [Confluence · Guia › Limites · versão 1 · u]')
+    expect(screen.queryByText(/#9 /)).toBeNull()
+  })
+
+  it('sem o serviço (503) o grupo Blocos some e o resto segue', async () => {
+    const f = fetch as unknown as ReturnType<typeof vi.fn<(url: string) => Promise<Response>>>
+    const prev = f.getMockImplementation()!
+    f.mockImplementation(async (url) => (url.startsWith('/api/knowledge/blocks') ? new Response('{"error":"off"}', { status: 503 }) : prev(url)))
+    mount()
+    await screen.findByText('Revisar')
+    fireEvent.change(screen.getByLabelText('Buscar', { selector: 'input' }), { target: { value: 'regra' } })
+    await screen.findByText('regra — fazer')
+    expect(screen.queryByText('Blocos')).toBeNull()
   })
 })

@@ -18,3 +18,9 @@ export const KNOWN_VARS = [
 
 // varName tira as chaves de "{{ nome }}".
 export const varName = (v: string) => v.replace(/^\{\{\s*|\s*\}\}$/g, '')
+
+// isKnownVar: a variável existe no daemon. Igual a internal/prompts/render.go:
+// KNOWN_VARS ou bloco.<número> (um bloco do Second Brain); card.x1 segue
+// desconhecida.
+export const isKnownVar = (name: string): boolean =>
+  (KNOWN_VARS as readonly string[]).includes(name) || /^bloco\.\d+$/.test(name)

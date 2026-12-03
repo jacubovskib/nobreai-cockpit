@@ -33,6 +33,12 @@ export function memoryPiece(m: Memory): string {
   return m.do ? `${m.rule} — ${m.do}` : m.rule
 }
 
+// blockLabel: o rótulo do bloco na paleta, "#12 Página › Seção". A linha que
+// vai ao agente vem pronta do daemon (line); a web só rotula.
+export function blockLabel(b: { id: number; doc_title: string; section_path: string }): string {
+  return `#${b.id} ${b.doc_title}${b.section_path ? ` › ${b.section_path}` : ''}`
+}
+
 export function paletteCards(cards: Card[], query: string): Card[] {
   return cards
     .filter((c) => c.column !== 'concluido')
