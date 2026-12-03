@@ -101,6 +101,31 @@ func (s *server) withSession(h sessionHandler) http.HandlerFunc {
 	}
 }
 
+// requestSession é a sessão de agente viva do pedido, achada como no
+// withSession (pelo PID, senão pela variável de sessão), ou nil sem cabeçalho
+// ou sem sessão viva: quem chama segue como um pedido da web.
+func (s *server) requestSession(r *http.Request) (*domain.Session, error) {
+	if pid, err := strconv.Atoi(r.Header.Get(agentPIDHeader)); err == nil && pid > 0 {
+		sess, err := s.st.SessionByPID(pid)
+		if err != nil || sess != nil {
+			return sess, err
+		}
+	}
+	if id, ok := agentSessionID(r.Header.Get(agentSessionHeader)); ok {
+		sess, err := s.st.GetSession(id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if sess.EndedAt == nil {
+			return &sess, nil
+		}
+	}
+	return nil, nil
+}
+
 // agentSessionID valida `<agente>:<id>` (agente conhecido, tamanho razoável,
 // sem espaços nem controle) e devolve o id da sessão no store.
 func agentSessionID(v string) (string, bool) {

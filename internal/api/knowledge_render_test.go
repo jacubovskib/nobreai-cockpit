@@ -310,3 +310,33 @@ func TestKnowledgeRenderNameOneLine(t *testing.T) {
 		t.Fatalf("salvo = %+v", p)
 	}
 }
+
+// O render sem card pedido de uma sessão de agente (nobre prompt use) usa o
+// escopo do projeto efetivo da sessão: um bloco do projeto P não entra na
+// sessão do projeto Q. A prévia da web, sem sessão, continua vendo tudo.
+func TestPromptRenderSessionScope(t *testing.T) {
+	a := newKnowledgeAPI(t)
+	s := newMeScene(t, a)
+	a.memSession(t, "claude:q", 4343, s.q.ID)
+	fromP := a.blockIDs(t, s.mine)[0]
+	global := a.blockIDs(t, s.global)[0]
+	body := ref(fromP) + "\n" + ref(global)
+	if rec := a.req(t, "POST", "/api/prompts", map[string]any{"name": "Contexto", "slug": "ctx", "body": body}); rec.Code != 201 {
+		t.Fatalf("criar: %d %s", rec.Code, rec.Body)
+	}
+	want := "(bloco " + strconv.FormatInt(fromP, 10) + " não está disponível)\n" + a.lineOf(t, global)
+	for _, path := range []string{"/api/prompts/ctx/render", "/api/prompts/render"} {
+		in := map[string]any{}
+		if path == "/api/prompts/render" {
+			in["body"] = body
+		}
+		rec := a.do(t, "POST", path, in, 4343)
+		if got := decode[map[string]string](t, rec)["text"]; rec.Code != 200 || got != want {
+			t.Fatalf("%s da sessão em Q: %d\n%s\nquero\n%s", path, rec.Code, got, want)
+		}
+	}
+	rec := a.req(t, "POST", "/api/prompts/ctx/render", map[string]any{})
+	if got := decode[map[string]string](t, rec)["text"]; got != a.lineOf(t, fromP)+"\n"+a.lineOf(t, global) {
+		t.Fatalf("prévia da web: %q", got)
+	}
+}

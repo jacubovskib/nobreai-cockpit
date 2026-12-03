@@ -164,7 +164,7 @@ func (s *server) renderPrompt(w http.ResponseWriter, r *http.Request) {
 	if in.Body != "" {
 		body = in.Body
 	}
-	text, ok := s.renderBody(w, body, in.Card)
+	text, ok := s.renderBody(w, r, body, in.Card)
 	if !ok {
 		return
 	}
@@ -188,7 +188,7 @@ func (s *server) renderDraft(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	text, ok := s.renderBody(w, in.Body, in.Card)
+	text, ok := s.renderBody(w, r, in.Body, in.Card)
 	if !ok {
 		return
 	}
@@ -197,18 +197,43 @@ func (s *server) renderDraft(w http.ResponseWriter, r *http.Request) {
 
 // renderBody renderiza body com as variáveis do card (vazio = sem variáveis).
 // Em caso de erro já respondeu e devolve false.
-func (s *server) renderBody(w http.ResponseWriter, body, cardKey string) (string, bool) {
-	return s.renderCardBody(w, body, cardKey, true)
+func (s *server) renderBody(w http.ResponseWriter, r *http.Request, body, cardKey string) (string, bool) {
+	return s.renderCardBody(w, r, body, cardKey, true)
 }
 
 // renderCardBody é renderBody com a escolha de montar o pacote de retomada;
 // sem ele, {{card.pacote}} vira vazio. Os {{bloco.N}} vêm do store
-// (BlockVars): com card, no escopo do projeto do card; sem card, sem escopo.
-func (s *server) renderCardBody(w http.ResponseWriter, body, cardKey string, withPackage bool) (string, bool) {
+// (BlockVars): com card, no escopo do projeto do card; sem card e pedido de
+// uma sessão de agente com projeto (nobre prompt use), no escopo do projeto
+// efetivo dela; senão, sem escopo.
+// r só é lido sem card (pode ser nil com card).
+func (s *server) renderCardBody(w http.ResponseWriter, r *http.Request, body, cardKey string, withPackage bool) (string, bool) {
 	vars := prompts.Vars{}
 	// Sem card, é a prévia do usuário: os blocos sem escopo. Com card, o texto
-	// vai ao agente do card (Continuar): só o escopo do projeto dele.
+	// vai ao agente do card (Continuar): só o escopo do projeto dele. Sem card
+	// numa sessão de agente, o texto vai ao agente da sessão: o escopo do
+	// projeto dela.
 	rule := store.BlockRule{AllScopes: true}
+	if cardKey == "" {
+		sess, err := s.requestSession(r)
+		if err != nil {
+			writeStoreError(w, err, "")
+			return "", false
+		}
+		if sess != nil {
+			p, err := s.st.EffectiveProject(*sess)
+			if err != nil {
+				writeStoreError(w, err, "")
+				return "", false
+			}
+			if p != nil {
+				if rule, err = s.st.CardBlockRule(p.ID); err != nil {
+					writeStoreError(w, err, "")
+					return "", false
+				}
+			}
+		}
+	}
 	if cardKey != "" {
 		c, err := s.st.GetCard(cardKey)
 		if err != nil {

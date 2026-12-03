@@ -66,7 +66,7 @@ func (s *server) continuePrompt(w http.ResponseWriter, c domain.Card, slug strin
 	}
 	// O pacote de retomada chega pelo SessionStart (NOBRE_RESUME); repeti-lo
 	// no prompt só duplicaria o contexto: {{card.pacote}} fica vazio.
-	text, ok := s.renderCardBody(w, pr.Body, c.Key, false)
+	text, ok := s.renderCardBody(w, nil, pr.Body, c.Key, false) // com card: o pedido não conta
 	if !ok {
 		return "", "", false
 	}
