@@ -310,6 +310,25 @@ func TestSweepFirstLoadVerified(t *testing.T) {
 	}
 }
 
+func TestSweepPublishesAtStartAndEnd(t *testing.T) {
+	e, _ := engEnv(t)
+	during := -1
+	e.onPage = func(string) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if during < 0 {
+			during = e.publishes
+		}
+	}
+	e.sweepOnce("")
+	if during != 1 {
+		t.Fatalf("publicações antes da primeira leitura = %d, quer 1 (a linha rodando)", during)
+	}
+	if e.publishes != 2 {
+		t.Fatalf("publicações no fim = %d, quer 2 (início e fim)", e.publishes)
+	}
+}
+
 func TestSweepIncrementalReadsOnlyChanged(t *testing.T) {
 	e, _ := engEnv(t)
 	e.sweepOnce("")

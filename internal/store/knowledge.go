@@ -18,7 +18,7 @@ import (
 var ErrKnowledge = errors.New("curadoria")
 
 // ErrInterestExists é o item repetido na base (409 na API).
-var ErrInterestExists = errors.New("esse item já está na base")
+var ErrInterestExists = errors.New("isso já está na base")
 
 // ErrDocChanged: a página mudou de versão desde que o usuário a abriu (409 na
 // API); a ação não foi aplicada.

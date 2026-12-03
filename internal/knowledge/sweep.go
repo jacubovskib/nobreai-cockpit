@@ -235,6 +235,9 @@ func (s *Sweeper) run(ctx context.Context, sw domain.KnowledgeSweep) domain.Know
 		s.runCancel = nil
 		s.mu.Unlock()
 	}()
+	// A linha já está rodando: a web mostra o "lendo agora" na hora, e não só
+	// no fim (finish publica de novo).
+	s.publish()
 	r := &sweepRun{s: s, ctx: ctx, sw: &sw, start: s.now()}
 	err := r.do()
 	s.finish(r, err)
