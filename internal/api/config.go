@@ -116,6 +116,10 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if msg := validateKnowledgeSettings(st); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	switch {
 	case st.IncompleteAction != "ask_agent" && st.IncompleteAction != "mark":
 		writeError(w, http.StatusBadRequest, "incomplete_action inválida (use ask_agent ou mark)")
@@ -614,6 +618,32 @@ func validateContextSettings(st domain.Settings) string {
 		if m == "" || w < 1000 {
 			return "model_windows: modelo não pode ser vazio e a janela deve ser de pelo menos 1000"
 		}
+	}
+	return ""
+}
+
+// knowledgeModel é o nome de modelo aceito nas perguntas ao Second Brain: não
+// começa com "-" nem tem espaço, para não virar opção no argv do agente.
+var knowledgeModel = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
+
+// validateKnowledgeSettings confere as preferências do Second Brain; "" = válidas.
+func validateKnowledgeSettings(st domain.Settings) string {
+	switch st.KnowledgeAgent {
+	case "auto", "claude", "kiro":
+	default:
+		return "knowledge_agent inválido (use auto, claude ou kiro)"
+	}
+	if st.KnowledgeSweepMinutes < 15 || st.KnowledgeSweepMinutes > 1440 {
+		return "knowledge_sweep_minutes deve ficar entre 15 e 1440"
+	}
+	if st.KnowledgeMaxPages < 1 || st.KnowledgeMaxPages > 20000 {
+		return "knowledge_max_pages deve ficar entre 1 e 20000"
+	}
+	if st.KnowledgeMaxUSD <= 0 {
+		return "knowledge_max_usd deve ser maior que zero"
+	}
+	if st.KnowledgeModel != "" && !knowledgeModel.MatchString(st.KnowledgeModel) {
+		return "knowledge_model inválido (letras, números e . _ : [ ] -, sem espaço e sem começar com -)"
 	}
 	return ""
 }

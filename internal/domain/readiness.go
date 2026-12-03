@@ -49,6 +49,19 @@ type Settings struct {
 	ModelWindows map[string]int `json:"model_windows"`
 	// PlanPatterns são os padrões (path.Match, relativos ao projeto) dos arquivos de plano; lista vazia desliga.
 	PlanPatterns []string `json:"plan_patterns"`
+	// KnowledgeAgent é quem responde as perguntas ao Second Brain: auto (o Claude Code se instalado,
+	// senão o Kiro), claude ou kiro.
+	KnowledgeAgent string `json:"knowledge_agent"`
+	// KnowledgeSweepMinutes é o intervalo entre as varreduras do Confluence (15 a 1440).
+	KnowledgeSweepMinutes int `json:"knowledge_sweep_minutes"`
+	// KnowledgeMaxPages é o máximo de páginas da curadoria (1 a 20000).
+	KnowledgeMaxPages int `json:"knowledge_max_pages"`
+	// KnowledgeGoToSource deixa a pergunta ir ao Confluence quando a curadoria tem pouco.
+	KnowledgeGoToSource bool `json:"knowledge_go_to_source"`
+	// KnowledgeModel é o modelo do agente nas perguntas ("" = o padrão do agente; no Claude, sonnet).
+	KnowledgeModel string `json:"knowledge_model"`
+	// KnowledgeMaxUSD é o limite de custo por pergunta, só no Claude.
+	KnowledgeMaxUSD float64 `json:"knowledge_max_usd"`
 }
 
 // DefaultSettings devolve os padrões do piloto.
@@ -75,6 +88,11 @@ func DefaultSettings() Settings {
 		AgentContextWarnings:  true,
 		ModelWindows:          map[string]int{"claude-opus-5-5": 1000000},
 		PlanPatterns:          DefaultPlanPatterns(),
+		KnowledgeAgent:        "auto",
+		KnowledgeSweepMinutes: 60,
+		KnowledgeMaxPages:     2000,
+		KnowledgeGoToSource:   true,
+		KnowledgeMaxUSD:       0.50,
 	}
 }
 
