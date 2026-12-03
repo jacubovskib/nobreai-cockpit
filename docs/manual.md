@@ -346,8 +346,10 @@ nobre project add ~/workspace/clientes --sem-filhos      # só o grupo; os repos
 ## Second Brain (Confluence)
 
 A página **Second Brain** (`/conhecimento`) guarda no seu computador uma
-curadoria das páginas do Confluence que você escolheu, responde perguntas com
-ela e deixa os agentes consultarem só o que você aprovou.
+curadoria das páginas do Confluence que você escolheu e responde perguntas com
+ela. A pergunta pode usar também páginas Para revisar e ir ao Confluence (veja
+**Pergunte**, abaixo). Já os agentes, pelo `nobre blocos`, pelo pacote e pelos
+prompts, só recebem blocos Verificados.
 
 > **Aviso:** o cliente do Confluence ainda não rodou contra um site real. Ele
 > foi montado pela documentação e testado contra um Confluence simulado.
