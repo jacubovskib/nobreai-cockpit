@@ -56,6 +56,13 @@ describe('Navegação', () => {
     expect(await screen.findByRole('heading', { name: 'Worktrees' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Worktrees/ })).toHaveAttribute('aria-current', 'page')
   })
+  it('o menu tem Second Brain no lugar de Memórias', async () => {
+    mockApi({ '/api/health': { ok: true, version: 'v0.1.0' }, '/api/settings': { demo: false } })
+    renderApp('/board')
+    const menu = await screen.findByRole('navigation', { name: 'Principal' })
+    expect(within(menu).getByRole('link', { name: /Second Brain/ })).toHaveAttribute('href', '/conhecimento')
+    expect(within(menu).queryByRole('link', { name: /Memórias/ })).not.toBeInTheDocument()
+  })
 })
 
 describe('Seletor de projeto', () => {

@@ -1,0 +1,282 @@
+import { useQuery } from '@tanstack/react-query'
+import { ApiError, get } from './client'
+
+// Os tipos do Second Brain, iguais aos JSON de internal/api/knowledge.go e
+// internal/knowledge/service.go. Toda chave de query começa com 'knowledge':
+// o kind 'knowledge' do stream invalida todas.
+
+// KnowledgeConnection: site na forma https://host; state ok, token_recusado,
+// sem_conexao ou sem_credencial. Nunca traz o token.
+export interface KnowledgeConnection {
+  site: string
+  account: string
+  state: 'ok' | 'token_recusado' | 'sem_conexao' | 'sem_credencial' | string
+  since: string | null
+}
+
+// KnowledgeSweep: uma linha do registro das atualizações. scope '' = tudo;
+// senão, o id do item.
+export interface KnowledgeSweep {
+  id: number
+  scope: string
+  status: 'rodando' | 'ok' | 'parcial' | 'erro' | 'sem_conexao' | 'sem_credencial' | string
+  checked: number
+  fetched: number
+  added: number
+  updated: number
+  to_review: number
+  removed: number
+  error: string
+  started_at: string
+  finished_at: string | null
+}
+
+// GET /api/knowledge/status
+export interface KnowledgeStatus {
+  agent: string
+  agent_bin: string
+  installed: string[]
+  kiro_asks: boolean
+  connection: KnowledgeConnection
+  last_sweep: KnowledgeSweep | null
+  pages: number
+  to_review: number
+}
+
+// Item da base. project_id null = todos os projetos.
+export interface KnowledgeInterest {
+  id: number
+  source_id: number
+  project_id: number | null
+  kind: 'espaco' | 'arvore' | 'label' | 'pagina' | string
+  value: string
+  space_key: string
+  origin: 'base' | 'link' | 'sugestao' | string
+  status: 'ativo' | 'sugerido' | 'recusado' | string
+  title: string
+  reason: string
+  page_count: number
+  over_limit: number
+  last_full_at: string | null
+  last_error: string
+  created_at: string
+}
+
+export interface KnowledgeDocument {
+  id: number
+  source_id: number
+  external_id: string
+  title: string
+  space_key: string
+  url: string
+  version: number
+  modified_at: string
+  status: 'verificado' | 'para_revisar' | 'recusado' | 'sumiu' | string
+  review_reason: 'mudou_muito' | 'fora_da_base' | ''
+  origin: 'base' | 'link' | 'busca' | string
+  ref_version: number | null
+  pending_version: number | null
+  truncated: boolean
+  gone_at: string | null
+  gone_reason: 'nao_existe' | 'sem_permissao' | ''
+  fetched_at: string
+  created_at: string
+  blocks: number
+  origins: string[]
+  global: boolean
+  project_ids: number[]
+}
+
+// Bloco com a linha pronta (line), como a paleta, o editor e as perguntas
+// recebem: a web nunca monta o texto que vai ao agente.
+export interface KnowledgeBlock {
+  id: number
+  document_id: number
+  section_n: number
+  section_path: string
+  section_anchor: string
+  ordinal: number
+  text: string
+  hash: string
+  archived: boolean
+  doc_title: string
+  space_key: string
+  url: string
+  doc_status: string
+  review_reason: string
+  version: number
+  line: string
+}
+
+// Bloco de GET /api/knowledge/documents/{id} (sem a linha pronta).
+export type KnowledgeDocBlock = Omit<KnowledgeBlock, 'line'>
+
+export interface KnowledgeDocumentDetail {
+  document: KnowledgeDocument
+  blocks: KnowledgeDocBlock[]
+  pending: KnowledgeDocBlock[]
+}
+
+export interface KnowledgeAskCitation { n: number; block_id: number }
+
+// Pergunta ao Second Brain. status buscando, pronta, erro ou cancelada; cost
+// "12.340 tokens" ou, no Kiro, "0,04 crédito" ("" = não medido).
+export interface KnowledgeAsk {
+  id: number
+  project_id: number | null
+  question: string
+  only_verified: boolean
+  agent: string
+  went_to_source: boolean
+  status: 'buscando' | 'pronta' | 'erro' | 'cancelada' | string
+  answer: string
+  citations: KnowledgeAskCitation[]
+  block_ids: number[]
+  error: string
+  cost: string
+  started_at: string
+  finished_at: string | null
+}
+
+// GET /api/knowledge/asks/{id}: block null = o bloco não existe mais.
+export interface KnowledgeAskDetail {
+  ask: KnowledgeAsk
+  citations: { n: number; block: KnowledgeBlock | null }[]
+  blocks: KnowledgeBlock[]
+}
+
+export interface KnowledgeSpace { key: string; name: string }
+export interface KnowledgePage { id: string; title: string; space_key: string }
+
+export interface KnowledgeDocFilter { status?: string; q?: string; project?: number | null }
+
+// O estado não repete sozinho: um 503 (daemon sem o Second Brain) ou um 412
+// (confluence.json aberto) não melhora com outra tentativa.
+export const useKnowledgeStatus = () =>
+  useQuery({ queryKey: ['knowledge', 'status'], queryFn: () => get<KnowledgeStatus>('/api/knowledge/status'), retry: false })
+
+export const useKnowledgeInterests = () =>
+  useQuery({ queryKey: ['knowledge', 'interests'], queryFn: () => get<KnowledgeInterest[]>('/api/knowledge/interests') })
+
+// Os espaços vêm do Confluence (até 25 s na fila do daemon): só com o
+// formulário de espaço aberto.
+export const useKnowledgeSpaces = (enabled: boolean) =>
+  useQuery({ queryKey: ['knowledge', 'spaces'], queryFn: () => get<KnowledgeSpace[]>('/api/knowledge/spaces'), enabled, retry: false })
+
+// Até 10 páginas pelo título, para escolher a página com as filhas. Também
+// vai ao Confluence: só com o título enviado (não a cada tecla).
+export const useKnowledgePages = (title: string) =>
+  useQuery({
+    queryKey: ['knowledge', 'pages', title],
+    queryFn: () => get<KnowledgePage[]>(`/api/knowledge/pages?title=${encodeURIComponent(title)}`),
+    enabled: title.trim() !== '',
+    retry: false,
+  })
+
+export const useKnowledgeSweeps = () =>
+  useQuery({ queryKey: ['knowledge', 'sweeps'], queryFn: () => get<KnowledgeSweep[]>('/api/knowledge/sweeps') })
+
+export const useKnowledgeDocuments = (filter: KnowledgeDocFilter) =>
+  useQuery({
+    queryKey: ['knowledge', 'documents', filter.status ?? '', filter.q ?? '', filter.project ?? null],
+    queryFn: () => {
+      const q = new URLSearchParams()
+      if (filter.status) q.set('status', filter.status)
+      if (filter.q) q.set('q', filter.q)
+      if (filter.project != null) q.set('project', String(filter.project))
+      const s = q.toString()
+      return get<KnowledgeDocument[]>(`/api/knowledge/documents${s ? `?${s}` : ''}`)
+    },
+  })
+
+export const useKnowledgeDocument = (id: number | null) =>
+  useQuery({
+    queryKey: ['knowledge', 'document', id],
+    queryFn: () => get<KnowledgeDocumentDetail>(`/api/knowledge/documents/${id}`),
+    enabled: id !== null,
+  })
+
+// Busca de blocos Verificados (até 20). Sem termo, nada a buscar.
+export const useKnowledgeBlocks = (q: string, project: number | null) =>
+  useQuery({
+    queryKey: ['knowledge', 'blocks', q, project],
+    queryFn: () => {
+      const p = new URLSearchParams({ q })
+      if (project != null) p.set('project', String(project))
+      return get<KnowledgeBlock[]>(`/api/knowledge/blocks?${p}`)
+    },
+    enabled: q.trim() !== '',
+  })
+
+export const useKnowledgeAsks = (limit = 30) =>
+  useQuery({ queryKey: ['knowledge', 'asks', limit], queryFn: () => get<KnowledgeAsk[]>(`/api/knowledge/asks?limit=${limit}`) })
+
+export const useKnowledgeAsk = (id: number | null) =>
+  useQuery({
+    queryKey: ['knowledge', 'ask', id],
+    queryFn: () => get<KnowledgeAskDetail>(`/api/knowledge/asks/${id}`),
+    enabled: id !== null,
+  })
+
+// ---- textos comuns ----
+
+// knowledgeOff: o daemon não tem o Second Brain (modo demo).
+export const knowledgeOff = (e: unknown) => e instanceof ApiError && e.status === 503
+
+// siteHost tira o esquema e a barra final: o que a tela mostra e pede para
+// digitar (o servidor aceita com ou sem https://).
+export function siteHost(site: string): string {
+  return site.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/+$/, '')
+}
+
+export const hhmm = (at: string) => new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+
+export const count = (n: number) => n.toLocaleString('pt-BR')
+
+// pages: "1 página", "1.234 páginas".
+export const pagesText = (n: number) => `${count(n)} ${n === 1 ? 'página' : 'páginas'}`
+
+const KIND_LABEL: Record<string, string> = { espaco: 'Espaço', arvore: 'Página com as filhas', label: 'Label', pagina: 'Página' }
+
+// interestKind: o tipo como a Base mostra; a página de link colado é "Link colado".
+export function interestKind(it: { kind: string; origin: string }): string {
+  if (it.kind === 'pagina' && it.origin === 'link') return 'Link colado'
+  return KIND_LABEL[it.kind] ?? it.kind
+}
+
+// interestName: o nome do item, com o título quando há.
+export function interestName(it: { kind: string; value: string; space_key: string; title?: string }): string {
+  const title = it.title?.trim() ?? ''
+  switch (it.kind) {
+    case 'espaco':
+      return title || it.value
+    case 'label':
+      return it.space_key ? `${it.value} em ${it.space_key}` : it.value
+    default:
+      return title || `página ${it.value}`
+  }
+}
+
+// interestText: o item numa frase só ("espaço ENG", "página 12 e filhas",
+// "label adr em OPS", "link colado (página 12)"), para o histórico.
+export function interestText(it: { kind: string; value: string; space_key: string; origin: string; title?: string }): string {
+  const name = interestName(it)
+  switch (it.kind) {
+    case 'espaco':
+      return `espaço ${name}`
+    case 'arvore':
+      return `${name} e filhas`
+    case 'label':
+      return `label ${name}`
+    case 'pagina':
+      return it.origin === 'link' ? `link colado (${name})` : name
+    default:
+      return name
+  }
+}
+
+const SWEEP_STATUS: Record<string, string> = {
+  rodando: 'em andamento', ok: 'concluída', parcial: 'parcial', erro: 'erro', sem_conexao: 'sem conexão', sem_credencial: 'sem login',
+}
+
+export const sweepStatus = (s: string) => SWEEP_STATUS[s] ?? s

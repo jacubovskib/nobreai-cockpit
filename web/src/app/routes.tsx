@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Layout } from './Layout'
 import { Placeholder } from '../pages/Placeholder'
 import { ControlRoom } from '../pages/ControlRoom'
@@ -14,6 +14,15 @@ import { WorktreeDetailPage } from '../pages/WorktreeDetail'
 import { Terminals } from '../pages/Terminals'
 import { Projects } from '../pages/Projects'
 import { ProjectPage } from '../pages/ProjectPage'
+import { Knowledge } from '../pages/Knowledge'
+import { Base } from '../pages/knowledge/Base'
+
+// KeepSearch redireciona levando a query (?projeto=…): link antigo de /memorias
+// cai em /conhecimento/memorias com o mesmo filtro.
+function KeepSearch({ to }: { to: string }) {
+  const location = useLocation()
+  return <Navigate to={to + location.search} replace />
+}
 
 export function AppRoutes() {
   return (
@@ -29,7 +38,15 @@ export function AppRoutes() {
         <Route path="worktrees/detalhe" element={<WorktreeDetailPage />} />
         <Route path="terminals" element={<Terminals />} />
         <Route path="prompts" element={<Prompts />} />
-        <Route path="memorias" element={<Memories />} />
+        {/* Pergunte, Curadoria e Revisar chegam nas Tarefas 17 e 18. */}
+        <Route path="conhecimento" element={<Knowledge />}>
+          <Route index element={<Placeholder title="Pergunte" />} />
+          <Route path="curadoria" element={<Placeholder title="Curadoria" />} />
+          <Route path="revisar" element={<Placeholder title="Revisar" />} />
+          <Route path="base" element={<Base />} />
+          <Route path="memorias" element={<Memories />} />
+        </Route>
+        <Route path="memorias" element={<KeepSearch to="/conhecimento/memorias" />} />
         <Route path="analytics" element={<Analytics />} />
         <Route path="config" element={<Config />} />
         <Route path="*" element={<Placeholder title="Página não encontrada" />} />
