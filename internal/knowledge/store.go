@@ -46,6 +46,7 @@ type Store interface {
 	KnowledgeScope(projectID *int64) ([]int64, error)
 	CreateAsk(a domain.KnowledgeAsk) (domain.KnowledgeAsk, error)
 	FinishAsk(a domain.KnowledgeAsk) error
+	FailAsk(id int64, msg string, now time.Time) error
 }
 
 var _ Store = (*store.Store)(nil)

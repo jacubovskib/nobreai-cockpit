@@ -639,8 +639,8 @@ func validateKnowledgeSettings(st domain.Settings) string {
 	if st.KnowledgeMaxPages < 1 || st.KnowledgeMaxPages > 20000 {
 		return "knowledge_max_pages deve ficar entre 1 e 20000"
 	}
-	if st.KnowledgeMaxUSD <= 0 {
-		return "knowledge_max_usd deve ser maior que zero"
+	if st.KnowledgeMaxUSD < 0.01 {
+		return "knowledge_max_usd deve ser de pelo menos 0.01 (um centavo de dólar)"
 	}
 	if st.KnowledgeModel != "" && !knowledgeModel.MatchString(st.KnowledgeModel) {
 		return "knowledge_model inválido (letras, números e . _ : [ ] -, sem espaço e sem começar com -)"

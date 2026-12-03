@@ -65,6 +65,7 @@ func setKiroAsks(t *testing.T, v bool) {
 // --- Ambiente da pergunta ----------------------------------------------------
 
 type runCall struct {
+	ctx  context.Context
 	argv []string
 	dir  string
 	env  []string
@@ -85,7 +86,7 @@ var firstBlock = regexp.MustCompile(`(?m)^\[(b\d+)\]`)
 
 func (f *fakeRunner) Run(ctx context.Context, argv []string, dir string, env []string) ([]byte, []byte, int, error) {
 	f.mu.Lock()
-	f.calls = append(f.calls, runCall{argv, dir, env})
+	f.calls = append(f.calls, runCall{ctx, argv, dir, env})
 	hold, reply, started := f.hold, f.reply, f.started
 	f.mu.Unlock()
 	if started != nil {
@@ -556,10 +557,23 @@ func TestAskProjectScope(t *testing.T) {
 	if len(hits) != 2 || strings.Contains(argv, "de P") || !strings.Contains(argv, "deploy de Q") || !strings.Contains(argv, "deploy global") {
 		t.Fatalf("escopo Q: %d blocos\n%s", len(hits), argv)
 	}
-	ask, hits = e.start(AskRequest{Question: "deploy"})
+	ask, hits = e.start(AskRequest{Question: "deploy", AllScopes: true})
 	e.wait(ask.ID)
 	if len(hits) != 3 || !strings.Contains(strings.Join(e.run.last().argv, "\n"), "segredo de P antes") {
 		t.Fatalf("sem filtro: %d blocos", len(hits))
+	}
+	// Sem projeto e sem AllScopes: só os globais (nil nunca é "tudo").
+	ask, hits = e.start(AskRequest{Question: "deploy"})
+	e.wait(ask.ID)
+	argv = strings.Join(e.run.last().argv, "\n")
+	if len(hits) != 1 || hits[0].DocTitle != "Global" || strings.Contains(argv, "de P") || strings.Contains(argv, "de Q") {
+		t.Fatalf("sem projeto: %d blocos\n%s", len(hits), argv)
+	}
+	// Com projeto, AllScopes não alarga o escopo.
+	ask, hits = e.start(AskRequest{Question: "deploy", ProjectID: &q.ID, AllScopes: true})
+	e.wait(ask.ID)
+	if len(hits) != 2 {
+		t.Fatalf("projeto com AllScopes: %d blocos", len(hits))
 	}
 }
 
@@ -633,5 +647,155 @@ func TestServiceStatusAgents(t *testing.T) {
 	st, err = svc.Status()
 	if err != nil || st.Agent != "claude" || st.AgentBin != "/x/claude" || !slices.Equal(st.Installed, []string{"claude", "kiro"}) || !st.KiroAsks {
 		t.Fatalf("com Asker: %+v (%v)", st, err)
+	}
+}
+
+// Sem Env, o agente recebe o ambiente do daemon já filtrado, nunca o cru.
+func TestAskEnvDefault(t *testing.T) {
+	t.Setenv("NOBRE_AGENT_PID", "9")
+	t.Setenv("NOBRE_RESUME", "NAC-1")
+	e := newAskEnv(t)
+	e.page("Deploy", "base", nil, "deploy toda sexta")
+	e.a.Env = nil
+	ask, _ := e.start(AskRequest{Question: "deploy"})
+	e.wait(ask.ID)
+	env := e.run.last().env
+	if !slices.Contains(env, "PATH="+os.Getenv("PATH")) {
+		t.Fatalf("sem PATH: %q", env)
+	}
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "NOBRE_AGENT_PID=") || strings.HasPrefix(kv, "NOBRE_RESUME=") {
+			t.Fatalf("env com %q", kv)
+		}
+	}
+}
+
+// finishStore troca o FinishAsk do store, para os testes do fim da pergunta.
+type finishStore struct {
+	*store.Store
+	finish func(a domain.KnowledgeAsk) error
+}
+
+func (f finishStore) FinishAsk(a domain.KnowledgeAsk) error { return f.finish(a) }
+
+func (e *askEnv) logs() (func(string, ...any), func() []string) {
+	var mu sync.Mutex
+	var out []string
+	return func(f string, args ...any) { mu.Lock(); out = append(out, fmt.Sprintf(f, args...)); mu.Unlock() },
+		func() []string { mu.Lock(); defer mu.Unlock(); return slices.Clone(out) }
+}
+
+// O FinishAsk que falha uma vez é repetido; se falha de novo, a pergunta
+// fecha com erro numa gravação à parte, e a falha vai para o log.
+func TestAskFinishFailure(t *testing.T) {
+	e := newAskEnv(t)
+	e.page("Deploy", "base", nil, "deploy toda sexta")
+	fails := 1
+	e.a.St = finishStore{e.st, func(a domain.KnowledgeAsk) error {
+		if fails > 0 {
+			fails--
+			return errors.New("database is locked")
+		}
+		return e.st.FinishAsk(a)
+	}}
+	ask, _ := e.start(AskRequest{Question: "deploy"})
+	if got := e.wait(ask.ID); got.Status != "pronta" {
+		t.Fatalf("depois de repetir: %+v", got)
+	}
+	logf, logs := e.logs()
+	e.a.Logf = logf
+	e.a.St = finishStore{e.st, func(domain.KnowledgeAsk) error { return errors.New("database is locked") }}
+	ask, _ = e.start(AskRequest{Question: "deploy"})
+	got := e.wait(ask.ID)
+	if got.Status != "erro" || got.Error != msgFinishFailed {
+		t.Fatalf("falhou duas vezes: %+v", got)
+	}
+	if l := strings.Join(logs(), "\n"); !strings.Contains(l, "database is locked") {
+		t.Fatalf("log = %q", l)
+	}
+	// A vaga foi liberada.
+	e.a.St = e.st
+	ask, _ = e.start(AskRequest{Question: "deploy"})
+	if e.wait(ask.ID).Status != "pronta" {
+		t.Fatal("a pergunta seguinte")
+	}
+}
+
+// A pergunta apagada enquanto rodava (ErrNotFound no fim) termina sem erro
+// no log e sem ser recriada.
+func TestAskDeletedWhileRunning(t *testing.T) {
+	e := newAskEnv(t)
+	e.page("Deploy", "base", nil, "deploy toda sexta")
+	logf, logs := e.logs()
+	e.a.Logf = logf
+	e.run.hold = true
+	e.run.started = make(chan struct{}, 1)
+	ask, _ := e.start(AskRequest{Question: "deploy"})
+	<-e.run.started
+	if err := e.st.DeleteAsk(ask.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.a.Cancel(ask.ID)
+	if _, err := e.st.GetAsk(ask.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("a pergunta voltou: %v", err)
+	}
+	if l := logs(); len(l) != 0 {
+		t.Fatalf("log = %q", l)
+	}
+	e.run.mu.Lock()
+	e.run.hold, e.run.started = false, nil
+	e.run.mu.Unlock()
+	next, _ := e.start(AskRequest{Question: "deploy"})
+	if e.wait(next.ID).Status != "pronta" {
+		t.Fatal("a pergunta seguinte")
+	}
+}
+
+// O Cancel que chega depois de decidido o fim devolve false, e a pergunta
+// fica pronta.
+func TestAskCancelAfterDecision(t *testing.T) {
+	e := newAskEnv(t)
+	e.page("Deploy", "base", nil, "deploy toda sexta")
+	var canceled *bool
+	e.a.St = finishStore{e.st, func(a domain.KnowledgeAsk) error {
+		c := e.a.Cancel(a.ID)
+		canceled = &c
+		return e.st.FinishAsk(a)
+	}}
+	ask, _ := e.start(AskRequest{Question: "deploy"})
+	got := e.wait(ask.ID)
+	if canceled == nil || *canceled || got.Status != "pronta" {
+		t.Fatalf("Cancel = %v, pergunta %+v", canceled, got)
+	}
+}
+
+// O Cancel que chega depois de o agente responder, mas antes do fim
+// decidido, vence: a pergunta fica cancelada e o Cancel devolve true.
+func TestAskCancelAfterRunBeforeDecision(t *testing.T) {
+	e := newAskEnv(t)
+	e.page("Deploy", "base", nil, "deploy toda sexta")
+	result := make(chan bool, 1)
+	var once sync.Once
+	// O Source é lido pela limpeza da resposta, depois da execução e antes
+	// da decisão: o Cancel entra aí, e o teste só segue quando o ctx da
+	// execução acabou (o Cancel já chamou o cancel).
+	e.a.Source = func() (Source, Creds, error) {
+		once.Do(func() {
+			go func() {
+				e.a.mu.Lock()
+				id := e.a.cur.id
+				e.a.mu.Unlock()
+				result <- e.a.Cancel(id)
+			}()
+			<-e.run.last().ctx.Done()
+		})
+		return nil, Creds{}, ErrNoCreds
+	}
+	ask, _ := e.start(AskRequest{Question: "deploy"})
+	if !<-result {
+		t.Fatal("Cancel devolveu false")
+	}
+	if got := e.wait(ask.ID); got.Status != "cancelada" || got.Answer != "" || len(got.Citations) != 0 || got.Error != "" {
+		t.Fatalf("pergunta = %+v", got)
 	}
 }

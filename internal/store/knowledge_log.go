@@ -149,6 +149,15 @@ func (s *Store) FailRunningAsks(now time.Time) error {
 	return err
 }
 
+// FailAsk fecha com erro a pergunta id se ela ainda está buscando: a saída do
+// Asker quando o FinishAsk falha. Pergunta apagada, ou que já terminou, fica
+// como está (sem erro).
+func (s *Store) FailAsk(id int64, msg string, now time.Time) error {
+	_, err := s.DB.Exec(`UPDATE knowledge_asks SET status = 'erro', error = ?, finished_at = ? WHERE id = ? AND status = 'buscando'`,
+		msg, fmtTime(now), id)
+	return err
+}
+
 const askCols = `id, project_id, question, only_verified, agent, went_to_source, status, answer, citations, block_ids,
 	error, cost, started_at, finished_at`
 

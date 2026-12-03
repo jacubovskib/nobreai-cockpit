@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -66,6 +67,9 @@ const (
 // msgNoBlocks é a resposta quando a busca não acha bloco nenhum: o agente nem
 // roda.
 const msgNoBlocks = "Nenhum bloco da curadoria trata dessa pergunta."
+
+// msgFinishFailed é o erro da pergunta cujo fim não pôde ser gravado.
+const msgFinishFailed = "não consegui gravar a resposta"
 
 // msgNoResult é a resposta sem_resultado que veio sem texto.
 const msgNoResult = "Os blocos achados não bastam para responder."
@@ -130,17 +134,22 @@ type Asker struct {
 
 // askRun é a pergunta em andamento.
 type askRun struct {
-	id     int64
-	cancel context.CancelCauseFunc
-	done   chan struct{}
+	id      int64
+	cancel  context.CancelCauseFunc
+	done    chan struct{}
+	decided bool   // o fim já foi decidido (com a trava): um Cancel não muda mais nada
+	status  string // o estado final, escrito antes de fechar done
 }
 
-// AskRequest é a pergunta da web. ProjectID nil é a web sem filtro de
-// projeto, que vê tudo. OnlyVerified deixa de fora os Para revisar (e a ida
-// à fonte); ForceSource é o "Buscar também no Confluence" (Tarefa 14).
+// AskRequest é a pergunta. O escopo é explícito, nunca decidido por nil:
+// com ProjectID, o escopo dele (o próprio, a raiz e os globais); sem ele e
+// com AllScopes (só a rota da web sem filtro de projeto), tudo; sem os dois,
+// só os globais. OnlyVerified deixa de fora os Para revisar (e a ida à
+// fonte); ForceSource é o "Buscar também no Confluence" (Tarefa 14).
 type AskRequest struct {
 	Question     string
 	ProjectID    *int64
+	AllScopes    bool
 	OnlyVerified bool
 	ForceSource  bool
 }
@@ -223,10 +232,11 @@ func (a *Asker) startLocked(q string, req AskRequest, job askJob) (domain.Knowle
 
 // query é a busca da pergunta: 20 blocos, até 5 por página, os Para revisar
 // só sem OnlyVerified. Com projeto, o escopo dele (KnowledgeScope); sem
-// projeto, a web sem filtro, que vê tudo. Os vizinhos seguem a mesma regra.
+// projeto e com AllScopes, tudo; sem os dois, KnowledgeScope(nil), que vale
+// só os globais. Os vizinhos seguem a mesma regra.
 func (a *Asker) query(q string, req AskRequest) (store.KnowledgeQuery, error) {
 	kq := store.KnowledgeQuery{FTS: blocks.FTSQuery(q), IncludeReview: !req.OnlyVerified, Limit: 20, PerDoc: 5}
-	if req.ProjectID == nil {
+	if req.ProjectID == nil && req.AllScopes {
 		kq.AllScopes = true
 		return kq, nil
 	}
@@ -250,18 +260,42 @@ func (a *Asker) run(ctx context.Context, r *askRun, ask domain.KnowledgeAsk, job
 	ctx, stop := context.WithTimeoutCause(ctx, limit, timeoutErr(base))
 	defer stop()
 	a.answer(ctx, &ask, job)
+	// O fim é decidido com a trava. Um Cancel que chegou antes (mesmo depois
+	// de o agente responder) vence; um que chega depois não muda nada e
+	// devolve false.
+	a.mu.Lock()
+	r.decided = true
+	if errors.Is(context.Cause(ctx), errAskCanceled) {
+		ask.Status, ask.Answer, ask.Citations, ask.Error = askCanceled, "", nil, ""
+	}
+	r.status = ask.Status
+	a.mu.Unlock()
 	now := a.now()
 	ask.FinishedAt = &now
-	// ErrNotFound: a pergunta foi apagada (ou saiu da retenção) enquanto
-	// rodava. É um fim normal.
-	if err := a.St.FinishAsk(ask); err != nil && !errors.Is(err, store.ErrNotFound) {
-		a.logf("conhecimento: gravando a pergunta %d: %v", ask.ID, err)
-	}
+	a.finish(ask)
 	a.mu.Lock()
 	a.cur = nil
 	a.mu.Unlock()
 	close(r.done)
 	a.publish()
+}
+
+// finish grava o fim da pergunta, com uma segunda tentativa. Se as duas
+// falham, a pergunta fecha com erro numa gravação à parte (FailAsk), para não
+// ficar buscando até o Cockpit reiniciar. ErrNotFound é a pergunta apagada
+// (ou fora da retenção) enquanto rodava: um fim normal.
+func (a *Asker) finish(ask domain.KnowledgeAsk) {
+	err := a.St.FinishAsk(ask)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		err = a.St.FinishAsk(ask)
+	}
+	if err == nil || errors.Is(err, store.ErrNotFound) {
+		return
+	}
+	a.logf("conhecimento: gravando a pergunta %d: %v", ask.ID, err)
+	if err := a.St.FailAsk(ask.ID, msgFinishFailed, a.now()); err != nil {
+		a.logf("conhecimento: fechando a pergunta %d com erro: %v", ask.ID, err)
+	}
 }
 
 // answer roda o agente e preenche o estado, a resposta, as citações, os
@@ -378,17 +412,20 @@ func agentName(agent string) string {
 }
 
 // Cancel cancela a pergunta id se é a que está em andamento e espera o fim
-// dela (cancelada, com o processo morto). false se ela não está rodando.
+// dela, com o processo morto. Devolve true só se ela terminou cancelada:
+// false se não estava rodando, se o fim já estava decidido, ou se ela
+// terminou por outro motivo (o tempo esgotou antes, por exemplo).
 func (a *Asker) Cancel(id int64) bool {
 	a.mu.Lock()
 	r := a.cur
-	a.mu.Unlock()
-	if r == nil || r.id != id {
+	if r == nil || r.id != id || r.decided {
+		a.mu.Unlock()
 		return false
 	}
 	r.cancel(errAskCanceled)
+	a.mu.Unlock()
 	<-r.done
-	return true
+	return r.status == askCanceled
 }
 
 // Close é o desligamento: recusa perguntas novas, para a que está em
@@ -430,9 +467,11 @@ func (a *Asker) bins() (string, string) {
 	return a.Bins()
 }
 
+// env é o ambiente do agente. Sem Env, o do daemon já filtrado (AgentEnv),
+// nunca o cru, que levaria NOBRE_AGENT_PID e NOBRE_RESUME.
 func (a *Asker) env() []string {
 	if a.Env == nil {
-		return nil
+		return AgentEnv(os.Environ(), os.Getenv("PATH"))
 	}
 	return a.Env()
 }

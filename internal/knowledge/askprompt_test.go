@@ -45,6 +45,16 @@ func TestClaudeArgvOrder(t *testing.T) {
 	}
 }
 
+// Um limite entre 0 e 0.01 sobe para 0.01: "%.2f" daria 0.00.
+func TestClaudeArgvBudgetFloor(t *testing.T) {
+	for in, want := range map[float64]string{0.001: "0.01", 0.004: "0.01", 0.01: "0.01", 0: "0.50", -1: "0.50"} {
+		c := ClaudeArgv("/x/claude", "Pergunta: p", "", in)
+		if got := c[slices.Index(c, "--max-budget-usd")+1]; got != want {
+			t.Fatalf("maxUSD %v = %q, quero %q", in, got, want)
+		}
+	}
+}
+
 func TestKiroArgv(t *testing.T) {
 	if got, want := KiroArgv("/x/kiro-cli", "Regras: r", ""), []string{"/x/kiro-cli", "chat", "--v3", "--no-interactive", "Regras: r"}; !slices.Equal(got, want) {
 		t.Fatalf("sem modelo = %q", got)

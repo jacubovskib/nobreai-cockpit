@@ -354,3 +354,37 @@ func TestKnowledgeConnectionDefault(t *testing.T) {
 		t.Fatalf("lida = %+v, %v", got, err)
 	}
 }
+
+// FailAsk fecha só a pergunta dada, e só se ela ainda está buscando.
+func TestFailAsk(t *testing.T) {
+	s := newTestStore(t)
+	t0 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	a, err := s.CreateAsk(domain.KnowledgeAsk{Question: "Qual o limite?", Agent: "claude", StartedAt: t0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.CreateAsk(domain.KnowledgeAsk{Question: "Outra?", Agent: "claude", StartedAt: t0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FailAsk(a.ID, "não consegui gravar a resposta", t0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetAsk(a.ID)
+	if err != nil || got.Status != "erro" || got.Error != "não consegui gravar a resposta" || got.FinishedAt == nil {
+		t.Fatalf("a = %+v (%v)", got, err)
+	}
+	if o, _ := s.GetAsk(other.ID); o.Status != "buscando" {
+		t.Fatalf("a outra mudou: %+v", o)
+	}
+	// Já terminada: não muda. Inexistente: sem erro.
+	if err := s.FailAsk(a.ID, "outro", t0); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetAsk(a.ID); got.Error != "não consegui gravar a resposta" {
+		t.Fatalf("mudou a terminada: %+v", got)
+	}
+	if err := s.FailAsk(99999, "x", t0); err != nil {
+		t.Fatal(err)
+	}
+}

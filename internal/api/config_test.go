@@ -515,6 +515,7 @@ func TestKnowledgeSettingsValidation(t *testing.T) {
 		{"knowledge_max_pages": 20001},
 		{"knowledge_max_usd": 0},
 		{"knowledge_max_usd": -1},
+		{"knowledge_max_usd": 0.004},
 		{"knowledge_model": "-x"},
 		{"knowledge_model": "a b"},
 		{"knowledge_model": "sonnet;rm"},

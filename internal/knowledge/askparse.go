@@ -65,6 +65,9 @@ func ParseClaude(out []byte) (a Answer, cost string, err error) {
 		if msg == "" && r.IsError {
 			msg = firstLine(r.Result)
 		}
+		if r.Subtype == "success" { // is_error com subtype success: só a mensagem
+			r.Subtype = ""
+		}
 		switch {
 		case r.Subtype == "":
 			if msg == "" {

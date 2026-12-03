@@ -55,6 +55,11 @@ func TestParseClaudeOtherError(t *testing.T) {
 	if err == nil || err.Error() != "error_max_turns: limite de turnos" {
 		t.Fatalf("errors texto: %v", err)
 	}
+	// subtype success com is_error: só a mensagem.
+	_, _, err = ParseClaude([]byte(`{"is_error":true,"subtype":"success","result":"API Error: 401 sem login"}`))
+	if err == nil || err.Error() != "API Error: 401 sem login" {
+		t.Fatalf("success com is_error: %v", err)
+	}
 	_, _, err = ParseClaude([]byte(`{"is_error":true,"subtype":"error_max_turns"}`))
 	if err == nil || err.Error() != "error_max_turns" {
 		t.Fatalf("sem errors: %v", err)

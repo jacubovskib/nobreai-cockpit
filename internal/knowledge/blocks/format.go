@@ -23,13 +23,15 @@ func Line(c Cite) string {
 	if c.Anchor != "" {
 		link += "#" + c.Anchor
 	}
-	return "- " + oneLine(c.Text) + " [Confluence · " + c.DocTitle + " › " + c.SectionPath +
+	return "- " + OneLine(c.Text) + " [Confluence · " + c.DocTitle + " › " + c.SectionPath +
 		" · versão " + strconv.Itoa(c.Version) + " · " + link + "]"
 }
 
-// oneLine junta as linhas do texto com " / ", sem linhas vazias e com os
-// espaços repetidos reduzidos a um.
-func oneLine(text string) string {
+// OneLine junta as linhas do texto com " / ", sem linhas vazias e com os
+// espaços repetidos reduzidos a um. É a trava de quem monta texto para um
+// agente (a Line e o prompt da pergunta): um bloco nunca começa uma linha
+// própria.
+func OneLine(text string) string {
 	var lines []string
 	for _, l := range strings.Split(text, "\n") {
 		if l = strings.Join(strings.Fields(l), " "); l != "" {
