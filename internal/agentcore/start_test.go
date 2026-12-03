@@ -60,7 +60,11 @@ func (e *env) knowledgePage(t *testing.T, ext, space string, project *int64, ver
 	if err != nil {
 		t.Fatal(err)
 	}
-	in, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: src, Kind: "espaco", Value: space, ProjectID: project}, t0)
+	value := space
+	if value == "" {
+		value = "SEMCHAVE" // o item precisa de valor; a página fica sem chave de espaço
+	}
+	in, err := e.st.AddInterest(domain.KnowledgeInterest{SourceID: src, Kind: "espaco", Value: value, ProjectID: project}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,11 +132,28 @@ func TestStartKnowledgeLine(t *testing.T) {
 		t.Fatalf("sem páginas no escopo mudou:\n%q\nquer\n%q", same, before)
 	}
 
-	// Uma página: singular.
+	// Uma página e um espaço: singular nos dois.
 	one := startText(t, func(e *env, p domain.Project) { e.knowledgePage(t, "1", "ENG", nil, 1, "regra") })
-	if !strings.Contains(one, "NobreAI Cockpit: há 1 página do Confluence na curadoria deste projeto (espaços ENG).") ||
-		strings.Contains(one, "1 páginas") {
+	if !strings.Contains(one, "NobreAI Cockpit: há 1 página do Confluence na curadoria deste projeto (espaço ENG). Antes de afirmar") ||
+		strings.Contains(one, "1 páginas") || strings.Contains(one, "espaços") {
 		t.Fatalf("uma página: %q", one)
+	}
+	// Duas páginas no mesmo espaço: a chave sai uma vez, no singular.
+	twoOne := startText(t, func(e *env, p domain.Project) {
+		e.knowledgePage(t, "1", "ENG", nil, 1, "regra")
+		e.knowledgePage(t, "2", "ENG", &p.ID, 1, "outra regra")
+	})
+	if !strings.Contains(twoOne, "há 2 páginas do Confluence na curadoria deste projeto (espaço ENG). Antes de afirmar") {
+		t.Fatalf("duas páginas, um espaço: %q", twoOne)
+	}
+	// Páginas sem chave de espaço: sem o parêntese e sem espaço antes do ponto.
+	none := startText(t, func(e *env, p domain.Project) {
+		e.knowledgePage(t, "1", "", nil, 1, "regra")
+		e.knowledgePage(t, "2", "", &p.ID, 1, "outra regra")
+	})
+	if !strings.Contains(none, "\n\nNobreAI Cockpit: há 2 páginas do Confluence na curadoria deste projeto. Antes de afirmar") ||
+		strings.Contains(none, "espaço") || strings.Contains(none, "projeto .") {
+		t.Fatalf("sem chave de espaço: %q", none)
 	}
 
 	// Driver sem memórias: a linha entra do mesmo jeito.

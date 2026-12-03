@@ -224,7 +224,8 @@ func (c *Core) sessionStart(sess domain.Session, ev Event) (Reply, error) {
 }
 
 // knowledgeLine é a linha do início da sessão que avisa da curadoria do
-// Confluence. Os espaços vão separados por ", ".
+// Confluence. Os espaços vão separados por ", "; com um só, "(espaço ENG)",
+// e sem chave nenhuma o parêntese sai (curationLine).
 const knowledgeLine = "NobreAI Cockpit: há %d páginas do Confluence na curadoria deste projeto (espaços %s). Antes de afirmar regra de negócio, arquitetura ou processo do cliente, consulte: nobre blocos <termos>."
 
 // curationLine conta as páginas Verificadas no escopo da sessão (os globais
@@ -258,6 +259,12 @@ func (c *Core) curationLine(sess domain.Session) string {
 	line := fmt.Sprintf(knowledgeLine, pages, strings.Join(spaces, ", "))
 	if pages == 1 {
 		line = strings.Replace(line, "há 1 páginas", "há 1 página", 1)
+	}
+	switch len(spaces) {
+	case 0: // páginas sem chave de espaço: sem o parêntese
+		line = strings.Replace(line, " (espaços )", "", 1)
+	case 1:
+		line = strings.Replace(line, "(espaços ", "(espaço ", 1)
 	}
 	return "\n\n" + line
 }
