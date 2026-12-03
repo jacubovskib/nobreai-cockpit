@@ -656,8 +656,8 @@ func TestKiroAgentFileIdempotent(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(old) {
 		t.Fatalf("regravou o agente igual: %v %v", info.ModTime(), err)
 	}
-	// O Kiro reescreveu (formato antigo, kiroUpgrade): volta ao nosso.
-	if err := os.WriteFile(path, []byte(`{"name":"nobre-pergunta","kiroUpgrade":{}}`), 0o644); err != nil {
+	// Outro conteúdo (um arquivo velho ou mexido à mão) volta ao nosso.
+	if err := os.WriteFile(path, []byte(`{"name":"nobre-pergunta"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeKiroAgent(dir); err != nil {
@@ -666,14 +666,21 @@ func TestKiroAgentFileIdempotent(t *testing.T) {
 	if b, _ := os.ReadFile(path); string(b) != kiroAgentJSON {
 		t.Fatalf("agente = %s", b)
 	}
-	var agent map[string]any
-	if err := json.Unmarshal([]byte(kiroAgentJSON), &agent); err != nil {
+	// O conteúdo é, byte a byte, o que o kiro-cli 3.6.2 deixa estável.
+	want, err := os.ReadFile("testdata/kiro_agent.json")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := agent["kiroUpgrade"]; ok || len(agent["tools"].([]any)) != 0 || len(agent["allowedTools"].([]any)) != 0 ||
-		len(agent["resources"].([]any)) != 0 || len(agent["hooks"].([]any)) != 0 || len(agent["mcpServers"].(map[string]any)) != 0 ||
-		len(agent["permissions"].(map[string]any)["rules"].([]any)) != 0 || agent["name"] != "nobre-pergunta" {
-		t.Fatalf("agente fora do combinado: %s", kiroAgentJSON)
+	if kiroAgentJSON != string(want) {
+		t.Fatalf("kiroAgentJSON difere de testdata/kiro_agent.json:\n%s", kiroAgentJSON)
+	}
+	var agent map[string]any
+	if err := json.Unmarshal(want, &agent); err != nil {
+		t.Fatal(err)
+	}
+	if len(agent["tools"].([]any)) != 0 || len(agent["allowedTools"].([]any)) != 0 || len(agent["resources"].([]any)) != 0 ||
+		len(agent["mcpServers"].(map[string]any)) != 0 || agent["name"] != "nobre-pergunta" {
+		t.Fatalf("o agente tem ferramenta, recurso ou MCP: %s", want)
 	}
 }
 

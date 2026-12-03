@@ -195,10 +195,13 @@ func KiroArgv(bin, prompt, model string) []string {
 	return append(argv, prompt)
 }
 
-// kiroAgentJSON é o agente sem ferramentas, sem MCP, sem recursos, sem hooks
-// e sem regra de permissão, já no formato V3 que o kiro-cli 3.6.2 grava (o
-// agent-upgraded.json da Tarefa 15), sem o kiroUpgrade e sem a regra
-// fs_read ./** que o Kiro acrescenta sozinho.
+// kiroAgentJSON é o agente sem ferramentas, sem MCP, sem recursos e sem
+// hooks, byte a byte na forma que o kiro-cli 3.6.2 mantém estável (conferido
+// em 2026-12-03): o Kiro reescreve qualquer outra forma no formato V3, com o
+// kiroUpgrade e a regra fs_read ./**, e guarda um .bak. Gravado já assim, nem
+// o Kiro nem o Asker o reescrevem. A regra fs_read é inerte: o agente não
+// tem ferramenta nenhuma ("tools": []), e nenhuma execução teve tool_call.
+// testdata/kiro_agent.json é a cópia que o teste compara.
 const kiroAgentJSON = `{
   "name": "nobre-pergunta",
   "description": "Responde perguntas a partir dos blocos dados, sem ferramentas.",
@@ -210,7 +213,20 @@ const kiroAgentJSON = `{
   "hooks": [],
   "useLegacyMcpJson": false,
   "permissions": {
-    "rules": []
+    "rules": [
+      {
+        "capability": "fs_read",
+        "match": [
+          "./**"
+        ],
+        "effect": "allow"
+      }
+    ]
+  },
+  "kiroUpgrade": {
+    "revision": 3,
+    "fingerprint": "sha256:31b8855c3b6ab693012d361c3882adde5fe7b67856bf2c925b35afd4365f06ee",
+    "source": "sha256:05742fa5e4a2f286f476278ce05a165fbbb5acb89aa0cc4fccfde70a1bfa0707"
   }
 }
 `
