@@ -184,9 +184,12 @@ export const useKnowledgePages = (title: string) =>
 export const useKnowledgeSweeps = () =>
   useQuery({ queryKey: ['knowledge', 'sweeps'], queryFn: () => get<KnowledgeSweep[]>('/api/knowledge/sweeps') })
 
+// Enquanto a busca nova chega, a lista do mesmo estado continua na tela (sem
+// "Carregando…" a cada tecla). Outro estado não reaproveita a lista.
 export const useKnowledgeDocuments = (filter: KnowledgeDocFilter) =>
   useQuery({
     queryKey: ['knowledge', 'documents', filter.status ?? '', filter.q ?? '', filter.project ?? null],
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === (filter.status ?? '') ? prev : undefined),
     queryFn: () => {
       const q = new URLSearchParams()
       if (filter.status) q.set('status', filter.status)

@@ -83,6 +83,28 @@ describe('Curadoria', () => {
     await waitFor(() => expect(gets(fn, '/api/knowledge/documents?status=sumiu')).toBe(1))
   })
 
+  it('a busca não troca a lista por Carregando a cada tecla', async () => {
+    mock(routes({ '/api/knowledge/documents?status=verificado&q=arq': [doc()] }))
+    wrap()
+    await docList()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar página' }), { target: { value: 'arq' } })
+    expect(screen.queryByText('Carregando…')).not.toBeInTheDocument()
+    expect(screen.getByRole('list', { name: 'Documentos' })).toBeInTheDocument()
+    await waitFor(() => expect(within(screen.getByRole('list', { name: 'Documentos' })).getAllByRole('listitem')).toHaveLength(1))
+  })
+
+  it('só abre link http ou https; fora disso, texto', async () => {
+    mock(routes({
+      '/api/knowledge/documents?status=verificado': [doc({ url: '' }), doc({ id: 13, title: 'Deploy', url: 'javascript:alert(1)' })],
+    }))
+    wrap()
+    const rows = within(await docList()).getAllByRole('listitem')
+    for (const r of rows) {
+      expect(within(r).queryByRole('link')).not.toBeInTheDocument()
+      expect(r).toHaveTextContent('sem link do Confluence')
+    }
+  })
+
   it('o filtro de projeto do topo entra na query', async () => {
     const fn = mock(routes({ '/api/knowledge/documents?status=verificado&project=3': [doc()] }))
     wrap('/conhecimento/curadoria?projeto=3')

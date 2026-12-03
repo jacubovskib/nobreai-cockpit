@@ -104,7 +104,9 @@ describe('Revisar', () => {
     await within(c).findByText(/Mudou muito desde a versão 7/)
     const before = gets(fn, '/api/knowledge/documents/20')
     fireEvent.click(within(c).getByRole('button', { name: 'Aceitar a versão nova' }))
-    expect(await within(c).findByRole('alert')).toHaveTextContent(msg)
+    // A tela relê sozinha: a linha não manda abrir de novo.
+    expect(await within(c).findByRole('alert')).toHaveTextContent('A página mudou enquanto você decidia; a tela já mostra a versão nova.')
+    expect(c).not.toHaveTextContent(msg)
     await waitFor(() => expect(gets(fn, '/api/knowledge/documents/20')).toBeGreaterThan(before))
   })
 
@@ -130,7 +132,7 @@ describe('Revisar', () => {
     const row = (await within(list).findAllByRole('listitem'))[0]
     expect(row).toHaveTextContent('ENG › Antiga')
     fireEvent.click(within(row).getByRole('button', { name: 'Desfazer' }))
-    await waitFor(() => expect(bodies(fn, 'POST', '/api/knowledge/documents/22/review')).toEqual([{ action: 'desfazer' }]))
+    await waitFor(() => expect(bodies(fn, 'POST', '/api/knowledge/documents/22/review')).toEqual([{ action: 'desfazer', expect_version: 7 }]))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('A página volta na próxima atualização da curadoria.'))
     expect(screen.getByRole('heading', { level: 2, name: 'Revisar' })).toHaveFocus()
   })
@@ -141,6 +143,23 @@ describe('Revisar', () => {
     const row = (await within(await screen.findByRole('list', { name: 'Tiradas' })).findAllByRole('listitem'))[0]
     fireEvent.click(within(row).getByRole('button', { name: 'Desfazer' }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('A página saiu das Tiradas; ela volta se uma pergunta a achar de novo no Confluence.'))
+  })
+
+  it('Desfazer numa página de busca que a base passou a cobrir promete a próxima atualização', async () => {
+    mock(routes({ '/api/knowledge/documents?status=recusado': [{ ...removed, origin: 'busca', origins: ['espaço ENG'] }] }))
+    wrap()
+    const row = (await within(await screen.findByRole('list', { name: 'Tiradas' })).findAllByRole('listitem'))[0]
+    fireEvent.click(within(row).getByRole('button', { name: 'Desfazer' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('A página volta na próxima atualização da curadoria.'))
+  })
+
+  it('só o título mudou: a frase do título, sem 0% do texto', async () => {
+    mock(routes({ '/api/knowledge/documents/20': { ...changedDetail, document: { ...changed, change_pct: 0 } } }))
+    wrap()
+    const c = await card('ENG › Arquitetura')
+    expect(await within(c).findByText('O título mudou desde a versão 7 (agora 12).')).toBeInTheDocument()
+    expect(c).not.toHaveTextContent('% do texto mudou')
+    expect(within(c).getByRole('button', { name: 'Aceitar a versão nova' })).toBeInTheDocument()
   })
 
   it('sem nada para revisar', async () => {

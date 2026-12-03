@@ -13,8 +13,10 @@ export function ConfBadge() {
 }
 
 // ConfluenceLink abre a página (ou a seção) numa aba nova, sem mandar o
-// endereço do Cockpit como referência.
+// endereço do Cockpit como referência. Só vira link um endereço http ou
+// https (o daemon já só guarda o do próprio site); fora disso, texto.
 export function ConfluenceLink({ href }: { href: string }) {
+  if (!/^https?:\/\//i.test(href)) return <span style={muted}>sem link do Confluence</span>
   return <a href={href} target="_blank" rel="noreferrer" style={btn}>Abrir no Confluence</a>
 }
 
