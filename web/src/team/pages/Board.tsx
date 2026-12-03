@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
 import { useMembers, useProjects, useSettings } from '../queries'
 import { COLUMNS, type Card, type Column } from '../types'
-import { CUSTO_RESTRITO, PRIORITY_LABEL, SyncNotice, TYPE_ICON, TYPE_LABEL, input, label, usd } from '../ui'
+import { CUSTO_RESTRITO, agente, ultimoAgente, PRIORITY_LABEL, SyncNotice, TYPE_ICON, TYPE_LABEL, input, label, usd } from '../ui'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -43,7 +43,7 @@ function BoardCard({ card, memberName, ownerName, project, staleAfterMin, now }:
         </div>
       )}
       {card.local_key && ownerName && (
-        <span className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>de {ownerName} · {card.local_key}</span>
+        <span className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>{agente(ultimoAgente(card))?.nome ? `${agente(ultimoAgente(card))?.nome} ` : ''}de {ownerName} · {card.local_key}</span>
       )}
       <Link to={`/card/${card.key}`} style={{ fontSize: 14.5, fontWeight: 500, color: 'var(--text)', textDecoration: 'none', lineHeight: 1.35 }}>
         {card.title.value}
