@@ -1,18 +1,18 @@
-import { useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, post } from '../../api/client'
 import {
   docLabel, originLabel, useKnowledgeDocument, useKnowledgeDocuments,
   type KnowledgeDocBlock, type KnowledgeDocument,
 } from '../../api/knowledge'
-import { ErrorLine, btn, btnPrimary, h2, muted, panel } from '../card/shared'
+import { ErrorLine, btn, btnPrimary, h2, muted, panel, srOnly } from '../card/shared'
 import { ConfBadge, ConfluenceLink } from './BlockItem'
 import { blockDiff } from './blockDiff'
 
 const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }
 const blockList: CSSProperties = { margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }
 const bar: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }
-const hidden: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', margin: 0 }
 const h4: CSSProperties = { ...h2, fontSize: 13, color: 'var(--text-2)' }
 
 // Os blocos da versão pendente não têm id: a chave é a posição na página.
@@ -90,7 +90,7 @@ function ReviewCard({ doc, done }: { doc: KnowledgeDocument; done: Done }) {
       <article aria-labelledby={titleId} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 10, border: '1px solid var(--border)' }}>
         <div style={bar}>
           <ConfBadge />
-          <h3 id={titleId} style={h2}>{docLabel(d)}</h3>
+          <h3 id={titleId} tabIndex={-1} style={h2}>{docLabel(d)}</h3>
         </div>
         {d.origins.length > 0 && <span style={muted}>{d.origins.map(originLabel).join(' · ')}</span>}
         {d.review_reason === 'mudou_muito' && detail.data && (
@@ -143,7 +143,9 @@ function RemovedRow({ doc, done }: { doc: KnowledgeDocument; done: Done }) {
 // A tela Revisar do Second Brain: um cartão por página Para revisar e a lista
 // das Tiradas, com Desfazer. Mostra todas as páginas, sem o filtro de
 // projeto, como a contagem do trilho. Depois de cada ação, o resultado é
-// anunciado e o foco vai para o título da tela.
+// anunciado e o foco vai para o título da tela. Com ?doc=<id> (o Revisar de
+// um bloco no Pergunte), a tela rola até o cartão da página e põe o foco no
+// título dele, uma vez só.
 export function Review() {
   const toReview = useKnowledgeDocuments({ status: 'para_revisar' })
   const removed = useKnowledgeDocuments({ status: 'recusado' })
@@ -151,6 +153,16 @@ export function Review() {
   const title = useRef<HTMLHeadingElement>(null)
   const done: Done = (text) => { setNotice(text); title.current?.focus() }
   const cards = toReview.data ?? []
+  const [params] = useSearchParams()
+  const target = Number(params.get('doc'))
+  const focused = useRef(false)
+  useEffect(() => {
+    if (focused.current || !cards.some((d) => d.id === target)) return
+    focused.current = true
+    const el = document.getElementById(`kr-doc-${target}`)
+    el?.scrollIntoView?.({ block: 'start' })
+    el?.focus()
+  }, [cards, target])
   const gone = removed.data ?? []
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -160,7 +172,7 @@ export function Review() {
           <p style={{ ...muted, margin: '4px 0 0' }}>Páginas que mudaram muito ou que vieram de fora da base. Nenhum bloco delas vai para os agentes até a decisão.</p>
         </div>
         {/* A região existe desde o início, para o leitor de tela anunciar; vazia, não ocupa espaço. */}
-        <p role="status" style={notice ? { ...muted, margin: 0, color: 'var(--ok)' } : hidden}>{notice}</p>
+        <p role="status" style={notice ? { ...muted, margin: 0, color: 'var(--ok)' } : srOnly}>{notice}</p>
         <ErrorLine error={toReview.error} />
         {toReview.isPending && <p className="placeholder">Carregando…</p>}
         {toReview.data && cards.length === 0 && <p style={{ ...muted, margin: 0 }}>Nada para revisar.</p>}

@@ -168,4 +168,21 @@ describe('Revisar', () => {
     expect(await screen.findByText('Nada para revisar.')).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Tiradas' })).not.toBeInTheDocument()
   })
+
+  it('?doc= rola até o cartão da página e põe o foco no título dele, uma vez só', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    mock(routes())
+    wrap('/conhecimento/revisar?doc=21&projeto=3')
+    const heading = await screen.findByRole('heading', { level: 3, name: 'ENG › Runbook' })
+    await waitFor(() => expect(heading).toHaveFocus())
+    expect(scroll).toHaveBeenCalledTimes(1)
+    // Uma releitura não puxa o foco de volta.
+    heading.blur()
+    fireEvent.click(within(await card('ENG › Arquitetura')).getByRole('button', { name: 'Tirar da curadoria' }))
+    expect(await screen.findByText('Página tirada da curadoria.')).toBeInTheDocument()
+    expect(heading).not.toHaveFocus()
+    expect(scroll).toHaveBeenCalledTimes(1)
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
 })

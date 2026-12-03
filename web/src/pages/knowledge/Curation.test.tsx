@@ -169,6 +169,10 @@ describe('Curadoria', () => {
     fireEvent.click(within(items[0]).getByRole('button', { name: 'Pôr no pacote' }))
     expect(packIds()).toEqual([101])
     expect(within(items[0]).getByRole('button', { name: 'No pacote' })).toBeDisabled()
+    // O pacote fica no Pergunte: a linha anuncia e leva até lá.
+    const note = within(items[0]).getByRole('status')
+    expect(note).toHaveTextContent('Bloco no pacote. O pacote fica no Pergunte.')
+    expect(within(note).getByRole('link', { name: 'Pergunte' })).toHaveAttribute('href', expect.stringMatching(/^\/conhecimento(\?|$)/))
 
     // Para revisar: sem Pôr no pacote.
     fireEvent.click(screen.getByRole('button', { name: 'Confluence · exemplo.atlassian.net' }))

@@ -5,7 +5,7 @@ import {
   type KnowledgeDocBlock, type KnowledgeDocument,
 } from '../../api/knowledge'
 import { useProjectFilter } from '../../app/project'
-import { ErrorLine, btn, h2, input, muted, panel } from '../card/shared'
+import { ErrorLine, btn, h2, input, muted, panel, srOnly } from '../card/shared'
 import { BlockItem, ConfBadge, ConfluenceLink } from './BlockItem'
 
 const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }
@@ -138,7 +138,7 @@ function DocList({ filter, setFilter, onOpen, back, onFocused }: DocListProps) {
             <button key={id} type="button" aria-pressed={status === id} style={chip(status === id)} onClick={() => setFilter({ ...filter, status: id })}>{text}</button>
           ))}
         </div>
-        <label htmlFor="kc-busca" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Buscar página</label>
+        <label htmlFor="kc-busca" style={srOnly}>Buscar página</label>
         <input id="kc-busca" type="search" style={{ ...input, minWidth: 220 }} value={q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} placeholder="Buscar pelo título…" />
       </div>
       <ErrorLine error={docs.error} />

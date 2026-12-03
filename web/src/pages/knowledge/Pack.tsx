@@ -5,14 +5,13 @@ import { post } from '../../api/client'
 import { useKnowledgeRender } from '../../api/knowledge'
 import { customTitle, isLive, useTerminals, type TerminalInfo } from '../../api/terminals'
 import { draftFor, saveText } from '../terminals/inputDrafts'
-import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from '../card/shared'
+import { ErrorLine, btn, btnPrimary, h2, input, muted, panel, srOnly } from '../card/shared'
 import { tokensLabel } from './answer'
 import { removeFromPack, setPackName, usePack } from './packStore'
 
 const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }
 const item: CSSProperties = { display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13 }
 const bar: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }
-const hidden: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', margin: 0 }
 const h3: CSSProperties = { ...h2, fontSize: 13, color: 'var(--text-2)' }
 const field: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: 'var(--text-2)' }
 
@@ -90,7 +89,7 @@ export function Pack() {
         <h2 id="kp-title" ref={title} tabIndex={-1} style={h2}>Pacote</h2>
         <p style={{ ...muted, margin: '4px 0 0' }}>Os blocos que vão juntos para um agente, um prompt ou a área de transferência.</p>
       </div>
-      <p role="status" style={notice ? { ...muted, margin: 0, color: 'var(--ok)' } : hidden}>{notice}</p>
+      <p role="status" style={notice ? { ...muted, margin: 0, color: 'var(--ok)' } : srOnly}>{notice}</p>
       <label style={field}>Nome do pacote
         <input style={input} value={name} onChange={(e) => setPackName(e.target.value)} />
       </label>

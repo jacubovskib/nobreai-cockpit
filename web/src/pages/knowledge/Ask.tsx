@@ -1,21 +1,20 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { del, post, put } from '../../api/client'
+import { ApiError, del, post, put } from '../../api/client'
 import {
   hhmm, knowledgeOff, useKnowledgeAsk, useKnowledgeAsks, useKnowledgeStatus,
   type KnowledgeAsk, type KnowledgeAskDetail, type KnowledgeAskStarted, type KnowledgeBlock, type KnowledgeStatus,
 } from '../../api/knowledge'
 import { useProjectFilter, useWithProject } from '../../app/project'
-import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from '../card/shared'
+import { ErrorLine, btn, btnPrimary, h2, input, muted, panel, srOnly } from '../card/shared'
 import { highlightWords, splitCitations } from './answer'
-import { ConfBadge, ConfluenceLink } from './BlockItem'
+import { ConfBadge, ConfluenceLink, canPack } from './BlockItem'
 import { Pack } from './Pack'
 import { addToPack, usePack } from './packStore'
 
 const bar: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }
 const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }
-const hidden: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', margin: 0 }
 const h3: CSSProperties = { ...h2, fontSize: 14 }
 const marker: CSSProperties = { border: 0, padding: '0 2px', background: 'transparent', color: 'var(--text)', font: 'inherit', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }
 const hit: CSSProperties = { background: 'rgba(250, 178, 25, 0.25)', color: 'inherit', borderRadius: 2 }
@@ -33,9 +32,6 @@ const REVIEW_REASON: Record<string, string> = {
   mudou_muito: 'A página mudou muito. Fica fora do pacote e dos agentes até você aceitar a versão nova.',
 }
 
-// O mesmo portão do Pôr no pacote da Curadoria (BlockItem).
-const packable = (b: KnowledgeBlock) => b.doc_status === 'verificado' && !b.archived
-
 // costLine: quem respondeu e o custo. O Kiro sem medida diz isso; o Claude
 // sem custo (a busca não achou bloco e o agente nem rodou) fica só o nome.
 function costLine(a: KnowledgeAsk): string {
@@ -48,7 +44,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 // baseLine: "feita com 3 blocos verificados de 2 páginas, 1 para revisar",
 // contada nos blocos citados.
 function baseLine(cited: KnowledgeBlock[]): string {
-  const ok = cited.filter(packable)
+  const ok = cited.filter(canPack)
   const review = cited.filter((b) => b.doc_status === 'para_revisar').length
   const pages = new Set(ok.map((b) => b.document_id)).size
   const s = `feita com ${plural(ok.length, 'bloco verificado', 'blocos verificados')} de ${plural(pages, 'página', 'páginas')}`
@@ -69,13 +65,16 @@ const blockDomId = (id: number) => `ka-b-${id}`
 const whereText = (b: KnowledgeBlock) => [b.space_key, b.doc_title, b.section_path].filter(Boolean).join(' › ')
 const blockHref = (b: KnowledgeBlock) => (b.section_anchor ? `${b.url}#${b.section_anchor}` : b.url)
 
+// stateOf: o estado no selo do bloco. Verificado, Para revisar e Sumiu da
+// origem são da página, como na Curadoria; o arquivo é do bloco, e a página
+// tirada é dita como página (a Revisar a lista em "Tiradas").
 function stateOf(b: KnowledgeBlock): string {
-  if (b.archived) return 'Arquivado'
+  if (b.archived) return 'Bloco arquivado'
   switch (b.doc_status) {
     case 'verificado': return 'Verificado'
     case 'para_revisar': return 'Para revisar'
     case 'sumiu': return 'Sumiu da origem'
-    case 'recusado': return 'Tirada da curadoria'
+    case 'recusado': return 'Página tirada da curadoria'
     default: return b.doc_status
   }
 }
@@ -103,20 +102,26 @@ function useElapsed(startedAt: string, running: boolean): number {
   return Math.max(0, Math.round((now - Date.parse(startedAt)) / 1000))
 }
 
+// usableAgents: os agentes que podem responder (instalados; o Kiro só
+// quando ele pergunta nesta versão).
+const usableAgents = (st: KnowledgeStatus) => st.installed.filter((a) => a === 'claude' || (a === 'kiro' && st.kiro_asks))
+
 // AgentPicker: "Responde: Claude Code", com a troca pela Configuração
-// (knowledge_agent). Só os instalados; o Kiro só quando ele pergunta.
+// (knowledge_agent). Só os que podem responder; com o escolhido fora do ar
+// (agent ''), o select fica em "Escolha" até a troca.
 function AgentPicker({ st }: { st: KnowledgeStatus }) {
   const qc = useQueryClient()
   const change = useMutation({
     mutationFn: (agent: string) => put('/api/settings', { knowledge_agent: agent }),
     onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: ['knowledge'] }), qc.invalidateQueries({ queryKey: ['settings'] })]),
   })
-  const options = st.installed.filter((a) => a === 'claude' || (a === 'kiro' && st.kiro_asks))
-  if (!options.includes(st.agent)) options.unshift(st.agent)
+  const options = usableAgents(st)
+  if (st.agent !== '' && !options.includes(st.agent)) options.unshift(st.agent)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <label style={{ ...bar, fontSize: 13, color: 'var(--text-2)' }}>Responde:
         <select style={{ ...input, minHeight: 36 }} value={st.agent} disabled={change.isPending} onChange={(e) => change.mutate(e.target.value)}>
+          {st.agent === '' && <option value="" disabled>Escolha</option>}
           {options.map((a) => <option key={a} value={a}>{agentName(a)}</option>)}
         </select>
       </label>
@@ -126,12 +131,15 @@ function AgentPicker({ st }: { st: KnowledgeStatus }) {
 }
 
 // blockedText: por que o campo está desligado ('' quando funciona).
+// Sem agente que possa responder, o motivo vem dos instalados; com um que
+// possa, mas fora da configuração (agent ''), a troca resolve.
 function blockedText(st: KnowledgeStatus): string {
-  if (st.agent === '') {
+  if (usableAgents(st).length === 0) {
     return st.installed.includes('kiro') && !st.kiro_asks
       ? 'A pergunta precisa do Claude Code nesta versão'
       : 'A pergunta precisa do Claude Code ou do Kiro instalado'
   }
+  if (st.agent === '') return 'O agente escolhido não está disponível; escolha outro.'
   if (st.connection.state === 'sem_credencial' && st.pages === 0) {
     return 'A curadoria está vazia e o Confluence precisa de login. O comando está no pé do trilho.'
   }
@@ -156,10 +164,10 @@ function FoundBlock({ block, cites, question }: { block: KnowledgeBlock; cites: 
       {reason && <p style={{ ...muted, margin: 0, color: 'var(--warn)' }}>{reason}</p>}
       <div style={bar}>
         <span className="badge">{stateOf(block)}</span>
-        {packable(block) && (
+        {canPack(block) && (
           <button type="button" style={btn} disabled={inPack} onClick={() => addToPack([block.id])}>{inPack ? 'No pacote' : 'Pôr no pacote'}</button>
         )}
-        {block.doc_status === 'para_revisar' && <Link to={withProject('/conhecimento/revisar')} style={btn}>Revisar</Link>}
+        {block.doc_status === 'para_revisar' && <Link to={withProject(`/conhecimento/revisar?doc=${block.document_id}`)} style={btn}>Revisar</Link>}
         <ConfluenceLink href={blockHref(block)} />
       </div>
     </li>
@@ -168,13 +176,19 @@ function FoundBlock({ block, cites, question }: { block: KnowledgeBlock; cites: 
 
 // Answer mostra a pergunta escolhida: a espera com Cancelar, o erro, ou a
 // resposta com os marcadores, a base, quem respondeu e as ações.
-function Answer({ ask, detail, onCancel, canceling }: {
-  ask: KnowledgeAsk; detail: KnowledgeAskDetail | undefined; onCancel: () => void; canceling: boolean
-}) {
+function Answer({ ask, detail }: { ask: KnowledgeAsk; detail: KnowledgeAskDetail | undefined }) {
+  const qc = useQueryClient()
   const running = ask.status === 'buscando'
   const secs = useElapsed(ask.started_at, running)
   const [notice, setNotice] = useState('')
-  useEffect(() => setNotice(''), [ask.id])
+  // ?cancel=1 só cancela: a pergunta que terminou junto do clique fica, e a
+  // resposta chega na releitura (409, sem erro na tela).
+  const cancel = useMutation({
+    mutationFn: () => del(`/api/knowledge/asks/${ask.id}?cancel=1`),
+    onError: (e) => { if (e instanceof ApiError && e.status === 409) setNotice('A pergunta terminou antes do cancelamento.') },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['knowledge'] }),
+  })
+  const cancelError = cancel.error instanceof ApiError && cancel.error.status === 409 ? null : cancel.error
   // Só a citação com bloco vira marcador; a de bloco que não existe mais fica texto.
   const cites = (detail?.citations ?? []).filter((c): c is { n: number; block: KnowledgeBlock } => c.block !== null)
   const blockOf = new Map(cites.map((c) => [c.n, c.block]))
@@ -188,9 +202,9 @@ function Answer({ ask, detail, onCancel, canceling }: {
     el?.focus()
   }
   const packCited = () => {
-    const ok = cited.filter(packable)
+    const ok = cited.filter(canPack)
     addToPack(ok.map((b) => b.id))
-    const review = cited.filter((b) => !packable(b) && b.doc_status === 'para_revisar').length
+    const review = cited.filter((b) => !canPack(b) && b.doc_status === 'para_revisar').length
     setNotice(packedText(ok.length, review, cited.length - ok.length - review))
   }
   const copy = async () => setNotice((await copyText(ask.answer)) ? 'Resposta copiada.' : 'Não foi possível copiar a resposta.')
@@ -200,7 +214,7 @@ function Answer({ ask, detail, onCancel, canceling }: {
     body = (
       <div style={bar}>
         <p style={{ margin: 0 }}>{`${waiting} ${secs} s`}</p>
-        <button type="button" style={btn} disabled={canceling} onClick={onCancel}>Cancelar</button>
+        <button type="button" style={btn} disabled={cancel.isPending} onClick={() => cancel.mutate()}>Cancelar</button>
       </div>
     )
   } else if (ask.status === 'erro') {
@@ -235,12 +249,21 @@ function Answer({ ask, detail, onCancel, canceling }: {
     <section aria-labelledby="ka-answer" style={panel}>
       <h3 id="ka-answer" style={h3}>{ask.question}</h3>
       {/* Anuncia a mudança de estado sem o relógio (que mudaria a cada segundo). */}
-      <p role="status" style={hidden}>{running ? waiting : ask.status === 'pronta' ? 'Resposta pronta.' : ''}</p>
+      <p role="status" style={srOnly}>{running ? waiting : ask.status === 'pronta' ? 'Resposta pronta.' : ''}</p>
       {body}
-      <p role="status" style={notice ? { ...muted, margin: 0, color: 'var(--ok)' } : hidden}>{notice}</p>
+      <ErrorLine error={cancelError} />
+      <p role="status" style={notice ? { ...muted, margin: 0, color: 'var(--ok)' } : srOnly}>{notice}</p>
     </section>
   )
 }
+
+// Seed: o 202 do POST, com a pergunta e a hora, até a primeira leitura.
+type Seed = KnowledgeAskStarted & { question: string; started_at: string }
+
+const seedAsk = (s: Seed): KnowledgeAsk => ({
+  id: s.id, project_id: null, question: s.question, only_verified: false, agent: '', went_to_source: false, status: 'buscando',
+  answer: '', citations: [], block_ids: s.blocks.map((b) => b.id), error: '', cost: '', started_at: s.started_at, finished_at: null,
+})
 
 // Ask é a tela Pergunte do Second Brain: a pergunta à curadoria, a resposta
 // com citações, os blocos encontrados e as perguntas recentes, com a coluna
@@ -254,30 +277,28 @@ export function Ask() {
   const [question, setQuestion] = useState('')
   const [onlyVerified, setOnlyVerified] = useState(false)
   const [picked, setPicked] = useState<number | null>(null)
-  const [dropped, setDropped] = useState<number | null>(null)
-  const [seed, setSeed] = useState<KnowledgeAskStarted | null>(null)
+  const [seed, setSeed] = useState<Seed | null>(null)
 
-  const newest = recent.data?.[0]?.id ?? null
-  const currentId = picked ?? (newest !== dropped ? newest : null)
+  // Ao abrir, adota a pergunta mais nova uma vez só: depois, a tela só troca
+  // de pergunta por um clique ou por uma pergunta nova, nunca sozinha (a
+  // pergunta apagada em outra aba não cede o lugar à anterior).
+  useEffect(() => {
+    if (picked === null && recent.data?.[0]) setPicked(recent.data[0].id)
+  }, [picked, recent.data])
+  const currentId = picked
   const detail = useKnowledgeAsk(currentId)
-  const shown = detail.data?.ask ?? recent.data?.find((a) => a.id === currentId)
-  const running = shown?.status === 'buscando'
+  const loaded = detail.data && detail.data.ask.id === currentId ? detail.data : undefined
+  // Entre o 202 e a primeira leitura, a espera vem do próprio POST.
+  const shown = loaded?.ask ?? (seed && seed.id === currentId ? seedAsk(seed) : undefined)
+  const running = (shown ?? recent.data?.find((a) => a.id === currentId))?.status === 'buscando'
 
   const start = useMutation({
     mutationFn: (body: Record<string, unknown>) => post<KnowledgeAskStarted>('/api/knowledge/asks', body),
-    onSuccess: (r) => {
-      setSeed(r)
+    onSuccess: (r, body) => {
+      setSeed({ ...r, question: String(body.question), started_at: new Date().toISOString() })
       setPicked(r.id)
       qc.invalidateQueries({ queryKey: ['knowledge', 'asks'] })
     },
-  })
-  const cancel = useMutation({
-    mutationFn: (id: number) => del<{ status: string }>(`/api/knowledge/asks/${id}`),
-    onSuccess: (r, id) => {
-      // Já tinha terminado: o daemon apagou a pergunta.
-      if (r.status === 'apagada') { setPicked(null); setDropped(id) }
-    },
-    onSettled: () => qc.invalidateQueries({ queryKey: ['knowledge'] }),
   })
 
   const st = status.data
@@ -297,9 +318,9 @@ export function Ask() {
     start.mutate(body)
   }
 
-  const blocks = detail.data?.blocks.length ? detail.data.blocks : seed?.id === currentId ? seed.blocks : []
+  const blocks = loaded?.blocks.length ? loaded.blocks : seed?.id === currentId ? seed.blocks : []
   const citesOf = new Map<number, number[]>()
-  for (const c of detail.data?.citations ?? []) {
+  for (const c of loaded?.citations ?? []) {
     if (c.block) citesOf.set(c.block.id, [...(citesOf.get(c.block.id) ?? []), c.n])
   }
 
@@ -312,7 +333,7 @@ export function Ask() {
               <h2 id="ka-title" style={h2}>Pergunte</h2>
               <p style={{ ...muted, margin: '4px 0 0' }}>A resposta sai só dos blocos da curadoria, com a página de cada um.</p>
             </div>
-            {st && st.agent !== '' && <AgentPicker st={st} />}
+            {st && usableAgents(st).length > 0 && <AgentPicker st={st} />}
           </div>
           {/* O motivo exato (503, confluence.json aberto…) já está no pé do trilho. */}
           {status.error && (
@@ -343,7 +364,6 @@ export function Ask() {
           </div>
           {st && noCreds && !blocked && <span style={muted}>Sem login no Confluence, a pergunta usa só a curadoria.</span>}
           <ErrorLine error={start.error} />
-          <ErrorLine error={cancel.error} />
           {(recent.data?.length ?? 0) > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <h3 style={h3}>Perguntas recentes</h3>
@@ -353,7 +373,7 @@ export function Ask() {
                     <button
                       type="button" aria-current={a.id === currentId ? 'true' : undefined}
                       style={{ ...btn, minHeight: 32, fontWeight: a.id === currentId ? 600 : 400, textAlign: 'left' }}
-                      onClick={() => { setPicked(a.id); setDropped(null) }}
+                      onClick={() => setPicked(a.id)}
                     >{a.question}</button>
                     <span style={muted}>{hhmm(a.started_at)}{a.status === 'buscando' ? ' · em andamento' : a.status === 'erro' ? ' · erro' : a.status === 'cancelada' ? ' · cancelada' : ''}</span>
                   </li>
@@ -364,9 +384,9 @@ export function Ask() {
           <ErrorLine error={recent.error} />
         </section>
 
-        {shown && (
-          <Answer ask={shown} detail={detail.data} canceling={cancel.isPending} onCancel={() => cancel.mutate(shown.id)} />
-        )}
+        {/* key: outra pergunta começa sem o aviso nem o erro do Cancelar da anterior. */}
+        {shown && <Answer key={shown.id} ask={shown} detail={loaded} />}
+        {!shown && currentId !== null && !detail.error && <p className="placeholder">Abrindo a pergunta…</p>}
         <ErrorLine error={detail.error} />
 
         {blocks.length > 0 && (
