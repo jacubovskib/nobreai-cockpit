@@ -80,8 +80,8 @@ export function Actions({ s, me }: { s: StoryView; me: Me | undefined }) {
       <ErrorLine text={reabrir.isError ? errText(reabrir.error) : ''} />
 
       {aberta === 'aceitar' && (
-        <Dialogo titulo={`Aceitar ${key} e mover para Concluído?`} ocupado={aceitar.isPending} onFechar={fechar}>
-          {s.state !== 'revisao' && <p style={{ margin: 0, color: 'var(--warn)' }}>{AVISO_SEM_REVISAO}</p>}
+        // Em Revisão, a confirmação simples; fora dela, o aviso é a própria pergunta (D12).
+        <Dialogo titulo={s.state === 'revisao' ? `Aceitar ${key} e mover para Concluído?` : AVISO_SEM_REVISAO} ocupado={aceitar.isPending} onFechar={fechar}>
           <ErrorLine text={aceitar.isError ? errText(aceitar.error) : ''} />
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <button type="button" style={btn} disabled={aceitar.isPending} onClick={fechar}>Voltar</button>

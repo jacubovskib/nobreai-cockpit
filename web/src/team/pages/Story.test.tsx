@@ -199,8 +199,8 @@ describe('História', () => {
     mockFetch(routes(story({ state: 'em_andamento' })))
     render()
     await userEvent.click(await screen.findByRole('button', { name: 'Aceitar' }))
-    const dlg = screen.getByRole('dialog')
-    expect(dlg).toHaveTextContent('nenhum card de implementação chegou a Revisão; aceitar mesmo assim?')
+    const dlg = screen.getByRole('dialog', { name: 'nenhum card de implementação chegou a Revisão; aceitar mesmo assim?' })
+    expect(dlg).not.toHaveTextContent('e mover para Concluído?')
     await userEvent.click(within(dlg).getByRole('button', { name: 'Voltar' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
@@ -266,10 +266,26 @@ describe('História', () => {
     await waitFor(() => expect(chamou(fn, 'POST /api/cards/PRD-2/cancel')).toBe(true))
   })
 
-  it('item cancelado não tem ações', async () => {
+  it('item cancelado não tem ações nem edição', async () => {
     mockFetch(routes(story({}, { canceled_at: '2026-11-23T10:00:00Z' })))
-    render()
+    const { qc } = render()
     expect(await screen.findByText('cancelado')).toBeInTheDocument()
-    for (const n of ['Aceitar', 'Devolver', 'Reabrir', 'Cancelar item']) expect(screen.queryByRole('button', { name: n })).not.toBeInTheDocument()
+    await waitFor(() => expect(qc.getQueryData(['me'])).toBeDefined())
+    for (const n of ['Aceitar', 'Devolver', 'Reabrir', 'Cancelar item', 'Editar objetivo', 'Editar critérios']) {
+      expect(screen.queryByRole('button', { name: n })).not.toBeInTheDocument()
+    }
+    expect(within(screen.getByRole('group', { name: 'Metadados' })).queryAllByRole('button')).toHaveLength(0)
+    expect(screen.getByRole('checkbox', { name: 'Link expira em 1 hora' })).toBeDisabled()
+  })
+
+  it('aceitar recarrega história, sprint e backlog', async () => {
+    mockFetch(routes(story(), { 'POST /api/cards/PRD-2/accept': {} }))
+    const { qc } = render()
+    const inval = vi.spyOn(qc, 'invalidateQueries')
+    await userEvent.click(await screen.findByRole('button', { name: 'Aceitar' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Aceitar' }))
+    await waitFor(() => expect(inval).toHaveBeenCalledWith({ queryKey: ['story', 'PRD-2'] }))
+    expect(inval).toHaveBeenCalledWith({ queryKey: ['sprint'] })
+    expect(inval).toHaveBeenCalledWith({ queryKey: ['backlog'] })
   })
 })
