@@ -20,6 +20,30 @@ Como escrever:
 
 ### Novidades
 
+- **Second Brain** (`/conhecimento`) no lugar de Memórias no menu, abrindo
+  em **Pergunte**, com as telas Curadoria, Base, Revisar e Memórias. As
+  memórias continuam iguais, na seção própria. (NAC-78)
+- **Base marcada do Confluence.** Você marca espaços, páginas (com as filhas)
+  e labels, ou cola o link de uma página, para todos os projetos ou para um.
+  O que entra pela base ou pelo link já entra Verificado, e a página que
+  mudou muito volta para **Revisar** até você aceitar a versão nova. (NAC-78)
+- **Agendador da curadoria.** O `nobred` atualiza a curadoria sozinho, de
+  hora em hora, só com o que mudou, dentro de limites de volume e sem chamar
+  modelo nenhum. Sem rede ou sem login, a curadoria fica como está e
+  continua servindo; o pé da página mostra o estado da fonte. (NAC-78)
+- **Pergunte.** A pergunta busca na curadoria, e o Claude Code (ou o Kiro)
+  responde só com os blocos que o Cockpit mandou, citando cada um. Quando a
+  curadoria tem pouco, o Cockpit lê também algumas páginas no Confluence. Os
+  blocos citados vão para um pacote: barra do terminal, prompt salvo ou
+  cópia. (NAC-78)
+- `nobre blocos <termos>` (ou `<id>`, ou `--pagina <id>`) deixa o agente
+  consultar a curadoria. O início da sessão só avisa que ela existe e
+  quantas páginas tem; nenhum texto entra sem o agente pedir. (NAC-78)
+- `nobre conhecimento login | logout | status | atualizar` faz o login no
+  Confluence pelo terminal (o token fica em `confluence.json`, 0600) e mostra
+  o estado da curadoria. (NAC-78)
+- `{{bloco.N}}` nos prompts entra com o texto atual do bloco e o endereço da
+  página. Bloco que não está Verificado fica de fora, com o motivo. (NAC-78)
 - O servidor do time passa a ter tipo, épico, prioridade, pontos e labels nos
   cards: nos cards criados na web você edita, e nos cards do dev eles vêm do
   Cockpit dele. (NAC-88)
@@ -64,6 +88,14 @@ Como escrever:
   tempo ativo da sessão. (NAC-53)
 - No servidor do time, o `GET /api/cards` ganha os campos `owner_member_id`,
   `story_key` e `local_key`. (NAC-53)
+- O Cockpit local roda sozinho a migração 027, que cria as tabelas do
+  Second Brain. Elas não têm gatilho do time: nada da curadoria vai para o
+  servidor do time. (NAC-78)
+- **O cliente do Confluence ainda não rodou contra um site real.** Ele foi
+  montado pela documentação e testado contra um Confluence simulado. Antes
+  de confiar na curadoria, rode `bash scripts/conferir-confluence.sh` com uma
+  conta de teste: ele só faz leituras e confere as respostas gravadas.
+  (NAC-78)
 
 ## v0.3.0 — 2026-12-01
 
