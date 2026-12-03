@@ -62,7 +62,7 @@ export function Story() {
   const cancelado = !!s.item.canceled_at
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <Header s={s} me={me} membros={membros} poId={settings.data?.po_member_id} />
+      <Header s={s} me={me} membros={membros} poId={settings.data?.po_member_id} tz={settings.data?.timezone} />
       <Actions s={s} me={me} />
       <div className="team-story">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>

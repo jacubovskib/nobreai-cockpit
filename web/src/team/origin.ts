@@ -1,8 +1,13 @@
 import type { BacklogRow, Member } from './types'
 
-// Texto de origem de uma linha do backlog (D16): quem trouxe a história e por onde.
-export function origemTexto(row: BacklogRow, membros: Map<number, Member>): string {
-  const nome = (id: number | null) => (id == null ? '' : membros.get(id)?.name ?? '')
+// O que origemTexto lê: a linha do backlog ou o card do item (sem owner_name, vale "um dev").
+export type Origem = Pick<BacklogRow, 'created_by'> & {
+  created_origin?: string; created_via?: string; backlog_by?: number | null; owner_name?: string
+}
+
+// Texto de origem de uma linha do backlog ou de um item (D16): quem trouxe a história e por onde.
+export function origemTexto(row: Origem, membros: Map<number, Member>): string {
+  const nome = (id: number | null | undefined) => (id == null ? '' : membros.get(id)?.name ?? '')
   const autor = nome(row.created_by) || 'alguém'
   const via = row.created_via
   switch (row.created_origin) {

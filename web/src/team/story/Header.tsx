@@ -2,7 +2,9 @@ import { useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
+import { origemTexto } from '../origin'
 import { useProjects, useSprints, useStoryMutation } from '../queries'
+import { diaMes } from '../signal'
 import type { Card, Me, Member, Priority, ProductState, StoryView } from '../types'
 import { CORES, ErrorLine, PRIORITY_LABEL, SOON_2B, TYPE_ICON, TYPE_LABEL, input, parsePoints, pode, useEpics } from '../ui'
 
@@ -66,7 +68,9 @@ function EditorPontos({ atual, onSalvar, onErro, fechar }: {
 }
 
 // Cabeçalho da história: trilha, chips, título e a linha de metadados editável no lugar.
-export function Header({ s, me, membros, poId }: { s: StoryView; me: Me | undefined; membros: Member[]; poId: number | null | undefined }) {
+export function Header({ s, me, membros, poId, tz }: {
+  s: StoryView; me: Me | undefined; membros: Member[]; poId: number | null | undefined; tz?: string
+}) {
   const item = s.item
   const key = item.key
   const url = `/api/cards/${encodeURIComponent(key)}`
@@ -108,6 +112,8 @@ export function Header({ s, me, membros, poId }: { s: StoryView; me: Me | undefi
   const opEpicos = epicos.map((e) => ({ v: String(e.id), t: e.label }))
   if (item.parent_id != null && !opEpicos.some((o) => o.v === String(item.parent_id))) opEpicos.unshift({ v: String(item.parent_id), t: tituloEpico })
   const nomeProjeto = projetos.data?.find((p) => p.id === item.project_id)?.name
+  const origem = origemTexto(item, new Map(membros.map((m) => [m.id, m])))
+  const criada = `${origem.charAt(0).toUpperCase()}${origem.slice(1)}, em ${diaMes(item.created_at, tz)}`
 
   const campos: ReactNode[] = [
     <Campo key="sprint" texto={trilha} editavel={podeSprint}>
@@ -138,6 +144,7 @@ export function Header({ s, me, membros, poId }: { s: StoryView; me: Me | undefi
         opcoes={[{ v: '', t: 'sem projeto' }, ...(projetos.data ?? []).map((p) => ({ v: String(p.id), t: p.name }))]}
         onSalvar={(v) => salvar({ project_id: v === '' ? null : Number(v) })} />}
     </Campo>,
+    <span key="criada">{criada}</span>,
   ].filter(Boolean)
 
   return (

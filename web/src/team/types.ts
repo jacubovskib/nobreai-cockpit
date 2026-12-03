@@ -99,6 +99,7 @@ export interface Card {
   assigned_at: string | null
   column: Column
   created_by: number
+  created_origin?: string // web, mcp, markdown, terminal ou sync
   created_at: string
   canceled_at: string | null
   // Classificação (NAC-88): nos cards do dispositivo vem do dev.

@@ -87,7 +87,8 @@ export const sprintBoardFixture: SprintBoard = {
 
 // Espelha o JSON de GET /api/cards/{key}/story (internal/team/store/story.go).
 export const storyFixture: StoryView = {
-  item: card({ key: 'PRD-2', title: field('Recuperar senha'), is_item: true, type: 'historia', points: 5, column: 'revisao', backlog_rank: 1 }) as Card,
+  item: card({ key: 'PRD-2', title: field('Recuperar senha'), is_item: true, type: 'historia', points: 5, column: 'revisao', backlog_rank: 1,
+    created_origin: 'mcp', created_via: 'Claude', created_at: '2026-11-19T10:00:00Z' }) as Card,
   state: 'revisao',
   sprint: sprintBoardFixture.sprint,
   criteria: [

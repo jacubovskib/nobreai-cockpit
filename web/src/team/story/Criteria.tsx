@@ -7,10 +7,12 @@ import { ErrorLine, btn, btnPrimary, input, panel, pode } from '../ui'
 const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
 const mini: CSSProperties = { ...btn, minHeight: 30, padding: '0 10px' }
 
-// Nota do critério nesta fatia: marcado, "aceito por {nome}"; sem marca, "falta aceite de produto".
-// "verificado pelo agente" e a nota do agente chegam com a fatia 4.
-const nota = (c: Criterion, nomeDe: (id: number) => string) =>
-  c.checked_at ? `aceito por ${c.checked_by == null ? 'alguém' : nomeDe(c.checked_by)}` : 'falta aceite de produto'
+// Nota do critério (Tela 3): marcado, "aceito por {quem marcou}"; sem marca, a nota do
+// agente ou, sem ela, "falta aceite de produto". "verificado pelo agente" chega na fatia 4.
+function nota(c: Criterion, nomeDe: (id: number) => string) {
+  if (c.checked_at) return `aceito por ${c.checked_by == null ? 'alguém' : nomeDe(c.checked_by)}`
+  return c.note.trim() || 'falta aceite de produto'
+}
 
 type Linha = { k: number; id?: number; text: string }
 

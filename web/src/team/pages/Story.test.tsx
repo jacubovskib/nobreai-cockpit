@@ -67,6 +67,7 @@ describe('História', () => {
     expect(meta).toHaveTextContent('Responsável Beto')
     expect(meta).toHaveTextContent('Épico Acesso')
     expect(meta).toHaveTextContent('Projeto Portal')
+    expect(meta).toHaveTextContent('Criada por Ana no Claude, via MCP, em 19 nov')
     // O PO é só texto.
     expect(within(meta).queryByRole('button', { name: /PO/ })).not.toBeInTheDocument()
 
@@ -164,6 +165,16 @@ describe('História', () => {
     expect(within(crit).queryByText('falta aceite de produto')).not.toBeInTheDocument()
   })
 
+  it('critério sem marca mostra a nota do agente quando há', async () => {
+    const criteria = storyFixture.criteria.map((c) => (c.id === 2 ? { ...c, note: 'em andamento no NAC-61' } : c))
+    mockFetch(routes(story({ criteria })))
+    render()
+    const crit = await screen.findByRole('region', { name: 'Critérios de aceite' })
+    expect(within(crit).getByText('em andamento no NAC-61')).toBeInTheDocument()
+    expect(within(crit).queryByText('falta aceite de produto')).not.toBeInTheDocument()
+    expect(await within(crit).findByText('aceito por Beto')).toBeInTheDocument()
+  })
+
   it('edita, reordena, acrescenta e remove critérios com o PUT', async () => {
     const fn = mockFetch(routes(story(), { 'PUT /api/cards/PRD-2/criteria': { criteria: [] } }))
     render()
@@ -255,6 +266,18 @@ describe('História', () => {
     expect(screen.queryByRole('button', { name: 'Aceitar' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Devolver' })).not.toBeInTheDocument()
     await waitFor(() => expect(chamou(fn, 'POST /api/cards/PRD-2/reopen')).toBe(true))
+  })
+
+  it('reabrir não aparece fora do sprint ativo', async () => {
+    const aceito = { accepted_at: '2026-11-23T10:00:00Z', accepted_by: 1 }
+    for (const sprint of [planejado, null]) {
+      mockFetch(routes(story({ state: 'concluido', sprint }, aceito)))
+      const { qc, unmount } = render()
+      expect(await screen.findByRole('button', { name: 'Cancelar item' })).toBeInTheDocument()
+      await waitFor(() => expect(qc.getQueryData(['me'])).toBeDefined())
+      expect(screen.queryByRole('button', { name: 'Reabrir' })).not.toBeInTheDocument()
+      unmount()
+    }
   })
 
   it('cancelar pede confirmação e usa a rota existente', async () => {

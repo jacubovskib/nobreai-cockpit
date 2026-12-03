@@ -46,7 +46,8 @@ export function Actions({ s, me }: { s: StoryView; me: Me | undefined }) {
   const podeAceitar = pode(me, 'aceitar') && s.state !== 'concluido'
   // Devolver só com card de implementação em revisão: depois de reabrir, os cards ficam concluídos.
   const podeDevolver = pode(me, 'devolver') && s.state === 'revisao' && s.impl.some((c) => c.status === 'revisao')
-  const podeReabrir = pode(me, 'reabrir') && s.state === 'concluido'
+  // Reabrir só vale no item aceito do sprint ativo, como no servidor; o 409 continua aparecendo.
+  const podeReabrir = pode(me, 'reabrir') && s.state === 'concluido' && s.sprint?.state === 'ativo'
   const podeCancelar = pode(me, 'cancelar')
   if (!podeAceitar && !podeDevolver && !podeReabrir && !podeCancelar) return null
 
