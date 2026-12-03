@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/team/scrum"
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
 // avulso empurra um retrato do card local id e devolve o card avulso.
@@ -573,4 +575,385 @@ func TestReturnItem_PerguntaNoMaisRecenteEDevolveTodos(t *testing.T) {
 	// Card que não é item.
 	_, _, err = s.ReturnItem(a.Key, "motivo", m.ID, "web", at)
 	querErro(t, err, ErrConflict, msg)
+}
+
+// implHist sobe o card local id (chave local lk) na coluna col, com as sessões
+// dadas, e o liga ao item hist. mexe ajusta o retrato antes do envio.
+func implHist(t *testing.T, s *Store, d Device, m Member, p Project, hist Card, id int64, lk string, col domain.Column, at time.Time, mexe func(*syncproto.Snapshot)) Card {
+	t.Helper()
+	snap := retrato(p, col)
+	snap.LocalKey = lk
+	if mexe != nil {
+		mexe(&snap)
+	}
+	c := envia(t, s, d, m, id, snap, at)
+	if _, err := s.LinkStory(c.Key, hist.Key, m.ID, "web", at); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func historia(t *testing.T, s *Store, key string, me scrum.Member, now time.Time) StoryView {
+	t.Helper()
+	v, err := s.Story(key, me, scrum.Can, now, staleTeste)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func i64(v int64) *int64 { return &v }
+
+func TestStory_MontaTudo(t *testing.T) {
+	s := novo(t)
+	ana, p := base(t, s)
+	da, db := dispositivo(t, s, ana, "a"), dispositivo(t, s, ana, "b")
+	hist := item(t, s, ana, "abre a tela", "salva")
+	sp := planejar(t, s, ana)
+	if err := s.PutSprintItem(sp.ID, hist.Key, ana.ID, "web", t0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pergunta antiga, de produto ao dev, no item; respondida.
+	q1, err := s.AddQuestion(hist.ID, ana.ID, "Qual o separador?", "web", "product", "dev", t0.Add(10*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AnswerQuestion(q1.ID, ana.ID, "Ponto e vírgula", "web", t0.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	h1 := t0.Add(time.Hour)
+	vivo := implHist(t, s, da, ana, p, hist, 1, "NAC-61", domain.EmAndamento, h1, func(sn *syncproto.Snapshot) {
+		sn.Live = true
+		sn.Dev.Sessions = []syncproto.Session{sessao("claude", h1, fp(1))}
+	})
+	plano := func(sn *syncproto.Snapshot) {
+		sn.Dev.Plan = &syncproto.Plan{Done: 2, Total: 4, Tasks: []syncproto.PlanTask{
+			{N: 1, Title: "a", Status: "concluida"}, {N: 2, Title: "b", Status: "concluida"},
+			{N: 3, Title: "c", Status: "a_fazer"}, {N: 4, Title: "d", Status: "a_fazer"}}}
+		sn.Dev.PauseReason = "esperando o PO"
+		sn.Dev.Sessions = []syncproto.Session{sessao("codex", h1, fp(2)), sessao("codex", h1.Add(time.Minute), fp(1))}
+	}
+	pausado := implHist(t, s, db, ana, p, hist, 2, "NAC-62", domain.Pausado, h1, plano)
+	// Segundo retrato do pausado: onde parei muda (atividade de origem sync).
+	h2 := t0.Add(2 * time.Hour)
+	sn := retrato(p, domain.Pausado)
+	sn.LocalKey = "NAC-62"
+	plano(&sn)
+	sn.Dev.WhereStopped = "no handler de exportação"
+	envia(t, s, db, ana, 2, sn, h2)
+
+	// Mudança de pontos no item.
+	h3 := t0.Add(3 * time.Hour)
+	cinco := fp(5)
+	if _, _, err := s.PatchCard(hist.Key, CardPatch{Points: &cinco}, ana.ID, "web", h3); err != nil {
+		t.Fatal(err)
+	}
+	// Pergunta do agente para produto, aberta, no card ao vivo.
+	h4 := t0.Add(4 * time.Hour)
+	q2, err := s.AddQuestion(vivo.ID, ana.ID, "Inclui cancelados?", "agent", "dev", "product", h4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := h4.Add(time.Minute)
+	vistoEm(t, s, da, now.Add(-time.Minute))
+	vistoEm(t, s, db, now.Add(-time.Minute))
+
+	v := historia(t, s, hist.Key, adminDe(ana), now)
+	if v.Item.Key != hist.Key || v.State != scrum.StateEmAndamento {
+		t.Fatalf("item = %s, estado %s", v.Item.Key, v.State)
+	}
+	if v.Sprint == nil || v.Sprint.ID != sp.ID {
+		t.Fatalf("sprint = %+v", v.Sprint)
+	}
+	if len(v.Criteria) != 2 || v.Criteria[0].Text != "abre a tela" {
+		t.Fatalf("critérios = %+v", v.Criteria)
+	}
+
+	// Cards: o mais recente primeiro (o pausado teve retrato depois).
+	if len(v.Impl) != 2 || v.Impl[0].Key != pausado.Key || v.Impl[1].Key != vivo.Key {
+		t.Fatalf("impl = %+v", v.Impl)
+	}
+	if ic := v.Impl[0]; ic.Status != "pausado" || ic.Plan == nil || ic.Plan.Done != 2 || ic.Plan.Total != 4 || ic.Sessions != 2 {
+		t.Fatalf("pausado = status %s plano %+v sessões %d", ic.Status, ic.Plan, ic.Sessions)
+	}
+	if ic := v.Impl[1]; ic.Status != "ao_vivo" || ic.Plan != nil || ic.Sessions != 1 {
+		t.Fatalf("ao vivo = status %s plano %+v sessões %d", ic.Status, ic.Plan, ic.Sessions)
+	}
+
+	// Perguntas do item e dos cards, mais recente primeiro.
+	if len(v.Questions) != 2 || v.Questions[0].ID != q2.ID || v.Questions[1].ID != q1.ID {
+		t.Fatalf("perguntas = %+v", v.Questions)
+	}
+
+	// Atividade em ordem de hora.
+	for i := 1; i < len(v.Activity); i++ {
+		if v.Activity[i].At.Before(v.Activity[i-1].At) {
+			t.Fatalf("fora de ordem em %d: %+v", i, v.Activity)
+		}
+	}
+	idx := func(ok func(ActivityEvent) bool) int {
+		for i, ev := range v.Activity {
+			if ok(ev) {
+				return i
+			}
+		}
+		t.Fatalf("evento não achado em %+v", v.Activity)
+		return -1
+	}
+	pergunta1 := idx(func(e ActivityEvent) bool { return e.Kind == "question" && e.Text == "Qual o separador?" })
+	resposta1 := idx(func(e ActivityEvent) bool { return e.Kind == "answer" && e.Text == "Ponto e vírgula" })
+	criado := idx(func(e ActivityEvent) bool { return e.Kind == "impl_created" && e.CardKey == vivo.Key })
+	onde := idx(func(e ActivityEvent) bool { return e.Kind == "change" && e.Field == "where_stopped" })
+	pontos := idx(func(e ActivityEvent) bool { return e.Kind == "change" && e.Field == "points" })
+	pergunta2 := idx(func(e ActivityEvent) bool { return e.Kind == "question" && e.CardKey == vivo.Key })
+	if !(pergunta1 < resposta1 && resposta1 < criado && criado < onde && onde < pontos && pontos < pergunta2) {
+		t.Fatalf("ordem = %d %d %d %d %d %d: %+v", pergunta1, resposta1, criado, onde, pontos, pergunta2, v.Activity)
+	}
+	if e := v.Activity[criado]; !e.At.Equal(vivo.CreatedAt) || e.LocalKey != "NAC-61" || e.MemberID == nil || *e.MemberID != ana.ID {
+		t.Fatalf("criação = %+v", e)
+	}
+	if e := v.Activity[onde]; e.Origin != "sync" || e.Agent != "codex" || e.New != "no handler de exportação" || e.CardKey != pausado.Key || e.LocalKey != "NAC-62" {
+		t.Fatalf("onde parei = %+v", e)
+	}
+	if e := v.Activity[pontos]; e.Origin != "web" || e.Agent != "" || e.New != "5" || e.CardKey != hist.Key || e.MemberID == nil || *e.MemberID != ana.ID {
+		t.Fatalf("pontos = %+v", e)
+	}
+	if e := v.Activity[pergunta2]; e.Agent != "claude" || !e.At.Equal(h4) || e.LocalKey != "NAC-61" {
+		t.Fatalf("pergunta do agente = %+v", e)
+	}
+	if e := v.Activity[pergunta1]; e.Agent != "" || !e.At.Equal(t0.Add(10*time.Minute)) {
+		t.Fatalf("pergunta da web = %+v", e)
+	}
+	for _, e := range v.Activity {
+		if e.Kind == "impl_created" && e.CardKey == hist.Key {
+			t.Fatalf("item não é criado como card de implementação: %+v", e)
+		}
+	}
+	// O markdown é montado na API (o cardmd depende do store).
+	if v.Markdown != "" || v.Package != "" {
+		t.Fatalf("markdown no store = %q %q", v.Markdown, v.Package)
+	}
+}
+
+func TestStory_StatusDosCards(t *testing.T) {
+	s := novo(t)
+	ana, p := base(t, s)
+	d := dispositivo(t, s, ana, "a")
+	hist := item(t, s, ana)
+	h1 := t0.Add(time.Hour)
+	cols := []domain.Column{domain.EmAndamento, domain.Revisao, domain.Concluido, domain.Backlog, domain.EmAndamento}
+	var keys []string
+	for i, col := range cols {
+		c := implHist(t, s, d, ana, p, hist, int64(i+1), "NAC-"+string(rune('1'+i)), col, h1.Add(time.Duration(i)*time.Minute), nil)
+		keys = append(keys, c.Key)
+	}
+	now := h1.Add(time.Hour)
+	vistoEm(t, s, d, now.Add(-time.Minute))
+	v := historia(t, s, hist.Key, adminDe(ana), now)
+	got := map[string]string{}
+	for _, ic := range v.Impl {
+		got[ic.Key] = ic.Status
+	}
+	want := []string{"em_andamento", "revisao", "concluido", "backlog_do_dev", "em_andamento"}
+	for i, k := range keys {
+		if got[k] != want[i] {
+			t.Fatalf("%s = %s, quer %s (%v)", k, got[k], want[i], got)
+		}
+	}
+	// Sem notícia: em andamento vira sem_noticia, mesmo ao vivo no último retrato.
+	if _, err := s.DB.Exec(`UPDATE cards SET live = 1 WHERE key = ?`, keys[4]); err != nil {
+		t.Fatal(err)
+	}
+	vistoEm(t, s, d, now.Add(-time.Hour))
+	v = historia(t, s, hist.Key, adminDe(ana), now)
+	for _, ic := range v.Impl {
+		if ic.Key == keys[4] && ic.Status != "sem_noticia" || ic.Key == keys[0] && ic.Status != "sem_noticia" {
+			t.Fatalf("%s = %s, quer sem_noticia", ic.Key, ic.Status)
+		}
+	}
+	if _, err := s.DB.Exec(`UPDATE cards SET live = 1 WHERE key = ?`, keys[1]); err != nil {
+		t.Fatal(err)
+	}
+	vistoEm(t, s, d, now.Add(-time.Minute))
+	v = historia(t, s, hist.Key, adminDe(ana), now)
+	for _, ic := range v.Impl {
+		if ic.Key == keys[1] && ic.Status != "ao_vivo" {
+			t.Fatalf("revisão ao vivo = %s", ic.Status)
+		}
+	}
+}
+
+func sessaoT(agent string, at time.Time, dur int64, active *int64, tok int64) syncproto.Session {
+	x := sessao(agent, at, fp(1))
+	x.DurationS, x.ActiveS = dur, active
+	x.Input, x.Output, x.CacheRead, x.CacheWrite = i64(tok), i64(tok), i64(tok), i64(tok)
+	return x
+}
+
+func TestStory_EsforcoComActiveS(t *testing.T) {
+	s := novo(t)
+	ana, p := base(t, s)
+	da, db := dispositivo(t, s, ana, "a"), dispositivo(t, s, ana, "b")
+	hist := item(t, s, ana)
+	h1 := t0.Add(time.Hour)
+
+	v := historia(t, s, hist.Key, adminDe(ana), h1)
+	if e := v.Effort; e.Cost.USD == nil || *e.Cost.USD != 0 || e.Cost.Restricted || e.DurationS != 0 || e.ActiveS != nil ||
+		e.Tokens == nil || *e.Tokens != 0 || e.TokensRestricted {
+		t.Fatalf("sem cards = %+v", e)
+	}
+
+	implHist(t, s, da, ana, p, hist, 1, "NAC-1", domain.EmAndamento, h1, func(sn *syncproto.Snapshot) {
+		sn.Dev.CostUSD = fp(2)
+		sn.Dev.Sessions = []syncproto.Session{sessaoT("claude", h1, 600, i64(400), 10), sessaoT("claude", h1, 300, i64(100), 1)}
+	})
+	semActive := func(sn *syncproto.Snapshot) {
+		sn.LocalKey = "NAC-2"
+		sn.Dev.CostUSD = fp(1)
+		sn.Dev.Sessions = []syncproto.Session{sessaoT("codex", h1, 100, i64(50), 5)}
+	}
+	implHist(t, s, db, ana, p, hist, 2, "NAC-2", domain.Pausado, h1, semActive)
+
+	v = historia(t, s, hist.Key, adminDe(ana), h1)
+	if e := v.Effort; e.DurationS != 1000 || e.ActiveS == nil || *e.ActiveS != 550 ||
+		e.Tokens == nil || *e.Tokens != 64 || e.Cost.USD == nil || *e.Cost.USD != 3 || e.Cost.Partial {
+		t.Fatalf("esforço = %+v (active %v tokens %v)", e, e.ActiveS, e.Tokens)
+	}
+
+	// Uma sessão sem active_s (nobred antigo) e sem tokens: ActiveS e Tokens nil.
+	sn := retrato(p, domain.Pausado)
+	semActive(&sn)
+	velha := sessao("codex", h1.Add(time.Minute), nil)
+	velha.DurationS = 50
+	sn.Dev.Sessions = append(sn.Dev.Sessions, velha)
+	envia(t, s, db, ana, 2, sn, h1.Add(time.Minute))
+	v = historia(t, s, hist.Key, adminDe(ana), h1.Add(time.Minute))
+	if e := v.Effort; e.DurationS != 1050 || e.ActiveS != nil || e.Tokens != nil || e.TokensRestricted {
+		t.Fatalf("com sessão sem active_s = %+v", e)
+	}
+}
+
+func TestStory_CustoETokensRestritos(t *testing.T) {
+	s := novo(t)
+	ana, p := base(t, s)
+	beto, err := s.CreateMember("beto@x.com", "Beto", "membro", "hash", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	da, db := dispositivo(t, s, ana, "a"), dispositivo(t, s, beto, "b")
+	hist := item(t, s, ana)
+	h1 := t0.Add(time.Hour)
+	daAna := implHist(t, s, da, ana, p, hist, 1, "NAC-1", domain.EmAndamento, h1, func(sn *syncproto.Snapshot) {
+		sn.Dev.CostUSD = fp(2)
+		sn.Dev.Sessions = []syncproto.Session{sessaoT("claude", h1, 60, nil, 10)}
+	})
+	doBeto := implHist(t, s, db, beto, p, hist, 1, "NAC-7", domain.EmAndamento, h1.Add(time.Minute), func(sn *syncproto.Snapshot) {
+		sn.Dev.CostUSD = fp(3)
+		sn.Dev.Sessions = []syncproto.Session{sessaoT("codex", h1, 60, nil, 1)}
+	})
+
+	v := historia(t, s, hist.Key, membroDe(beto), h1.Add(time.Hour))
+	if e := v.Effort; e.Cost.USD != nil || !e.Cost.Restricted || e.Tokens != nil || !e.TokensRestricted || e.DurationS != 120 {
+		t.Fatalf("esforço para o Beto = %+v", e)
+	}
+	for _, ic := range v.Impl {
+		switch ic.Key {
+		case daAna.Key:
+			if ic.Dev.CostUSD != nil || !ic.Dev.CostRestricted || len(ic.Dev.Sessions) != 1 ||
+				ic.Dev.Sessions[0].Input != nil || ic.Dev.Sessions[0].CostUSD != nil || !ic.Dev.Sessions[0].CostRestricted {
+				t.Fatalf("card da Ana para o Beto = %+v", ic.Dev)
+			}
+		case doBeto.Key:
+			if ic.Dev.CostUSD == nil || *ic.Dev.CostUSD != 3 || ic.Dev.CostRestricted || ic.Dev.Sessions[0].Input == nil {
+				t.Fatalf("card do Beto para ele = %+v", ic.Dev)
+			}
+		default:
+			t.Fatalf("card inesperado %s", ic.Key)
+		}
+	}
+
+	// O admin vê tudo; o filtro do Beto não mexeu nos valores lidos de novo.
+	v = historia(t, s, hist.Key, adminDe(ana), h1.Add(time.Hour))
+	if e := v.Effort; e.Cost.USD == nil || *e.Cost.USD != 5 || e.Cost.Restricted || e.Tokens == nil || *e.Tokens != 44 || e.TokensRestricted {
+		t.Fatalf("esforço para o admin = %+v", e)
+	}
+	for _, ic := range v.Impl {
+		if ic.Dev.CostUSD == nil || ic.Dev.CostRestricted || ic.Dev.Sessions[0].Input == nil {
+			t.Fatalf("card para o admin = %+v", ic.Dev)
+		}
+	}
+}
+
+func TestStory_ItemQueEOProprioCard(t *testing.T) {
+	s := novo(t)
+	ana, p := base(t, s)
+	beto, err := s.CreateMember("beto@x.com", "Beto", "membro", "hash", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := dispositivo(t, s, beto, "b")
+	snap := retrato(p, domain.EmAndamento)
+	snap.Dev.CostUSD = fp(4)
+	snap.Dev.Sessions = []syncproto.Session{sessaoT("claude", t0, 60, i64(30), 2)}
+	c := envia(t, s, db, beto, 1, snap, t0.Add(time.Hour))
+	if _, err := s.BringToBacklog(c.Key, ana.ID, "web", t0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AddQuestion(c.ID, beto.ID, "Pode?", "agent", "dev", "product", t0.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	v := historia(t, s, c.Key, membroDe(ana), t0.Add(4*time.Hour))
+	if len(v.Impl) != 1 || v.Impl[0].Key != c.Key || len(v.Questions) != 1 {
+		t.Fatalf("impl = %d, perguntas = %d", len(v.Impl), len(v.Questions))
+	}
+	if v.Item.Dev.CostUSD != nil || !v.Item.Dev.CostRestricted || v.Item.Dev.Sessions[0].Input != nil {
+		t.Fatalf("custo do item vazou = %+v", v.Item.Dev)
+	}
+	if v.Impl[0].Dev.CostUSD != nil || !v.Impl[0].Dev.CostRestricted {
+		t.Fatalf("custo do card vazou = %+v", v.Impl[0].Dev)
+	}
+	if !v.Effort.Cost.Restricted || v.Effort.Tokens != nil || !v.Effort.TokensRestricted || v.Effort.ActiveS == nil || *v.Effort.ActiveS != 30 {
+		t.Fatalf("esforço = %+v", v.Effort)
+	}
+	n := 0
+	for _, e := range v.Activity {
+		if e.Kind == "impl_created" {
+			t.Fatalf("o item não é criado como card: %+v", e)
+		}
+		if e.Kind == "question" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("pergunta repetida: %+v", v.Activity)
+	}
+}
+
+func TestStory_NaoItem404(t *testing.T) {
+	s := novo(t)
+	ana, p := base(t, s)
+	d := dispositivo(t, s, ana, "a")
+	solto := avulso(t, s, d, ana, p, 1)
+	ep := webCard(t, s, ana, p, "Épico", "epico")
+	hist := item(t, s, ana)
+	impl := implHist(t, s, d, ana, p, hist, 2, "NAC-2", domain.EmAndamento, t0.Add(time.Hour), nil)
+	for _, k := range []string{solto.Key, ep.Key, impl.Key} {
+		if _, err := s.Story(k, adminDe(ana), scrum.Can, t0, staleTeste); !errors.Is(err, ErrNotStory) {
+			t.Fatalf("%s: erro = %v", k, err)
+		}
+	}
+	if _, err := s.Story("PRD-999", adminDe(ana), scrum.Can, t0, staleTeste); !errors.Is(err, ErrNotFound) || errors.Is(err, ErrNotStory) {
+		t.Fatalf("inexistente: %v", err)
+	}
+	v := historia(t, s, hist.Key, adminDe(ana), t0.Add(time.Hour))
+	if v.Sprint != nil || v.Criteria == nil || v.Questions == nil || v.Activity == nil {
+		t.Fatalf("listas = %+v", v)
+	}
+	sem := historia(t, s, item(t, s, ana).Key, adminDe(ana), t0)
+	if sem.Impl == nil || len(sem.Impl) != 0 || sem.State != scrum.StateAFazer {
+		t.Fatalf("sem cards = %+v", sem)
+	}
 }

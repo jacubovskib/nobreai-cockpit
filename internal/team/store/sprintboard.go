@@ -200,37 +200,17 @@ func boardItemTx(q querier, item Card, impl []Card, me scrum.Member, can scrum.P
 
 	ics := make([]scrum.ImplCard, len(impl))
 	ids := []int64{item.ID}
-	var costs []scrum.CardCost
-	var owners []int64
-	var lastStart time.Time
 	for i, c := range impl {
-		upd, err := lastTouchTx(q, c)
+		ic, err := implCardTx(q, c)
 		if err != nil {
 			return row, nil, err
 		}
-		rev, err := reviewSinceTx(q, c.ID)
-		if err != nil {
-			return row, nil, err
-		}
-		var owner int64
-		if c.OwnerMemberID != nil {
-			owner = *c.OwnerMemberID
-			owners = append(owners, owner)
-		}
-		ics[i] = scrum.ImplCard{Key: c.Key, LocalKey: c.LocalKey, Column: c.Column,
-			Live: c.Live && c.Synced, LastSeen: c.Dev.LastSeen, PauseReason: c.Dev.PauseReason,
-			OwnerID: owner, ReviewSince: rev, UpdatedAt: upd}
-		costs = append(costs, scrum.CardCost{OwnerID: c.OwnerMemberID, CostUSD: c.Dev.CostUSD})
+		ics[i] = ic
 		if c.ID != item.ID {
 			ids = append(ids, c.ID)
 		}
-		// Dev.Sessions fica sempre nil depois do scan; as sessões estão na sombra.
-		for _, x := range c.Dev.Sessions {
-			if row.Agent == "" || x.StartedAt.After(lastStart) {
-				row.Agent, lastStart = x.Agent, x.StartedAt
-			}
-		}
 	}
+	row.Agent = lastAgent(impl...)
 
 	row.State = scrum.ProductState(item.AcceptedAt, ics)
 	var acceptedBy int64
@@ -244,17 +224,7 @@ func boardItemTx(q querier, item Card, impl []Card, me scrum.Member, can scrum.P
 		CreatedBy: item.CreatedBy, CreatedLabel: originLabel(item.CreatedVia, item.CreatedOrigin),
 	})
 
-	// Custo do item (M5): sem card de implementação é 0, sem filtro (P8).
-	zero := 0.0
-	row.Cost = CostView{USD: &zero}
-	if len(impl) > 0 {
-		usd, partial := scrum.ItemCost(costs)
-		if can(me, scrum.VerCusto, scrum.Alvo{Owners: owners, Cost: scrum.CustoItem}) != nil {
-			row.Cost = CostView{Restricted: true}
-		} else {
-			row.Cost = CostView{USD: &usd, Partial: partial}
-		}
-	}
+	row.Cost = itemCostView(impl, me, can)
 
 	n, err := openProductQuestionsTx(q, ids)
 	if err != nil {
@@ -262,6 +232,64 @@ func boardItemTx(q querier, item Card, impl []Card, me scrum.Member, can scrum.P
 	}
 	row.ProductQuestions = n
 	return row, ics, nil
+}
+
+// implCardTx monta o card de implementação como a regra (scrum) o vê.
+func implCardTx(q querier, c Card) (scrum.ImplCard, error) {
+	upd, err := lastTouchTx(q, c)
+	if err != nil {
+		return scrum.ImplCard{}, err
+	}
+	rev, err := reviewSinceTx(q, c.ID)
+	if err != nil {
+		return scrum.ImplCard{}, err
+	}
+	var owner int64
+	if c.OwnerMemberID != nil {
+		owner = *c.OwnerMemberID
+	}
+	return scrum.ImplCard{Key: c.Key, LocalKey: c.LocalKey, Column: c.Column,
+		Live: c.Live && c.Synced, LastSeen: c.Dev.LastSeen, PauseReason: c.Dev.PauseReason,
+		OwnerID: owner, ReviewSince: rev, UpdatedAt: upd}, nil
+}
+
+// lastAgent é o agente da sessão de started_at mais novo entre os cards; "" sem sessão.
+// Dev.Sessions é a sombra (SessionView), a única que o scan preenche.
+func lastAgent(cards ...Card) string {
+	var agent string
+	var last time.Time
+	found := false
+	for _, c := range cards {
+		for _, x := range c.Dev.Sessions {
+			if !found || x.StartedAt.After(last) {
+				agent, last, found = x.Agent, x.StartedAt, true
+			}
+		}
+	}
+	return agent
+}
+
+// itemCostView é o custo do item (M5) como a tela recebe. Sem card de
+// implementação é 0, sem filtro (P8); senão Can(me, ver_custo, CustoItem com
+// os donos dos cards) decide (D51). impl tem de vir sem FilterCost.
+func itemCostView(impl []Card, me scrum.Member, can scrum.Policy) CostView {
+	zero := 0.0
+	if len(impl) == 0 {
+		return CostView{USD: &zero}
+	}
+	var costs []scrum.CardCost
+	var owners []int64
+	for _, c := range impl {
+		costs = append(costs, scrum.CardCost{OwnerID: c.OwnerMemberID, CostUSD: c.Dev.CostUSD})
+		if c.OwnerMemberID != nil {
+			owners = append(owners, *c.OwnerMemberID)
+		}
+	}
+	if can(me, scrum.VerCusto, scrum.Alvo{Owners: owners, Cost: scrum.CustoItem}) != nil {
+		return CostView{Restricted: true}
+	}
+	usd, partial := scrum.ItemCost(costs)
+	return CostView{USD: &usd, Partial: partial}
 }
 
 // sprintCostTx soma o custo do sprint (M5): sessões dos cards de implementação

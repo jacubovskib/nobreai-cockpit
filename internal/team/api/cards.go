@@ -491,10 +491,21 @@ func (s *server) markdown(w http.ResponseWriter, r *http.Request, me store.Membe
 		fail(w, err, "")
 		return
 	}
-	projs, err := s.st.ListProjects()
+	md, err := s.cardMarkdown(c, nil)
 	if err != nil {
 		fail(w, err, "")
 		return
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Write([]byte(md))
+}
+
+// cardMarkdown lê projeto, perguntas, critérios e membros do card e devolve o
+// markdown dele (cardmd.Render); extra só na página da história.
+func (s *server) cardMarkdown(c store.Card, extra *cardmd.ItemExtra) (string, error) {
+	projs, err := s.st.ListProjects()
+	if err != nil {
+		return "", err
 	}
 	var proj *store.Project
 	if c.ProjectID != nil {
@@ -507,26 +518,21 @@ func (s *server) markdown(w http.ResponseWriter, r *http.Request, me store.Membe
 	}
 	qs, err := s.st.Questions(c.ID)
 	if err != nil {
-		fail(w, err, "")
-		return
+		return "", err
 	}
 	chs, err := s.st.Changes(c.ID)
 	if err != nil {
-		fail(w, err, "")
-		return
+		return "", err
 	}
 	crit, err := s.criteriosDoItem(c)
 	if err != nil {
-		fail(w, err, "")
-		return
+		return "", err
 	}
 	ms, err := s.membrosDoCard(c, chs, qs)
 	if err != nil {
-		fail(w, err, "")
-		return
+		return "", err
 	}
-	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	w.Write([]byte(cardmd.Render(c, proj, ms, qs, crit)))
+	return cardmd.Render(c, proj, ms, qs, crit, extra), nil
 }
 
 func (s *server) parseMarkdown(w http.ResponseWriter, r *http.Request, me store.Member) {

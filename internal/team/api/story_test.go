@@ -343,3 +343,105 @@ func TestGetSprint_CustoFiltrado(t *testing.T) {
 		t.Fatalf("custo do item para o Beto (dono) = %+v", c)
 	}
 }
+
+// historiaJSON é o que a tela da história lê da resposta.
+type historiaJSON struct {
+	Item   cardJSON   `json:"item"`
+	State  string     `json:"state"`
+	Impl   []cardJSON `json:"impl"`
+	Effort struct {
+		Cost struct {
+			USD        *float64 `json:"cost_usd"`
+			Restricted bool     `json:"cost_restricted"`
+		} `json:"cost"`
+		DurationS        int64  `json:"duration_s"`
+		Tokens           *int64 `json:"tokens"`
+		TokensRestricted bool   `json:"tokens_restricted"`
+	} `json:"effort"`
+	Markdown string `json:"markdown"`
+	Package  string `json:"package"`
+}
+
+func TestGetStory_CustoMarkdownEPacote(t *testing.T) {
+	e := novoEnv(t)
+	caio := e.terceiro()
+	hist := e.novoItem("História")
+	k1, _ := e.cardComCusto(domain.EmAndamento, f64(1.5))
+	wantErr(t, e.adm("PATCH", "/api/cards/"+k1, map[string]any{"story_key": hist.Key}), 200, "")
+	url := "/api/cards/" + hist.Key + "/story"
+
+	rr := e.do("GET", url, nil, caio, true)
+	wantErr(t, rr, 200, "")
+	v := jsonOf[historiaJSON](t, rr)
+	if len(v.Impl) != 1 || v.Impl[0].Key != k1 || v.State != "em_andamento" {
+		t.Fatalf("história = %s", rr.Body)
+	}
+	v.Impl[0].vazou(t, "story")
+	raw := rr.Body.String()
+	for _, frag := range []string{`"tokens":null,"tokens_restricted":true`, `"cost":{"cost_usd":null,"cost_restricted":true}`,
+		`"status":`, `"activity":[`, `"questions":[]`, `"criteria":[]`, `"sprint":null`} {
+		if !strings.Contains(raw, frag) {
+			t.Fatalf("falta %s em %s", frag, raw)
+		}
+	}
+	if v.Effort.DurationS != 60 {
+		t.Fatalf("esforço = %+v", v.Effort)
+	}
+
+	// Markdown do item com a linha de meta e os cards; pacote com o do card aberto.
+	if !strings.HasPrefix(v.Markdown, "# "+hist.Key+" · História\n") ||
+		!strings.Contains(v.Markdown, " · tipo: história · pontos: sem pontos · prioridade: média · épico: sem épico · sprint: backlog\n") ||
+		!strings.Contains(v.Markdown, "## Cards de implementação\n- NAC-1 · Beto · ") {
+		t.Fatalf("markdown = %s", v.Markdown)
+	}
+	cardMd := e.adm("GET", "/api/cards/"+k1+"/markdown", nil).Body.String()
+	if v.Package != v.Markdown+"\n\n---\n\n"+cardMd {
+		t.Fatalf("pacote = %s", v.Package)
+	}
+
+	// O dono vê custo e tokens.
+	v = jsonOf[historiaJSON](t, e.mem("GET", url, nil))
+	if c := v.Effort.Cost; c.USD == nil || *c.USD != 1.5 || c.Restricted || v.Effort.Tokens == nil || *v.Effort.Tokens != 36 || v.Effort.TokensRestricted {
+		t.Fatalf("esforço para o dono = %+v", v.Effort)
+	}
+	if v.Impl[0].Dev.CostUSD == nil || v.Impl[0].Dev.Sessions[0].Input == nil {
+		t.Fatalf("card para o dono = %+v", v.Impl[0].Dev)
+	}
+
+	// Card concluído sai do pacote.
+	if err := e.st.SetColumn(k1, domain.Concluido); err != nil {
+		t.Fatal(err)
+	}
+	if v = jsonOf[historiaJSON](t, e.mem("GET", url, nil)); v.Package != v.Markdown {
+		t.Fatalf("pacote com concluído = %s", v.Package)
+	}
+
+	wantErr(t, e.mem("GET", "/api/cards/"+k1+"/story", nil), 404, "não é uma história")
+	wantErr(t, e.mem("GET", "/api/cards/PRD-999/story", nil), 404, "não encontrado")
+	if rr := e.do("GET", url, nil, nil, true); rr.Code != 401 {
+		t.Fatalf("sem login: %d", rr.Code)
+	}
+}
+
+func TestGetStory_ItemTrazidoNaoVazaCusto(t *testing.T) {
+	e := novoEnv(t)
+	caio := e.terceiro()
+	key, _ := e.cardComCusto(domain.EmAndamento, f64(1.5))
+	wantErr(t, e.adm("POST", "/api/cards/"+key+"/backlog", nil), 200, "")
+
+	rr := e.do("GET", "/api/cards/"+key+"/story", nil, caio, true)
+	wantErr(t, rr, 200, "")
+	v := jsonOf[historiaJSON](t, rr)
+	v.Item.vazou(t, "story item")
+	if len(v.Impl) != 1 || v.Impl[0].Key != key {
+		t.Fatalf("impl = %s", rr.Body)
+	}
+	v.Impl[0].vazou(t, "story impl")
+	if !strings.Contains(rr.Body.String(), `"tokens":null,"tokens_restricted":true`) {
+		t.Fatalf("tokens vazaram: %s", rr.Body)
+	}
+	// O próprio item não entra duas vezes no pacote.
+	if v.Package != v.Markdown {
+		t.Fatalf("pacote = %s", v.Package)
+	}
+}

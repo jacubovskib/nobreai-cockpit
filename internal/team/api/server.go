@@ -126,6 +126,7 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/sprints", s.member(s.listSprints))
 	mux.HandleFunc("GET /api/backlog", s.member(s.backlog))
 	mux.HandleFunc("GET /api/sprint", s.member(s.sprintBoard))
+	mux.HandleFunc("GET /api/cards/{key}/story", s.member(s.story))
 	mux.HandleFunc("GET /api/team-status", s.member(s.teamStatus))
 	mux.HandleFunc("GET /api/cards/{key}", s.member(s.getCard))
 	mux.HandleFunc("POST /api/cards/{key}/questions", s.member(s.ask))
