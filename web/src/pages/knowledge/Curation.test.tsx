@@ -11,7 +11,8 @@ function wrap(at = '/conhecimento/curadoria') {
 }
 afterEach(() => { vi.unstubAllGlobals(); resetPack() })
 
-const at = '2026-12-01T10:00:00Z'
+// 10:00 no fuso de quem roda o teste: a tela mostra a data local.
+const at = new Date(2026, 11, 1, 10, 0).toISOString()
 const projects = [{ id: 3, name: 'loja', path: '/w/loja', capture: true, parent_id: null, kind: 'repo' }]
 const status = {
   agent: 'claude', agent_bin: '/usr/bin/claude', installed: ['claude'], kiro_asks: true,
@@ -123,9 +124,11 @@ describe('Curadoria', () => {
     expect(within(start).getByRole('link', { name: 'Abrir no Confluence' })).toHaveAttribute('href', url)
     expect(within(start).getByRole('link', { name: 'Abrir no Confluence' })).toHaveAttribute('rel', 'noreferrer')
     expect(screen.getByText('Página cortada em 300 KB de texto.')).toBeInTheDocument()
-    // Voltar à lista pelo caminho (Fonte).
+    // O botão que abriu sumiu com a lista: o foco vai para o título da página.
+    expect(screen.getByRole('heading', { level: 3, name: 'ENG › Arquitetura' })).toHaveFocus()
+    // Voltar à lista pelo caminho (Fonte): o foco volta para a página aberta.
     fireEvent.click(screen.getByRole('button', { name: 'Confluence · exemplo.atlassian.net' }))
-    expect(await docList()).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'ENG › Arquitetura' })).toHaveFocus()
   })
 
   it('Pôr no pacote só em bloco Verificado e não arquivado', async () => {

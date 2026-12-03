@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useRef, useState, type CSSProperties } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { post } from '../../api/client'
 import {
@@ -11,6 +11,7 @@ import { ConfBadge, ConfluenceLink } from './BlockItem'
 const list: CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }
 const blockList: CSSProperties = { margin: 0, paddingLeft: 18, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }
 const bar: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }
+const hidden: CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', margin: 0 }
 const h4: CSSProperties = { ...h2, fontSize: 13, color: 'var(--text-2)' }
 
 // blockDiff: os blocos atuais sem igual na versão nova (saíram) e os da nova
@@ -44,23 +45,41 @@ function Blocks({ label, blocks }: { label: string; blocks: KnowledgeDocBlock[] 
   )
 }
 
+// O que a tela anuncia depois de cada ação: o cartão ou a linha somem.
+const DONE: Record<string, string> = {
+  aceitar: 'Versão nova aceita; a página voltou a Verificado.',
+  tirar: 'Página tirada da curadoria.',
+  aprovar: 'Página aprovada: virou link colado e entrou Verificada.',
+  recusar: 'Página recusada.',
+}
+
+// undoneText: depois de Desfazer, a linha some. A página da base volta na
+// próxima atualização; a que veio de uma busca só volta se outra pergunta a
+// achar.
+const undoneText = (d: KnowledgeDocument) =>
+  d.origin === 'busca'
+    ? 'A página saiu das Tiradas; ela volta se uma pergunta a achar de novo no Confluence.'
+    : 'A página volta na próxima atualização da curadoria.'
+
+type Done = (text: string) => void
+
 // useReview manda a ação da Revisão e relê o Second Brain mesmo no erro: o
 // 409 (a página mudou de novo) traz a versão nova para a tela, e a mensagem
 // do daemon fica na linha de erro.
-function useReview(id: number, onDone?: () => void) {
+function useReview(id: number, onDone: (action: string) => void) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: { action: string; expect_version?: number }) => post(`/api/knowledge/documents/${id}/review`, body),
-    onSuccess: onDone,
+    onSuccess: (_r, body) => onDone(body.action),
     onSettled: () => qc.invalidateQueries({ queryKey: ['knowledge'] }),
   })
 }
 
 // ReviewCard: uma página Para revisar, com o motivo, os blocos e as ações. A
 // versão esperada é a que o cartão mostra (a pendente, quando há).
-function ReviewCard({ doc }: { doc: KnowledgeDocument }) {
+function ReviewCard({ doc, done }: { doc: KnowledgeDocument; done: Done }) {
   const detail = useKnowledgeDocument(doc.id)
-  const review = useReview(doc.id)
+  const review = useReview(doc.id, (action) => done(DONE[action] ?? ''))
   const d = detail.data?.document ?? doc
   const shown = d.pending_version ?? d.version
   const act = (action: string) => review.mutate({ action, expect_version: shown })
@@ -110,8 +129,8 @@ function ReviewCard({ doc }: { doc: KnowledgeDocument }) {
   )
 }
 
-function RemovedRow({ doc, onUndone }: { doc: KnowledgeDocument; onUndone: () => void }) {
-  const undo = useReview(doc.id, onUndone)
+function RemovedRow({ doc, done }: { doc: KnowledgeDocument; done: Done }) {
+  const undo = useReview(doc.id, () => done(undoneText(doc)))
   return (
     <li style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
       <ConfBadge />
@@ -124,40 +143,44 @@ function RemovedRow({ doc, onUndone }: { doc: KnowledgeDocument; onUndone: () =>
 
 // A tela Revisar do Second Brain: um cartão por página Para revisar e a lista
 // das Tiradas, com Desfazer. Mostra todas as páginas, sem o filtro de
-// projeto, como a contagem do trilho.
+// projeto, como a contagem do trilho. Depois de cada ação, o resultado é
+// anunciado e o foco vai para o título da tela.
 export function Review() {
   const toReview = useKnowledgeDocuments({ status: 'para_revisar' })
   const removed = useKnowledgeDocuments({ status: 'recusado' })
-  const [undone, setUndone] = useState(false)
+  const [notice, setNotice] = useState('')
+  const title = useRef<HTMLHeadingElement>(null)
+  const done: Done = (text) => { setNotice(text); title.current?.focus() }
   const cards = toReview.data ?? []
   const gone = removed.data ?? []
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <section aria-labelledby="kr-rev" style={panel}>
         <div>
-          <h2 id="kr-rev" style={h2}>Revisar</h2>
+          <h2 id="kr-rev" ref={title} tabIndex={-1} style={h2}>Revisar</h2>
           <p style={{ ...muted, margin: '4px 0 0' }}>Páginas que mudaram muito ou que vieram de fora da base. Nenhum bloco delas vai para os agentes até a decisão.</p>
         </div>
+        {/* A região existe desde o início, para o leitor de tela anunciar; vazia, não ocupa espaço. */}
+        <p role="status" style={notice ? { ...muted, margin: 0, color: 'var(--ok)' } : hidden}>{notice}</p>
         <ErrorLine error={toReview.error} />
         {toReview.isPending && <p className="placeholder">Carregando…</p>}
         {toReview.data && cards.length === 0 && <p style={{ ...muted, margin: 0 }}>Nada para revisar.</p>}
         {cards.length > 0 && (
           <ul aria-label="Páginas para revisar" style={list}>
-            {cards.map((d) => <ReviewCard key={d.id} doc={d} />)}
+            {cards.map((d) => <ReviewCard key={d.id} doc={d} done={done} />)}
           </ul>
         )}
       </section>
-      {(gone.length > 0 || undone || removed.error) && (
+      {(gone.length > 0 || removed.error) && (
         <section aria-labelledby="kr-out" style={panel}>
           <div>
             <h2 id="kr-out" style={h2}>Tiradas</h2>
             <p style={{ ...muted, margin: '4px 0 0' }}>Páginas tiradas da curadoria. Elas não voltam pela base até você desfazer.</p>
           </div>
           <ErrorLine error={removed.error} />
-          {undone && <span role="status" style={{ ...muted, color: 'var(--ok)' }}>A página volta na próxima atualização da curadoria.</span>}
           {gone.length > 0 && (
             <ul aria-label="Tiradas" style={{ ...list, gap: 8 }}>
-              {gone.map((d) => <RemovedRow key={d.id} doc={d} onUndone={() => setUndone(true)} />)}
+              {gone.map((d) => <RemovedRow key={d.id} doc={d} done={done} />)}
             </ul>
           )}
         </section>

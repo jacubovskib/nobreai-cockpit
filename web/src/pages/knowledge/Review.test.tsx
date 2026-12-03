@@ -88,6 +88,9 @@ describe('Revisar', () => {
     fireEvent.click(within(c).getByRole('button', { name: 'Aceitar a versão nova' }))
     await waitFor(() => expect(bodies(fn, 'POST', '/api/knowledge/documents/20/review')).toHaveLength(1))
     expect(bodies(fn, 'POST', '/api/knowledge/documents/20/review')[0]).toEqual({ action: 'aceitar', expect_version: 12 })
+    // O cartão some quando a lista volta: o resultado é anunciado e o foco vai para o título.
+    expect(await screen.findByRole('status')).toHaveTextContent('Versão nova aceita; a página voltou a Verificado.')
+    expect(screen.getByRole('heading', { level: 2, name: 'Revisar' })).toHaveFocus()
     fireEvent.click(within(c).getByRole('button', { name: 'Tirar da curadoria' }))
     await waitFor(() => expect(bodies(fn, 'POST', '/api/knowledge/documents/20/review')).toHaveLength(2))
     expect(bodies(fn, 'POST', '/api/knowledge/documents/20/review')[1]).toMatchObject({ action: 'tirar' })
@@ -128,7 +131,16 @@ describe('Revisar', () => {
     expect(row).toHaveTextContent('ENG › Antiga')
     fireEvent.click(within(row).getByRole('button', { name: 'Desfazer' }))
     await waitFor(() => expect(bodies(fn, 'POST', '/api/knowledge/documents/22/review')).toEqual([{ action: 'desfazer' }]))
-    expect(await screen.findByRole('status')).toHaveTextContent('A página volta na próxima atualização da curadoria.')
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('A página volta na próxima atualização da curadoria.'))
+    expect(screen.getByRole('heading', { level: 2, name: 'Revisar' })).toHaveFocus()
+  })
+
+  it('Desfazer numa página que veio de uma busca não promete a próxima atualização', async () => {
+    mock(routes({ '/api/knowledge/documents?status=recusado': [{ ...removed, origin: 'busca', origins: [] }] }))
+    wrap()
+    const row = (await within(await screen.findByRole('list', { name: 'Tiradas' })).findAllByRole('listitem'))[0]
+    fireEvent.click(within(row).getByRole('button', { name: 'Desfazer' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('A página saiu das Tiradas; ela volta se uma pergunta a achar de novo no Confluence.'))
   })
 
   it('sem nada para revisar', async () => {

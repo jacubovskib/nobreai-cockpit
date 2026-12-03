@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
   docLabel, goneReason, originLabel, siteHost, useKnowledgeDocument, useKnowledgeDocuments, useKnowledgeStatus,
@@ -42,13 +42,18 @@ function DocMeta({ d }: { d: KnowledgeDocument }) {
 }
 
 // ---- Documento ----
-function DocRow({ d, onOpen }: { d: KnowledgeDocument; onOpen: () => void }) {
+// focus: a página de onde o usuário acabou de voltar recebe o foco uma vez
+// (o botão que ele usou sumiu com a página aberta).
+function DocRow({ d, onOpen, focus, onFocused }: { d: KnowledgeDocument; onOpen: () => void; focus: boolean; onFocused: () => void }) {
+  const take = (el: HTMLButtonElement | null) => {
+    if (el && focus) { el.focus(); onFocused() }
+  }
   return (
     <li style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: 12, borderRadius: 8, border: '1px solid var(--border)' }}>
       <div style={{ flex: 1, minWidth: 220, display: 'flex', flexDirection: 'column', gap: 4 }}>
         <div style={bar}>
           <ConfBadge />
-          <button type="button" style={{ ...linkBtn, fontWeight: 600 }} onClick={onOpen}>{docLabel(d)}</button>
+          <button ref={take} type="button" style={{ ...linkBtn, fontWeight: 600 }} onClick={onOpen}>{docLabel(d)}</button>
         </div>
         <DocMeta d={d} />
         <DocNotes d={d} />
@@ -69,11 +74,15 @@ function sections(blocks: KnowledgeDocBlock[]): { n: number; path: string; block
   return out
 }
 
-// DocView: a página aberta, com os Blocos agrupados por Seção.
+// DocView: a página aberta, com os Blocos agrupados por Seção. O foco vai
+// para o título quando a página chega: o botão que a abriu sumiu com a lista.
 function DocView({ id }: { id: number }) {
   const detail = useKnowledgeDocument(id)
   const d = detail.data?.document
   const blocks = detail.data?.blocks ?? []
+  const title = useRef<HTMLHeadingElement>(null)
+  const loaded = d?.id
+  useEffect(() => { if (loaded !== undefined) title.current?.focus() }, [loaded])
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <ErrorLine error={detail.error} />
@@ -84,7 +93,7 @@ function DocView({ id }: { id: number }) {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <div style={bar}>
                 <ConfBadge />
-                <h3 style={h2}>{docLabel(d)}</h3>
+                <h3 ref={title} tabIndex={-1} style={h2}>{docLabel(d)}</h3>
               </div>
               <DocMeta d={d} />
               <DocNotes d={d} />
@@ -109,7 +118,15 @@ function DocView({ id }: { id: number }) {
 // ---- Lista ----
 interface ListFilter { status: string; q: string }
 
-function DocList({ filter, setFilter, onOpen }: { filter: ListFilter; setFilter: (f: ListFilter) => void; onOpen: (id: number) => void }) {
+interface DocListProps {
+  filter: ListFilter
+  setFilter: (f: ListFilter) => void
+  onOpen: (id: number) => void
+  back: number | null // a página de onde o usuário voltou
+  onFocused: () => void
+}
+
+function DocList({ filter, setFilter, onOpen, back, onFocused }: DocListProps) {
   const { projectId } = useProjectFilter()
   const { status, q } = filter
   const docs = useKnowledgeDocuments({ status, q: q.trim(), project: projectId })
@@ -129,7 +146,7 @@ function DocList({ filter, setFilter, onOpen }: { filter: ListFilter; setFilter:
       {docs.data && docs.data.length === 0 && <p style={{ ...muted, margin: 0 }}>Nenhuma página aqui.</p>}
       {docs.data && docs.data.length > 0 && (
         <ul aria-label="Documentos" style={list}>
-          {docs.data.map((d) => <DocRow key={d.id} d={d} onOpen={() => onOpen(d.id)} />)}
+          {docs.data.map((d) => <DocRow key={d.id} d={d} onOpen={() => onOpen(d.id)} focus={d.id === back} onFocused={onFocused} />)}
         </ul>
       )}
     </div>
@@ -145,6 +162,7 @@ export function Curation() {
   const raw = params.get(DOC_PARAM)
   const open = raw !== null && /^\d+$/.test(raw) ? Number(raw) : null
   const [filter, setFilter] = useState<ListFilter>({ status: 'verificado', q: '' })
+  const [back, setBack] = useState<number | null>(null)
   const openDoc = useKnowledgeDocument(open).data?.document
   const site = useKnowledgeStatus().data?.connection.site ?? ''
   const source = site ? `Confluence · ${siteHost(site)}` : 'Confluence'
@@ -155,6 +173,7 @@ export function Curation() {
       else next.set(DOC_PARAM, String(id))
       return next
     })
+  const close = () => { setBack(open); go(null) }
   return (
     <section aria-labelledby="kc-cur" style={panel}>
       <div>
@@ -163,13 +182,15 @@ export function Curation() {
       </div>
       <nav aria-label="Caminho na curadoria" style={{ ...bar, fontSize: 13 }}>
         <span style={muted}>Fonte:</span>
-        {open === null ? <span>{source}</span> : <button type="button" style={linkBtn} onClick={() => go(null)}>{source}</button>}
+        {open === null ? <span>{source}</span> : <button type="button" style={linkBtn} onClick={close}>{source}</button>}
         {open !== null && <span aria-hidden="true" style={muted}>›</span>}
         {open !== null && <span>{openDoc ? docLabel(openDoc) : '…'}</span>}
       </nav>
-      {open === null ? <DocList filter={filter} setFilter={setFilter} onOpen={go} /> : <DocView id={open} />}
+      {open === null
+        ? <DocList filter={filter} setFilter={setFilter} onOpen={go} back={back} onFocused={() => setBack(null)} />
+        : <DocView id={open} />}
       {open !== null && (
-        <div><button type="button" style={btn} onClick={() => go(null)}>Voltar às páginas</button></div>
+        <div><button type="button" style={btn} onClick={close}>Voltar às páginas</button></div>
       )}
     </section>
   )
