@@ -445,3 +445,25 @@ func TestGetStory_ItemTrazidoNaoVazaCusto(t *testing.T) {
 		t.Fatalf("pacote = %s", v.Package)
 	}
 }
+
+func TestGetStory_MetaComEpicoESprint(t *testing.T) {
+	e := novoEnv(t)
+	hist := e.novoItem("História")
+	ep, err := e.st.CreateCard(store.NewCard{ProjectID: &e.proj.ID, Title: "Checkout", Type: "epico"}, e.membro.ID, "web", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, e.mem("PATCH", "/api/cards/"+hist.Key, map[string]any{"parent_id": ep.ID, "points": 3}), 200, "")
+	sp, err := e.st.PlanSprint(store.SprintInput{Goal: "meta"}, e.membro.ID, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.PutSprintItem(sp.ID, hist.Key, e.membro.ID, "web", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	v := jsonOf[historiaJSON](t, e.mem("GET", "/api/cards/"+hist.Key+"/story", nil))
+	if !strings.Contains(v.Markdown, " · tipo: história · pontos: 3 · prioridade: média · épico: Checkout · sprint: "+sp.Name+"\n") ||
+		strings.Contains(v.Markdown, "## Cards de implementação") || v.Package != v.Markdown {
+		t.Fatalf("markdown = %s", v.Markdown)
+	}
+}

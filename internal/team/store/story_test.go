@@ -957,3 +957,44 @@ func TestStory_NaoItem404(t *testing.T) {
 		t.Fatalf("sem cards = %+v", sem)
 	}
 }
+
+func TestStory_HoraLocalEmpateECorteDoTexto(t *testing.T) {
+	s := novo(t)
+	ana, p := base(t, s)
+	d := dispositivo(t, s, ana, "a")
+	hist := item(t, s, ana)
+	h1 := t0.Add(time.Hour)
+	longa := strings.Repeat("é", 250)
+	local := h1.Add(-30 * time.Minute)
+	c := implHist(t, s, d, ana, p, hist, 1, "NAC-1", domain.EmAndamento, h1, func(sn *syncproto.Snapshot) {
+		sn.Dev.Sessions = []syncproto.Session{sessao("claude", h1, nil)}
+		sn.Questions = []syncproto.Question{{LocalID: 1, Text: longa, AddressedTo: "product", AskedAt: &local}}
+	})
+	// Chegou antes da do dispositivo, mas foi feita depois da hora local dela.
+	web, err := s.AddQuestion(hist.ID, ana.ID, "E o layout?", "web", "product", "dev", h1.Add(-10*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	v := historia(t, s, hist.Key, adminDe(ana), h1)
+	if len(v.Questions) != 2 || v.Questions[0].ID != web.ID || v.Questions[1].CardID != c.ID {
+		t.Fatalf("perguntas = %+v", v.Questions)
+	}
+	criado, ligado := -1, -1
+	for i, e := range v.Activity {
+		switch {
+		case e.Kind == "question" && e.CardKey == c.Key:
+			if !e.At.Equal(local) || e.Agent != "claude" || e.Origin != "agent" || len([]rune(e.Text)) != 200 || e.Text != strings.Repeat("é", 200) {
+				t.Fatalf("pergunta do dispositivo = %+v", e)
+			}
+		case e.Kind == "impl_created" && e.CardKey == c.Key:
+			criado = i
+		case e.Kind == "change" && e.Field == "story_id" && e.CardKey == c.Key:
+			ligado = i
+		}
+	}
+	// Mesma hora: o card nasce antes de mudar.
+	if criado < 0 || ligado < 0 || !v.Activity[criado].At.Equal(v.Activity[ligado].At) || criado > ligado {
+		t.Fatalf("criado %d, ligado %d: %+v", criado, ligado, v.Activity)
+	}
+}
