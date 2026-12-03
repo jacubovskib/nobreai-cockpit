@@ -408,6 +408,8 @@ type ActivityEvent struct {
 	New    string `json:"new"`
 	Origin string `json:"origin"` // em change; em question e answer, a origem de cada um
 	Text   string `json:"text"`   // em question e answer (primeiros 200 runes)
+	// AddressedTo só em question: product ou dev.
+	AddressedTo string `json:"addressed_to,omitempty"`
 }
 
 // Effort é o "Esforço até agora", somado dos cards de implementação.
@@ -674,7 +676,7 @@ func activityTx(q querier, item Card, impl []Card, byID map[int64]Card, ids []in
 	for _, x := range qs {
 		author := x.AuthorID
 		e := base(x.CardID, askedAt(x), "question", &author)
-		e.Origin, e.Text = x.Origin, cutRunes(x.Text, maxActivityText)
+		e.Origin, e.Text, e.AddressedTo = x.Origin, cutRunes(x.Text, maxActivityText), x.AddressedTo
 		if fromAgent(x.Origin) {
 			e.Agent = agentOf[x.CardID]
 		}

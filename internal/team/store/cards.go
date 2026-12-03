@@ -74,7 +74,8 @@ type Card struct {
 	LocalKey     string     `json:"local_key"` // chave do card no dispositivo dono; "" = card da web
 
 	// OwnerMemberID é o membro do dispositivo dono (mesmo revogado); nil = card da web.
-	OwnerMemberID *int64 `json:"-"`
+	// Sai no JSON: o Board dos agentes já mostra a todos de quem é o card.
+	OwnerMemberID *int64 `json:"owner_member_id,omitempty"`
 
 	// Sincronização: Synced = tem dispositivo dono e a sincronização não foi
 	// desligada; Live = sessão viva no último retrato.

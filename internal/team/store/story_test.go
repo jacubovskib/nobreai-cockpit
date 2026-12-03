@@ -1,7 +1,9 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -723,8 +725,28 @@ func TestStory_MontaTudo(t *testing.T) {
 	if e := v.Activity[pergunta2]; e.Agent != "claude" || !e.At.Equal(h4) || e.LocalKey != "NAC-61" {
 		t.Fatalf("pergunta do agente = %+v", e)
 	}
-	if e := v.Activity[pergunta1]; e.Agent != "" || !e.At.Equal(t0.Add(10*time.Minute)) {
+	if e := v.Activity[pergunta1]; e.Agent != "" || !e.At.Equal(t0.Add(10*time.Minute)) || e.AddressedTo != "dev" {
 		t.Fatalf("pergunta da web = %+v", e)
+	}
+	if e := v.Activity[pergunta2]; e.AddressedTo != "product" {
+		t.Fatalf("destino da pergunta do agente = %+v", e)
+	}
+	if e := v.Activity[resposta1]; e.AddressedTo != "" {
+		t.Fatalf("resposta não leva destino: %+v", e)
+	}
+	// O dono do card de implementação sai no JSON (o Board dos agentes já mostra a todos).
+	if v.Impl[1].OwnerMemberID == nil || *v.Impl[1].OwnerMemberID != ana.ID {
+		t.Fatalf("dono = %v", v.Impl[1].OwnerMemberID)
+	}
+	raw, err := json.Marshal(v.Impl[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), fmt.Sprintf(`"owner_member_id":%d`, ana.ID)) {
+		t.Fatalf("JSON sem owner_member_id: %s", raw)
+	}
+	if raw, _ := json.Marshal(v.Item); strings.Contains(string(raw), "owner_member_id") {
+		t.Fatalf("card da web não leva owner_member_id: %s", raw)
 	}
 	for _, e := range v.Activity {
 		if e.Kind == "impl_created" && e.CardKey == hist.Key {
