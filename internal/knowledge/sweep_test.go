@@ -59,6 +59,7 @@ type sweepEnv struct {
 	mu        sync.Mutex
 	failPage  map[string]error // Page desses ids falha assim, antes de ir ao simulado
 	onPage    func(id string)  // chamado antes de cada leitura de página
+	onPageCtx func(ctx context.Context, id string)
 	sleeps    []time.Duration
 	logs      []string
 	publishes int
@@ -104,10 +105,13 @@ type flaky struct {
 func (f flaky) Page(ctx context.Context, id string) (knowledge.Page, error) {
 	f.e.mu.Lock()
 	err := f.e.failPage[id]
-	hook := f.e.onPage
+	hook, hookCtx := f.e.onPage, f.e.onPageCtx
 	f.e.mu.Unlock()
 	if hook != nil {
 		hook(id)
+	}
+	if hookCtx != nil {
+		hookCtx(ctx, id)
 	}
 	if err != nil {
 		return knowledge.Page{}, err

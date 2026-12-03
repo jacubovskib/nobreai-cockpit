@@ -162,15 +162,34 @@ func (s *Service) Login(ctx context.Context, site, email, token string) (domain.
 // fica. O site é mantido na hora, mas a próxima varredura sem login grava a
 // conexão sem site: quem precisa do site depois do logout lê o da fonte
 // (KnowledgeSource), como a confirmação de apagar a curadoria.
+//
+// A varredura rodando para antes (Sweeper.Halt): nenhuma leitura sai com o
+// token apagado.
 func (s *Service) Logout() error {
 	now := s.now()
-	return s.Shared.Delete(func() error {
-		cur, err := s.St.GetKnowledgeConnection()
-		if err != nil {
-			return err
-		}
-		return s.St.PutKnowledgeConnection(domain.KnowledgeConnection{Site: cur.Site, State: connNoCreds, Since: &now})
+	return s.halted(HaltLogout, func() error {
+		return s.Shared.Delete(func() error {
+			cur, err := s.St.GetKnowledgeConnection()
+			if err != nil {
+				return err
+			}
+			return s.St.PutKnowledgeConnection(domain.KnowledgeConnection{Site: cur.Site, State: connNoCreds, Since: &now})
+		})
 	})
+}
+
+// Wipe é o "Apagar a curadoria": para a varredura rodando e apaga tudo (o
+// login fica), sem que ela grave nada depois.
+func (s *Service) Wipe() error {
+	return s.halted(HaltWipe, s.St.WipeKnowledge)
+}
+
+// halted roda fn com o agendador parado (sem Sweeper, direto).
+func (s *Service) halted(reason string, fn func() error) error {
+	if s.Sweeper == nil {
+		return fn()
+	}
+	return s.Sweeper.Halt(reason, fn)
 }
 
 // Status é o estado do Second Brain. Os campos do agente ficam vazios até a
@@ -189,14 +208,22 @@ type Status struct {
 // Status lê a conexão, a última varredura e as contagens. Sem
 // confluence.json (apagado à mão, por exemplo), a conexão aparece
 // sem_credencial mesmo que a última gravada diga outra coisa.
+//
+// Com o arquivo aberto ou ilegível, dá o erro dele (ErrNoCreds, com o motivo
+// e o chmod), como as outras rotas: nunca um ok velho.
 func (s *Service) Status() (Status, error) {
 	out := Status{Installed: []string{}}
 	c, err := s.St.GetKnowledgeConnection()
 	if err != nil {
 		return out, err
 	}
-	if _, err := LoadCreds(s.Shared.CredsPath); errors.Is(err, ErrNoCreds) && c.State != connNoCreds {
-		c = domain.KnowledgeConnection{Site: c.Site, State: connNoCreds}
+	switch _, err := LoadCreds(s.Shared.CredsPath); {
+	case errors.Is(err, ErrNoCreds):
+		if c.State != connNoCreds {
+			c = domain.KnowledgeConnection{Site: c.Site, State: connNoCreds}
+		}
+	case err != nil:
+		return out, credsError{err}
 	}
 	out.Connection = c
 	if out.LastSweep, err = s.St.LastSweep(false); err != nil {
@@ -255,6 +282,7 @@ func (s *Service) FindPages(ctx context.Context, title string) ([]PageRef, error
 // sozinho (ou com Kind pagina) vira o link colado; com Kind arvore, a
 // página com as filhas. ProjectID nil = item global.
 type AddInput struct {
+	Title     string `json:"title"` // o nome que a tela mostra (o título da página da árvore)
 	Kind      string `json:"kind"`
 	Value     string `json:"value"`
 	SpaceKey  string `json:"space_key"`
@@ -275,7 +303,7 @@ func (s *Service) AddInterest(ctx context.Context, in AddInput) (domain.Knowledg
 	}
 	it := domain.KnowledgeInterest{
 		Kind: strings.TrimSpace(in.Kind), Value: strings.TrimSpace(in.Value), SpaceKey: strings.TrimSpace(in.SpaceKey),
-		ProjectID: in.ProjectID, Origin: "base",
+		Title: strings.TrimSpace(in.Title), ProjectID: in.ProjectID, Origin: "base",
 	}
 	if link := strings.TrimSpace(in.Link); link != "" {
 		switch it.Kind {

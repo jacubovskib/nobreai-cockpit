@@ -77,6 +77,15 @@ func TestConhecimentoStatus(t *testing.T) {
 	if r.code != 0 || r.stdout != "Confluence · sem credencial · nunca atualizado · 1 página\n" {
 		t.Fatalf("%+v", r)
 	}
+	// A última falhou: nada de "atualizado".
+	body = `{"connection":{"site":"https://exemplo.atlassian.net","account":"P","state":"sem_conexao"},
+		"last_sweep":{"status":"sem_conexao","finished_at":"` + at.Format(time.RFC3339) + `"},"pages":3}`
+	r = runCLI(t, addr, "", nil, "conhecimento", "status")
+	want = "Confluence · https://exemplo.atlassian.net · P · sem conexão · atualização das " + at.Local().Format("15:04") +
+		": sem conexão · 3 páginas\n"
+	if r.code != 0 || r.stdout != want {
+		t.Fatalf("%+v\nquer %q", r, want)
+	}
 	body = `{"connection":{"site":"https://exemplo.atlassian.net","account":"P","state":"ok"},"last_sweep":{"status":"rodando"},"pages":0}`
 	r = runCLI(t, addr, "", nil, "conhecimento", "status")
 	if r.code != 0 || r.stdout != "Confluence · https://exemplo.atlassian.net · P · ok · atualizando agora · 0 páginas\n" {
@@ -127,5 +136,16 @@ func TestConhecimentoHelp(t *testing.T) {
 	}
 	if r := runCLI(t, "127.0.0.1:1", "", nil, "help"); !strings.Contains(r.stdout, want[0]) {
 		t.Error("usage geral sem nobre conhecimento login")
+	}
+}
+
+func TestConhecimentoStatusLoosePerms(t *testing.T) {
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusPreconditionFailed)
+		w.Write([]byte(`{"error":"confluence.json com permissão aberta; rode chmod 600 /x/confluence.json"}`))
+	})
+	r := runCLI(t, addr, "", nil, "conhecimento", "status")
+	if r.code != 1 || r.err != "confluence.json com permissão aberta; rode chmod 600 /x/confluence.json\n" {
+		t.Fatalf("%+v", r)
 	}
 }

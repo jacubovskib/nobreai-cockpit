@@ -38,6 +38,7 @@ type Store interface {
 	AddInterest(in domain.KnowledgeInterest, now time.Time) (domain.KnowledgeInterest, error)
 	RemoveInterest(id int64, dry bool) (pagesOut int, err error)
 	LastSweep(okOnly bool) (*domain.KnowledgeSweep, error)
+	WipeKnowledge() error
 }
 
 var _ Store = (*store.Store)(nil)

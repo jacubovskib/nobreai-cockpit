@@ -253,6 +253,11 @@ func TestLoginStoresFileNotDB(t *testing.T) {
 	if rec := a.req(t, "POST", "/api/knowledge/login", map[string]string{"site": "ftp://" + kToken, "email": kEmail, "token": kToken}); rec.Code != 400 {
 		t.Fatalf("site inválido: %d %s", rec.Code, rec.Body)
 	}
+	// A conta dá 500, e o corpo do erro do simulado repete o Authorization.
+	a.f.FailNext(500, 0)
+	if rec := a.req(t, "POST", "/api/knowledge/login", map[string]string{"site": a.f.URL(), "email": kEmail, "token": kToken}); rec.Code != 502 {
+		t.Fatalf("conta com 500: %d %s", rec.Code, rec.Body)
+	}
 	a.login(t)
 
 	info, err := os.Stat(a.credsPath)
@@ -305,10 +310,6 @@ func TestLoginStoresFileNotDB(t *testing.T) {
 			t.Fatalf("GET %s: %d %s", p, rec.Code, rec.Body)
 		}
 	}
-	if rec := a.req(t, "POST", "/api/knowledge/logout", nil); rec.Code != 200 {
-		t.Fatalf("logout: %d %s", rec.Code, rec.Body)
-	}
-
 	basic := base64.StdEncoding.EncodeToString([]byte(kEmail + ":" + kToken))
 	check := func(where, text string) {
 		t.Helper()
@@ -318,6 +319,33 @@ func TestLoginStoresFileNotDB(t *testing.T) {
 			}
 		}
 	}
+	// O banco cheio, antes de apagar a curadoria no fim.
+	check("banco antes de apagar", dumpText(t, a.st.DB))
+
+	// As escritas da curadoria: revisar, arquivar, tirar o item e apagar tudo.
+	_, cur, _, err := a.st.GetDocument(docs[0].ID)
+	if err != nil || len(cur) == 0 {
+		t.Fatalf("blocos: %v %v", cur, err)
+	}
+	ins, _ := a.st.ListInterests()
+	for _, w := range []struct {
+		method, path string
+		body         any
+	}{
+		{"PATCH", "/api/knowledge/blocks/" + strconv.FormatInt(cur[0].ID, 10), map[string]bool{"archived": true}},
+		{"POST", "/api/knowledge/documents/" + strconv.FormatInt(docs[1].ID, 10) + "/review", map[string]string{"action": "tirar"}},
+		{"DELETE", "/api/knowledge/interests/" + strconv.FormatInt(ins[0].ID, 10) + "?dry_run=1", nil},
+		{"DELETE", "/api/knowledge/interests/" + strconv.FormatInt(ins[0].ID, 10), nil},
+		{"DELETE", "/api/knowledge?confirm=" + strings.TrimPrefix(a.f.URL(), "http://"), nil},
+	} {
+		if rec := a.req(t, w.method, w.path, w.body); rec.Code != 200 {
+			t.Fatalf("%s %s: %d %s", w.method, w.path, rec.Code, rec.Body)
+		}
+	}
+	if rec := a.req(t, "POST", "/api/knowledge/logout", nil); rec.Code != 200 {
+		t.Fatalf("logout: %d %s", rec.Code, rec.Body)
+	}
+
 	for i, b := range a.bodies {
 		check(fmt.Sprintf("resposta %d", i), b)
 	}
@@ -332,7 +360,8 @@ func TestLoginStoresFileNotDB(t *testing.T) {
 	for _, e := range a.logKinds(t) {
 		kinds[e.Kind] = true
 	}
-	for _, k := range []string{domain.LogKnowledgeLogin, domain.LogKnowledgeInterestAdd, domain.LogKnowledgeLogout} {
+	for _, k := range []string{domain.LogKnowledgeLogin, domain.LogKnowledgeInterestAdd, domain.LogKnowledgeInterestRemove,
+		domain.LogKnowledgeWipe, domain.LogKnowledgeLogout} {
 		if !kinds[k] {
 			t.Errorf("config_log sem %s: %v", k, kinds)
 		}
@@ -455,8 +484,10 @@ func TestAddLinkOtherSite400(t *testing.T) {
 	if err := os.Chmod(a.credsPath, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if rec := a.req(t, "GET", "/api/knowledge/spaces", nil); rec.Code != 412 || !strings.Contains(rec.Body.String(), "rode chmod 600 "+a.credsPath) {
-		t.Fatalf("arquivo aberto: %d %s", rec.Code, rec.Body)
+	for _, p := range []string{"/api/knowledge/spaces", "/api/knowledge/status"} {
+		if rec := a.req(t, "GET", p, nil); rec.Code != 412 || !strings.Contains(rec.Body.String(), "rode chmod 600 "+a.credsPath) {
+			t.Fatalf("%s com o arquivo aberto: %d %s", p, rec.Code, rec.Body)
+		}
 	}
 	if err := os.Chmod(a.credsPath, 0o600); err != nil {
 		t.Fatal(err)
@@ -704,7 +735,6 @@ func TestKnowledge503WithoutService(t *testing.T) {
 		{"POST", "/api/knowledge/login"},
 		{"POST", "/api/knowledge/logout"},
 		{"POST", "/api/knowledge/interests"},
-		{"DELETE", "/api/knowledge/interests/1"},
 		{"GET", "/api/knowledge/spaces"},
 		{"GET", "/api/knowledge/pages?title=x"},
 		{"POST", "/api/knowledge/sweeps"},
@@ -713,6 +743,10 @@ func TestKnowledge503WithoutService(t *testing.T) {
 		if rec.Code != 503 || decode[map[string]string](t, rec)["error"] != "o Second Brain não está disponível neste daemon" {
 			t.Errorf("%s %s: %d %s", r.method, r.path, rec.Code, rec.Body)
 		}
+	}
+	// Tirar um item só usa o store: funciona sem o Service.
+	if rec := a.do(t, "DELETE", "/api/knowledge/interests/1", map[string]string{}, 0); rec.Code != 404 {
+		t.Errorf("DELETE interests sem o Service: %d %s", rec.Code, rec.Body)
 	}
 	// O que só lê ou muda a curadoria guardada funciona sem o Service.
 	for _, p := range []string{"/api/knowledge/interests", "/api/knowledge/sweeps", "/api/knowledge/documents", "/api/knowledge/blocks?q=x"} {

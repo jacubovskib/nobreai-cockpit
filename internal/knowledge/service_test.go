@@ -310,3 +310,174 @@ func TestServiceStatusWithoutFile(t *testing.T) {
 		t.Fatalf("o Status não grava: %+v", c)
 	}
 }
+
+func TestServiceAddTreeWithTitle(t *testing.T) {
+	e := newSweepEnv(t)
+	e.page("12", "Arquitetura", "ENG", time.Hour)
+	e.f.AddPage(confluencetest.FakePage{ID: "13", Title: "Limites", SpaceKey: "ENG", Ancestors: []string{"12"}})
+	svc := e.service(false)
+	in, err := svc.AddInterest(context.Background(), knowledge.AddInput{Kind: "arvore", Value: "12", Title: " Arquitetura "})
+	if err != nil || in.Title != "Arquitetura" {
+		t.Fatalf("item = %+v, %v", in, err)
+	}
+	if l, _ := e.st.ListInterests(); len(l) != 1 || l[0].Title != "Arquitetura" {
+		t.Fatalf("Base = %+v", l)
+	}
+	e.sweepOnce("")
+	docs := e.docs()
+	if len(docs) != 2 {
+		t.Fatalf("documentos = %v", docs)
+	}
+	for _, d := range docs {
+		if len(d.Origins) != 1 || d.Origins[0] != "página Arquitetura e filhas" {
+			t.Fatalf("origens de %s = %v", d.Title, d.Origins)
+		}
+	}
+}
+
+// startBlocked roda uma varredura de tudo num goroutine; ela para na leitura
+// da página n e espera o ctx dela ser cancelado (até 5 s). Devolve quando
+// ela parou, com o canal do resultado.
+func (e *sweepEnv) startBlocked(n int) <-chan domain.KnowledgeSweep {
+	e.t.Helper()
+	reading := make(chan struct{})
+	reads := 0
+	e.mu.Lock()
+	e.onPageCtx = func(ctx context.Context, id string) {
+		if reads++; reads == n {
+			close(reading)
+			select { // sem o cancelamento, segue: o teste vê os pedidos a mais
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+	}
+	e.mu.Unlock()
+	done := make(chan domain.KnowledgeSweep, 1)
+	go func() {
+		sw, err := e.sw.SweepOnce(context.Background(), "")
+		if err != nil {
+			e.t.Error(err)
+		}
+		done <- sw
+	}()
+	select {
+	case <-reading:
+	case <-time.After(10 * time.Second):
+		e.t.Fatal("a varredura não chegou à leitura")
+	}
+	return done
+}
+
+// O logout para a varredura rodando: nenhum pedido sai com o token apagado.
+func TestLogoutStopsRunningSweep(t *testing.T) {
+	e := newSweepEnv(t)
+	e.space("ENG")
+	for i := range 5 {
+		e.page(strconv.Itoa(i+1), "Página "+strconv.Itoa(i), "ENG", time.Duration(i+1)*time.Minute)
+	}
+	svc := e.service(true)
+	done := e.startBlocked(2)
+	before := len(e.f.Requests())
+	if err := svc.Logout(); err != nil {
+		t.Fatal(err)
+	}
+	sw := <-done
+	if got := len(e.f.Requests()); got != before {
+		t.Fatalf("%d pedidos ao Confluence depois do logout: %v", got-before, e.f.Requests()[before:])
+	}
+	if sw.Status != "erro" || sw.Error != knowledge.HaltLogout {
+		t.Fatalf("varredura = %+v", sw)
+	}
+	if l := e.sweeps(); l[0].Status != "erro" || l[0].Error != knowledge.HaltLogout {
+		t.Fatalf("gravada = %+v", l[0])
+	}
+	if c := e.conn(); c.State != "sem_credencial" {
+		t.Fatalf("conexão = %+v", c)
+	}
+	// O agendador segue: a próxima roda (e fica sem credencial).
+	if sw := e.sweepOnce(""); sw.Status != "sem_credencial" {
+		t.Fatalf("depois do logout: %+v", sw)
+	}
+}
+
+// Apagar a curadoria para a varredura rodando, e ela não grava nada depois.
+func TestWipeStopsRunningSweep(t *testing.T) {
+	e := newSweepEnv(t)
+	e.space("ENG")
+	for i := range 5 {
+		e.page(strconv.Itoa(i+1), "Página "+strconv.Itoa(i), "ENG", time.Duration(i+1)*time.Minute)
+	}
+	svc := e.service(true)
+	done := e.startBlocked(3) // duas páginas já gravadas
+	if n := len(e.docs()); n != 2 {
+		t.Fatalf("antes de apagar: %d documentos", n)
+	}
+	if err := svc.Wipe(); err != nil {
+		t.Fatal(err)
+	}
+	if sw := <-done; sw.Error != knowledge.HaltWipe {
+		t.Fatalf("varredura = %+v", sw)
+	}
+	var n int
+	for _, tb := range []string{"knowledge_sources", "knowledge_interests", "knowledge_documents", "knowledge_blocks",
+		"knowledge_document_interests", "knowledge_sweeps", "knowledge_fts"} {
+		if err := e.st.DB.QueryRow(`SELECT count(*) FROM ` + tb).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%s com %d linhas depois de apagar", tb, n)
+		}
+	}
+	// O login fica.
+	if _, err := knowledge.LoadCreds(e.credsPath); err != nil {
+		t.Fatalf("apagar a curadoria tirou o login: %v", err)
+	}
+}
+
+// Tirar um item no meio da varredura dele: o erro é o da base que mudou (nunca
+// o texto do SQLite), e os outros itens são conferidos na hora.
+func TestSweepItemRemovedMidway(t *testing.T) {
+	e := newSweepEnv(t)
+	eng := e.space("ENG")
+	e.space("OPS")
+	e.page("1", "Um", "ENG", time.Hour)
+	e.page("2", "Dois", "ENG", 2*time.Hour)
+	e.page("9", "Plantão", "OPS", time.Hour)
+	var once sync.Once
+	e.onPage = func(string) {
+		once.Do(func() {
+			if _, err := e.st.RemoveInterest(eng.ID, false); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	e.runUntil(func() bool { return e.finished() >= 2 })
+	l := e.sweeps()
+	first, second := l[len(l)-1], l[len(l)-2]
+	if first.Status != "parcial" || first.Error != "a base mudou durante a atualização" {
+		t.Fatalf("primeira = %+v", first)
+	}
+	if second.Status != "ok" || !second.StartedAt.Equal(*first.FinishedAt) {
+		t.Fatalf("segunda = %+v, quer ok e na hora (%v)", second, *first.FinishedAt)
+	}
+	if _, ok := e.docs()["9"]; !ok {
+		t.Fatalf("o OPS não foi conferido: %v", e.docs())
+	}
+}
+
+// Com o confluence.json aberto, o estado não mostra um ok velho: dá o erro
+// do arquivo, com o chmod.
+func TestServiceStatusLoosePerms(t *testing.T) {
+	e := newSweepEnv(t)
+	if err := e.st.PutKnowledgeConnection(domain.KnowledgeConnection{Site: e.f.URL(), State: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(e.credsPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.service(false).Status()
+	if !errors.Is(err, knowledge.ErrNoCreds) || !strings.Contains(err.Error(), "rode chmod 600 "+e.credsPath) {
+		t.Fatalf("err = %v", err)
+	}
+}

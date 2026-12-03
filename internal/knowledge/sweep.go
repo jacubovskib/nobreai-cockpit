@@ -82,6 +82,12 @@ type Sweeper struct {
 	failures int                    // sem_conexao seguidas
 	retryAt  *time.Time             // próxima completa antes do intervalo (parcial ou backoff)
 	failed   map[string]failedRead  // id@versão cuja leitura falhou (só na memória)
+
+	// gate: cada varredura roda com o RLock; o Halt pega o Lock, o que
+	// espera a que roda terminar e segura as próximas até o fim dele.
+	gate      sync.RWMutex
+	runCancel context.CancelFunc // cancela a varredura rodando
+	halt      string             // motivo do Halt em curso ("" = nenhum)
 }
 
 // failedRead é uma leitura que falhou. A de erro de pedido (ou de conteúdo
@@ -214,13 +220,74 @@ type itemRun struct {
 }
 
 func (s *Sweeper) run(ctx context.Context, sw domain.KnowledgeSweep) domain.KnowledgeSweep {
+	s.gate.RLock()
+	defer s.gate.RUnlock()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.mu.Lock()
+	if s.halt != "" {
+		cancel() // um Halt está esperando: esta nem começa
+	}
+	s.runCancel = cancel
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.runCancel = nil
+		s.mu.Unlock()
+	}()
 	r := &sweepRun{s: s, ctx: ctx, sw: &sw, start: s.now()}
 	err := r.do()
 	s.finish(r, err)
 	return sw
 }
 
+// Motivos do Halt, gravados como o erro da varredura interrompida.
+const (
+	HaltLogout = "a atualização parou: o login do Confluence foi apagado"
+	HaltWipe   = "a atualização parou: a curadoria foi apagada"
+)
+
+// Halt para a varredura rodando (o ctx dela é cancelado e ela fecha com
+// reason), espera ela terminar e roda fn sem nenhuma varredura no ar: o
+// logout apaga a credencial e o "Apagar a curadoria" apaga as tabelas sem
+// que uma varredura continue lendo com o token velho ou grave por cima. A
+// pedida e ainda não rodada fecha com reason, e a fila se perde. Depois do
+// Halt, o laço segue normalmente.
+func (s *Sweeper) Halt(reason string, fn func() error) error {
+	s.mu.Lock()
+	s.halt = reason
+	if s.runCancel != nil {
+		s.runCancel()
+	}
+	pending := s.pending
+	s.pending, s.queued = nil, nil
+	s.mu.Unlock()
+	s.gate.Lock()
+	defer func() {
+		s.mu.Lock()
+		s.halt = ""
+		s.mu.Unlock()
+		s.gate.Unlock()
+	}()
+	if pending != nil {
+		now := s.now()
+		pending.Status, pending.Error = sweepError, reason
+		s.store(pending, now)
+	}
+	return fn()
+}
+
+// haltReason é o motivo do Halt em curso, ou "".
+func (s *Sweeper) haltReason() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.halt
+}
+
 func (r *sweepRun) do() error {
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
 	st := r.s.St
 	src, creds, err := r.s.source()
 	if err != nil {
@@ -713,6 +780,9 @@ func (s *Sweeper) finish(r *sweepRun, err error) {
 		sw.Status, conn = sweepOK, connOK
 	case r.ctx.Err() != nil:
 		sw.Status, sw.Error = sweepError, stoppedMessage
+		if why := s.haltReason(); why != "" {
+			sw.Error = why
+		}
 	case errors.As(err, &nc):
 		sw.Status, sw.Error, conn = sweepNoCreds, nc.Error(), connNoCreds
 	case errors.Is(err, errReadCap):
@@ -730,6 +800,12 @@ func (s *Sweeper) finish(r *sweepRun, err error) {
 		sw.Status, sw.Error, conn = sweepError, ErrAuth.Error(), connRefused
 	case errors.Is(err, ErrTransient):
 		sw.Status, sw.Error, conn = sweepOffline, err.Error(), connOffline
+	case baseChanged(err):
+		// Um item ou a página saiu enquanto a varredura gravava: os itens que
+		// faltaram são conferidos na próxima, que vem na hora.
+		sw.Status, sw.Error = sweepPartial, msgBaseChanged
+		d := time.Duration(0)
+		retryIn = &d
 	default:
 		sw.Status, sw.Error = sweepError, err.Error()
 	}
@@ -790,6 +866,17 @@ func scopeName(scope string) string {
 		return "tudo"
 	}
 	return "item " + scope
+}
+
+// msgBaseChanged é o erro da varredura que achou a base mudada no meio (item
+// tirado, curadoria apagada): nunca o texto cru do SQLite.
+const msgBaseChanged = "a base mudou durante a atualização"
+
+// baseChanged diz se o erro é da base que mudou no meio da varredura: o item
+// ou o documento sumiu (ErrNotFound) ou a ligação apontou para o que já não
+// existe (FOREIGN KEY).
+func baseChanged(err error) bool {
+	return errors.Is(err, store.ErrNotFound) || strings.Contains(err.Error(), "FOREIGN KEY constraint failed")
 }
 
 // connAfter grava o estado da conexão do fim da varredura, se a credencial

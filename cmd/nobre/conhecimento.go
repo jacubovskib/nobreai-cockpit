@@ -111,8 +111,19 @@ var knowledgeStates = map[string]string{
 	"sem_credencial": "sem credencial",
 }
 
+// sweepStates são os fins de atualização que não deram certo, como a tela os
+// escreve.
+var sweepStates = map[string]string{
+	"parcial":        "parcial",
+	"erro":           "erro",
+	"sem_conexao":    "sem conexão",
+	"sem_credencial": "sem credencial",
+}
+
 // conhecimentoStatus imprime uma linha:
 // "Confluence · <site> · <conta> · <estado> · atualizado às HH:MM · N páginas".
+// Se a última atualização não terminou ok, no lugar de "atualizado às" vem
+// "atualização das HH:MM: <como terminou>".
 func (c *cli) conhecimentoStatus() error {
 	st, err := c.client().KnowledgeStatus(ctx())
 	if err != nil {
@@ -134,8 +145,15 @@ func (c *cli) conhecimentoStatus() error {
 		parts = append(parts, "nunca atualizado")
 	case sw.Status == "rodando" || sw.FinishedAt == nil:
 		parts = append(parts, "atualizando agora")
-	default:
+	case sw.Status == "ok":
 		parts = append(parts, "atualizado às "+sw.FinishedAt.Local().Format("15:04"))
+	default:
+		// A última não terminou bem: diz como, em vez de "atualizado".
+		how := sweepStates[sw.Status]
+		if how == "" {
+			how = sw.Status
+		}
+		parts = append(parts, "atualização das "+sw.FinishedAt.Local().Format("15:04")+": "+how)
 	}
 	pages := strconv.Itoa(st.Pages) + " páginas"
 	if st.Pages == 1 {

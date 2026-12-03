@@ -39,7 +39,7 @@ func (s *server) knowledgeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/knowledge/logout", s.knowledgeOn(s.knowledgeLogout))
 	mux.HandleFunc("GET /api/knowledge/interests", s.knowledgeInterests)
 	mux.HandleFunc("POST /api/knowledge/interests", s.knowledgeOn(s.knowledgeAddInterest))
-	mux.HandleFunc("DELETE /api/knowledge/interests/{id}", s.knowledgeOn(s.knowledgeRemoveInterest))
+	mux.HandleFunc("DELETE /api/knowledge/interests/{id}", s.knowledgeRemoveInterest)
 	mux.HandleFunc("GET /api/knowledge/spaces", s.knowledgeOn(s.knowledgeSpaces))
 	mux.HandleFunc("GET /api/knowledge/pages", s.knowledgeOn(s.knowledgePages))
 	mux.HandleFunc("POST /api/knowledge/sweeps", s.knowledgeOn(s.knowledgeSweep))
@@ -224,7 +224,11 @@ func (s *server) knowledgeRemoveInterest(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	dry := r.URL.Query().Get("dry_run") == "1"
-	n, err := s.deps.Knowledge.RemoveInterest(id, dry)
+	remove := s.st.RemoveInterest // modo demo: só o store
+	if s.deps.Knowledge != nil {
+		remove = s.deps.Knowledge.RemoveInterest
+	}
+	n, err := remove(id, dry)
 	if err != nil {
 		writeKnowledgeError(w, err)
 		return
@@ -434,7 +438,13 @@ func (s *server) knowledgeWipe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if err := s.st.WipeKnowledge(); err != nil {
+	// Com o Service, a varredura rodando para antes e não grava por cima;
+	// no modo demo não há varredura.
+	wipe := s.st.WipeKnowledge
+	if s.deps.Knowledge != nil {
+		wipe = s.deps.Knowledge.Wipe
+	}
+	if err := wipe(); err != nil {
 		writeStoreError(w, err, "")
 		return
 	}
