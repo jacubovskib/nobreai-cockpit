@@ -121,10 +121,10 @@ func TestConhecimentoLogoutAndUpdate(t *testing.T) {
 func TestConhecimentoHelp(t *testing.T) {
 	r := runCLI(t, "127.0.0.1:1", "", nil, "conhecimento", "--help")
 	want := []string{
-		"nobre conhecimento login                    entra no Confluence (site, e-mail e API token; o token fica em confluence.json 0600)",
-		"nobre conhecimento logout                   apaga a credencial do Confluence (a curadoria fica)",
-		"nobre conhecimento status                   mostra site, conta, estado, última atualização e páginas",
-		"nobre conhecimento atualizar                atualiza a curadoria agora",
+		"nobre conhecimento login                                entra no Confluence (site, e-mail e API token; o token fica em confluence.json 0600)",
+		"nobre conhecimento logout                               apaga a credencial do Confluence (a curadoria fica)",
+		"nobre conhecimento status                               mostra site, conta, estado, última atualização e páginas",
+		"nobre conhecimento atualizar                            atualiza a curadoria agora",
 	}
 	if r.code != 0 || !strings.HasPrefix(r.stdout, "Uso:\n") {
 		t.Fatalf("%+v", r)

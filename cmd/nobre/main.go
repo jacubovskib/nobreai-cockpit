@@ -60,10 +60,10 @@ Administração:
   nobre team link [path] [--sim]                          liga o projeto ao projeto do time e sobe os cards abertos (--sim: sem perguntar)
   nobre team unlink [path]                                desliga o projeto do time
   nobre team status                                       mostra o servidor, a fila e os projetos ligados
-  nobre conhecimento login                    entra no Confluence (site, e-mail e API token; o token fica em confluence.json 0600)
-  nobre conhecimento logout                   apaga a credencial do Confluence (a curadoria fica)
-  nobre conhecimento status                   mostra site, conta, estado, última atualização e páginas
-  nobre conhecimento atualizar                atualiza a curadoria agora
+  nobre conhecimento login                                entra no Confluence (site, e-mail e API token; o token fica em confluence.json 0600)
+  nobre conhecimento logout                               apaga a credencial do Confluence (a curadoria fica)
+  nobre conhecimento status                               mostra site, conta, estado, última atualização e páginas
+  nobre conhecimento atualizar                            atualiza a curadoria agora
   nobre ui                                                abre o Cockpit no navegador
   nobre version                                           mostra a versão do nobre e do nobred
   nobre setup [--dry-run] [--sem-statusline]              instala hooks, skill e status line do Claude Code e ativa o daemon
