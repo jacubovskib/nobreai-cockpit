@@ -348,7 +348,17 @@ nobre project add ~/workspace/clientes --sem-filhos      # só o grupo; os repos
 
 Dá para usar mais de uma conta do Claude ao mesmo tempo (por exemplo, a pessoal e a da empresa) e ligar cada projeto a uma delas. Cada conta é uma pasta de configuração do Claude Code (`CLAUDE_CONFIG_DIR`). A conta do `~/.claude` é a padrão e vale para tudo o que não estiver ligado a outra conta.
 
-Esta é a versão mínima: as ligações ficam num arquivo que você mesmo edita. Ainda não existem tela, comandos `nobre conta`, recusa de prompt na conta errada nem medidor separado por conta. Até lá, as duas contas alimentam o mesmo medidor de plano.
+**Pela tela (Configuração › Contas do Claude):**
+
+1. **+ Adicionar conta.** Dê um nome (por exemplo, "empresa") e, se quiser, a pasta (o padrão é `~/.nobre/contas/<nome>`). Na primeira vez, dê também um nome à conta atual do `~/.claude` (por exemplo, "pessoal").
+2. **Começar com:** "Vazia" (só o Cockpit integrado) ou "Copiar de" outra conta, marcando o que levar: `CLAUDE.md`, `settings.json` (traz env, permissões e modelo da outra conta) e cada skill, plugin, agent e command. Login, histórico e memórias nunca são copiados.
+3. **Criar conta e fazer login.** O Cockpit cria a pasta, integra hooks, status line e skill e já abre ali mesmo o `claude auth login`. Faça o login no navegador. Quando a conta aparecer como logada (com o e-mail e a organização), o terminal fecha sozinho.
+4. **Conta de cada projeto:** escolha a conta no select. Os sub-projetos herdam a conta do grupo.
+5. **Gancho do zsh:** "Ativar no zsh" acrescenta ao `~/.zshrc` um bloco marcado (com backup), depois de você confirmar.
+
+O Cockpit gera o `~/.config/nobreai-cockpit/contas.map` a partir da tela. Ainda não existem a recusa de prompt na conta errada nem o medidor separado por conta. Até lá, as contas alimentam o mesmo medidor de plano.
+
+**Sem a tela (mapa escrito à mão).** Enquanto nenhuma conta for cadastrada pela tela, o Cockpit não toca no `contas.map`, e você pode prepará-lo à mão:
 
 **1. Prepare a pasta da outra conta** (exemplo com a conta "empresa"):
 

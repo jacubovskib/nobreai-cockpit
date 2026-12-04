@@ -25,6 +25,9 @@ Como escrever:
   Novo terminal, o Continuar e o `nobre run` abrem o Claude com a conta do
   projeto, e `eval "$(nobre shell-init zsh)"` no `~/.zshrc` faz o mesmo no
   seu terminal. Veja "Contas do Claude por projeto" no manual. (NAC-101)
+- **Contas do Claude pela tela.** Configuração › Contas do Claude: adicione
+  uma conta (vazia ou copiando o que marcar de outra), faça o login sem passo
+  a mais, escolha a conta de cada projeto e ative o gancho do zsh. (NAC-101)
 - **Second Brain** (`/conhecimento`) no lugar de Memórias no menu, abrindo
   em **Pergunte**, com as telas Curadoria, Base, Revisar e Memórias. As
   memórias continuam iguais, na seção própria. (NAC-78)
