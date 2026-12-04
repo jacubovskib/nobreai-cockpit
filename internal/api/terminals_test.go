@@ -948,3 +948,65 @@ func TestDeleteTerminalRemoveUnknown(t *testing.T) {
 		t.Fatalf("status %d", c)
 	}
 }
+
+// newTermEnvMap é newTermEnv com o mapa de contas em mapPath.
+func newTermEnvMap(t *testing.T, bin, mapPath string) *termEnv {
+	t.Helper()
+	st, err := store.Open(t.TempDir() + "/cockpit.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	hub := NewHub()
+	t.Cleanup(hub.Close)
+	mgr := pty.NewManager(pty.Options{})
+	t.Cleanup(mgr.Close)
+	srv := httptest.NewServer(New(st, Deps{Hub: hub, Terminals: mgr,
+		Agents: agents.New(&binAdapter{bin: bin}), AccountMap: mapPath}))
+	t.Cleanup(srv.Close)
+	return &termEnv{srv: srv, mgr: mgr, hub: hub, st: st}
+}
+
+// termOutput cria o terminal e devolve a saída depois que o processo termina.
+func termOutput(t *testing.T, e *termEnv, body map[string]any) string {
+	t.Helper()
+	resp, info := e.create(t, body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("code = %d", resp.StatusCode)
+	}
+	tm := mustTerm(t, e, info.ID)
+	<-tm.Done()
+	snap, _, cancel := tm.Subscribe()
+	cancel()
+	return string(snap)
+}
+
+func TestCreateTerminalContaDoMapa(t *testing.T) {
+	sh := writeScript(t, "#!/bin/sh\necho \"C=[${CLAUDE_CONFIG_DIR-unset}]\"\n")
+	empresa, pessoal := t.TempDir(), t.TempDir()
+	mapPath := filepath.Join(t.TempDir(), "contas.map")
+	body := empresa + "\t/c/empresa\n" + pessoal + "\t\n"
+	if err := os.WriteFile(mapPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newTermEnvMap(t, sh, mapPath)
+	sub := filepath.Join(empresa, "app")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := termOutput(t, e, map[string]any{"dir": sub}); !strings.Contains(out, "C=[/c/empresa]") {
+		t.Fatalf("empresa: %q", out)
+	}
+	// A conta do projeto vence a variável repassada pelo `nobre run`.
+	if out := termOutput(t, e, map[string]any{"dir": empresa, "env": map[string]string{"CLAUDE_CONFIG_DIR": "/outra"}}); !strings.Contains(out, "C=[/c/empresa]") {
+		t.Fatalf("precedência: %q", out)
+	}
+	// Projeto da conta padrão: a variável sai.
+	if out := termOutput(t, e, map[string]any{"dir": pessoal, "env": map[string]string{"CLAUDE_CONFIG_DIR": "/outra"}}); !strings.Contains(out, "C=[unset]") {
+		t.Fatalf("padrão: %q", out)
+	}
+	// Fora do mapa: como hoje (a variável do `nobre run` passa).
+	if out := termOutput(t, e, map[string]any{"env": map[string]string{"CLAUDE_CONFIG_DIR": "/outra"}}); !strings.Contains(out, "C=[/outra]") {
+		t.Fatalf("fora do mapa: %q", out)
+	}
+}

@@ -57,6 +57,9 @@ type Deps struct {
 	Knowledge *knowledge.Service
 	// Home é a raiz do seletor de pastas (vazio = os.UserHomeDir()); existe para os testes.
 	Home string
+	// AccountMap é o arquivo pasta do projeto → conta do Claude
+	// (accounts.DefaultMapPath no nobred); vazio = terminais sem troca de conta.
+	AccountMap string
 }
 
 type server struct {

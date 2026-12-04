@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"log"
 	"net"
 	"net/http"
@@ -133,6 +134,10 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 	for k, v := range in.Env {
 		env = setEnv(env, k, v)
 	}
+	// A conta do projeto vence o CLAUDE_CONFIG_DIR repassado pelo `nobre run`.
+	if s.deps.AccountMap != "" {
+		env = accounts.Apply(env, s.deps.AccountMap, in.Dir, s.cardProjectPath(in.CardKey, in.ResumeKey))
+	}
 	if in.ResumeKey != "" {
 		env = setEnv(env, "NOBRE_RESUME", in.ResumeKey)
 		if in.CardKey == "" { // `nobre run` dentro de um card: o terminal aparece nele
@@ -153,6 +158,27 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, tm.Info())
+}
+
+// cardProjectPath é a pasta do projeto do card do terminal (card_key, senão
+// resume_key), ou "" sem card ou em erro: um worktree fora da pasta do projeto
+// segue a conta do projeto.
+func (s *server) cardProjectPath(keys ...string) string {
+	for _, k := range keys {
+		if k == "" {
+			continue
+		}
+		c, err := s.st.GetCard(k)
+		if err != nil {
+			return ""
+		}
+		p, err := s.projectByID(c.ProjectID)
+		if err != nil || p == nil {
+			return ""
+		}
+		return p.Path
+	}
+	return ""
 }
 
 // startTerminal inicia o terminal no Manager e publica "terminals" ao criar e

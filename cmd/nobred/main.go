@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"log"
 	"net"
 	"net/http"
@@ -230,6 +231,7 @@ func run(dbPath string, seedDemo bool) error {
 		Git:         git,
 		Launcher:    launch.Exec{},
 		Hub:         hub,
+		AccountMap:  accounts.DefaultMapPath(),
 		Agents:      registry,
 		UserPATH:    userPATH,
 		Resources:   monitor,

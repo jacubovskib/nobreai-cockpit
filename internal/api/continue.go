@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"log"
 	"net/http"
 	"os"
@@ -253,7 +254,13 @@ func (s *server) prepareContinue(w http.ResponseWriter, key string, in continueI
 		if resolve == nil {
 			resolve = launch.ResolveBinary
 		}
-		argv = launch.TerminalArgvWith(resolve, set.TerminalCmd, path, dir, map[string]string{"NOBRE_RESUME": c.Key}, cmd)
+		env := map[string]string{"NOBRE_RESUME": c.Key}
+		if v, ok := accounts.EnvMap(s.deps.AccountMap, dir, p.Path); ok && v != "" {
+			env[accounts.EnvVar] = v
+		} else if ok {
+			cmd = append(accounts.UnsetPrefix(), cmd...) // conta padrão: o Terminal herda o ambiente
+		}
+		argv = launch.TerminalArgvWith(resolve, set.TerminalCmd, path, dir, env, cmd)
 	}
 	for _, a := range argv {
 		if len(a) >= maxArgBytes { // MAX_ARG_STRLEN do Linux é 131072
@@ -293,7 +300,7 @@ func (s *server) runContinue(w http.ResponseWriter, pl continuePlan, errSuffix s
 	terminalID := ""
 	if background {
 		tm, err := s.startTerminal(pty.StartSpec{
-			Argv: argv, Dir: dir, Env: setEnv(s.terminalEnv(path), "NOBRE_RESUME", c.Key),
+			Argv: argv, Dir: dir, Env: accounts.Apply(setEnv(s.terminalEnv(path), "NOBRE_RESUME", c.Key), s.deps.AccountMap, dir, p.Path),
 			CardKey: c.Key, Agent: in.Agent, Origin: termOriginPlatform, Title: in.Title,
 		})
 		switch {
