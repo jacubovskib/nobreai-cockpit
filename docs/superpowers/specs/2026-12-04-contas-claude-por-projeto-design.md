@@ -92,7 +92,7 @@ Login                                              passo 3 de 3
   - Plugins guardam caminhos absolutos da pasta de origem (`installed_plugins.json`, `known_marketplaces.json`). A cópia reescreve esses caminhos para a pasta nova. Copiar um plugin leva junto o marketplace dele.
   - Nunca copia `.credentials.json`/login, `projects/` (histórico e memórias), `.claude.json` nem caches.
   - Também é possível copiar mais itens depois, pela tela da conta ("Trazer de outra conta…"), com as mesmas regras.
-- **Passo 3:** abre um terminal do Cockpit (a mesma grade/aba de hoje) rodando `claude auth login --claudeai` com o `CLAUDE_CONFIG_DIR` da conta. O usuário faz o login ali. A tela acompanha o status até "logada" e depois fecha o terminal. "Refazer login" na tela da conta abre o mesmo terminal.
+- **Passo 3 (automático):** **decisão do usuário:** o login roda sozinho assim que a conta é adicionada, sem botão nem ação a mais. Ao criar a conta, o daemon já abre um terminal do Cockpit rodando `claude auth login --claudeai` com o `CLAUDE_CONFIG_DIR` da conta, e a tela o mostra embutido. O usuário só faz o login no navegador. A tela acompanha o status até "logada" e fecha o terminal sozinha. O mesmo vale para o `nobre conta add`, que roda o login no próprio terminal logo depois de criar. "Refazer login" na tela da conta continua existindo para quando o login expirar.
 - Remover conta pela tela: recusa se algum projeto usa a conta e nunca apaga a pasta, só o cadastro. A tela diz onde a pasta ficou.
 - Não existe trocar a conta padrão (ver `Default`).
 
@@ -159,6 +159,7 @@ Configuração › Projetos
 - Só contas de assinatura. API fica para depois.
 - Tudo pode ser feito pela tela, incluindo criar a conta e fazer o login.
 - Na criação, escolher entre conta vazia ou selecionar o que copiar de outra conta.
+- O login roda sozinho, sem ação a mais, quando uma conta é adicionada.
 
 ## O que fica com o builder
 
