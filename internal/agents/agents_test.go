@@ -59,10 +59,10 @@ func TestRegistroNilEVazio(t *testing.T) {
 }
 
 func TestNomesExibidos(t *testing.T) {
-	if !reflect.DeepEqual(Known, []string{"claude", "codex", "kiro"}) {
+	if !reflect.DeepEqual(Known, []string{"claude", "codex", "kiro", "agy"}) {
 		t.Fatalf("Known = %v", Known)
 	}
-	for k, v := range map[string]string{"claude": "Claude Code", "codex": "Codex", "kiro": "Kiro", "outro": "outro"} {
+	for k, v := range map[string]string{"claude": "Claude Code", "codex": "Codex", "kiro": "Kiro", "agy": "Antigravity", "outro": "outro"} {
 		if got := DisplayName(k); got != v {
 			t.Errorf("DisplayName(%s) = %q", k, got)
 		}
@@ -70,13 +70,13 @@ func TestNomesExibidos(t *testing.T) {
 }
 
 func TestStaticTemOsDriversCompilados(t *testing.T) {
-	if got := Static(); !reflect.DeepEqual(got, []string{"claude", "kiro-cli"}) {
+	if got := Static(); !reflect.DeepEqual(got, []string{"claude", "kiro-cli", "agy"}) {
 		t.Fatalf("Static = %v", got)
 	}
 }
 
 func TestSessionEnvsSoDosDriversQueTem(t *testing.T) {
-	if got := SessionEnvs(); !reflect.DeepEqual(got, map[string]string{"kiro": "KIRO_SESSION_ID"}) {
+	if got := SessionEnvs(); !reflect.DeepEqual(got, map[string]string{"kiro": "KIRO_SESSION_ID", "agy": "ANTIGRAVITY_CONVERSATION_ID"}) {
 		t.Fatalf("SessionEnvs = %v", got)
 	}
 }
@@ -87,7 +87,7 @@ func TestCompiledNovosACadaChamada(t *testing.T) {
 	for _, d := range a {
 		nomes = append(nomes, d.Name())
 	}
-	if !reflect.DeepEqual(nomes, []string{"claude", "kiro"}) {
+	if !reflect.DeepEqual(nomes, []string{"claude", "kiro", "agy"}) {
 		t.Fatalf("Compiled = %v", nomes)
 	}
 	if a[0] == b[0] {

@@ -13,7 +13,7 @@ import { InsertBlock } from './prompts/InsertBlock'
 import { insertAt } from './terminals/inputModel'
 
 const ALL = 'Todos'
-const AGENT_IDS = ['claude', 'codex', 'kiro']
+const AGENT_IDS = ['claude', 'codex', 'kiro', 'agy']
 
 interface Draft {
   name: string

@@ -97,6 +97,7 @@ func TestFindAgentPIDAchaAncestralDoRegistro(t *testing.T) {
 
 func TestClientEnviaSessaoDoAgentePelaVariavel(t *testing.T) {
 	t.Setenv("NOBRE_AGENT_PID", "77")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	t.Setenv("KIRO_SESSION_ID", "sess_x")
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +112,14 @@ func TestClientEnviaSessaoDoAgentePelaVariavel(t *testing.T) {
 		t.Fatalf("header = %q", got)
 	}
 	t.Setenv("KIRO_SESSION_ID", "")
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "conv_y")
+	if _, err := New(strings.TrimPrefix(srv.URL, "http://")).Status(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got != "agy:conv_y" {
+		t.Fatalf("agy header = %q", got)
+	}
+	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
 	got = "?"
 	if _, err := New(strings.TrimPrefix(srv.URL, "http://")).Status(context.Background()); err != nil {
 		t.Fatal(err)

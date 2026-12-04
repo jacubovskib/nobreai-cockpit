@@ -2,6 +2,7 @@ export const AGENTS: Record<string, { name: string; color: string }> = {
   claude: { name: 'Claude Code', color: '#3987E5' },
   codex: { name: 'Codex', color: '#D95926' },
   kiro: { name: 'Kiro', color: '#199E70' },
+  agy: { name: 'Antigravity', color: '#8B5CF6' },
 }
 
 export function agentInfo(id: string) {

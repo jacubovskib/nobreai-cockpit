@@ -53,6 +53,7 @@ export function agente(a: string): { nome: string; cor: string } | null {
   if (s.includes('claude')) return { nome: 'Claude Code', cor: 'var(--claude)' }
   if (s.includes('codex')) return { nome: 'Codex', cor: 'var(--codex)' }
   if (s.includes('kiro')) return { nome: 'Kiro', cor: 'var(--kiro)' }
+  if (s.includes('agy') || s.includes('antigravity')) return { nome: 'Antigravity', cor: 'var(--agy)' }
   return { nome: a, cor: 'var(--text-2)' }
 }
 
