@@ -370,7 +370,7 @@ Não copie `.credentials.json`, `.claude.json` nem `projects/`: são o login, a 
 ~/workspace/empresa/meu-teste
 ```
 
-A entrada mais funda vence, e o limite é de pasta: `~/workspace/empresa` não pega `~/workspace/empresa-x`. As worktrees em `.worktrees/` ficam dentro da pasta do projeto e seguem a conta dele.
+Escreva caminhos absolutos limpos (sem `..` nem `//`): o gancho do zsh compara com a pasta atual do jeito que está escrito. A entrada mais funda vence, e o limite é de pasta: `~/workspace/empresa` não pega `~/workspace/empresa-x`. As worktrees em `.worktrees/` ficam dentro da pasta do projeto e seguem a conta dele. No Cockpit, um worktree fora da pasta do projeto também segue a conta do projeto do card. No zsh, só se a pasta dele estiver no mapa.
 
 **3. Ative o gancho no zsh** acrescentando ao `~/.zshrc`:
 

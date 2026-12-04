@@ -100,18 +100,33 @@ func Lookup(entries []MapEntry, dir string) (MapEntry, bool) {
 	return best, found
 }
 
-// Apply ajusta env para a conta de dir segundo o mapa em path: entrada com
-// conta define CLAUDE_CONFIG_DIR; entrada da conta padrão tira a variável;
-// sem entrada (ou path vazio, ou mapa ilegível) env volta como veio.
-func Apply(env []string, path, dir string) []string {
+// lookupFirst devolve a entrada do primeiro de dirs que casa no mapa em path
+// (vazios são pulados): a pasta do terminal e, depois, a do projeto, para um
+// worktree fora da pasta do projeto seguir a conta dele.
+func lookupFirst(path string, dirs []string) (MapEntry, bool) {
 	if path == "" {
-		return env
+		return MapEntry{}, false
 	}
 	entries, err := ReadMap(path)
 	if err != nil {
-		return env
+		return MapEntry{}, false
 	}
-	e, ok := Lookup(entries, dir)
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		if e, ok := Lookup(entries, d); ok {
+			return e, true
+		}
+	}
+	return MapEntry{}, false
+}
+
+// Apply ajusta env para a conta do primeiro de dirs que casa no mapa em path:
+// entrada com conta define CLAUDE_CONFIG_DIR; entrada da conta padrão tira a
+// variável; sem entrada (ou path vazio, ou mapa ilegível) env volta como veio.
+func Apply(env []string, path string, dirs ...string) []string {
+	e, ok := lookupFirst(path, dirs)
 	if !ok {
 		return env
 	}
@@ -127,16 +142,13 @@ func Apply(env []string, path, dir string) []string {
 	return out
 }
 
-// EnvMap é Apply para os mapas de variáveis do Terminal externo: devolve o
-// valor a definir (set) ou se a variável deve sair (unset).
-func EnvMap(path, dir string) (value string, matched bool) {
-	if path == "" {
-		return "", false
-	}
-	entries, err := ReadMap(path)
-	if err != nil {
-		return "", false
-	}
-	e, ok := Lookup(entries, dir)
+// EnvMap é Apply para o Terminal externo: devolve a pasta da conta e se
+// algum de dirs casou (casou com valor vazio = a variável deve sair).
+func EnvMap(path string, dirs ...string) (value string, matched bool) {
+	e, ok := lookupFirst(path, dirs)
 	return e.ConfigDir, ok
 }
+
+// UnsetPrefix é o prefixo do comando que tira CLAUDE_CONFIG_DIR quando o
+// ambiente não pode ser montado (Terminal externo, que herda o do sistema).
+func UnsetPrefix() []string { return []string{"env", "-u", EnvVar} }

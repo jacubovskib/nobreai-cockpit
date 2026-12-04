@@ -82,3 +82,19 @@ func TestApply(t *testing.T) {
 		t.Fatalf("sem mapa fica igual: %v", got)
 	}
 }
+
+func TestApplyWorktreeForaDoProjetoUsaOProjeto(t *testing.T) {
+	p := writeMap(t, "/w/app\t/c/empresa\n")
+	got := Apply([]string{"A=1"}, p, "/home/u/worktrees/app-x", "/w/app")
+	if !slices.Equal(got, []string{"A=1", "CLAUDE_CONFIG_DIR=/c/empresa"}) {
+		t.Fatalf("got %v", got)
+	}
+	// A pasta do terminal vem antes: uma entrada para ela vence a do projeto.
+	p2 := writeMap(t, "/w/app\t/c/empresa\n/home/u/wt\t\n")
+	if got := Apply([]string{"A=1"}, p2, "/home/u/wt", "/w/app"); !slices.Equal(got, []string{"A=1"}) {
+		t.Fatalf("got %v", got)
+	}
+	if v, ok := EnvMap(p, "", "/w/app/x"); !ok || v != "/c/empresa" {
+		t.Fatalf("EnvMap = %q %v", v, ok)
+	}
+}

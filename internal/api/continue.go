@@ -255,8 +255,10 @@ func (s *server) prepareContinue(w http.ResponseWriter, key string, in continueI
 			resolve = launch.ResolveBinary
 		}
 		env := map[string]string{"NOBRE_RESUME": c.Key}
-		if v, ok := accounts.EnvMap(s.deps.AccountMap, dir); ok && v != "" {
+		if v, ok := accounts.EnvMap(s.deps.AccountMap, dir, p.Path); ok && v != "" {
 			env[accounts.EnvVar] = v
+		} else if ok {
+			cmd = append(accounts.UnsetPrefix(), cmd...) // conta padrão: o Terminal herda o ambiente
 		}
 		argv = launch.TerminalArgvWith(resolve, set.TerminalCmd, path, dir, env, cmd)
 	}
@@ -298,7 +300,7 @@ func (s *server) runContinue(w http.ResponseWriter, pl continuePlan, errSuffix s
 	terminalID := ""
 	if background {
 		tm, err := s.startTerminal(pty.StartSpec{
-			Argv: argv, Dir: dir, Env: accounts.Apply(setEnv(s.terminalEnv(path), "NOBRE_RESUME", c.Key), s.deps.AccountMap, dir),
+			Argv: argv, Dir: dir, Env: accounts.Apply(setEnv(s.terminalEnv(path), "NOBRE_RESUME", c.Key), s.deps.AccountMap, dir, p.Path),
 			CardKey: c.Key, Agent: in.Agent, Origin: termOriginPlatform, Title: in.Title,
 		})
 		switch {
