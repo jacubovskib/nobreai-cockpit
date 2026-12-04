@@ -92,7 +92,7 @@ Login                                              passo 3 de 3
   - Plugins guardam caminhos absolutos da pasta de origem (`installed_plugins.json`, `known_marketplaces.json`). A cópia reescreve esses caminhos para a pasta nova. Copiar um plugin leva junto o marketplace dele.
   - Nunca copia `.credentials.json`/login, `projects/` (histórico e memórias), `.claude.json` nem caches.
   - Também é possível copiar mais itens depois, pela tela da conta ("Trazer de outra conta…"), com as mesmas regras.
-- **Passo 3:** abre um terminal do Cockpit (a mesma grade/aba de hoje) rodando `claude` com o `CLAUDE_CONFIG_DIR` da conta. O usuário faz `/login` ali. A tela acompanha o status até "logada" e depois fecha o terminal. "Refazer login" na tela da conta abre o mesmo terminal.
+- **Passo 3:** abre um terminal do Cockpit (a mesma grade/aba de hoje) rodando `claude auth login --claudeai` com o `CLAUDE_CONFIG_DIR` da conta. O usuário faz o login ali. A tela acompanha o status até "logada" e depois fecha o terminal. "Refazer login" na tela da conta abre o mesmo terminal.
 - Remover conta pela tela: recusa se algum projeto usa a conta e nunca apaga a pasta, só o cadastro. A tela diz onde a pasta ficou.
 - Não existe trocar a conta padrão (ver `Default`).
 
@@ -114,7 +114,7 @@ Configuração › Projetos
 
 - A tela cria, loga, copia itens, remove contas e muda a conta do projeto.
 - Trocar a conta de um projeto que tem sessão viva vale para as próximas sessões. A sessão viva passa a ser recusada (ver "Recusa").
-- "Logada" é verificado pela presença do login na pasta (Linux: `.credentials.json`; macOS: a verificação definida na tarefa 1). O Cockpit nunca lê o conteúdo.
+- "Logada" vem de `claude auth status --json` rodado com a pasta da conta. Funciona no Linux e no macOS. Só `loggedIn`, `email`, `orgName` e `subscriptionType` saem do daemon, e o e-mail e a organização aparecem na tela para o usuário confirmar qual conta é qual. O Cockpit nunca lê o arquivo de login.
 
 ### Terminais do Cockpit
 
@@ -163,6 +163,5 @@ Configuração › Projetos
 ## O que fica com o builder
 
 - O formato exato das rotas da API e dos comandos internos.
-- Como verificar "logada" no macOS, a partir do resultado da tarefa 1.
 - O texto final das mensagens, seguindo o tom das mensagens atuais do Cockpit.
 - A ordem das fatias no plano. A verificação do Keychain vem primeiro.
