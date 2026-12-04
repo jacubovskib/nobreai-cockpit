@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"log"
 	"net"
 	"net/http"
@@ -133,6 +134,8 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 	for k, v := range in.Env {
 		env = setEnv(env, k, v)
 	}
+	// A conta do projeto vence o CLAUDE_CONFIG_DIR repassado pelo `nobre run`.
+	env = accounts.Apply(env, s.deps.AccountMap, in.Dir)
 	if in.ResumeKey != "" {
 		env = setEnv(env, "NOBRE_RESUME", in.ResumeKey)
 		if in.CardKey == "" { // `nobre run` dentro de um card: o terminal aparece nele
