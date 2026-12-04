@@ -11,6 +11,7 @@ no [README](../README.md).
 - [Primeiros passos](#primeiros-passos)
 - [Usando no dia a dia](#usando-no-dia-a-dia)
 - [Monorepo e sub-projetos](#monorepo-e-sub-projetos)
+- [Contas do Claude por projeto](#contas-do-claude-por-projeto)
 - [Second Brain (Confluence)](#second-brain-confluence)
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
 - [Atualizar](#atualizar)
@@ -343,6 +344,44 @@ nobre project add ~/workspace/clientes --sem-filhos      # só o grupo; os repos
 - Na Configuração, "Adicionar projeto" abre o seletor de pasta. Escolha a pasta e o Cockpit varre os sub-projetos (repositório, monorepo ou grupo) e cadastra tudo de uma vez, com os sub-projetos que você marcar. "Varrer de novo" repete a varredura numa pasta já cadastrada.
 - Na página do projeto principal, a linha "geral" da tabela "Por app" mostra `(raiz)`: é o que caiu no principal e não em um app.
 
+## Contas do Claude por projeto
+
+Dá para usar mais de uma conta do Claude ao mesmo tempo (por exemplo, a pessoal e a da empresa) e ligar cada projeto a uma delas. Cada conta é uma pasta de configuração do Claude Code (`CLAUDE_CONFIG_DIR`). A conta do `~/.claude` é a padrão e vale para tudo o que não estiver ligado a outra conta.
+
+Esta é a versão mínima: as ligações ficam num arquivo que você mesmo edita. Ainda não existem tela, comandos `nobre conta`, recusa de prompt na conta errada nem medidor separado por conta. Até lá, as duas contas alimentam o mesmo medidor de plano.
+
+**1. Prepare a pasta da outra conta** (exemplo com a conta "empresa"):
+
+```sh
+mkdir -p -m 700 ~/.nobre/contas/empresa
+cp ~/.claude/settings.json ~/.nobre/contas/empresa/   # leva os hooks e a status line do Cockpit
+cp -r ~/.claude/skills ~/.nobre/contas/empresa/       # opcional: as skills, os plugins e o CLAUDE.md que quiser
+CLAUDE_CONFIG_DIR=~/.nobre/contas/empresa claude auth login --claudeai
+CLAUDE_CONFIG_DIR=~/.nobre/contas/empresa claude auth status --text   # confira o e-mail e a organização
+```
+
+Não copie `.credentials.json`, `.claude.json` nem `projects/`: são o login, a configuração da máquina e o histórico da outra conta.
+
+**2. Ligue os projetos** em `~/.config/nobreai-cockpit/contas.map` (respeita `XDG_CONFIG_HOME`). Cada linha tem a pasta do projeto, um TAB e a pasta da conta:
+
+```
+# pasta do projeto<TAB>pasta da conta (vazio = conta padrão, a do ~/.claude)
+~/workspace/empresa	~/.nobre/contas/empresa
+~/workspace/empresa/meu-teste
+```
+
+A entrada mais funda vence, e o limite é de pasta: `~/workspace/empresa` não pega `~/workspace/empresa-x`. As worktrees em `.worktrees/` ficam dentro da pasta do projeto e seguem a conta dele.
+
+**3. Ative o gancho no zsh** acrescentando ao `~/.zshrc`:
+
+```sh
+eval "$(nobre shell-init zsh)"
+```
+
+Em terminais abertos depois disso, entrar numa pasta do mapa troca a conta, e sair dela volta à padrão. Um `CLAUDE_CONFIG_DIR` que você exportou à mão não é apagado ao sair.
+
+**O que segue a conta do projeto:** o Novo terminal, o Continuar (no Cockpit ou no Terminal) e o `nobre run` usam o mapa. A conta do mapa vence um `CLAUDE_CONFIG_DIR` repassado pelo `nobre run`. Fora do mapa, nada muda. O mapa é lido a cada terminal aberto, então não é preciso reiniciar o `nobred` depois de editar.
+
 ## Second Brain (Confluence)
 
 A página **Second Brain** (`/conhecimento`) guarda no seu computador uma
@@ -520,6 +559,8 @@ Só é preciso rodar `make setup` de novo se a skill ou os hooks mudarem (o
 | `~/.config/systemd/user/nobred.service` | Serviço do daemon |
 | `~/.claude/settings.json` | Hooks e status line (backup em `settings.json.bak-<data>`) |
 | `~/.claude/skills/nobre-cockpit/SKILL.md` | Skill do agente |
+| `~/.config/nobreai-cockpit/contas.map` | Pasta do projeto → pasta da conta do Claude (respeita `XDG_CONFIG_HOME`) |
+| `~/.nobre/contas/<nome>/` | Pastas das outras contas do Claude (sugestão do manual; pode ser outro lugar) |
 | `~/.config/nobreai-cockpit/confluence.json` | Login do Confluence do Second Brain, 0600 (respeita `XDG_CONFIG_HOME`) |
 | `~/.local/share/nobreai-cockpit/conhecimento/` | Pasta onde o agente da pergunta roda (os hooks dela são ignorados) |
 

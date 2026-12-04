@@ -70,6 +70,7 @@ Administração:
   nobre setup --remover-statusline [--dry-run]            só remove a integração da status line (devolve o comando original)
   nobre setup --remover [--dry-run]                       desfaz o setup: hooks, status line, skill e serviço (binários e banco ficam)
   nobre statusline [--resumo]                             status line do Claude Code: repassa o stdin e envia os limites do plano
+  nobre shell-init zsh                                    gancho do zsh que troca a conta do Claude pela pasta (eval "$(nobre shell-init zsh)" no ~/.zshrc)
 
 Hooks (chamados pelo agente, nunca falham):
   nobre hook <agente> <Evento>
@@ -133,6 +134,8 @@ func (c *cli) run(args []string) int {
 	}
 	var err error
 	switch cmd {
+	case "shell-init":
+		err = c.shellInit(rest)
 	case "start":
 		err = c.start(rest)
 	case "resume":
