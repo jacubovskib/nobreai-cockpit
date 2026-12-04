@@ -102,3 +102,53 @@ func TestWriteMapCabecalhoOrdemEPermissao(t *testing.T) {
 		t.Fatalf("relido: %v", got)
 	}
 }
+
+func TestRegistryAddRecusaPastaSobrepostaELink(t *testing.T) {
+	home := t.TempDir()
+	def := filepath.Join(home, ".claude")
+	os.MkdirAll(def, 0o700)
+	link := filepath.Join(home, "atalho")
+	os.Symlink(def, link)
+	var r Registry
+	r.SetDefault("pessoal")
+	for _, dir := range []string{def + "/trabalho", home, link} {
+		if err := r.Add(Account{Name: "x", ConfigDir: dir}, def); err != ErrDefaultDir {
+			t.Fatalf("%s: %v", dir, err)
+		}
+	}
+	if err := r.Add(Account{Name: "empresa", ConfigDir: home + "/contas/empresa"}, def); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Add(Account{Name: "outra", ConfigDir: home + "/contas/empresa/sub"}, def); err != ErrExists {
+		t.Fatalf("dentro de outra conta: %v", err)
+	}
+}
+
+func TestRegistryPrune(t *testing.T) {
+	r := reg(t)
+	r.Link(1, "empresa")
+	r.Link(2, "empresa")
+	if !r.Prune(map[int64]bool{1: true}) || len(r.Projects) != 1 {
+		t.Fatalf("prune %v", r.Projects)
+	}
+	if _, err := r.Remove("empresa"); err != ErrInUse {
+		t.Fatal("projeto 1 ainda usa")
+	}
+}
+
+func TestWriteMapGuardaMapaManual(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "contas.map")
+	os.WriteFile(p, []byte("/w\t/c/e\n"), 0o600)
+	if err := WriteMap(p, nil); err != nil {
+		t.Fatal(err)
+	}
+	baks, _ := filepath.Glob(p + ".manual-*.bak")
+	if len(baks) != 1 {
+		t.Fatalf("backups %v", baks)
+	}
+	WriteMap(p, nil) // já é do Cockpit: sem outro backup
+	if baks, _ = filepath.Glob(p + ".manual-*.bak"); len(baks) != 1 {
+		t.Fatalf("backups %v", baks)
+	}
+}

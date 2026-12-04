@@ -135,3 +135,12 @@ func TestCopyPluginReescreveCaminhosELiga(t *testing.T) {
 		t.Fatal("sobrou caminho da origem")
 	}
 }
+
+func TestStripSecrets(t *testing.T) {
+	m := map[string]any{"apiKeyHelper": "x", "model": "opus", "env": map[string]any{"ANTHROPIC_API_KEY": "k", "GH_TOKEN": "t", "DISABLE_TELEMETRY": "1"}}
+	StripSecrets(m)
+	env := m["env"].(map[string]any)
+	if _, ok := m["apiKeyHelper"]; ok || m["model"] != "opus" || len(env) != 1 || env["DISABLE_TELEMETRY"] != "1" {
+		t.Fatalf("got %v", m)
+	}
+}

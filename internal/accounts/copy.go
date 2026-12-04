@@ -383,3 +383,26 @@ func writeJSON(p string, v map[string]any) error {
 	}
 	return writeAtomic(p, append(b, '\n'), 0o600)
 }
+
+// StripSecrets tira do settings.json copiado o que pode ser credencial:
+// apiKeyHelper, os comandos de credencial da AWS e as variáveis de env com
+// cara de segredo (KEY, TOKEN, SECRET, PASSWORD). O resto (modelo,
+// permissões, env comum) vai como está.
+func StripSecrets(m map[string]any) {
+	for _, k := range []string{"apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper"} {
+		delete(m, k)
+	}
+	env, ok := m["env"].(map[string]any)
+	if !ok {
+		return
+	}
+	for k := range env {
+		u := strings.ToUpper(k)
+		for _, w := range []string{"KEY", "TOKEN", "SECRET", "PASSWORD", "CREDENTIAL"} {
+			if strings.Contains(u, w) {
+				delete(env, k)
+				break
+			}
+		}
+	}
+}

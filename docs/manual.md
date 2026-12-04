@@ -351,7 +351,7 @@ Dá para usar mais de uma conta do Claude ao mesmo tempo (por exemplo, a pessoal
 **Pela tela (Configuração › Contas do Claude):**
 
 1. **+ Adicionar conta.** Dê um nome (por exemplo, "empresa") e, se quiser, a pasta (o padrão é `~/.nobre/contas/<nome>`). Na primeira vez, dê também um nome à conta atual do `~/.claude` (por exemplo, "pessoal").
-2. **Começar com:** "Vazia" (só o Cockpit integrado) ou "Copiar de" outra conta, marcando o que levar: `CLAUDE.md`, `settings.json` (traz env, permissões e modelo da outra conta) e cada skill, plugin, agent e command. Login, histórico e memórias nunca são copiados.
+2. **Começar com:** "Vazia" (só o Cockpit integrado) ou "Copiar de" outra conta, marcando o que levar: `CLAUDE.md`, `settings.json` (traz permissões, modelo e env da outra conta; chaves, tokens e `apiKeyHelper` ficam de fora) e cada skill, plugin, agent e command. Login, histórico e memórias nunca são copiados.
 3. **Criar conta e fazer login.** O Cockpit cria a pasta, integra hooks, status line e skill e já abre ali mesmo o `claude auth login`. Faça o login no navegador. Quando a conta aparecer como logada (com o e-mail e a organização), o terminal fecha sozinho.
 4. **Conta de cada projeto:** escolha a conta no select. Os sub-projetos herdam a conta do grupo.
 5. **Gancho do zsh:** "Ativar no zsh" acrescenta ao `~/.zshrc` um bloco marcado (com backup), depois de você confirmar.

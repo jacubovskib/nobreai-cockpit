@@ -193,7 +193,7 @@ func (s *server) now() time.Time { return s.deps.Now() }
 func (s *server) publish(kinds ...string) {
 	for _, k := range kinds {
 		s.hub.Publish(k)
-		if k == "projects" { // projeto novo, movido ou apagado muda o contas.map
+		if k == "projects" || k == "config" { // projeto novo, movido ou apagado muda o contas.map
 			s.RefreshAccountMap()
 		}
 	}

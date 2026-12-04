@@ -44,11 +44,11 @@ var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 
 var (
 	ErrName       = errors.New("nome inválido: use letras minúsculas, números e hífen (até 32)")
-	ErrExists     = errors.New("já existe uma conta com esse nome ou essa pasta")
+	ErrExists     = errors.New("já existe uma conta com esse nome, ou a pasta é a de outra conta (ou fica dentro dela)")
 	ErrNoDefault  = errors.New("dê um nome à conta atual do ~/.claude antes de adicionar outra")
 	ErrInUse      = errors.New("a conta está ligada a projetos; troque a conta deles antes de remover")
 	ErrNotFound   = errors.New("conta não encontrada")
-	ErrDefaultDir = errors.New("essa pasta é a da conta padrão (~/.claude)")
+	ErrDefaultDir = errors.New("a pasta não pode ser a da conta padrão (~/.claude), nem ficar dentro dela ou contê-la")
 )
 
 // Managed diz se a tela já cadastrou contas (o contas.map passa a ser do
@@ -88,14 +88,14 @@ func (r *Registry) Add(a Account, defaultDir string) error {
 	if !nameRe.MatchString(a.Name) {
 		return ErrName
 	}
-	if filepath.Clean(a.ConfigDir) == filepath.Clean(defaultDir) {
+	if Overlaps(a.ConfigDir, defaultDir) {
 		return ErrDefaultDir
 	}
 	if a.Name == r.DefaultName {
 		return ErrExists
 	}
 	for _, o := range r.Accounts {
-		if o.Name == a.Name || filepath.Clean(o.ConfigDir) == filepath.Clean(a.ConfigDir) {
+		if o.Name == a.Name || Overlaps(o.ConfigDir, a.ConfigDir) {
 			return ErrExists
 		}
 	}
@@ -118,6 +118,41 @@ func (r *Registry) Remove(name string) (Account, error) {
 		}
 	}
 	return Account{}, ErrNotFound
+}
+
+// Prune desliga os projetos que não existem mais (apagados); diz se mudou.
+func (r *Registry) Prune(existing map[int64]bool) bool {
+	changed := false
+	for k := range r.Projects {
+		id, err := strconv.ParseInt(k, 10, 64)
+		if err != nil || !existing[id] {
+			delete(r.Projects, k)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// Overlaps diz se as pastas a e b são a mesma ou uma está dentro da outra,
+// depois de resolver links simbólicos (até onde o caminho existe).
+func Overlaps(a, b string) bool {
+	a, b = resolveExisting(a), resolveExisting(b)
+	return underDir(a, b) || underDir(b, a)
+}
+
+// resolveExisting resolve links simbólicos da parte do caminho que existe.
+func resolveExisting(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for cur := p; ; cur = filepath.Dir(cur) {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if cur == filepath.Dir(cur) {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+	}
 }
 
 // Link liga o projeto à conta ("" = herdar).
@@ -180,8 +215,15 @@ func (r Registry) Entries(projects []ProjectRef) []MapEntry {
 const mapHeader = "# Gerado pelo NobreAI Cockpit (Configuração › Contas do Claude). Edite pela tela:\n# mudanças feitas aqui à mão são substituídas na próxima alteração.\n"
 
 // WriteMap grava o mapa (0600, escrita atômica), da pasta mais funda para a
-// mais rasa.
+// mais rasa. Um mapa escrito à mão (sem o cabeçalho) vai antes para
+// <mapa>.manual-<data>.bak.
 func WriteMap(path string, entries []MapEntry) error {
+	if old, err := os.ReadFile(path); err == nil && !strings.HasPrefix(string(old), mapHeader) {
+		bak := path + ".manual-" + time.Now().Format("20060102-150405") + ".bak"
+		if err := os.WriteFile(bak, old, 0o600); err != nil {
+			return err
+		}
+	}
 	sorted := append([]MapEntry(nil), entries...)
 	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i].ProjectDir) > len(sorted[j].ProjectDir) })
 	var b strings.Builder

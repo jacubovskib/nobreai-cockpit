@@ -140,7 +140,7 @@ export function AddAccount({ data, onCancel, onCreated }: { data: AccountsResp; 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 24 }}>
             {c.claude_md && <label><input type="checkbox" checked={sel.claude_md} onChange={(e) => setSel({ ...sel, claude_md: e.target.checked })} /> CLAUDE.md global</label>}
             {c.settings && (
-              <label><input type="checkbox" checked={sel.settings} onChange={(e) => setSel({ ...sel, settings: e.target.checked })} /> settings.json <span style={muted}>(leva env, permissões e modelo da outra conta)</span></label>
+              <label><input type="checkbox" checked={sel.settings} onChange={(e) => setSel({ ...sel, settings: e.target.checked })} /> settings.json <span style={muted}>(leva permissões, modelo e env da outra conta; chaves e tokens ficam de fora)</span></label>
             )}
             {GROUPS.filter((g) => (c[g.key] ?? []).length > 0).map((g) => (
               <details key={g.key}>

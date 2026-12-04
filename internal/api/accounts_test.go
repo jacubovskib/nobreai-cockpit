@@ -227,3 +227,23 @@ func TestShellHookInstalaERemove(t *testing.T) {
 }
 
 func idStr(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestProjetoApagadoLiberaAConta(t *testing.T) {
+	e := newAcctEnv(t)
+	p, _ := e.st.CreateProject("repo", t.TempDir())
+	e.do(t, "POST", "/api/accounts", map[string]any{"name": "empresa", "default_name": "pessoal"})
+	e.do(t, "PUT", "/api/projects/"+idStr(p.ID)+"/account", map[string]any{"account": "empresa"})
+	if code, out := e.do(t, "DELETE", "/api/projects/"+idStr(p.ID), nil); code >= 300 {
+		t.Fatalf("apagar projeto: %d %v", code, out)
+	}
+	if code, out := e.do(t, "DELETE", "/api/accounts/empresa", nil); code != http.StatusOK {
+		t.Fatalf("remover conta: %d %v", code, out)
+	}
+}
+
+func TestPostAccountRecusaHome(t *testing.T) {
+	e := newAcctEnv(t)
+	if code, _ := e.do(t, "POST", "/api/accounts", map[string]any{"name": "x", "default_name": "pessoal", "config_dir": "~"}); code != http.StatusBadRequest {
+		t.Fatalf("home: %d", code)
+	}
+}

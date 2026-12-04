@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 )
 
@@ -75,6 +76,10 @@ func (s *server) rewriteAccountMap(r accounts.Registry) {
 		log.Printf("contas: listar projetos: %v", err)
 		return
 	}
+	s.writeMap(r, ps)
+}
+
+func (s *server) writeMap(r accounts.Registry, ps []domain.Project) {
 	refs := make([]accounts.ProjectRef, 0, len(ps))
 	for _, p := range ps {
 		refs = append(refs, accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path})
@@ -84,12 +89,32 @@ func (s *server) rewriteAccountMap(r accounts.Registry) {
 	}
 }
 
-// RefreshAccountMap regera o mapa (início do daemon e mudança de projetos).
+// RefreshAccountMap desliga do cadastro os projetos apagados e regera o mapa
+// (início do daemon e mudança de projetos).
 func (s *server) RefreshAccountMap() {
 	accountsMu.Lock()
 	defer accountsMu.Unlock()
-	if r, err := s.loadRegistry(); err == nil {
-		s.rewriteAccountMap(r)
+	r, err := s.loadRegistry()
+	if err != nil || !r.Managed() {
+		return
+	}
+	ps, err := s.st.ListProjects()
+	if err != nil {
+		log.Printf("contas: listar projetos: %v", err)
+		return
+	}
+	existing := make(map[int64]bool, len(ps))
+	for _, p := range ps {
+		existing[p.ID] = true
+	}
+	if r.Prune(existing) {
+		if err := s.st.PutKV(accounts.RegistryKey, r); err != nil {
+			log.Printf("contas: gravar cadastro: %v", err)
+		}
+		s.hub.Publish("accounts")
+	}
+	if s.deps.AccountMap != "" {
+		s.writeMap(r, ps)
 	}
 }
 
@@ -229,6 +254,7 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	in.Name = strings.TrimSpace(in.Name)
 	dir := in.ConfigDir
 	if strings.TrimSpace(dir) == "" {
 		dir = filepath.Join(s.home(), ".nobre", "contas", in.Name)
@@ -236,6 +262,10 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 	dir, ok := s.expandDir(dir)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "a pasta precisa ser um caminho absoluto (ou começar com ~/)")
+		return
+	}
+	if dir == "/" || filepath.Clean(dir) == filepath.Clean(s.home()) {
+		writeError(w, http.StatusBadRequest, "escolha uma pasta só para a conta, não a home nem a raiz")
 		return
 	}
 	acc := accounts.Account{Name: strings.TrimSpace(in.Name), ConfigDir: dir, CreatedAt: s.now()}
@@ -261,7 +291,7 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	var copied accounts.CopyReport
 	if src != "" {
-		if copied, err = accounts.Copy(src, dir, *in.Selection, nil); err != nil {
+		if copied, err = accounts.Copy(src, dir, *in.Selection, accounts.StripSecrets); err != nil {
 			writeError(w, http.StatusInternalServerError, "não consegui copiar da conta "+in.CopyFrom+": "+err.Error())
 			return
 		}
