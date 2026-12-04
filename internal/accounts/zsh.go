@@ -1,6 +1,12 @@
 package accounts
 
-import "strings"
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"strings"
+	"time"
+)
 
 // ZshInit é o script do `nobre shell-init zsh`: em cada troca de pasta (e ao
 // abrir o shell), lê o mapa em mapPath e ajusta CLAUDE_CONFIG_DIR pela
@@ -53,3 +59,85 @@ autoload -Uz add-zsh-hook
 add-zsh-hook chpwd _nobre_conta
 _nobre_conta
 `
+
+const (
+	zshrcBegin = "# >>> nobre contas >>>"
+	zshrcEnd   = "# <<< nobre contas <<<"
+)
+
+// ZshrcStatus diz se o bloco do gancho está no arquivo (ausente = não).
+func ZshrcStatus(zshrc string) (bool, error) {
+	b, err := os.ReadFile(zshrc)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return strings.Contains(string(b), zshrcBegin), nil
+}
+
+// InstallZshrc acrescenta ao arquivo o bloco marcado que carrega o gancho
+// (eval "$(<nobreBin> shell-init zsh)"); já instalado, não faz nada. Antes de
+// mudar, guarda uma cópia em <arquivo>.nobre-<data>.bak.
+func InstallZshrc(zshrc, nobreBin string, now time.Time) error {
+	b, err := os.ReadFile(zshrc)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if strings.Contains(string(b), zshrcBegin) {
+		return nil
+	}
+	perm, err := backupZshrc(zshrc, b, now)
+	if err != nil {
+		return err
+	}
+	s := string(b)
+	if s != "" && !strings.HasSuffix(s, "\n") {
+		s += "\n"
+	}
+	s += zshrcBegin + "\neval \"$(" + shQuote(nobreBin) + " shell-init zsh)\"\n" + zshrcEnd + "\n"
+	return writeAtomic(zshrc, []byte(s), perm)
+}
+
+// RemoveZshrc tira o bloco marcado (e só ele), com cópia antes.
+func RemoveZshrc(zshrc string, now time.Time) error {
+	b, err := os.ReadFile(zshrc)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s := string(b)
+	i := strings.Index(s, zshrcBegin)
+	if i < 0 {
+		return nil
+	}
+	j := strings.Index(s[i:], zshrcEnd)
+	if j < 0 {
+		return errors.New("bloco do nobre sem o marcador de fim em " + zshrc + "; corrija à mão")
+	}
+	end := i + j + len(zshrcEnd)
+	if end < len(s) && s[end] == '\n' {
+		end++
+	}
+	perm, err := backupZshrc(zshrc, b, now)
+	if err != nil {
+		return err
+	}
+	return writeAtomic(zshrc, []byte(s[:i]+s[end:]), perm)
+}
+
+// backupZshrc grava a cópia (se havia arquivo) e devolve a permissão a manter.
+func backupZshrc(zshrc string, b []byte, now time.Time) (os.FileMode, error) {
+	fi, err := os.Stat(zshrc)
+	if err != nil {
+		return 0o644, nil
+	}
+	bak := zshrc + ".nobre-" + now.Format("20060102-150405") + ".bak"
+	if err := os.WriteFile(bak, b, fi.Mode().Perm()); err != nil {
+		return 0, err
+	}
+	return fi.Mode().Perm(), nil
+}

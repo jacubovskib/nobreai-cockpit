@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // runZsh roda o gancho num zsh limpo e devolve a saída de script (cada
@@ -109,5 +110,49 @@ func TestShellInitAoAbrirOShell(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(string(out)) != home+"/contas/empresa" {
 		t.Fatalf("got %q (%v)", out, err)
+	}
+}
+
+func TestInstallZshrcIdempotenteERemoveSoOBloco(t *testing.T) {
+	dir := t.TempDir()
+	z := filepath.Join(dir, ".zshrc")
+	os.WriteFile(z, []byte("export A=1"), 0o640)
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	if err := InstallZshrc(z, "/bin/nobre", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallZshrc(z, "/bin/nobre", now); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(z)
+	if strings.Count(string(b), zshrcBegin) != 1 || !strings.Contains(string(b), `eval "$('/bin/nobre' shell-init zsh)"`) {
+		t.Fatalf("zshrc: %q", b)
+	}
+	if ok, _ := ZshrcStatus(z); !ok {
+		t.Fatal("status")
+	}
+	if fi, _ := os.Stat(z); fi.Mode().Perm() != 0o640 {
+		t.Fatalf("perm %v", fi.Mode().Perm())
+	}
+	if _, err := os.Stat(z + ".nobre-20261204-100000.bak"); err != nil {
+		t.Fatal("sem backup")
+	}
+	os.WriteFile(z, append(b, []byte("export B=2\n")...), 0o640)
+	if err := RemoveZshrc(z, now); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(z)
+	if string(b) != "export A=1\nexport B=2\n" {
+		t.Fatalf("depois de remover: %q", b)
+	}
+}
+
+func TestInstallZshrcSemArquivo(t *testing.T) {
+	z := filepath.Join(t.TempDir(), ".zshrc")
+	if err := InstallZshrc(z, "/bin/nobre", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := ZshrcStatus(z); !ok {
+		t.Fatal("não instalou")
 	}
 }

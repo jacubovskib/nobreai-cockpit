@@ -12,6 +12,7 @@ import { Team } from './config/Team'
 import { ConfigLog } from './config/ConfigLog'
 import { KnowledgeSettings } from './config/KnowledgeSettings'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
+import { ClaudeAccounts } from './config/Accounts'
 
 const RULES: [string, string][] = [
   ['goal', 'Objetivo e “pronto quando” preenchidos'],
@@ -23,7 +24,7 @@ const RULES: [string, string][] = [
 ]
 const NAV = [
   ['agentes', 'Agentes e setup'], ['limites', 'Limites de custo'], ['cards', 'Criação de cards'],
-  ['handoff', 'Pronto para handoff'], ['contexto', 'Monitor de contexto'], ['conhecimento', 'Second Brain'], ['projetos', 'Projetos'], ['time', 'Time'], ['precos', 'Preços e moeda'], ['historico', 'Histórico'],
+  ['handoff', 'Pronto para handoff'], ['contexto', 'Monitor de contexto'], ['conhecimento', 'Second Brain'], ['contas', 'Contas do Claude'], ['projetos', 'Projetos'], ['time', 'Time'], ['precos', 'Preços e moeda'], ['historico', 'Histórico'],
 ]
 
 const th: CSSProperties = { padding: '8px 12px', fontWeight: 500 }
@@ -772,6 +773,7 @@ export function Config() {
       {settings.data && <Handoff settings={settings.data} />}
       {settings.data && <ContextMonitor settings={settings.data} />}
       {settings.data && <KnowledgeSettings settings={settings.data} />}
+      {projects.data && <ClaudeAccounts projects={projects.data} />}
       {projects.data && <Projects projects={projects.data} />}
       <Team />
       {settings.data && <Prices settings={settings.data} />}

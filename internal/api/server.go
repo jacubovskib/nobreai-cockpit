@@ -57,6 +57,11 @@ type Deps struct {
 	Knowledge *knowledge.Service
 	// Home é a raiz do seletor de pastas (vazio = os.UserHomeDir()); existe para os testes.
 	Home string
+	// InstallAccount integra o Cockpit (hooks, status line e skill) na pasta de
+	// uma conta nova do Claude; nil = não integra.
+	InstallAccount func(configDir string) error
+	// NobreBinary é o caminho do nobre para o gancho do ~/.zshrc; nil = recusa.
+	NobreBinary func() string
 	// AccountMap é o arquivo pasta do projeto → conta do Claude
 	// (accounts.DefaultMapPath no nobred); vazio = terminais sem troca de conta.
 	AccountMap string
@@ -88,6 +93,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	})
 	mux.Handle("GET /api/stream", s.hub)
 	s.cardRoutes(mux)
+	s.accountRoutes(mux)
 	s.meRoutes(mux)
 	s.memoryRoutes(mux)
 	s.configRoutes(mux)
@@ -108,6 +114,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.teamRoutes(mux)
 	s.knowledgeRoutes(mux)
 	mux.Handle("/", spaHandler(distFS()))
+	s.RefreshAccountMap()
 	return localOnly(mux)
 }
 
@@ -186,6 +193,9 @@ func (s *server) now() time.Time { return s.deps.Now() }
 func (s *server) publish(kinds ...string) {
 	for _, k := range kinds {
 		s.hub.Publish(k)
+		if k == "projects" || k == "config" { // projeto novo, movido ou apagado muda o contas.map
+			s.RefreshAccountMap()
+		}
 	}
 }
 

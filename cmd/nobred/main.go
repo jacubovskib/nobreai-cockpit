@@ -238,12 +238,25 @@ func run(dbPath string, seedDemo bool) error {
 		Launcher:    launch.Exec{},
 		Hub:         hub,
 		AccountMap:  accounts.DefaultMapPath(),
-		Agents:      registry,
-		UserPATH:    userPATH,
-		Resources:   monitor,
-		Terminals:   terms,
-		RTK:         apiRTK,
-		Knowledge:   kservice,
+		NobreBinary: claudeAdapter.NobreBinary,
+		InstallAccount: func(dir string) error {
+			bin := claudeAdapter.NobreBinary()
+			if bin == "" {
+				return errors.New("binário nobre não encontrado")
+			}
+			if _, slErr, err := claude.InstallSettings(filepath.Join(dir, "settings.json"), bin, true, false); err != nil {
+				return err
+			} else if slErr != nil {
+				log.Printf("contas: status line em %s: %v", dir, slErr)
+			}
+			return claude.InstallSkill(filepath.Join(dir, "skills"))
+		},
+		Agents:    registry,
+		UserPATH:  userPATH,
+		Resources: monitor,
+		Terminals: terms,
+		RTK:       apiRTK,
+		Knowledge: kservice,
 	})
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	// Streams SSE abertos impediriam o Shutdown de terminar.
