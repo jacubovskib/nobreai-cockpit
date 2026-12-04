@@ -247,3 +247,31 @@ func TestPostAccountRecusaHome(t *testing.T) {
 		t.Fatalf("home: %d", code)
 	}
 }
+
+// Pasta escolhida que já existe mas é de outro usuário (ex.: criada com
+// sudo): recusa antes de copiar, com o dono e a dica de chown, sem cadastrar.
+func TestPostAccountRecusaPastaSemEscrita(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root escreve em qualquer pasta")
+	}
+	e := newAcctEnv(t)
+	dir := filepath.Join(t.TempDir(), "contas", "bravonix")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(dir, 0o555)
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	code, out := e.do(t, "POST", "/api/accounts", map[string]any{"name": "bravonix", "default_name": "pessoal",
+		"config_dir": dir, "copy_from": "pessoal", "selection": map[string]any{"settings": true}})
+	if code != http.StatusBadRequest {
+		t.Fatalf("code %d %v", code, out)
+	}
+	msg, _ := out["error"].(string)
+	if !strings.Contains(msg, "sem permissão de escrita") || !strings.Contains(msg, "chown") || !strings.Contains(msg, dir) {
+		t.Fatalf("mensagem: %q", msg)
+	}
+	_, list := e.do(t, "GET", "/api/accounts", nil)
+	if accs := list["accounts"].([]any); len(accs) != 1 {
+		t.Fatalf("conta cadastrada mesmo com erro: %v", accs)
+	}
+}
