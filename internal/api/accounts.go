@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
@@ -289,6 +292,10 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "não consegui criar a pasta: "+err.Error())
 		return
 	}
+	if err := checkWritable(dir); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	var copied accounts.CopyReport
 	if src != "" {
 		if copied, err = accounts.Copy(src, dir, *in.Selection, accounts.StripSecrets); err != nil {
@@ -488,4 +495,31 @@ func (s *server) deleteShellHook(w http.ResponseWriter, r *http.Request) {
 	}
 	s.publish("accounts")
 	s.getShellHook(w, r)
+}
+
+// checkWritable confere que o daemon grava na pasta da conta. Uma pasta que
+// já existe e é de outro usuário (criada com sudo, por exemplo) passa no
+// MkdirAll e só falharia no meio da cópia ou no login.
+func checkWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".nobre-escrita-*")
+	if err == nil {
+		name := f.Name()
+		f.Close()
+		os.Remove(name)
+		return nil
+	}
+	dono := ""
+	if fi, serr := os.Stat(dir); serr == nil {
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			if u, uerr := user.LookupId(strconv.Itoa(int(st.Uid))); uerr == nil {
+				dono = " (dono: " + u.Username + ")"
+			}
+		}
+	}
+	eu := "$USER"
+	if u, uerr := user.Current(); uerr == nil {
+		eu = u.Username
+	}
+	return fmt.Errorf("sem permissão de escrita em %s%s; rode sudo chown -R %s: %s ou deixe a pasta em branco para usar ~/.nobre/contas",
+		dir, dono, eu, dir)
 }
