@@ -63,8 +63,15 @@ func (c *cli) hook(args []string) (code int) {
 	call := adapter.HookCall{Event: args[1], Payload: in.b}
 	cl := client.New(c.addr())
 	call.AgentPID = cl.PID
+	env := map[string]string{}
 	if v := c.getenv("NOBRE_RESUME"); v != "" {
-		call.Env = map[string]string{"NOBRE_RESUME": v}
+		env["NOBRE_RESUME"] = v
+	}
+	if v := c.getenv("CLAUDE_CONFIG_DIR"); v != "" {
+		env["CLAUDE_CONFIG_DIR"] = v
+	}
+	if len(env) > 0 {
+		call.Env = env
 	}
 	reply, err := cl.Hook(ctx, args[0], call)
 	if err != nil {

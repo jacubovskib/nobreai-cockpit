@@ -34,6 +34,7 @@ func (a *Adapter) Ingest(sess domain.Session, ev agentcore.Event) {
 		for _, d := range a.retries {
 			a.ingestAsync(sess, path, d)
 		}
+		a.TriggerQuotaRefresh()
 	}
 }
 
@@ -50,7 +51,7 @@ func (a *Adapter) Observe(sess domain.Session, ev agentcore.Event) {
 		}
 		sess.TranscriptPath = ev.TranscriptPath
 	}
-	if ev.Kind == agentcore.Prompt && sess.TranscriptPath != "" {
+	if (ev.Kind == agentcore.Prompt || ev.Kind == agentcore.ToolAfter) && sess.TranscriptPath != "" {
 		a.ingestAsync(sess, sess.TranscriptPath, 0)
 	}
 }

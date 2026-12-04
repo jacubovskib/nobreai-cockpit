@@ -127,9 +127,12 @@ interface DocListProps {
 }
 
 function DocList({ filter, setFilter, onOpen, back, onFocused }: DocListProps) {
-  const { projectId } = useProjectFilter()
+  const { projectId, ids } = useProjectFilter()
   const { status, q } = filter
   const docs = useKnowledgeDocuments({ status, q: q.trim(), project: projectId })
+  const items = (docs.data ?? []).filter((d) =>
+    projectId !== null || ids === null || d.global || d.project_ids.length === 0 || d.project_ids.some((pid) => ids.includes(pid)),
+  )
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ ...bar, justifyContent: 'space-between' }}>
@@ -143,10 +146,10 @@ function DocList({ filter, setFilter, onOpen, back, onFocused }: DocListProps) {
       </div>
       <ErrorLine error={docs.error} />
       {docs.isPending && <p className="placeholder">Carregando…</p>}
-      {docs.data && docs.data.length === 0 && <p style={{ ...muted, margin: 0 }}>Nenhuma página aqui.</p>}
-      {docs.data && docs.data.length > 0 && (
+      {docs.data && items.length === 0 && <p style={{ ...muted, margin: 0 }}>Nenhuma página aqui.</p>}
+      {docs.data && items.length > 0 && (
         <ul aria-label="Documentos" style={list}>
-          {docs.data.map((d) => <DocRow key={d.id} d={d} onOpen={() => onOpen(d.id)} focus={d.id === back} onFocused={onFocused} />)}
+          {items.map((d) => <DocRow key={d.id} d={d} onOpen={() => onOpen(d.id)} focus={d.id === back} onFocused={onFocused} />)}
         </ul>
       )}
     </div>

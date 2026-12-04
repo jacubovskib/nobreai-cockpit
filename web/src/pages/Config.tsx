@@ -1,10 +1,13 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { del, get, patch, post, put } from '../api/client'
-import { useAgents, useCards, useLimits, usePrices, useProjects, useSettings, useTotals } from '../api/queries'
-import type { AgentDetection, InstallReport, Limit, Price, Project, Settings } from '../api/types'
+import { useAgents, useCards, useCompanies, useLimits, usePrices, useProjects, useSettings, useTotals } from '../api/queries'
+import type { AgentDetection, Company, InstallReport, Limit, Price, Project, Settings } from '../api/types'
 import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
+import { AgentIcon } from '../ui/AgentIcon'
+import { PRICE_SOURCES, matchesOfficial, officialPrice, toPrice } from './config/priceCatalog'
 import { AddProject } from './config/AddProject'
 import { isGroup } from '../app/project'
 import { RtkCard } from './config/RtkCard'
@@ -13,6 +16,7 @@ import { ConfigLog } from './config/ConfigLog'
 import { KnowledgeSettings } from './config/KnowledgeSettings'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
 import { ClaudeAccounts } from './config/Accounts'
+import { Companies } from './config/Companies'
 
 const RULES: [string, string][] = [
   ['goal', 'Objetivo e “pronto quando” preenchidos'],
@@ -22,10 +26,57 @@ const RULES: [string, string][] = [
   ['how_to_test', '“Como testar” preenchido'],
   ['no_open_questions', 'Nenhuma pergunta em aberto sem resposta'],
 ]
-const NAV = [
-  ['agentes', 'Agentes e setup'], ['limites', 'Limites de custo'], ['cards', 'Criação de cards'],
-  ['handoff', 'Pronto para handoff'], ['contexto', 'Monitor de contexto'], ['conhecimento', 'Second Brain'], ['contas', 'Contas do Claude'], ['projetos', 'Projetos'], ['time', 'Time'], ['precos', 'Preços e moeda'], ['historico', 'Histórico'],
+export type ConfigSectionId =
+  | 'agentes'
+  | 'limites'
+  | 'precos'
+  | 'contas'
+  | 'empresas'
+  | 'projetos'
+  | 'time'
+  | 'cards'
+  | 'handoff'
+  | 'contexto'
+  | 'conhecimento'
+  | 'historico'
+
+const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }[] }[] = [
+  {
+    title: 'Agentes e limites',
+    items: [
+      { id: 'agentes', label: 'Agentes e setup' },
+      { id: 'limites', label: 'Limites de custo e plano' },
+      { id: 'precos', label: 'Preços e moeda' },
+      { id: 'contas', label: 'Contas do Claude' },
+    ],
+  },
+  {
+    title: 'Organização',
+    items: [
+      { id: 'empresas', label: 'Empresas' },
+      { id: 'projetos', label: 'Projetos' },
+      { id: 'time', label: 'Time' },
+    ],
+  },
+  {
+    title: 'Fluxo e contexto',
+    items: [
+      { id: 'cards', label: 'Criação de cards' },
+      { id: 'handoff', label: 'Pronto para handoff' },
+      { id: 'contexto', label: 'Monitor de contexto' },
+      { id: 'conhecimento', label: 'Second Brain' },
+    ],
+  },
+  {
+    title: 'Sistema',
+    items: [
+      { id: 'historico', label: 'Histórico' },
+    ],
+  },
 ]
+
+const VALID_SECTIONS = new Set<string>(NAV_GROUPS.flatMap((g) => g.items.map((i) => i.id)))
+const DEFAULT_SECTION: ConfigSectionId = 'agentes'
 
 const th: CSSProperties = { padding: '8px 12px', fontWeight: 500 }
 const td: CSSProperties = { padding: '8px 12px' }
@@ -131,6 +182,11 @@ function AgentCard({ info }: { info: AgentDetection }) {
           </button>
           <InstallResult rep={install.data} />
           <ErrorLine error={install.error} />
+          {info.agent === 'agy' && d.found && (
+            <p style={{ ...muted, margin: 0, fontSize: 12 }}>
+              Limites do plano: o Cockpit consulta automaticamente as cotas de 5 h e semanal via <span className="mono">agy usage</span>.
+            </p>
+          )}
           {hasStatusLine && (
             <>
               <p style={{ ...muted, margin: 0, fontSize: 12 }}>
@@ -161,16 +217,22 @@ function PlanWarn({ settings }: { settings: Settings }) {
     save.mutate({ plan_warn_pct: n })
   }
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
-      <label style={field}>Avisar quando o limite do plano passar de (%)
-        <input style={{ ...small, width: 80 }} inputMode="numeric" value={v} onChange={(e) => setV(e.target.value)} />
-      </label>
-      <SaveRow pending={save.isPending} saved={save.isSuccess} error={bad ?? save.error} label="Salvar aviso do plano" onSave={submit} />
-    </div>
+    <Section
+      id="limites-plano"
+      title="Limites do plano (Claude Code e Antigravity)"
+      hint="Percentual de aviso nas janelas de 5 h e semanal. No Claude Code os percentuais chegam pela status line; no Antigravity são coletados automaticamente via agy usage."
+    >
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
+        <label style={field}>Avisar quando o limite do plano passar de (%)
+          <input style={{ ...small, width: 80 }} inputMode="numeric" value={v} onChange={(e) => setV(e.target.value)} />
+        </label>
+        <SaveRow pending={save.isPending} saved={save.isSuccess} error={bad ?? save.error} label="Salvar aviso do plano" onSave={submit} />
+      </div>
+    </Section>
   )
 }
 
-function Agents({ settings }: { settings?: Settings }) {
+function Agents() {
   const agents = useAgents()
   return (
     <Section
@@ -185,7 +247,6 @@ function Agents({ settings }: { settings?: Settings }) {
         {agents.data?.map((a) => <AgentCard key={a.agent} info={a} />)}
         <RtkCard />
       </div>
-      {settings && <PlanWarn settings={settings} />}
     </Section>
   )
 }
@@ -216,7 +277,7 @@ function Limits({ limits, agents: AGENT_IDS }: { limits: Limit[]; agents: string
   })
   const set = (a: string, p: Partial<LimitDraft>) => setRows((r) => ({ ...r, [a]: { ...r[a], ...p } }))
   return (
-    <Section id="limites" title="Limites de custo" hint="Por agente. O aviso aparece na Sala de controle; a ação dispara ao chegar em 100%. Vazio ou 0 = sem limite.">
+    <Section id="limites" title="Limites de custo" hint="Por agente. O aviso aparece no Overview; a ação dispara ao chegar em 100%. Vazio ou 0 = sem limite.">
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
           <thead>
@@ -349,7 +410,7 @@ function Handoff({ settings }: { settings: Settings }) {
         <label style={field}>Se a sessão terminar sem cumprir a regra
           <select style={{ ...input, minHeight: 40 }} value={action} onChange={(e) => setAction(e.target.value)}>
             <option value="ask_agent">Pedir ao agente que complete antes de sair</option>
-            <option value="mark">Marcar o card como “handoff incompleto” e avisar na Sala de controle</option>
+            <option value="mark">Marcar o card como “handoff incompleto” e avisar no Overview</option>
           </select>
         </label>
         <label style={field}>Ao clicar em “Continuar com…”, abrir o agente em
@@ -421,15 +482,19 @@ function Suggestions({ project }: { project: Project }) {
   )
 }
 
-function ProjectRow({ p, projects, nCards, child, report, setReport, onRescan }: { p: Project; projects: Project[]; nCards: number; child: boolean; report: string; setReport: (id: number, text: string) => void; onRescan?: (path: string) => void }) {
+function ProjectRow({ p, projects, companies, nCards, child, report, setReport, onRescan }: { p: Project; projects: Project[]; companies: Company[]; nCards: number; child: boolean; report: string; setReport: (id: number, text: string) => void; onRescan?: (path: string) => void }) {
   const qc = useQueryClient()
   const parent = p.parent_id == null ? undefined : projects.find((x) => x.id === p.parent_id)
   const hasKids = projects.some((x) => x.parent_id === p.id)
   const loose = !child && !hasKids && p.path !== '' && !isGroup(p)
   const options = loose ? validParents(p, projects) : []
   const [target, setTarget] = useState<number | null>(null)
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['projects'] }), qc.invalidateQueries({ queryKey: ['cards'] })])
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['projects'] }), qc.invalidateQueries({ queryKey: ['cards'] }), qc.invalidateQueries({ queryKey: ['companies'] }), qc.invalidateQueries({ queryKey: ['accounts'] })])
   const toggle = useMutation({ mutationFn: () => patch<{ notified_sessions?: number }>(`/api/projects/${p.id}`, { capture: !p.capture }), onSuccess: refresh })
+  const changeCompany = useMutation({
+    mutationFn: (companyId: number | null) => patch(`/api/projects/${p.id}`, { company_id: companyId }),
+    onSuccess: refresh,
+  })
   const move = useMutation({
     mutationFn: (parentId: number | null) => patch<Moved>(`/api/projects/${p.id}`, { parent_id: parentId }),
     onSuccess: async (r) => {
@@ -446,6 +511,18 @@ function ProjectRow({ p, projects, nCards, child, report, setReport, onRescan }:
         {p.path !== '' && <span className="mono" style={{ ...muted, fontSize: 12 }}>{p.path}</span>}
       </div>
       <span style={muted}>{child ? (parent?.capture ? `${nCards} ${nCards === 1 ? 'card' : 'cards'}` : 'captura desligada') : p.capture ? `${nCards} ${nCards === 1 ? 'card' : 'cards'}` : 'captura desligada'}</span>
+      {!child && companies.length > 0 && (
+        <select
+          style={{ ...input, minHeight: 36 }}
+          aria-label={`Empresa de ${p.name}`}
+          value={p.company_id ?? ''}
+          disabled={changeCompany.isPending}
+          onChange={(e) => changeCompany.mutate(e.target.value === '' ? null : Number(e.target.value))}
+        >
+          <option value="">Sem empresa</option>
+          {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+      )}
       {!child && (
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 40 }}>
           <input type="checkbox" checked={p.capture} disabled={toggle.isPending} onChange={() => toggle.mutate()} aria-label={`Capturar sessões de ${p.name}`} />
@@ -469,13 +546,13 @@ function ProjectRow({ p, projects, nCards, child, report, setReport, onRescan }:
         </div>
       )}
       {report && <span role="status" style={{ ...muted, flexBasis: '100%', color: 'var(--ok)' }}>{report}</span>}
-      <div style={{ flexBasis: '100%' }}><ErrorLine error={toggle.error ?? move.error} /></div>
+      <div style={{ flexBasis: '100%' }}><ErrorLine error={toggle.error ?? move.error ?? changeCompany.error} /></div>
       {!child && p.path !== '' && <Suggestions project={p} />}
     </div>
   )
 }
 
-function Projects({ projects }: { projects: Project[] }) {
+function Projects({ projects, companies }: { projects: Project[]; companies: Company[] }) {
   const qc = useQueryClient()
   const cards = useCards().data ?? []
   // adding: painel Adicionar projeto; path preenchido = Varrer de novo (abre no resultado).
@@ -485,17 +562,23 @@ function Projects({ projects }: { projects: Project[] }) {
   const setReport = (id: number, text: string) => setReports((r) => ({ ...r, [id]: text }))
   const [groupOpen, setGroupOpen] = useState(false)
   const [group, setGroup] = useState('')
-  const refresh = () => qc.invalidateQueries({ queryKey: ['projects'] })
+  const defaultCompany = companies.find((c) => c.name.toLowerCase() === 'pessoal') ?? companies[0]
+  const [groupCompany, setGroupCompany] = useState<string | null>(null)
+  const effectiveGroupCompany = groupCompany ?? (defaultCompany ? String(defaultCompany.id) : '')
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['projects'] }), qc.invalidateQueries({ queryKey: ['companies'] })])
   const addGroup = useMutation({
-    mutationFn: () => post('/api/projects', { name: group.trim() }),
-    onSuccess: async () => { await refresh(); setGroup(''); setGroupOpen(false) },
+    mutationFn: () => post('/api/projects', {
+      name: group.trim(),
+      ...(effectiveGroupCompany !== '' ? { company_id: Number(effectiveGroupCompany) } : {}),
+    }),
+    onSuccess: async () => { await refresh(); setGroup(''); setGroupCompany(null); setGroupOpen(false) },
   })
   const roots = projects.filter((p) => p.parent_id == null)
   return (
     <Section
       id="projetos"
       title="Projetos"
-      hint="Só sessões dentro destes repositórios viram cards. Um monorepo pode ter sub-projetos; a captura segue a do projeto principal."
+      hint="Só sessões dentro destes repositórios viram cards. Um monorepo pode ter sub-projetos; a captura e a empresa seguem as do projeto principal."
       action={!adding && !groupOpen && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" style={btn} onClick={() => { addGroup.reset(); setGroupOpen(true) }}>Novo grupo</button>
@@ -508,18 +591,26 @@ function Projects({ projects }: { projects: Project[] }) {
           <label style={field}>Nome do grupo
             <input style={input} value={group} onChange={(e) => setGroup(e.target.value)} />
           </label>
+          {companies.length > 0 && (
+            <label style={field}>Empresa
+              <select style={input} value={effectiveGroupCompany} onChange={(e) => setGroupCompany(e.target.value)}>
+                <option value="">Sem empresa</option>
+                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </label>
+          )}
           <button type="submit" style={btnPrimary} disabled={addGroup.isPending || group.trim() === ''}>Criar grupo</button>
           <button type="button" style={btn} onClick={() => setGroupOpen(false)}>Cancelar</button>
           <div style={{ flexBasis: '100%' }}><ErrorLine error={addGroup.error} /></div>
         </form>
       )}
-      {adding && <AddProject key={adding.n} initialPath={adding.path} onClose={() => setAdding(null)} />}
+      {adding && <AddProject key={adding.n} initialPath={adding.path} companies={companies} onClose={() => setAdding(null)} />}
       {projects.length === 0 && <p style={muted}>Nenhum repositório cadastrado.</p>}
       {roots.map((p) => (
         <div key={p.id}>
-          <ProjectRow p={p} projects={projects} nCards={cards.filter((c) => c.project_id === p.id).length} child={false} report={reports[p.id] ?? ''} setReport={setReport} onRescan={(path) => setAdding({ path, n: Date.now() })} />
+          <ProjectRow p={p} projects={projects} companies={companies} nCards={cards.filter((c) => c.project_id === p.id).length} child={false} report={reports[p.id] ?? ''} setReport={setReport} onRescan={(path) => setAdding({ path, n: Date.now() })} />
           {projects.filter((k) => k.parent_id === p.id).map((k) => (
-            <ProjectRow key={k.id} p={k} projects={projects} nCards={cards.filter((c) => c.project_id === k.id).length} child report={reports[k.id] ?? ''} setReport={setReport} />
+            <ProjectRow key={k.id} p={k} projects={projects} companies={companies} nCards={cards.filter((c) => c.project_id === k.id).length} child report={reports[k.id] ?? ''} setReport={setReport} />
           ))}
         </div>
       ))}
@@ -533,8 +624,11 @@ interface PriceDraft { input: string; output: string; cw: string; cr: string }
 const showCache = (n: number | null | undefined) => (n == null ? '' : String(n).replace('.', ','))
 const priceDraft = (p?: Price): PriceDraft => ({ input: showNum(p?.input_per_m ?? 0), output: showNum(p?.output_per_m ?? 0), cw: showCache(p?.cache_write_per_m), cr: showCache(p?.cache_read_per_m) })
 
+const usd = (n: number | null) => (n == null ? '—' : `US$ ${String(n).replace('.', ',')}`)
+
 function PriceRow({ model, price, unpriced }: { model: string; price?: Price; unpriced: boolean }) {
   const qc = useQueryClient()
+  const official = officialPrice(model)
   const [d, setD] = useState(() => priceDraft(price))
   const [bad, setBad] = useState<Error | null>(null)
   const refresh = () => qc.invalidateQueries({ queryKey: ['prices'] })
@@ -565,6 +659,21 @@ function PriceRow({ model, price, unpriced }: { model: string; price?: Price; un
       <th scope="row" style={{ ...td, textAlign: 'left', fontWeight: 400 }}>
         <span className="mono">{model}</span>
         {unpriced && <div style={{ color: 'var(--warn)', fontSize: 12 }}>⚠ visto no uso, sem preço</div>}
+        {official && (
+          <div style={{ color: 'var(--text-2)', fontSize: 12, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span>
+              Oficial ({official.provider}): {usd(official.input)} · {usd(official.output)} · {usd(official.cacheWrite)} · {usd(official.cacheRead)}
+            </span>
+            {matchesOfficial(price, official)
+              ? <span style={{ color: 'var(--ok, #2FA36B)' }}>✓ em uso</span>
+              : (
+                <button type="button" style={{ ...btn, padding: '2px 8px', fontSize: 12 }} aria-label={`Usar preço oficial de ${model}`} disabled={save.isPending}
+                  onClick={() => { setD(priceDraft(toPrice(model, official))); setBad(null); save.mutate(toPrice(model, official)) }}>
+                  Usar oficial
+                </button>
+              )}
+          </div>
+        )}
       </th>
       {cell('input', 'Preço de entrada')}
       {cell('output', 'Preço de saída')}
@@ -687,9 +796,25 @@ function Prices({ settings }: { settings: Settings }) {
   const [bad, setBad] = useState<Error | null>(null)
   const [extra, setExtra] = useState<string[]>([])
   const [newModel, setNewModel] = useState('')
+  const qc = useQueryClient()
   const unpricedSet = new Set(models.filter((m) => m.unpriced).map((m) => m.key))
   const names = Array.from(new Set([...prices.map((p) => p.model), ...models.map((m) => m.key), ...extra].filter(Boolean)))
   names.sort((a, b) => Number(unpricedSet.has(b) && !prices.some((p) => p.model === b)) - Number(unpricedSet.has(a) && !prices.some((p) => p.model === a)) || a.localeCompare(b))
+  // Agrupa por agente: o agente é o que gravou o uso do modelo; modelo só da
+  // tabela de preços (ou adicionado à mão) fica em “Outros modelos”.
+  const agentOf = new Map(models.map((m) => [m.key, m.agent || '']))
+  const groupOrder = ['claude', 'agy', 'codex', 'kiro']
+  const groups = Array.from(new Set(names.map((m) => agentOf.get(m) ?? '')))
+    .sort((a, b) => (a === '' ? 1 : b === '' ? -1 : (groupOrder.indexOf(a) + 1 || 99) - (groupOrder.indexOf(b) + 1 || 99) || a.localeCompare(b)))
+  // Modelos com preço oficial que estão sem preço ou com preço diferente.
+  const pending = names.flatMap((m) => {
+    const o = officialPrice(m)
+    return o && !matchesOfficial(prices.find((p) => p.model === m), o) ? [toPrice(m, o)] : []
+  })
+  const applyAll = useMutation({
+    mutationFn: async (ps: Price[]) => { for (const p of ps) await put('/api/prices', p) },
+    onSettled: () => qc.invalidateQueries({ queryKey: ['prices'] }),
+  })
   const submit = () => {
     const r = rate === '' ? 0 : parseDec(rate)
     if (!(r >= 0)) return setBad(new Error('Cotação inválida.'))
@@ -698,7 +823,7 @@ function Prices({ settings }: { settings: Settings }) {
     save.mutate({ currency, brl_rate: r })
   }
   return (
-    <Section id="precos" title="Preços e moeda" hint="Preço por milhão de tokens. A tabela começa vazia: preencha com os valores públicos de cada provider. Modelo sem preço aparece como “sem preço”, nunca como zero. Cache: em branco = desconhecido (uso com cache fica “sem preço”); 0 = grátis.">
+    <Section id="precos" title="Preços e moeda" hint="Preço por milhão de tokens, agrupado pelo agente que usou o modelo. Os modelos conhecidos mostram o preço oficial do provider (entrada · saída · cache escrita 5 min · cache leitura); aplique com um clique ou edite à mão. Modelo sem preço aparece como “sem preço”, nunca como zero. Cache: em branco = desconhecido (uso com cache fica “sem preço”); 0 = grátis.">
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-end' }}>
         <label style={field}>Moeda de exibição
           <select style={{ ...input, minHeight: 40 }} value={currency} onChange={(e) => setCurrency(e.target.value)}>
@@ -725,12 +850,34 @@ function Prices({ settings }: { settings: Settings }) {
           </thead>
           <tbody>
             {names.length === 0 && <tr><td colSpan={6} style={{ ...td, color: 'var(--text-2)' }}>Nenhum modelo visto no uso ainda. Adicione um abaixo.</td></tr>}
-            {names.map((m) => {
-              const price = prices.find((p) => p.model === m)
-              return <PriceRow key={`${m}:${price ? 1 : 0}`} model={m} price={price} unpriced={!price && unpricedSet.has(m)} />
-            })}
+            {groups.map((g) => (
+              <Fragment key={g || 'outros'}>
+                <tr style={{ borderTop: '1px solid var(--border)' }}>
+                  <th scope="rowgroup" colSpan={6} style={{ ...td, textAlign: 'left', color: 'var(--text-2)', fontSize: 12, textTransform: 'uppercase', letterSpacing: '.04em' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      {g ? <><AgentIcon agent={g} size={13} />{agentInfo(g).name}</> : 'Outros modelos'}
+                    </span>
+                    {g === 'kiro' && <span style={{ textTransform: 'none', letterSpacing: 0, marginLeft: 8 }}>· o Kiro cobra em créditos; o preço por token só vale para uso com tokens</span>}
+                    {g === 'agy' && <span style={{ textTransform: 'none', letterSpacing: 0, marginLeft: 8 }}>· o esforço no nome (-medium, -high) usa o preço do modelo base</span>}
+                  </th>
+                </tr>
+                {names.filter((m) => (agentOf.get(m) ?? '') === g).map((m) => {
+                  const price = prices.find((p) => p.model === m)
+                  return <PriceRow key={`${m}:${price ? `${price.input_per_m}/${price.output_per_m}/${price.cache_write_per_m}/${price.cache_read_per_m}` : 0}`} model={m} price={price} unpriced={!price && unpricedSet.has(m)} />
+                })}
+              </Fragment>
+            ))}
           </tbody>
         </table>
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" style={btn} disabled={pending.length === 0 || applyAll.isPending} onClick={() => applyAll.mutate(pending)}>
+          {pending.length === 0 ? 'Preços oficiais aplicados' : `Aplicar preços oficiais (${pending.length})`}
+        </button>
+        <span style={{ ...muted, fontSize: 12 }}>
+          Fontes: <a href={PRICE_SOURCES.Anthropic} target="_blank" rel="noreferrer">Anthropic</a> · <a href={PRICE_SOURCES.Google} target="_blank" rel="noreferrer">Google</a> (consultadas em 04/12/2026)
+        </span>
+        <ErrorLine error={applyAll.error} />
       </div>
       <form
         onSubmit={(e) => { e.preventDefault(); const m = newModel.trim(); if (m) { setExtra((x) => [...x, m]); setNewModel('') } }}
@@ -747,37 +894,113 @@ function Prices({ settings }: { settings: Settings }) {
 }
 
 export function Config() {
+  const location = useLocation()
+  const navigate = useNavigate()
   const settings = useSettings()
   const limits = useLimits()
   const agentList = useAgents()
   const projects = useProjects()
+  const companies = useCompanies()
+  const models = useTotals('model').data ?? []
+  const prices = usePrices().data ?? []
+
+  const rawHash = location.hash.replace(/^#/, '')
+  const active: ConfigSectionId = VALID_SECTIONS.has(rawHash) ? (rawHash as ConfigSectionId) : DEFAULT_SECTION
+  const select = (id: ConfigSectionId) => {
+    navigate({ pathname: location.pathname, search: location.search, hash: `#${id}` })
+  }
+
+  const pricedSet = new Set(prices.map((p) => p.model))
+  const unpricedCount = models.filter((m) => m.unpriced && !pricedSet.has(m.key)).length
   const failed = settings.isError || limits.isError || projects.isError
+  const loading = !failed && (settings.isPending || limits.isPending || projects.isPending || (active === 'limites' && agentList.isPending))
+
+  const badgeFor = (id: ConfigSectionId): { text: string; warn?: boolean } | null => {
+    if (id === 'precos' && unpricedCount > 0) return { text: String(unpricedCount), warn: true }
+    if (id === 'projetos' && projects.data && projects.data.length > 0) return { text: String(projects.data.length) }
+    if (id === 'empresas' && companies.data && companies.data.length > 0) return { text: String(companies.data.length) }
+    return null
+  }
+
+  const renderSection = () => {
+    switch (active) {
+      case 'agentes':
+        return <Agents />
+      case 'limites':
+        return (
+          <>
+            {limits.data && agentList.data && (
+              <Limits limits={limits.data} agents={agentList.data.filter((a) => !a.spends_credits).map((a) => a.agent)} />
+            )}
+            {settings.data && <PlanWarn settings={settings.data} />}
+          </>
+        )
+      case 'precos':
+        return settings.data ? <Prices settings={settings.data} /> : null
+      case 'contas':
+        return projects.data ? <ClaudeAccounts projects={projects.data} companies={companies.data ?? []} /> : null
+      case 'empresas':
+        return projects.data ? <Companies companies={companies.data ?? []} projects={projects.data} /> : null
+      case 'projetos':
+        return projects.data ? <Projects projects={projects.data} companies={companies.data ?? []} /> : null
+      case 'time':
+        return <Team />
+      case 'cards':
+        return settings.data ? <CardCreation settings={settings.data} /> : null
+      case 'handoff':
+        return settings.data ? <Handoff settings={settings.data} /> : null
+      case 'contexto':
+        return settings.data ? <ContextMonitor settings={settings.data} /> : null
+      case 'conhecimento':
+        return settings.data ? <KnowledgeSettings settings={settings.data} /> : null
+      case 'historico':
+        return <ConfigLog />
+    }
+  }
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1180 }}>
-      <header style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div>
-          <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>Configuração</h1>
-          <p style={{ ...muted, margin: '4px 0 0' }}>Agentes, limites, regra de handoff, projetos e preços. Cada seção tem seu próprio botão de salvar.</p>
-        </div>
-        <nav aria-label="Seções" style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {NAV.map(([id, label]) => (
-            <a key={id} href={`#${id}`} className="badge" style={{ minHeight: 36, textDecoration: 'none', color: 'var(--nav-text)' }}>{label}</a>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1220 }}>
+      <header>
+        <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>Configuração</h1>
+        <p style={{ ...muted, margin: '4px 0 0' }}>Escolha uma seção no menu lateral. Cada seção tem seu próprio botão de salvar.</p>
+      </header>
+      <div className="config-layout">
+        <nav className="config-nav" aria-label="Seções de configuração">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title} className="config-nav-group">
+              <span className="config-nav-title">{group.title}</span>
+              {group.items.map((item) => {
+                const isCurrent = active === item.id
+                const badge = badgeFor(item.id)
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="config-nav-btn"
+                    aria-current={isCurrent ? 'page' : undefined}
+                    onClick={() => select(item.id)}
+                  >
+                    <span>{item.label}</span>
+                    {badge && (
+                      <span
+                        className={`config-nav-count${badge.warn ? ' warn' : ''}`}
+                        title={badge.warn ? 'Modelos vistos no uso sem preço' : undefined}
+                      >
+                        {badge.text}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
           ))}
         </nav>
-      </header>
-      {failed && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>Não foi possível carregar as configurações.</p>}
-      {!failed && (settings.isPending || limits.isPending || projects.isPending) && <p className="placeholder">Carregando…</p>}
-      <Agents settings={settings.data} />
-      {limits.data && agentList.data && <Limits limits={limits.data} agents={agentList.data.filter((a) => !a.spends_credits).map((a) => a.agent)} />}
-      {settings.data && <CardCreation settings={settings.data} />}
-      {settings.data && <Handoff settings={settings.data} />}
-      {settings.data && <ContextMonitor settings={settings.data} />}
-      {settings.data && <KnowledgeSettings settings={settings.data} />}
-      {projects.data && <ClaudeAccounts projects={projects.data} />}
-      {projects.data && <Projects projects={projects.data} />}
-      <Team />
-      {settings.data && <Prices settings={settings.data} />}
-      <ConfigLog />
+        <div className="config-pane">
+          {failed && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>Não foi possível carregar as configurações.</p>}
+          {loading && <p className="placeholder">Carregando…</p>}
+          {renderSection()}
+        </div>
+      </div>
     </div>
   )
 }

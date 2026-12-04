@@ -1,4 +1,4 @@
-import { claudeChip, claudeWindows, kiroText, planWindow, worstTone } from './planStripModel'
+import { claudeAccounts, claudeChip, claudeWindows, kiroText, planWindow, worstTone } from './planStripModel'
 import type { AgentSpend, PlanLimits, PlanWindowState } from '../../api/types'
 
 const now = new Date(2026, 10, 26, 15, 16).getTime()
@@ -43,6 +43,24 @@ describe('claudeChip e worstTone', () => {
   it('chip', () => {
     expect(claudeChip(claudeWindows(p(), now))).toBe('Claude 5 h 62% · sem 41%')
     expect(claudeChip(claudeWindows(p({ five_hour: win({ expired: true }) }), now))).toBe('Claude 5 h sem leitura recente · sem 41%')
+    expect(claudeChip(claudeWindows(p(), now), 'bravonix')).toBe('Claude (bravonix) 5 h 62% · sem 41%')
+    expect(claudeChip([], 'bravonix')).toBe('Claude (bravonix) sem leitura ainda')
+  })
+  it('claudeAccounts separa múltiplas contas e respeita showEmptyNamed', () => {
+    const empty = { five_hour: null, seven_day: null, history: { five_hour: null, seven_day: null } }
+    const multi: PlanLimits = {
+      ...p(),
+      account: 'nobretech',
+      accounts: [
+        { name: 'nobretech', default: true, five_hour: win({ used_pct: 80 }), seven_day: win({ used_pct: 90 }), history: { five_hour: null, seven_day: null } },
+        { name: 'bravonix', default: false, ...empty },
+      ],
+    }
+    const all = claudeAccounts(multi, now, false)
+    expect(all.map((a) => [a.name, a.windows.length])).toEqual([['nobretech', 2], ['bravonix', 0]])
+    const onlyEmpty: PlanLimits = { ...empty, warn_pct: 80, account: 'bravonix', accounts: [{ name: 'bravonix', default: false, ...empty }] }
+    expect(claudeAccounts(onlyEmpty, now, false)).toEqual([])
+    expect(claudeAccounts(onlyEmpty, now, true)).toEqual([{ name: 'bravonix', windows: [] }])
   })
   it('pior tom: crit > warn > stale > ok', () => {
     const tones = (a: number, b: number) => worstTone(claudeWindows(p({ five_hour: win({ used_pct: a }), seven_day: win({ used_pct: b }) }), now))

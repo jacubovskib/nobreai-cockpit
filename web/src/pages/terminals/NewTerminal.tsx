@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { ApiError } from '../../api/client'
-import { useAgents } from '../../api/queries'
+import { useAgents, useCompanies } from '../../api/queries'
 import type { Card, Project } from '../../api/types'
+import { companyOfProject, isProviderAllowed } from '../../app/companyPolicy'
 import { agentInfo } from '../../ui/agents'
 import { FolderPicker } from '../config/FolderPicker'
 import { OTHER, cardsForProject, createTerminal } from './newTerminalModel'
@@ -40,6 +41,8 @@ const suggestTitle = (t: string) => Array.from(t.replace(CONTROL, ' ')).slice(0,
 
 export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onClose }: NewTerminalProps) {
   const agentsQ = useAgents()
+  const companiesQ = useCompanies(projects.some((p) => p.company_id != null))
+  const companies = Array.isArray(companiesQ.data) ? companiesQ.data : []
   // Erro ou formato inesperado em /api/agents vale como lista vazia.
   const agents = Array.isArray(agentsQ.data) ? agentsQ.data : []
   const installed = agents.filter((a) => a.detection.found)
@@ -59,10 +62,12 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   const [title, setTitle] = useState('')
   // Último título aplicado pelo card: só ele (ou vazio) é trocado ao mudar o card.
   const [suggested, setSuggested] = useState('')
-  const agent = installed.some((a) => a.agent === picked) ? picked : installed[0]?.agent ?? ''
 
   const other = project === OTHER
   const proj = other ? undefined : projects.find((p) => String(p.id) === project)
+  const company = companyOfProject(proj, companies)
+  const allowed = installed.filter((a) => isProviderAllowed(a.agent, company))
+  const agent = allowed.some((a) => a.agent === picked) ? picked : allowed[0]?.agent ?? ''
   const options = proj ? cardsForProject(cards, projects, proj.id) : []
   const dir = other ? path.trim() : proj?.path ?? ''
   const card = !other && options.some((c) => c.key === cardKey) ? cardKey : ''
@@ -194,14 +199,24 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
         <label style={field}>
           Agente
           <select style={control} value={agent} onChange={(e) => { setPicked(e.target.value); edited() }}>
-            {agents.map((a) => (
-              <option key={a.agent} value={a.agent} disabled={!a.detection.found}>
-                {agentInfo(a.agent).name}{a.detection.found ? '' : ' (não instalado)'}
-              </option>
-            ))}
+            {agents.map((a) => {
+              const ok = isProviderAllowed(a.agent, company)
+              const suffix = !a.detection.found ? ' (não instalado)' : !ok && company ? ` (não permitido em ${company.name})` : ''
+              return (
+                <option key={a.agent} value={a.agent} disabled={!a.detection.found || !ok}>
+                  {agentInfo(a.agent).name}{suffix}
+                </option>
+              )
+            })}
           </select>
         </label>
         {(!agentsQ.isPending || agentsFailed) && installed.length === 0 && <p style={note}>Nenhum agente instalado.</p>}
+        {installed.length > 0 && allowed.length === 0 && company && (
+          <p style={note}>Nenhum agente instalado é permitido pela empresa {company.name}.</p>
+        )}
+        {agent === 'claude' && company?.claude_account && (
+          <p style={note}>Conta do Claude: <span className="mono">{company.claude_account}</span></p>
+        )}
         {!other && (
           <label style={field}>
             Card

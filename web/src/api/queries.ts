@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, post } from './client'
-import type { AgentDetection, CardDetail, CardSummary, Limit, Price, Project, Prompt, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo } from './types'
+import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo } from './types'
 
 export const useHealth = () =>
   useQuery({ queryKey: ['health'], queryFn: () => get<Health>('/api/health'), refetchInterval: 15000, retry: false })
@@ -12,14 +12,31 @@ export const useSettings = () =>
   useQuery({ queryKey: ['settings'], queryFn: () => get<Settings>('/api/settings') })
 
 // Os alertas do plano dependem do relógio (reinício da janela): relê a cada minuto.
-export const useOverview = () =>
-  useQuery({ queryKey: ['overview'], queryFn: () => get<Overview>('/api/overview'), refetchInterval: 60000 })
+export const useOverview = (project?: number | null, exact = false, company?: number | 'none' | null) =>
+  useQuery({
+    queryKey: ['overview', project ?? null, exact, company ?? null],
+    queryFn: () => {
+      const q = new URLSearchParams()
+      if (project != null) {
+        q.set('project', String(project))
+        if (exact) q.set('exact', '1')
+      } else if (company != null) {
+        q.set('company', String(company))
+      }
+      const qs = q.toString()
+      return get<Overview>(qs ? `/api/overview?${qs}` : '/api/overview')
+    },
+    refetchInterval: 60000,
+  })
 
 export const useCards = () =>
   useQuery({ queryKey: ['cards'], queryFn: () => get<CardSummary[]>('/api/cards') })
 
 export const useProjects = () =>
   useQuery({ queryKey: ['projects'], queryFn: () => get<Project[]>('/api/projects') })
+
+export const useCompanies = (enabled = true) =>
+  useQuery({ queryKey: ['companies'], queryFn: () => get<Company[]>('/api/companies'), enabled })
 
 export const useCard = (key: string) =>
   useQuery({ queryKey: ['card', key], queryFn: () => get<CardDetail>(`/api/cards/${encodeURIComponent(key)}`), retry: false })
@@ -34,15 +51,19 @@ export const usePrices = () =>
   useQuery({ queryKey: ['prices'], queryFn: () => get<Price[]>('/api/prices') })
 
 // group: agent | card | session | day_agent | model | project. from/to: AAAA-MM-DD locais, [from, to).
-export const useTotals = (group: string, from?: string, to?: string, project?: number | null, exact = false) =>
+export const useTotals = (group: string, from?: string, to?: string, project?: number | null, exact = false, company?: number | 'none' | null) =>
   useQuery({
-    queryKey: ['usage', 'totals', group, from ?? '', to ?? '', project ?? null, exact],
+    queryKey: ['usage', 'totals', group, from ?? '', to ?? '', project ?? null, exact, project == null ? (company ?? null) : null],
     queryFn: () => {
       const q = new URLSearchParams({ group })
       if (from) q.set('from', from)
       if (to) q.set('to', to)
-      if (project != null) q.set('project', String(project))
-      if (project != null && exact) q.set('exact', '1')
+      if (project != null) {
+        q.set('project', String(project))
+        if (exact) q.set('exact', '1')
+      } else if (company != null) {
+        q.set('company', String(company))
+      }
       return get<Total[]>(`/api/usage/totals?${q}`)
     },
   })
@@ -71,18 +92,35 @@ export const useWorktreeDetail = (project: string, path: string) =>
   })
 
 // A hora relativa ("reinicia em…") muda sem evento: relê a cada minuto.
-export const usePlanLimits = (hours = 24) =>
-  useQuery({ queryKey: ['plan', hours], queryFn: () => get<PlanLimits>(`/api/plan-limits?hours=${hours}`), refetchInterval: 60000 })
-
-export const useContextTop = (from?: string, to?: string, project?: number | null, exact = false) =>
+export const usePlanLimits = (hours = 24, project?: number | null, exact = false, company?: number | 'none' | null) =>
   useQuery({
-    queryKey: ['context', 'top', from ?? '', to ?? '', project ?? null, exact],
+    queryKey: ['plan', hours, project ?? null, exact, project == null ? (company ?? null) : null],
+    queryFn: () => {
+      const q = new URLSearchParams({ hours: String(hours) })
+      if (project != null) {
+        q.set('project', String(project))
+        if (exact) q.set('exact', '1')
+      } else if (company != null) {
+        q.set('company', String(company))
+      }
+      return get<PlanLimits>(`/api/plan-limits?${q}`)
+    },
+    refetchInterval: 60000,
+  })
+
+export const useContextTop = (from?: string, to?: string, project?: number | null, exact = false, company?: number | 'none' | null) =>
+  useQuery({
+    queryKey: ['context', 'top', from ?? '', to ?? '', project ?? null, exact, project == null ? (company ?? null) : null],
     queryFn: () => {
       const q = new URLSearchParams()
       if (from) q.set('from', from)
       if (to) q.set('to', to)
-      if (project != null) q.set('project', String(project))
-      if (project != null && exact) q.set('exact', '1')
+      if (project != null) {
+        q.set('project', String(project))
+        if (exact) q.set('exact', '1')
+      } else if (company != null) {
+        q.set('company', String(company))
+      }
       return get<ContextTop>(`/api/context/top?${q}`)
     },
   })
@@ -116,15 +154,19 @@ export function useRtkApply() {
 
 // Chave própria: o kind usage atualiza a economia sem refazer o estado do RTK
 // (rtk --version) nem a prévia.
-export const useRtkSavings = (from?: string, to?: string, project?: number | null, exact = false) =>
+export const useRtkSavings = (from?: string, to?: string, project?: number | null, exact = false, company?: number | 'none' | null) =>
   useQuery({
-    queryKey: ['rtk-savings', from ?? '', to ?? '', project ?? null, exact],
+    queryKey: ['rtk-savings', from ?? '', to ?? '', project ?? null, exact, project == null ? (company ?? null) : null],
     queryFn: () => {
       const q = new URLSearchParams()
       if (from) q.set('from', from)
       if (to) q.set('to', to)
-      if (project != null) q.set('project', String(project))
-      if (project != null && exact) q.set('exact', '1')
+      if (project != null) {
+        q.set('project', String(project))
+        if (exact) q.set('exact', '1')
+      } else if (company != null) {
+        q.set('company', String(company))
+      }
       return get<RtkSavings>(`/api/rtk/savings?${q}`)
     },
   })

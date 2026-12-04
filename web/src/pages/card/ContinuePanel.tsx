@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, post } from '../../api/client'
 import { useAgents, usePrompts, useSettings } from '../../api/queries'
+import type { Company } from '../../api/types'
+import { isProviderAllowed } from '../../app/companyPolicy'
 import { agentInfo } from '../../ui/agents'
 import { ErrorLine, btnPrimary, h2, input, muted, panel } from './shared'
 
@@ -22,7 +24,7 @@ const LAUNCH_MODE_NAMES: Record<string, string> = {
 // escolhíveis); o padrão é `lastAgent` (agente da sessão mais recente do card),
 // ou o primeiro instalado. Sessão viva no card volta 409; a mensagem aparece em
 // linha com "Forçar mesmo assim", que reenvia com force.
-export function ContinuePanel({ cardKey, enabled = false, onTerminal, lastAgent }: { cardKey: string; enabled?: boolean; onTerminal?: (id: string) => void; lastAgent?: string }) {
+export function ContinuePanel({ cardKey, enabled = false, onTerminal, lastAgent, company }: { cardKey: string; enabled?: boolean; onTerminal?: (id: string) => void; lastAgent?: string; company?: Company | null }) {
   const qc = useQueryClient()
   const prompts = usePrompts()
   const settings = useSettings().data
@@ -30,8 +32,8 @@ export function ContinuePanel({ cardKey, enabled = false, onTerminal, lastAgent 
   const platformLabel = `Padrão da plataforma (${modeName ?? 'definido em Configuração'})`
   const agents = useAgents().data ?? []
   const [picked, setPicked] = useState<string | null>(null)
-  const found = (id?: string | null) => agents.some((a) => a.agent === id && a.detection.found)
-  const agent = found(picked) ? picked! : found(lastAgent) ? lastAgent! : agents.find((a) => a.detection.found)?.agent ?? ''
+  const found = (id?: string | null) => agents.some((a) => a.agent === id && a.detection.found && isProviderAllowed(a.agent, company))
+  const agent = found(picked) ? picked! : found(lastAgent) ? lastAgent! : agents.find((a) => a.detection.found && isProviderAllowed(a.agent, company))?.agent ?? ''
   const [mode, setMode] = useState(PLATFORM_MODE)
   const [slug, setSlug] = useState<string | null>(null)
   const list = prompts.data ?? []
@@ -65,7 +67,8 @@ export function ContinuePanel({ cardKey, enabled = false, onTerminal, lastAgent 
       <h2 id="cont-t" style={h2}>Continuar com outro agente</h2>
       <div role="radiogroup" aria-label="Agente" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {agents.map((d) => {
-          const a = { id: d.agent, enabled: d.detection.found }
+          const allowed = isProviderAllowed(d.agent, company)
+          const a = { id: d.agent, enabled: d.detection.found && allowed }
           const info = agentInfo(a.id)
           return (
             <button
@@ -79,7 +82,8 @@ export function ContinuePanel({ cardKey, enabled = false, onTerminal, lastAgent 
             >
               <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 3, background: info.color }} />
               <span>{info.name}</span>
-              {!a.enabled && <span style={muted}>não instalado</span>}
+              {!d.detection.found && <span style={muted}>não instalado</span>}
+              {d.detection.found && !allowed && company && <span style={muted}>não permitido em {company.name}</span>}
             </button>
           )
         })}

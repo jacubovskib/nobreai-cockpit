@@ -44,12 +44,12 @@ export function Analytics() {
   const money = (usd: number) => formatMoney(usd, cur)
   const amount = (usd: number) => formatAmount(usd, cur)
   const symbol = moneySymbol(cur)
-  const { projectId, ids, app } = useProjectFilter()
+  const { projectId, ids, app, companyId } = useProjectFilter()
   // "geral" é só o principal: o servidor expandiria o pai para a família sem exact.
   const exact = app === 'geral'
-  const dayAgent = useTotals('day_agent', from, to, projectId, exact)
-  const byAgent = useTotals('agent', from, to, projectId, exact)
-  const byCard = useTotals('card', from, to, projectId, exact)
+  const dayAgent = useTotals('day_agent', from, to, projectId, exact, companyId)
+  const byAgent = useTotals('agent', from, to, projectId, exact, companyId)
+  const byCard = useTotals('card', from, to, projectId, exact, companyId)
   const sessions = useSessions(200)
   const cards = useCards().data
 
@@ -276,8 +276,8 @@ export function Analytics() {
           </table>
         </div>
       </section>
-      <RtkSavings from={from} to={to} projectId={projectId} exact={exact} />
-      <ContextSection from={from} to={to} projectId={projectId} exact={exact} />
+      <RtkSavings from={from} to={to} projectId={projectId} exact={exact} companyId={companyId} />
+      <ContextSection from={from} to={to} projectId={projectId} exact={exact} companyId={companyId} />
       <p style={muted}>Custo calculado pela tabela de preços por modelo; em planos de assinatura, mostra o equivalente em API. Uso de modelo sem preço aparece como “sem preço”, nunca como zero.</p>
     </div>
   )

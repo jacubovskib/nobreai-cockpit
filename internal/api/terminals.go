@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
@@ -122,6 +123,31 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Cols > maxTermDim || in.Rows > maxTermDim {
 		writeError(w, http.StatusBadRequest, "tamanho de terminal inválido")
+		return
+	}
+	// Verifica se a empresa do projeto/card permite o provider pedido.
+	var targetProj *domain.Project
+	for _, k := range []string{in.CardKey, in.ResumeKey} {
+		if k == "" {
+			continue
+		}
+		if c, err := s.st.GetCard(k); err == nil {
+			if p, err := s.projectByID(c.ProjectID); err == nil && p != nil {
+				targetProj = p
+				break
+			}
+		}
+	}
+	if targetProj == nil {
+		if p, err := s.st.ProjectForPath(in.Dir); err == nil {
+			targetProj = p
+		}
+	}
+	if reason, err := s.checkProjectProvider(targetProj, in.Agent); err != nil {
+		writeStoreError(w, err, "")
+		return
+	} else if reason != "" {
+		writeError(w, http.StatusForbidden, reason)
 		return
 	}
 	path := s.sessionPATH(0)

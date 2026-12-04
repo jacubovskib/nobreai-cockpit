@@ -82,7 +82,7 @@ function Editor({ draft, scopes, submit, cancel, busy, submitLabel, requireDo }:
 
 export function Memories() {
   const qc = useQueryClient()
-  const { projectId, root, app } = useProjectFilter()
+  const { projectId, root, app, ids } = useProjectFilter()
   const projectsQ = useProjects()
   const projects = projectsQ.data ?? []
   // Raiz sem app escolhido: a lista inclui as memórias dos apps, marcadas com o nome.
@@ -109,7 +109,7 @@ export function Memories() {
   })
   const run = (f: () => Promise<unknown>, after?: () => void) => act.mutate(f, { onSuccess: after })
 
-  const all = memories.data ?? []
+  const all = (memories.data ?? []).filter((m) => projectId !== null || ids === null || m.project_id === null || ids.includes(m.project_id))
   const byStatus = (s: Memory['status']) => all.filter((m) => m.status === s)
   const queue = byStatus('candidata')
   const rank = (m: Memory) => (m.project_id === null ? 2 : m.project_id === projectId || projectId === null ? 0 : 1)

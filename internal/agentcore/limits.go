@@ -15,6 +15,9 @@ import (
 // Os limites são em dólares: o driver que mede o gasto em créditos
 // (SpendUnit) nunca é bloqueado nem mexe na pausa por limite do card.
 func (c *Core) toolBefore(sess domain.Session, ev Event) (Reply, error) {
+	if v := c.companyPolicyViolation(sess, ev); v != "" {
+		return Reply{Block: &Decision{Reason: v}}, nil
+	}
 	if !sess.FullCapture {
 		return Reply{}, nil
 	}

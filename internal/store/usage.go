@@ -237,7 +237,9 @@ func (s *Store) Totals(f TotalsFilter) ([]Total, error) {
 		case "session":
 			g.Key = r.SessionID
 		case "model":
-			g.Key = r.Model
+			// Agent é o primeiro agente visto com o modelo: a Configuração
+			// agrupa os preços por agente.
+			g.Key, g.Agent = r.Model, agent
 		case "project":
 			if projectID.Valid {
 				g.Key = strconv.FormatInt(projectID.Int64, 10)

@@ -279,6 +279,7 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 		Path       string `json:"path"`
 		BaseBranch string `json:"base_branch"`
 		ParentID   *int64 `json:"parent_id"`
+		CompanyID  *int64 `json:"company_id"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -294,7 +295,15 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 			writeProjectError(w, err, "")
 			return
 		}
-		s.publish("config")
+		if in.CompanyID != nil {
+			if err := s.st.SetProjectCompany(p.ID, in.CompanyID); err != nil {
+				_ = s.st.DeleteProject(p.ID)
+				writeCompanyError(w, err)
+				return
+			}
+			p.CompanyID = in.CompanyID
+		}
+		s.publish("config", "companies")
 		writeJSON(w, http.StatusCreated, struct {
 			domain.Project
 			Reassigned  int                     `json:"reassigned"`
@@ -361,6 +370,14 @@ func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 		p, moved, err = s.st.CreateChild(in.Name, in.Path, *in.ParentID)
 	default:
 		p, err = s.st.CreateProject(in.Name, in.Path)
+		if err == nil && in.CompanyID != nil {
+			if cerr := s.st.SetProjectCompany(p.ID, in.CompanyID); cerr != nil {
+				_ = s.st.DeleteProject(p.ID)
+				writeCompanyError(w, cerr)
+				return
+			}
+			p.CompanyID = in.CompanyID
+		}
 	}
 	if err != nil {
 		writeProjectError(w, err, "projeto pai não encontrado")
@@ -468,6 +485,11 @@ func (s *server) patchProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	oldBase, oldPath, oldParent, oldCapture := p.BaseBranch, p.Path, p.ParentID, p.Capture
+	var oldCompany *int64
+	if p.CompanyID != nil {
+		v := *p.CompanyID
+		oldCompany = &v
+	}
 	repo, err := s.st.RepoProject(*p)
 	if err != nil {
 		writeStoreError(w, err, "")
@@ -479,7 +501,8 @@ func (s *server) patchProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.ID = id
-	p.ParentID = oldParent // o pai muda só por "parent_id", abaixo
+	p.ParentID = oldParent   // o pai muda só por "parent_id", abaixo
+	p.CompanyID = oldCompany // a empresa muda só por "company_id", abaixo
 	if isApp {
 		if p.BaseBranch != oldBase {
 			writeError(w, http.StatusBadRequest, "a base de um app é a do projeto principal "+repo.Name)
@@ -512,6 +535,15 @@ func (s *server) patchProject(w http.ResponseWriter, r *http.Request) {
 		}
 		setParent = (newParent == nil) != (oldParent == nil) || (newParent != nil && *newParent != *oldParent)
 	}
+	var newCompany *int64
+	setCompany := false
+	if raw, has := fields["company_id"]; has {
+		if err := json.Unmarshal(raw, &newCompany); err != nil {
+			writeError(w, http.StatusBadRequest, "company_id inválido")
+			return
+		}
+		setCompany = (newCompany == nil) != (oldCompany == nil) || (newCompany != nil && *newCompany != *oldCompany)
+	}
 	if err := s.st.UpdateProject(*p); err != nil {
 		writeProjectError(w, err, "projeto não encontrado")
 		return
@@ -522,6 +554,19 @@ func (s *server) patchProject(w http.ResponseWriter, r *http.Request) {
 			writeProjectError(w, err, "projeto pai não encontrado")
 			return
 		}
+	}
+	if setCompany && !(setParent && newParent != nil) {
+		if err := s.st.SetProjectCompany(id, newCompany); err != nil {
+			if errors.Is(err, store.ErrFamily) {
+				writeProjectError(w, err, "projeto não encontrado")
+			} else {
+				writeCompanyError(w, err)
+			}
+			return
+		}
+	}
+	if setCompany || setParent {
+		s.RefreshAccountMap()
 	}
 	fresh, err := s.projectByID(id)
 	if err != nil || fresh == nil {

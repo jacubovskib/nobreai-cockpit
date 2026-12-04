@@ -229,6 +229,13 @@ func run(dbPath string, seedDemo bool) error {
 		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Asker: asker, Now: time.Now, Logf: log.Printf,
 			AllowLoopbackHTTP: loopbackHTTP}
 	}
+	var refreshPlan func(context.Context) error
+	if !seedDemo {
+		refreshPlan = func(ctx context.Context) error {
+			_, err := agyAdapter.FetchQuota(ctx)
+			return err
+		}
+	}
 	handler := api.New(st, api.Deps{
 		Team:        apiTeam,
 		Integration: integ,
@@ -238,6 +245,7 @@ func run(dbPath string, seedDemo bool) error {
 		Launcher:    launch.Exec{},
 		Hub:         hub,
 		AccountMap:  accounts.DefaultMapPath(),
+		RefreshPlan: refreshPlan,
 		NobreBinary: claudeAdapter.NobreBinary,
 		InstallAccount: func(dir string) error {
 			bin := claudeAdapter.NobreBinary()
@@ -333,6 +341,14 @@ func run(dbPath string, seedDemo bool) error {
 			sweeper.Run(ctx)
 		}()
 		defer func() { stop(); <-sweepDone }()
+	}
+	if !seedDemo {
+		agyQuotaDone := make(chan struct{})
+		go func() {
+			defer close(agyQuotaDone)
+			agyAdapter.RunQuotaPoller(ctx, 5*time.Minute)
+		}()
+		defer func() { stop(); <-agyQuotaDone }()
 	}
 	go monitor.Sampler.Run(ctx, 5*time.Second)
 	go monitor.Meter.Run(ctx)

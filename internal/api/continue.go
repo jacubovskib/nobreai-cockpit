@@ -221,6 +221,13 @@ func (s *server) prepareContinue(w http.ResponseWriter, key string, in continueI
 		writeError(w, http.StatusConflict, "o card não tem um projeto com diretório definido")
 		return none, false
 	}
+	if reason, err := s.checkProjectProvider(p, in.Agent); err != nil {
+		writeStoreError(w, err, "")
+		return none, false
+	} else if reason != "" {
+		writeError(w, http.StatusForbidden, reason)
+		return none, false
+	}
 	if checkLive && !in.Force {
 		live, err := s.st.HasLiveSession(c.ID)
 		if err != nil {

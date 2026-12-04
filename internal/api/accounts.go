@@ -82,11 +82,28 @@ func (s *server) rewriteAccountMap(r accounts.Registry) {
 	s.writeMap(r, ps)
 }
 
-func (s *server) writeMap(r accounts.Registry, ps []domain.Project) {
+func (s *server) projectAccountRefs(ps []domain.Project) []accounts.ProjectRef {
+	companyAcc := map[int64]string{}
+	if cs, err := s.st.ListCompanies(); err == nil {
+		for _, c := range cs {
+			if c.ClaudeAccount != "" {
+				companyAcc[c.ID] = c.ClaudeAccount
+			}
+		}
+	}
 	refs := make([]accounts.ProjectRef, 0, len(ps))
 	for _, p := range ps {
-		refs = append(refs, accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path})
+		acc := ""
+		if p.CompanyID != nil {
+			acc = companyAcc[*p.CompanyID]
+		}
+		refs = append(refs, accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path, CompanyAccount: acc})
 	}
+	return refs
+}
+
+func (s *server) writeMap(r accounts.Registry, ps []domain.Project) {
+	refs := s.projectAccountRefs(ps)
 	if err := accounts.WriteMap(s.deps.AccountMap, r.Entries(refs)); err != nil {
 		log.Printf("contas: gravar %s: %v", s.deps.AccountMap, err)
 	}
@@ -380,12 +397,21 @@ func (s *server) accountLogin(w http.ResponseWriter, r *http.Request) {
 func (s *server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	accountsMu.Lock()
 	defer accountsMu.Unlock()
+	name := r.PathValue("name")
+	if cs, err := s.st.ListCompanies(); err == nil {
+		for _, c := range cs {
+			if c.ClaudeAccount == name {
+				writeError(w, http.StatusConflict, "a conta está ligada à empresa "+c.Name+"; troque a conta dela antes de remover")
+				return
+			}
+		}
+	}
 	reg, err := s.loadRegistry()
 	if err != nil {
 		writeStoreError(w, err, "")
 		return
 	}
-	acc, err := reg.Remove(r.PathValue("name"))
+	acc, err := reg.Remove(name)
 	if err != nil {
 		writeError(w, accountErrCode(err), err.Error())
 		return

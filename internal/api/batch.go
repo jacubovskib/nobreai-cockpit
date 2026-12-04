@@ -40,7 +40,8 @@ func cleanBatchPath(p string) (string, string) {
 func (s *server) batchProjects(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		batchItem
-		Children []batchItem `json:"children"`
+		CompanyID *int64      `json:"company_id"`
+		Children  []batchItem `json:"children"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -69,7 +70,7 @@ func (s *server) batchProjects(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "")
 		return
 	}
-	parent := domain.Project{Name: strings.TrimSpace(in.Name), Path: path, Kind: "repo"}
+	parent := domain.Project{Name: strings.TrimSpace(in.Name), Path: path, Kind: "repo", CompanyID: in.CompanyID}
 	if parent.Name == "" {
 		parent.Name = filepath.Base(path)
 	}
@@ -87,8 +88,11 @@ func (s *server) batchProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	p, kids, moved, err := s.addFamily(parent, specs, created)
 	if err != nil {
-		writeProjectError(w, err, "projeto não encontrado")
+		writeProjectError(w, err, "projeto ou empresa não encontrado")
 		return
+	}
+	if created && parent.CompanyID != nil {
+		s.RefreshAccountMap()
 	}
 	status := http.StatusOK
 	if created {

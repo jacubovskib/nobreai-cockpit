@@ -207,11 +207,27 @@ func (c *Core) apply(sess domain.Session, ev Event) (Reply, error) {
 	switch ev.Kind {
 	case Started:
 		c.Event(sess.ID, domain.EvSessionStart, map[string]any{"source": ev.Source}, ev.At)
-		return c.sessionStart(sess, ev)
+		r, err := c.sessionStart(sess, ev)
+		if v := c.companyPolicyViolation(sess, ev); v != "" {
+			r.Context = append([]string{v}, r.Context...)
+		}
+		return r, err
 	case Prompt:
 		// O prompt abre o turno do agente, com ou sem captura completa.
 		if err := c.st.TurnStart(sess.ID, ev.At); err != nil {
 			log.Printf("sessão %s: abrir turno: %v", sess.ID, err)
+		}
+		if v := c.companyPolicyViolation(sess, ev); v != "" {
+			if c.d.Name() == "claude" {
+				return Reply{HoldTurn: &Decision{Reason: v}}, nil
+			}
+			r := Reply{Context: []string{v, c.promptNote(sess, ev), c.noticeText(sess, ev), c.ContextWarning(sess, ev)}}
+			if sess.FullCapture {
+				c.Event(sess.ID, domain.EvPrompt, map[string]any{"text": ev.Prompt}, ev.At)
+			} else {
+				c.publish("sessions")
+			}
+			return r, nil
 		}
 		r := Reply{Context: []string{c.promptNote(sess, ev), c.noticeText(sess, ev), c.ContextWarning(sess, ev)}}
 		if sess.FullCapture {

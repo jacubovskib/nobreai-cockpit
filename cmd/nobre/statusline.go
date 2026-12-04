@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/client"
 )
 
@@ -23,9 +24,12 @@ const (
 )
 
 // statuslineJSON é a parte do JSON da status line que interessa ao Cockpit.
+// ConfigDir vem do CLAUDE_CONFIG_DIR herdado do processo do Claude Code (vazio
+// = conta padrão do ~/.claude).
 type statuslineJSON struct {
 	SessionID  string          `json:"session_id"`
 	RateLimits json.RawMessage `json:"rate_limits"`
+	ConfigDir  string          `json:"config_dir,omitempty"`
 }
 
 type statuslineWindow struct {
@@ -80,6 +84,9 @@ func (c *cli) statusline(args []string) (code int) {
 	}
 	if !parsed {
 		return 0
+	}
+	if c.getenv != nil {
+		sl.ConfigDir = strings.TrimSpace(c.getenv(accounts.EnvVar))
 	}
 	payload, err := json.Marshal(sl)
 	if err != nil {

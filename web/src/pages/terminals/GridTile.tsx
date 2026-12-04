@@ -5,6 +5,7 @@ import type { Project } from '../../api/types'
 import { useWithProject } from '../../app/project'
 import { ProjectTag } from '../../ui/ProjectTag'
 import { agentInfo } from '../../ui/agents'
+import { AgentIcon } from '../../ui/AgentIcon'
 import { LazyTerminalView } from '../../ui/LazyTerminalView'
 import type { Status, TerminalHandle } from '../../ui/TerminalView'
 import { minutesSince } from '../boardModel'
@@ -169,7 +170,7 @@ function GridTileView(p: GridTileProps) {
         <span aria-hidden="true" title="Arrastar para reordenar" style={{ cursor: 'grab', color: 'var(--text-2)' }}>⠿</span>
         {title && <span style={{ fontWeight: 700 }}>{title}</span>}
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-          <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agent.color} /></svg>
+          <AgentIcon agent={t.agent} />
           {agent.name}
         </span>
         {card

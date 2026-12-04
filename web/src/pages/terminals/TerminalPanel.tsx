@@ -5,6 +5,7 @@ import type { Project } from '../../api/types'
 import { useWithProject } from '../../app/project'
 import { ProjectTag } from '../../ui/ProjectTag'
 import { agentInfo } from '../../ui/agents'
+import { AgentIcon } from '../../ui/AgentIcon'
 import { LazyTerminalView } from '../../ui/LazyTerminalView'
 import type { Status } from '../../ui/TerminalView'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
@@ -240,7 +241,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
       >
         <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-            <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agent.color} /></svg>
+            <AgentIcon agent={t.agent} />
             {/* Sem título do usuário o rótulo repetiria o card do link ao lado. */}
             {customTitle(t) ? cur.label : agent.name}
           </span>
@@ -267,7 +268,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
                   onClick={() => onActivate(x.t.id)}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 28, padding: '0 4px 0 8px', border: 0, background: 'transparent', font: 'inherit', cursor: 'pointer', color: off ? 'var(--text-2)' : 'var(--text)' }}
                 >
-                  <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="4" fill={agentInfo(x.t.agent).color} /></svg>
+                  <AgentIcon agent={x.t.agent} size={12} />
                   <span style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.label}</span>
                   {off && <>{' '}<span style={{ fontSize: 12 }}>encerrado</span></>}
                 </button>

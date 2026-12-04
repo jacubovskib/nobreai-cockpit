@@ -61,6 +61,36 @@ func TestStatuslinePostsLimitsAfterWritingStdout(t *testing.T) {
 	}
 }
 
+func TestStatuslineSendsClaudeConfigDir(t *testing.T) {
+	var got atomic.Value
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got.Store(string(b))
+		w.WriteHeader(204)
+	})
+	var out bytes.Buffer
+	c := &cli{in: strings.NewReader(slJSON), out: &out, err: io.Discard,
+		getenv: func(k string) string {
+			switch k {
+			case "NOBRE_ADDR":
+				return addr
+			case "CLAUDE_CONFIG_DIR":
+				return "/home/u/.nobre/contas/bravonix"
+			}
+			return ""
+		}}
+	if code := c.run([]string{"statusline"}); code != 0 {
+		t.Fatal(code)
+	}
+	want := `{"session_id":"s1","rate_limits":{"five_hour":{"used_percentage":23.4,"resets_at":1790000000},"seven_day":{"used_percentage":41.6,"resets_at":1790500000}},"config_dir":"/home/u/.nobre/contas/bravonix"}`
+	if got.Load() != want {
+		t.Fatalf("POST = %v, quero %s", got.Load(), want)
+	}
+	if out.String() != slJSON {
+		t.Fatalf("stdout alterado: %q", out.String())
+	}
+}
+
 func TestStatuslineNoRateLimitsNoPost(t *testing.T) {
 	addr := fake(t, func(w http.ResponseWriter, r *http.Request) { t.Error("não deveria postar") })
 	for _, in := range []string{`{"session_id":"s"}`, `{"rate_limits":null}`, `não é json`, ``} {

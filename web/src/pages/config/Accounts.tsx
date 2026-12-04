@@ -1,7 +1,7 @@
 import { useEffect, useState, type ComponentType, type CSSProperties } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { del, get, post, put } from '../../api/client'
-import type { Project } from '../../api/types'
+import type { Company, Project } from '../../api/types'
 import { TerminalView } from '../../ui/TerminalView'
 import { ErrorLine, btn, btnPrimary, input, muted, panel, td, th, thead } from '../card/shared'
 
@@ -28,7 +28,7 @@ const statusText = (s: AccountStatus | null) =>
 
 type TermProps = { id: string; fitOnOpen?: boolean; autoFocus?: boolean }
 
-export function ClaudeAccounts({ projects, Term = TerminalView as ComponentType<TermProps> }: { projects: Project[]; Term?: ComponentType<TermProps> }) {
+export function ClaudeAccounts({ projects, companies = [], Term = TerminalView as ComponentType<TermProps> }: { projects: Project[]; companies?: Company[]; Term?: ComponentType<TermProps> }) {
   const qc = useQueryClient()
   const list = useAccounts()
   const [adding, setAdding] = useState(false)
@@ -77,7 +77,7 @@ export function ClaudeAccounts({ projects, Term = TerminalView as ComponentType<
         <AddAccount data={data} onCancel={() => setAdding(false)} onCreated={(name, id) => { setAdding(false); refresh(); if (id) setLogin({ name, id }) }} />
       )}
       {login && <LoginBox name={login.name} id={login.id} Term={Term} onDone={() => { setLogin(null); refresh() }} />}
-      {data && data.managed && data.accounts.length > 1 && <ProjectAccounts projects={projects} data={data} />}
+      {data && data.managed && data.accounts.length > 1 && <ProjectAccounts projects={projects} companies={companies} data={data} />}
       {data && data.accounts.length > 1 && <ShellHook />}
     </section>
   )
@@ -194,21 +194,27 @@ export function LoginBox({ name, id, Term, onDone }: { name: string; id: string;
   )
 }
 
-function ProjectAccounts({ projects, data }: { projects: Project[]; data: AccountsResp }) {
+function ProjectAccounts({ projects, companies = [], data }: { projects: Project[]; companies?: Company[]; data: AccountsResp }) {
   const qc = useQueryClient()
   const link = useMutation({
     mutationFn: ({ id, account }: { id: number; account: string }) => put<void>(`/api/projects/${id}/account`, { account }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['accounts'] }),
+    onSuccess: () => Promise.all([
+      qc.invalidateQueries({ queryKey: ['accounts'] }),
+      qc.invalidateQueries({ queryKey: ['plan'] }),
+      qc.invalidateQueries({ queryKey: ['overview'] }),
+    ]),
   })
   const own = data.projects ?? {}
   const byId = new Map(projects.map((p) => [p.id, p]))
+  const compById = new Map(companies.map((c) => [c.id, c]))
   const defaultName = data.accounts.find((a) => a.default)?.name ?? ''
   const effective = (p: Project): string => {
     for (let cur: Project | undefined = p, n = 0; cur && n < 50; cur = cur.parent_id ? byId.get(cur.parent_id) : undefined, n++) {
       const a = own[String(cur.id)]
       if (a) return a
     }
-    return defaultName
+    const compAcc = p.company_id != null ? compById.get(p.company_id)?.claude_account : ''
+    return compAcc || defaultName
   }
   const rows = projects.filter((p) => p.path)
   return (
@@ -218,7 +224,12 @@ function ProjectAccounts({ projects, data }: { projects: Project[]; data: Accoun
         <tbody>
           {rows.map((p) => {
             const parent = p.parent_id ? byId.get(p.parent_id) : undefined
-            const inherit = parent ? `herda (${effective(parent)})` : `padrão (${defaultName})`
+            const comp = p.company_id != null ? compById.get(p.company_id) : undefined
+            const inherit = parent
+              ? `herda (${effective(parent)})`
+              : comp?.claude_account
+                ? `empresa ${comp.name} (${comp.claude_account})`
+                : `padrão (${defaultName})`
             return (
               <tr key={p.id} style={{ borderTop: '1px solid var(--border)' }}>
                 <td style={td}>{parent ? '↳ ' : ''}{p.name}</td>

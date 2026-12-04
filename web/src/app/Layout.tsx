@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
-import { useHealth, useProjects, useSettings } from '../api/queries'
-import type { Project } from '../api/types'
+import { useCompanies, useHealth, useProjects, useSettings } from '../api/queries'
+import type { Company, Project } from '../api/types'
 import { useProjectFilter, withProject } from './project'
 import { useStream } from '../api/useStream'
 import { CurrencyContext } from '../ui/currency'
@@ -13,8 +13,8 @@ const svgProps = {
 
 const NAV: { to: string; label: string; end?: boolean; icon: ReactNode }[] = [
   {
-    to: '/', label: 'Sala de controle', end: true,
-    icon: <svg {...svgProps}><circle cx="12" cy="12" r="9" /><path d="M12 12 L16.5 7.5" /><path d="M12 3v2M21 12h-2M12 21v-2M3 12h2" /></svg>,
+    to: '/', label: 'Overview', end: true,
+    icon: <svg {...svgProps}><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>,
   },
   {
     to: '/board', label: 'Board',
@@ -97,7 +97,12 @@ export function Layout() {
   const settings = useSettings()
   // Toda tela abaixo mostra custo na moeda configurada (Money/useMoney).
   const projects = useProjects()
-  const { root, app, setProjectId, setApp } = useProjectFilter()
+  const companiesQ = useCompanies()
+  const companies = Array.isArray(companiesQ.data)
+    ? companiesQ.data.filter((c): c is Company => c != null && typeof c.id === 'number' && Array.isArray(c.allowed_providers))
+    : []
+  const { companyId, visibleProjects, root, app, setCompanyId, setProjectId, setApp } = useProjectFilter()
+  const hasLoose = (projects.data ?? []).some((p) => p.parent_id == null && p.company_id == null)
   const children = root ? (projects.data ?? []).filter((p) => p.parent_id === root.id).sort((a, b) => a.name.localeCompare(b.name)) : []
   const currency = { currency: settings.data?.currency, rate: settings.data?.brl_rate }
   return (
@@ -116,6 +121,23 @@ export function Layout() {
           </div>
         </div>
         <div style={{ padding: '0 12px 12px' }}>
+          {companies.length > 0 && (
+            <select
+              aria-label="Empresa"
+              value={companyId === null ? '' : String(companyId)}
+              onChange={(e) => {
+                const v = e.target.value
+                setCompanyId(v === '' ? null : v === 'none' ? 'none' : Number(v))
+              }}
+              style={{ ...selectStyle, marginBottom: 8 }}
+            >
+              <option value="">Todas as empresas</option>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+              {hasLoose && <option value="none">Sem empresa</option>}
+            </select>
+          )}
           <select
             aria-label="Projeto"
             value={root?.id ?? ''}
@@ -123,7 +145,7 @@ export function Layout() {
             style={selectStyle}
           >
             <option value="">Todos os projetos</option>
-            {rootProjects(projects.data ?? []).map((p) => (
+            {rootProjects(visibleProjects).map((p) => (
               <option key={p.id} value={p.id}>{p.name}</option>
             ))}
           </select>
@@ -144,7 +166,7 @@ export function Layout() {
         </div>
         <div className="nav">
           {NAV.map((n) => (
-            <NavLink key={n.to} to={withProject(n.to, root ? root.id : null, app)} end={n.end} className={({ isActive }) => (isActive ? 'active' : '')}>
+            <NavLink key={n.to} to={withProject(n.to, root ? root.id : null, app, companyId)} end={n.end} className={({ isActive }) => (isActive ? 'active' : '')}>
               {n.icon}
               {n.label}
             </NavLink>

@@ -176,6 +176,19 @@ describe('ControlRoom', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Nova tarefa' }))
     expect(await screen.findByRole('link', { name: 'Cadastre um projeto em Configuração' })).toHaveAttribute('href', '/config')
   })
+
+  it('mostra título Overview, esconde Sessões sem card quando vazio e recolhe Eventos dos hooks', async () => {
+    const ev = { id: 1, session_id: 's1', card_id: null, kind: 'file_edit', data: { path: 'cmd/main.go' }, at: new Date().toISOString() }
+    mock({ '/api/overview': { ...overview, alerts: [], no_card: [], events: [ev] }, '/api/settings': {} })
+    wrap(<ControlRoom />)
+    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Sessões sem card' })).not.toBeInTheDocument()
+    const toggle = screen.getByRole('button', { name: 'Mostrar eventos' })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Ocultar eventos' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('cmd/main.go')).toBeInTheDocument()
+  })
 })
 
 describe('Board', () => {

@@ -35,8 +35,8 @@ type querier interface {
 
 func getProjectTx(q querier, id int64) (domain.Project, error) {
 	var p domain.Project
-	err := q.QueryRow(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, kind FROM projects WHERE id=?`, id).
-		Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.Kind)
+	err := q.QueryRow(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, company_id, kind FROM projects WHERE id=?`, id).
+		Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.CompanyID, &p.Kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -44,7 +44,7 @@ func getProjectTx(q querier, id int64) (domain.Project, error) {
 }
 
 func childrenTx(q querier, id int64) ([]domain.Project, error) {
-	rows, err := q.Query(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, kind FROM projects WHERE parent_id=? ORDER BY id`, id)
+	rows, err := q.Query(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, company_id, kind FROM projects WHERE parent_id=? ORDER BY id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func childrenTx(q querier, id int64) ([]domain.Project, error) {
 	var out []domain.Project
 	for rows.Next() {
 		var p domain.Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.Kind); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.CompanyID, &p.Kind); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -233,12 +233,12 @@ func (s *Store) CreateChild(name, path string, parentID int64) (domain.Project, 
 	if err != nil {
 		return domain.Project{}, Moved{}, err
 	}
-	child := domain.Project{Name: name, Path: path, Capture: parent.Capture, ParentID: &parentID}
+	child := domain.Project{Name: name, Path: path, Capture: parent.Capture, ParentID: &parentID, CompanyID: parent.CompanyID}
 	if err := checkAttach(tx, child, parent); err != nil {
 		return domain.Project{}, Moved{}, err
 	}
-	res, err := tx.Exec(`INSERT INTO projects(name, path, capture, parent_id) VALUES (?, ?, ?, ?)`,
-		name, path, parent.Capture, parentID)
+	res, err := tx.Exec(`INSERT INTO projects(name, path, capture, parent_id, company_id) VALUES (?, ?, ?, ?, ?)`,
+		name, path, parent.Capture, parentID, parent.CompanyID)
 	if err != nil {
 		return domain.Project{}, Moved{}, fmt.Errorf("criar projeto: %w", err)
 	}
@@ -281,7 +281,7 @@ func (s *Store) SetParent(id int64, parentID *int64) (Moved, error) {
 	if err := checkAttach(tx, child, parent); err != nil {
 		return Moved{}, err
 	}
-	if _, err := tx.Exec(`UPDATE projects SET parent_id=?, capture=? WHERE id=?`, parent.ID, parent.Capture, id); err != nil {
+	if _, err := tx.Exec(`UPDATE projects SET parent_id=?, capture=?, company_id=? WHERE id=?`, parent.ID, parent.Capture, parent.CompanyID, id); err != nil {
 		return Moved{}, err
 	}
 	m, err := moveHistory(tx, parent, child)
@@ -447,9 +447,9 @@ func projectAtTx(q querier, path string) (*domain.Project, error) {
 	return &p, err
 }
 
-func insertProjectTx(q querier, name, path, kind string, capture bool, parentID *int64) (domain.Project, error) {
-	res, err := q.Exec(`INSERT INTO projects(name, path, kind, capture, parent_id) VALUES (?, NULLIF(?, ''), ?, ?, ?)`,
-		name, path, kind, capture, parentID)
+func insertProjectTx(q querier, name, path, kind string, capture bool, parentID, companyID *int64) (domain.Project, error) {
+	res, err := q.Exec(`INSERT INTO projects(name, path, kind, capture, parent_id, company_id) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?)`,
+		name, path, kind, capture, parentID, companyID)
 	if err != nil {
 		return domain.Project{}, fmt.Errorf("criar projeto: %w", err)
 	}
@@ -478,16 +478,23 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 		if parent, err = getProjectTx(tx, parent.ID); err != nil {
 			return domain.Project{}, nil, total, err
 		}
-	} else if parent.IsGroup() {
-		path, err := checkGroupFolder(tx, parent.Path, 0)
-		if err != nil {
+	} else {
+		if parent.CompanyID != nil {
+			if err := checkCompanyExistsTx(tx, *parent.CompanyID); err != nil {
+				return domain.Project{}, nil, total, err
+			}
+		}
+		if parent.IsGroup() {
+			path, err := checkGroupFolder(tx, parent.Path, 0)
+			if err != nil {
+				return domain.Project{}, nil, total, err
+			}
+			if parent, err = insertProjectTx(tx, parent.Name, path, "group", true, nil, parent.CompanyID); err != nil {
+				return domain.Project{}, nil, total, err
+			}
+		} else if parent, err = insertProjectTx(tx, parent.Name, parent.Path, "repo", true, nil, parent.CompanyID); err != nil {
 			return domain.Project{}, nil, total, err
 		}
-		if parent, err = insertProjectTx(tx, parent.Name, path, "group", true, nil); err != nil {
-			return domain.Project{}, nil, total, err
-		}
-	} else if parent, err = insertProjectTx(tx, parent.Name, parent.Path, "repo", true, nil); err != nil {
-		return domain.Project{}, nil, total, err
 	}
 	kids := make([]domain.Project, 0, len(children))
 	for _, c := range children {
@@ -507,7 +514,7 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 			if err := checkAttach(tx, child, parent); err != nil {
 				return domain.Project{}, nil, total, err
 			}
-			if child, err = insertProjectTx(tx, c.Name, c.Path, "repo", parent.Capture, &parent.ID); err != nil {
+			if child, err = insertProjectTx(tx, c.Name, c.Path, "repo", parent.Capture, &parent.ID, parent.CompanyID); err != nil {
 				return domain.Project{}, nil, total, err
 			}
 			m, err := moveHistory(tx, parent, child)
@@ -538,7 +545,7 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 			} else if err != nil {
 				return domain.Project{}, nil, total, err
 			}
-			if _, err := tx.Exec(`UPDATE projects SET parent_id=?, capture=? WHERE id=?`, parent.ID, parent.Capture, cur.ID); err != nil {
+			if _, err := tx.Exec(`UPDATE projects SET parent_id=?, capture=?, company_id=? WHERE id=?`, parent.ID, parent.Capture, parent.CompanyID, cur.ID); err != nil {
 				return domain.Project{}, nil, total, err
 			}
 			m, err := moveHistory(tx, parent, *cur)
@@ -547,7 +554,7 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 			}
 			total.Sessions += m.Sessions
 			total.Cards += m.Cards
-			cur.ParentID, cur.Capture = &parent.ID, parent.Capture
+			cur.ParentID, cur.Capture, cur.CompanyID = &parent.ID, parent.Capture, parent.CompanyID
 			kids = append(kids, *cur)
 		}
 	}

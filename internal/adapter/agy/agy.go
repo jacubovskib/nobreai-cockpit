@@ -38,6 +38,13 @@ type Adapter struct {
 	retries  []time.Duration
 	quit     chan struct{}
 	quitOnce sync.Once
+
+	// quotaMu serializa a coleta de cota (`agy usage --json`) e protege
+	// lastQuotaAt e quotaActive; runUsage pode ser substituído nos testes.
+	quotaMu     sync.Mutex
+	quotaActive bool
+	lastQuotaAt time.Time
+	runUsage    func(ctx context.Context, bin string) ([]byte, error)
 }
 
 var (

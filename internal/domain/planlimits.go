@@ -14,9 +14,16 @@ type PlanWindow struct {
 	ResetsAt *time.Time
 }
 
-// PlanReading é o que a status line informou numa sessão; janela nil = ausente.
+// PlanReading é a leitura de limites do plano (status line do Claude ou
+// `agy usage` do Antigravity); janela nil = ausente.
+// Agent vazio equivale a "claude". Account é a pasta da conta no Claude (vazio
+// = conta padrão ~/.claude). Group identifica o grupo de modelos (ex.:
+// "Gemini Models" no Antigravity; vazio no Claude).
 type PlanReading struct {
 	SessionID          string
+	Agent              string
+	Account            string
+	Group              string
 	At                 time.Time
 	FiveHour, SevenDay *PlanWindow
 }

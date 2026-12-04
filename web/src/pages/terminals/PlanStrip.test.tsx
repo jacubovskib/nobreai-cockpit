@@ -79,4 +79,73 @@ describe('PlanStrip', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(container.firstChild).toBeNull()
   })
+  it('com projectId consulta o projeto e mostra o nome da conta', async () => {
+    mock({
+      '/api/plan-limits?hours=24&project=5': {
+        ...plan(win(12), win(5)),
+        account: 'bravonix',
+        accounts: [{ name: 'bravonix', default: false, five_hour: win(12), seven_day: win(5), history: { five_hour: null, seven_day: null } }],
+      },
+      '/api/overview': overview(0),
+    })
+    wrap(<PlanStrip simple={false} hasKiro={false} projectId={5} />)
+    const strip = await screen.findByRole('region', { name: 'Uso do plano' })
+    expect(within(strip).getByText('Claude · bravonix')).toBeInTheDocument()
+    expect(within(strip).getByRole('meter', { name: 'Sessão de 5 h: 12% usado' })).toBeInTheDocument()
+  })
+  it('com projectId e conta sem leitura ainda mostra sem leitura ainda em vez de outra conta', async () => {
+    mock({
+      '/api/plan-limits?hours=24&project=5': {
+        ...plan(null, null),
+        account: 'bravonix',
+        accounts: [{ name: 'bravonix', default: false, five_hour: null, seven_day: null, history: { five_hour: null, seven_day: null } }],
+      },
+      '/api/overview': overview(0),
+    })
+    wrap(<PlanStrip simple={false} hasKiro={false} projectId={5} />)
+    const strip = await screen.findByRole('region', { name: 'Uso do plano' })
+    expect(within(strip).getByText('Claude · bravonix')).toBeInTheDocument()
+    expect(within(strip).getByText('sem leitura ainda')).toBeInTheDocument()
+  })
+  it('múltiplas contas em Todos: mostra um cartão por conta', async () => {
+    mock({
+      [PLAN]: {
+        ...plan(win(85), win(92)),
+        account: 'nobretech',
+        accounts: [
+          { name: 'nobretech', default: true, five_hour: win(85), seven_day: win(92), history: { five_hour: null, seven_day: null } },
+          { name: 'bravonix', default: false, five_hour: win(12), seven_day: win(5), history: { five_hour: null, seven_day: null } },
+        ],
+      },
+      '/api/overview': overview(0),
+    })
+    wrap(<PlanStrip simple={false} hasKiro={false} />)
+    const strip = await screen.findByRole('region', { name: 'Uso do plano' })
+    expect(within(strip).getByText('Claude · nobretech')).toBeInTheDocument()
+    expect(within(strip).getByText('Claude · bravonix')).toBeInTheDocument()
+    expect(within(strip).getByRole('meter', { name: 'nobretech · Sessão de 5 h: 85% usado' })).toBeInTheDocument()
+    expect(within(strip).getByRole('meter', { name: 'bravonix · Sessão de 5 h: 12% usado' })).toBeInTheDocument()
+  })
+  it('mostra cota do Antigravity no modo detalhado e no modo simples', async () => {
+    mock({
+      [PLAN]: {
+        ...plan(null, null),
+        accounts: [],
+        providers: [
+          { agent: 'agy', group: 'Gemini Models', five_hour: win(66), seven_day: win(17), history: { five_hour: null, seven_day: null } },
+          { agent: 'agy', group: 'Claude and GPT models', five_hour: win(0), seven_day: win(0), history: { five_hour: null, seven_day: null } },
+        ],
+      },
+      '/api/overview': overview(0),
+    })
+    const { unmount } = wrap(<PlanStrip simple={false} hasKiro={false} />)
+    const strip = await screen.findByRole('region', { name: 'Uso do plano' })
+    expect(within(strip).getByText('Antigravity · Gemini Models')).toBeInTheDocument()
+    expect(within(strip).getByRole('meter', { name: 'Antigravity · Gemini Models · Sessão de 5 h: 66% usado' })).toBeInTheDocument()
+    unmount()
+
+    wrap(<PlanStrip simple hasKiro={false} />)
+    expect(await screen.findByText('Antigravity (Gemini Models) 5 h 66% · sem 17%')).toHaveAttribute('data-tone', 'ok')
+    expect(screen.queryByText(/Claude and GPT models/)).toBeNull()
+  })
 })
