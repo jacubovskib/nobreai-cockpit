@@ -70,10 +70,10 @@ func TestAgentsListaInstalavelEStatusLine(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	rows := decode[[]map[string]any](t, rec)
-	if len(rows) != 3 {
+	if len(rows) != 4 {
 		t.Fatalf("rows = %v", rows)
 	}
-	for i, want := range []struct{ inst, sl bool }{{true, true}, {false, false}, {false, false}} {
+	for i, want := range []struct{ inst, sl bool }{{true, true}, {false, false}, {false, false}, {false, false}} {
 		if rows[i]["installable"] != want.inst || rows[i]["status_line"] != want.sl {
 			t.Errorf("%v: installable/status_line = %v/%v", rows[i]["agent"], rows[i]["installable"], rows[i]["status_line"])
 		}

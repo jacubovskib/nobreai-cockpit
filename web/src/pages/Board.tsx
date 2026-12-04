@@ -20,6 +20,7 @@ const FILTERS = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'kiro', label: 'Kiro' },
+  { id: 'agy', label: 'Antigravity' },
 ]
 
 const selectStyle: React.CSSProperties = { minHeight: 44, background: 'var(--surface)', color: 'var(--text)', border: '1px solid #2E333E', borderRadius: 6, font: 'inherit', fontSize: 13 }

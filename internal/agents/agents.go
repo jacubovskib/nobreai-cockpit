@@ -5,14 +5,15 @@ package agents
 
 import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
 )
 
 // Known é a ordem fixa dos agentes conhecidos, com ou sem driver.
-var Known = []string{"claude", "codex", "kiro"}
+var Known = []string{"claude", "codex", "kiro", "agy"}
 
-var displayNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "kiro": "Kiro"}
+var displayNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "kiro": "Kiro", "agy": "Antigravity"}
 
 // DisplayName é o nome de tela do agente; desconhecido volta como veio.
 func DisplayName(name string) string {
@@ -82,6 +83,7 @@ func Compiled() []adapter.Adapter {
 	return []adapter.Adapter{
 		claude.New(nil, adapter.Deps{}),
 		kiro.New(nil, adapter.Deps{}),
+		agy.New(nil, adapter.Deps{}),
 	}
 }
 

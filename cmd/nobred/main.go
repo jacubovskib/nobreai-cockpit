@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
@@ -135,7 +136,12 @@ func run(dbPath string, seedDemo bool) error {
 	// O Claude vem primeiro: é o agente padrão quando o pedido não escolhe.
 	kiroAdapter := kiro.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
 	defer kiroAdapter.Wait()
-	registry := agents.New(claudeAdapter, kiroAdapter)
+	agyAdapter := agy.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
+	agyPaths := agy.DefaultPaths()
+	agyPaths.SearchPATH = paths.SearchPATH
+	agyAdapter.SetPaths(agyPaths)
+	defer agyAdapter.Wait()
+	registry := agents.New(claudeAdapter, kiroAdapter, agyAdapter)
 	// RTK: comprime a saída dos comandos do Claude Code; o hook mora no mesmo
 	// settings.json. Sem demo o Tool existe, mas o monitor não roda.
 	home, _ := os.UserHomeDir()

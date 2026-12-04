@@ -20,7 +20,7 @@ const PERIODS = [
   { id: 7, label: '7 dias', long: '7 dias' },
   { id: 30, label: '30 dias', long: '30 dias' },
 ]
-const ORDER = ['claude', 'codex', 'kiro']
+const ORDER = ['claude', 'codex', 'kiro', 'agy']
 
 const sum = (ts: Total[], f: (t: Total) => number) => ts.reduce((s, t) => s + f(t), 0)
 

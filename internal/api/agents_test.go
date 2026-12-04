@@ -55,7 +55,7 @@ func TestAgentsListAndInstall(t *testing.T) {
 		Detection adapter.Detection `json:"detection"`
 	}
 	rows := decode[[]row](t, rec)
-	if rec.Code != 200 || len(rows) != 3 || rows[0].Agent != "claude" || rows[1].Agent != "codex" || rows[2].Agent != "kiro" {
+	if rec.Code != 200 || len(rows) != 4 || rows[0].Agent != "claude" || rows[1].Agent != "codex" || rows[2].Agent != "kiro" || rows[3].Agent != "agy" {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	if rows[0].Detection.Found || len(rows[0].Detection.Checks) != 5 {

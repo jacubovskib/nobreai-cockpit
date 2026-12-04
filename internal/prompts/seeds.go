@@ -5,7 +5,7 @@ import "github.com/nobretech/nobreai-cockpit/internal/domain"
 // Seeds são os prompts iniciais (corpos da tela Prompts do design). Todos
 // globais: não há projeto no momento do seed.
 func Seeds() []domain.Prompt {
-	all := []string{"claude", "codex", "kiro"}
+	all := []string{"claude", "codex", "kiro", "agy"}
 	return []domain.Prompt{
 		{Name: "Retomar card", Slug: "retomar-card", Tag: "Retomada", IsDefaultHandoff: true, Agents: all,
 			Description: "Entrega o pacote de retomada e pede para continuar do ponto exato.",

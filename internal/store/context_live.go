@@ -234,7 +234,7 @@ func fillWindow(out *ContextLive, set domain.Settings, maxTokens int64) {
 	switch w, ok := set.ModelWindows[out.Model]; {
 	case ok:
 		out.WindowTokens = int64(w)
-	case strings.Contains(out.Model, "[1m]"):
+	case strings.Contains(out.Model, "[1m]"), strings.HasPrefix(out.Model, "gemini-"):
 		out.WindowTokens = observedWindowTokens
 	default:
 		out.WindowTokens, out.WindowEstimated = defaultWindowTokens, true

@@ -141,7 +141,13 @@ func Run(t *testing.T, newAdapter func(st *store.Store, deps adapter.Deps) adapt
 		}{
 			{fx.Events.Start, fx.Start}, {fx.Events.Prompt, fx.Prompt}, {fx.Events.ReadAfter, fx.ReadAfter},
 			{fx.Events.EditAfter, fx.EditAfter}, {fx.Events.CommandAfter, fx.CommandAfter},
-			{fx.Events.Stop, fx.Stop}, {fx.Events.End, fx.End},
+			{fx.Events.Stop, fx.Stop},
+		}
+		if len(fx.End) > 0 {
+			steps = append(steps, struct {
+				event   string
+				payload []byte
+			}{fx.Events.End, fx.End})
 		}
 		for i, s := range steps {
 			if r := h.call(s.event, s.payload, nil); r != (adapter.HookReply{}) {
@@ -155,6 +161,9 @@ func Run(t *testing.T, newAdapter func(st *store.Store, deps adapter.Deps) adapt
 	// drivers (o Route do Claude: o daemon esteve fora a sessão inteira). Vindo
 	// da pasta ignorada, nem ele.
 	t.Run("End sozinho da pasta ignorada nao cria sessao", func(t *testing.T) {
+		if len(fx.End) == 0 {
+			t.Skip("driver sem hook SessionEnd")
+		}
 		dir := knowledgeDir(t)
 		h := setupIgnoring(t, dir)
 		h.cwd = dir
@@ -364,6 +373,9 @@ func Run(t *testing.T, newAdapter func(st *store.Store, deps adapter.Deps) adapt
 	})
 
 	t.Run("End encerra a sessao", func(t *testing.T) {
+		if len(fx.End) == 0 {
+			t.Skip("driver sem hook SessionEnd")
+		}
 		h := setup(t)
 		h.call(fx.Events.Start, fx.Start, nil)
 		h.now = t0.Add(time.Minute)
