@@ -1,0 +1,105 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ClaudeAccounts } from './Accounts'
+import type { Project } from '../../api/types'
+
+type Route = unknown | ((body: unknown) => unknown)
+function mock(routes: Record<string, Route>) {
+  const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+    const m = init?.method ?? 'GET'
+    const r = routes[`${m} ${url}`] ?? (m === 'GET' ? routes[url] : undefined)
+    if (r === undefined) return new Response('{"error":"404"}', { status: 404 })
+    const v = typeof r === 'function' ? (r as (b: unknown) => unknown)(JSON.parse(init?.body ?? '{}')) : r
+    return new Response(JSON.stringify(v ?? {}), { status: m === 'POST' && url === '/api/accounts' ? 201 : 200 })
+  })
+  vi.stubGlobal('fetch', fn)
+  return fn
+}
+const calls = (fn: ReturnType<typeof mock>, method: string, url: string) =>
+  fn.mock.calls.filter(([u, i]) => (i?.method ?? 'GET') === method && u === url).map(([, i]) => JSON.parse(i?.body ?? '{}'))
+
+const FakeTerm = ({ id }: { id: string }) => <div>terminal {id}</div>
+const projects: Project[] = [
+  { id: 1, name: 'grupo', path: '/w/grupo', capture: true, base_branch: '', parent_id: null, kind: 'group' },
+  { id: 2, name: 'api', path: '/w/grupo/api', capture: true, base_branch: '', parent_id: 1, kind: 'repo' },
+]
+function show() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(<QueryClientProvider client={qc}><ClaudeAccounts projects={projects} Term={FakeTerm} /></QueryClientProvider>)
+}
+afterEach(() => vi.unstubAllGlobals())
+
+const logged = { logged_in: true, email: 'eu@x.com', org_name: 'Org', subscription_type: 'max' }
+const unmanaged = { accounts: [{ name: '', config_dir: '/h/.claude', default: true, projects: 0, status: logged }], projects: null, managed: false }
+const managed = {
+  accounts: [
+    { name: 'pessoal', config_dir: '/h/.claude', default: true, projects: 0, status: logged },
+    { name: 'empresa', config_dir: '/h/.nobre/contas/empresa', default: false, projects: 1, status: { ...logged, email: 'eu@empresa.com' } },
+  ],
+  projects: { '1': 'empresa' }, managed: true,
+}
+
+describe('ClaudeAccounts', () => {
+  it('lista com status e esconde Remover na padrão', async () => {
+    mock({ '/api/accounts': managed, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' } })
+    show()
+    expect(await screen.findByText('logada como eu@empresa.com · Org · max')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remover empresa' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Remover pessoal' })).not.toBeInTheDocument()
+  })
+
+  it('primeira conta pede o nome da atual, copia só o marcado e abre o login sozinha', async () => {
+    const fn = mock({
+      '/api/accounts': unmanaged,
+      '/api/accounts/atual/copyable': { claude_md: true, settings: true, skills: ['a', 'b'], agents: null, commands: null, plugins: ['p1@mk'] },
+      'POST /api/accounts': { account: { name: 'empresa', config_dir: '/h/.nobre/contas/empresa' }, login_terminal_id: 't9' },
+    })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: '+ Adicionar conta' }))
+    fireEvent.change(screen.getByLabelText('Nome da conta'), { target: { value: 'empresa' } })
+    expect(screen.getByLabelText('Como chamar a conta atual do ~/.claude?')).toHaveValue('pessoal')
+    fireEvent.click(screen.getByLabelText(/Copiar de/))
+    fireEvent.click(await screen.findByLabelText('a'))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar conta e fazer login' }))
+    expect(await screen.findByText('terminal t9')).toBeInTheDocument()
+    const [body] = calls(fn, 'POST', '/api/accounts')
+    expect(body).toMatchObject({ name: 'empresa', default_name: 'pessoal', copy_from: 'pessoal', selection: { skills: ['a'], plugins: [], settings: false } })
+  })
+
+  it('login fecha o terminal quando a conta aparece logada', async () => {
+    let n = 0
+    const notYet = { ...managed, accounts: [managed.accounts[0], { ...managed.accounts[1], status: { ...logged, logged_in: false } }] }
+    const fn = mock({
+      '/api/accounts': managed,
+      '/api/accounts?fresh=1': () => (n++ === 0 ? notYet : managed),
+      '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' },
+      'POST /api/accounts/empresa/login': { terminal_id: 't3' },
+      'DELETE /api/terminals/t3?remove=1': {},
+    })
+    show()
+    const relogin = await screen.findAllByRole('button', { name: 'Refazer login' })
+    fireEvent.click(relogin[1])
+    expect(await screen.findByText('terminal t3')).toBeInTheDocument()
+    expect(await screen.findByText(/Conta empresa logada ✓/, {}, { timeout: 4000 })).toBeInTheDocument()
+    await waitFor(() => expect(calls(fn, 'DELETE', '/api/terminals/t3?remove=1')).toHaveLength(1))
+  })
+
+  it('filho de grupo mostra herda e troca a conta pelo select', async () => {
+    const fn = mock({ '/api/accounts': managed, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' }, 'PUT /api/projects/2/account': {} })
+    show()
+    const sel = await screen.findByLabelText('Conta de api')
+    expect(sel).toHaveDisplayValue('herda (empresa)')
+    fireEvent.change(sel, { target: { value: 'pessoal' } })
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/projects/2/account')).toEqual([{ account: 'pessoal' }]))
+  })
+
+  it('gancho do zsh pede confirmação antes do POST', async () => {
+    const fn = mock({ '/api/accounts': managed, '/api/shell-hook': { installed: false, zshrc: '/h/.zshrc' }, 'POST /api/shell-hook': { installed: true } })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Ativar no zsh' }))
+    expect(calls(fn, 'POST', '/api/shell-hook')).toHaveLength(0)
+    expect(screen.getByText(/Vou acrescentar um bloco marcado ao seu \/h\/.zshrc/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
+    await waitFor(() => expect(calls(fn, 'POST', '/api/shell-hook')).toHaveLength(1))
+  })
+})

@@ -23,6 +23,7 @@ const KIND_KEYS: Record<string, string[]> = {
   config_log: ['config-log'],
   team: ['team'],
   knowledge: ['knowledge'],
+  accounts: ['accounts'],
 }
 
 export function invalidateForKind(qc: QueryClient, kind: string) {
