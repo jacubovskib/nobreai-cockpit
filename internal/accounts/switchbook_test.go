@@ -479,10 +479,11 @@ func TestSwitchBookDismissRefused(t *testing.T) {
 	}
 }
 
-// DropRefused tira do livro só a recusada (a origem voltou abaixo do limite).
-func TestSwitchBookDropRefused(t *testing.T) {
+// DropBelowLimit tira do livro a recusada e a cancelada (a origem voltou abaixo
+// do limite); as outras ficam.
+func TestSwitchBookDropBelowLimit(t *testing.T) {
 	b := NewSwitchBook()
-	if b.DropRefused("nada") {
+	if b.DropBelowLimit("nada") {
 		t.Fatal("sem troca")
 	}
 	b.Offer(newSw("p"))
@@ -491,16 +492,24 @@ func TestSwitchBookDropRefused(t *testing.T) {
 	b.Offer(newSw("r"))
 	b.Claim("r")
 	b.Refuse("r", "x")
-	if b.DropRefused("p") || b.DropRefused("c") {
-		t.Fatal("só recusada sai")
+	b.Offer(newSw("run"))
+	b.Claim("run")
+	if b.DropBelowLimit("p") || b.DropBelowLimit("run") {
+		t.Fatal("pendente e running não saem")
 	}
-	if !b.DropRefused("r") {
-		t.Fatal("recusada deveria sair")
+	if !b.DropBelowLimit("r") || !b.DropBelowLimit("c") {
+		t.Fatal("recusada e cancelada deveriam sair")
 	}
 	if _, ok := b.Get("r"); ok {
 		t.Fatal("r ficou no livro")
 	}
+	if _, ok := b.Get("c"); ok {
+		t.Fatal("c ficou no livro")
+	}
 	if len(b.List()) != 2 {
 		t.Fatal("list")
+	}
+	if !b.Offer(newSw("c")) {
+		t.Fatal("nova oferta deveria valer depois de sair")
 	}
 }

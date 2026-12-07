@@ -528,21 +528,22 @@ func (s *server) switchTarget(projectID int64, from string) (to, msg string, moo
 // vem) ou a troca forçada. Troca de terminal do sistema espera o usuário reabrir.
 // Também limpa as trocas ainda não iniciadas ou recusadas de sessões
 // encerradas (o fim pela reconciliação, processo morto sem gancho, não passa
-// pelo livro) e as recusadas cuja conta de origem voltou abaixo do limite
-// (nada a fazer).
+// pelo livro) e as recusadas e canceladas cuja conta de origem voltou abaixo
+// do limite (nada a fazer; a cancelada valia só pela janela).
 func (s *server) sweepSwitches(now time.Time) {
 	if s.deps.Switches == nil {
 		return
 	}
 	dropped := false
 	for _, sw := range s.deps.Switches.List() {
-		if sw.State == accounts.SwitchRefused {
+		if sw.State == accounts.SwitchRefused || sw.State == accounts.SwitchCancelled {
+			// Com a troca desligada (0) nada fica abaixo do limite: não sai.
 			if set, err := s.st.GetSettings(); err == nil &&
-				s.accountPct(sw.From, now) < float64(set.AccountSwitchPct) && s.deps.Switches.DropRefused(sw.SessionID) {
+				s.accountPct(sw.From, now) < float64(set.AccountSwitchPct) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
 				dropped = true
 				continue
 			}
-		} else if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld && sw.State != accounts.SwitchCancelled {
+		} else if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld {
 			continue
 		}
 		sess, err := s.st.GetSession(sw.SessionID)

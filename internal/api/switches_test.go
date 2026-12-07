@@ -629,7 +629,10 @@ func TestSweepSwitches(t *testing.T) {
 		{"parada há 61 s", 61 * time.Second, true, nil, accounts.SwitchRunning},
 		{"parada há 60 s", 60 * time.Second, true, nil, accounts.SwitchRunning},
 		{"ativa há 30 s", 30 * time.Second, true, nil, accounts.SwitchPending},
-		{"cancelada", 61 * time.Second, true, func(e *switchEnv) { e.s.deps.Switches.Cancel("s1") }, accounts.SwitchCancelled},
+		{"cancelada", 61 * time.Second, true, func(e *switchEnv) {
+			e.reading(t, e.brav, 92, e.now.Add(time.Hour)) // origem ainda no limite: a cancelada fica
+			e.s.deps.Switches.Cancel("s1")
+		}, accounts.SwitchCancelled},
 		{"terminal do sistema", 61 * time.Second, false, nil, accounts.SwitchPending},
 		{"sessão encerrada sai do livro", 61 * time.Second, true, func(e *switchEnv) {
 			_ = e.st.EndSession("s1", "exit", e.now)
@@ -1228,6 +1231,63 @@ func TestSweepSwitchesLimpaRecusada(t *testing.T) {
 	if !drain(ch)["switches"] {
 		t.Fatal("não publicou switches")
 	}
+}
+
+// A cancelada (pelo usuário ou recusada dispensada) vale só pela janela: com a
+// origem de volta abaixo do limite, a varredura a tira do livro e uma nova
+// leitura acima do limite volta a oferecer. Com a troca desligada, fica.
+func TestSweepSwitchesLimpaCancelada(t *testing.T) {
+	for name, cancel := range map[string]func(e *switchEnv){
+		"cancelada pelo usuário": func(e *switchEnv) { e.s.deps.Switches.Cancel("s1") },
+		"recusada dispensada": func(e *switchEnv) {
+			e.s.deps.Switches.Claim("s1")
+			e.s.deps.Switches.Refuse("s1", msgNoSwitchAccount)
+			e.s.deps.Switches.Dismiss("s1")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			e.send(t, e.brav, 92)
+			cancel(e)
+			if sw, _ := e.s.deps.Switches.Get("s1"); sw.State != accounts.SwitchCancelled {
+				t.Fatalf("não cancelou: %+v", sw)
+			}
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchCancelled {
+				t.Fatalf("origem ainda no limite: %+v %v", sw, ok)
+			}
+			e.reading(t, e.brav, 50, e.now.Add(2*time.Hour))
+			ch, cancelSub := e.s.hub.Subscribe()
+			defer cancelSub()
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("cancelada com a origem abaixo do limite ficou: %+v", sw)
+			}
+			if !drain(ch)["switches"] {
+				t.Fatal("não publicou switches")
+			}
+			e.send(t, e.brav, 93)
+			if l := e.list(t); len(l) != 1 || l[0].State != accounts.SwitchPending {
+				t.Fatalf("nova leitura acima do limite não ofereceu: %+v", l)
+			}
+		})
+	}
+	t.Run("troca desligada", func(t *testing.T) {
+		e := newSwitchEnv(t, false, true)
+		e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+			Window: "five_hour", Pct: 92, Platform: true})
+		e.s.deps.Switches.Cancel("s1")
+		set, _ := e.st.GetSettings()
+		set.AccountSwitchPct = 0
+		if err := e.st.PutSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		e.reading(t, e.brav, 10, e.now.Add(time.Hour))
+		e.s.sweepSwitches(e.now.Add(time.Minute))
+		if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchCancelled {
+			t.Fatalf("com a troca desligada a cancelada deveria ficar: %+v %v", sw, ok)
+		}
+	})
 }
 
 // A grade nunca fica sem a vaga da sessão: durante a troca o terminal antigo

@@ -223,7 +223,8 @@ func (b *SwitchBook) Retry(sessionID string) bool {
 }
 
 // Dismiss esconde uma troca refused, que vira cancelled e segue no livro (sem
-// nova oferta abaixo de 100%), e tira do livro uma cancelled, failed ou done;
+// nova oferta abaixo de 100% na janela; a varredura a tira quando a origem
+// volta abaixo do limite), e tira do livro uma cancelled, failed ou done;
 // false nos outros estados (pending/held/running) ou sem troca.
 func (b *SwitchBook) Dismiss(sessionID string) bool {
 	b.mu.Lock()
@@ -243,13 +244,14 @@ func (b *SwitchBook) Dismiss(sessionID string) bool {
 	return false
 }
 
-// DropRefused tira do livro uma troca refused (a conta de origem voltou abaixo
-// do limite: nada a fazer, e uma nova oferta volta a valer). false nos outros
-// estados ou sem troca.
-func (b *SwitchBook) DropRefused(sessionID string) bool {
+// DropBelowLimit tira do livro uma troca refused ou cancelled porque a conta de
+// origem voltou abaixo do limite: a recusada não tem mais o que fazer e a
+// cancelada (pelo usuário ou recusada dispensada) valia só pela janela; uma
+// nova oferta volta a valer. false nos outros estados ou sem troca.
+func (b *SwitchBook) DropBelowLimit(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRefused {
+	if cur, ok := b.m[sessionID]; ok && (cur.State == SwitchRefused || cur.State == SwitchCancelled) {
 		delete(b.m, sessionID)
 		return true
 	}
