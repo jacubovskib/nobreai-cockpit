@@ -109,4 +109,26 @@ describe('TerminalFocusLayout', () => {
     fireEvent.click(screen.getByRole('button', { name: /Refatorar fila/ }))
     expect(onSelect).toHaveBeenCalledWith('t2')
   })
+
+  it('mostra a conta do Claude do terminal no cabeçalho, só quando ele tem conta', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
+    const focus = (it: FocusItem) => (
+      <TerminalFocusLayout
+        items={[it]}
+        activeId="t1"
+        projects={[it.project!]}
+        ctxLimit={80}
+        onSelect={vi.fn()}
+        onCreateNew={vi.fn()}
+        onCreateCheapest={vi.fn()}
+        onOpenPanel={vi.fn()}
+      />
+    )
+    const { unmount } = wrap(focus({ ...item1, t: { ...item1.t, account: 'nobretech' } }))
+    expect(await screen.findByText('Conta: nobretech')).toBeInTheDocument()
+    unmount()
+    wrap(focus(item1))
+    expect((await screen.findAllByText('Login OAuth')).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/^Conta: /)).toBeNull()
+  })
 })

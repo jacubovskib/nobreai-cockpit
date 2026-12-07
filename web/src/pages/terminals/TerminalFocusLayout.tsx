@@ -426,6 +426,7 @@ export function TerminalFocusLayout({
               </Link>
             )}
             {cur.project && <ProjectTag project={cur.project} projects={projects} />}
+            {cur.t.account && <span style={{ fontSize: 11.5, color: 'var(--text-2)' }}>Conta: {cur.t.account}</span>}
             <span className="badge" style={{ color: live ? 'var(--ok)' : 'var(--text-2)' }}>
               {live ? (mode === 'chat' && sseLive ? 'SSE ao vivo' : 'ao vivo') : 'encerrado'}
             </span>
