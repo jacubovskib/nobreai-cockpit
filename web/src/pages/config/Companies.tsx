@@ -232,6 +232,12 @@ export function Companies({ companies, projects }: { companies: Company[]; proje
                 </td>
                 <td style={td}>
                   {c.claude_accounts?.length ? <span className="mono">{c.claude_accounts.join(', ')}</span> : <span style={muted}>padrão</span>}
+                  {c.active_claude_account && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                      <span className="mono">{c.active_claude_account}</span>
+                      <span className="badge">ativa</span>
+                    </div>
+                  )}
                 </td>
                 <td style={td}>{countRoots(c.id)}</td>
                 <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>

@@ -248,4 +248,19 @@ describe('Config: aviso do plano', () => {
     expect(await screen.findByText('Informe um percentual inteiro de 1 a 100.')).toBeInTheDocument()
     expect(fn.mock.calls.some(([, i]) => i?.method === 'PUT')).toBe(false)
   })
+
+  it('conta com active_for leva a etiqueta "ativa em <empresas>"', async () => {
+    const w = { used_pct: 12, resets_at: iso(60), received_at: iso(-1), expired: false }
+    mock({
+      [URL]: data({
+        accounts: [
+          { name: 'nobretech', default: true, five_hour: w, seven_day: null, history: { five_hour: [], seven_day: [] }, active_for: ['Acme', 'Bravonix'] },
+          { name: 'bravonix', default: false, five_hour: w, seven_day: null, history: { five_hour: [], seven_day: [] } },
+        ],
+      }),
+    })
+    wrap(<PlanLimits />)
+    expect(await screen.findByText('ativa em Acme, Bravonix')).toBeInTheDocument()
+    expect(screen.getAllByText(/^ativa em/)).toHaveLength(1)
+  })
 })

@@ -62,6 +62,12 @@ export function Sparkline({ points, now, hours, label, color = 'var(--claude)' }
   )
 }
 
+// ActiveFor: a etiqueta da conta que é a ativa agora em uma ou mais empresas.
+function ActiveFor({ names }: { names?: string[] }) {
+  if (!names || names.length === 0) return null
+  return <span className="badge">ativa em {names.join(', ')}</span>
+}
+
 function WindowRow({ name, label, w, history, warn, now, weekday, color = 'var(--claude)', testPrefix = '' }: {
   name: string; label: string; w: PlanWindowState | null; history: PlanPoint[]; warn: number; now: number; weekday: boolean; color?: string; testPrefix?: string
 }) {
@@ -163,6 +169,7 @@ export function PlanLimits() {
               <AgentSwatch agent="claude" />{a.name ? <span style={{ fontWeight: 400, color: 'var(--text-2)' }}> · {a.name}</span> : null}
             </strong>
           )}
+          <ActiveFor names={a.active_for} />
           <WindowRow name="five_hour" label="Sessão de 5 h" w={a.five_hour} history={a.history?.five_hour ?? []} warn={data.warn_pct} now={now} weekday={false} />
           <WindowRow name="seven_day" label="Semana" w={a.seven_day} history={a.history?.seven_day ?? []} warn={data.warn_pct} now={now} weekday />
         </div>,
@@ -176,6 +183,7 @@ export function PlanLimits() {
                 {showClaudeHeading && <><AgentSwatch agent="claude" /> · </>}
                 {a.name || 'padrão'}{a.default && a.name ? <span style={{ fontWeight: 400, color: 'var(--text-2)' }}> (padrão)</span> : null}
               </strong>
+              <ActiveFor names={a.active_for} />
             </div>
             {!a.five_hour && !a.seven_day ? (
               <span style={{ fontSize: 13, color: 'var(--text-2)' }}>sem dados ainda</span>

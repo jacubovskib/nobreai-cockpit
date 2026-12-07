@@ -44,12 +44,12 @@ describe('createInvalidator', () => {
 })
 
 describe('kind plan', () => {
-  it('invalida o painel do plano e o overview (alerta)', async () => {
+  it('invalida o painel do plano, o overview (alerta) e a conta ativa de empresas e contas', async () => {
     const { invalidateForKind } = await import('./useStream')
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
     invalidateForKind(qc, 'plan')
-    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['plan', 'overview'])
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['plan', 'overview', 'companies', 'accounts'])
   })
 
   it('kind accounts também invalida plan e overview', async () => {

@@ -261,7 +261,7 @@ export function useCancelAccountSwitch() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (session: string) => post<void>(`/api/account-switches/${encodeURIComponent(session)}/cancel`),
-    onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }) },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) },
   })
 }
 
@@ -273,6 +273,28 @@ export function useReopenAccountSwitch() {
     // A navegação fica no hook (não no callback do mutate): o banner pode
     // desmontar antes da resposta, quando a troca vira 'done' pelo stream.
     onSuccess: (r) => { if (r?.terminal_id) navigate(`/terminals?id=${encodeURIComponent(r.terminal_id)}`) },
-    onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }) },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) },
+  })
+}
+
+// useRetryAccountSwitch tenta de novo uma troca recusada. Da plataforma o
+// servidor responde 204 (a troca roda sozinha); do sistema, {terminal_id} do
+// terminal novo, e a navegação fica no hook pelo mesmo motivo do reabrir.
+export function useRetryAccountSwitch() {
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  return useMutation({
+    mutationFn: (session: string) => post<{ terminal_id: string } | null>(`/api/account-switches/${encodeURIComponent(session)}/retry`),
+    onSuccess: (r) => { if (r?.terminal_id) navigate(`/terminals?id=${encodeURIComponent(r.terminal_id)}`) },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) },
+  })
+}
+
+// useDismissAccountSwitch tira do livro uma troca recusada (some a faixa e o alerta).
+export function useDismissAccountSwitch() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (session: string) => post<void>(`/api/account-switches/${encodeURIComponent(session)}/dismiss`),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) },
   })
 }

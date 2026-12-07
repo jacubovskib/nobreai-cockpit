@@ -11,7 +11,8 @@ import { ErrorLine, btn, btnPrimary, input, muted, panel, td, th, thead } from '
 
 export interface AccountStatus { logged_in: boolean; email: string; org_name: string; subscription_type: string }
 export interface AccountView { name: string; config_dir: string; default: boolean; projects: number; status: AccountStatus | null }
-export interface AccountsResp { accounts: AccountView[]; projects: Record<string, string> | null; managed: boolean }
+// active_by_company: id da empresa (string) -> conta do Claude ativa nela agora.
+export interface AccountsResp { accounts: AccountView[]; projects: Record<string, string> | null; managed: boolean; active_by_company?: Record<string, string> }
 export interface Copyable { claude_md: boolean; settings: boolean; skills: string[] | null; agents: string[] | null; commands: string[] | null; plugins: string[] | null }
 interface CreateResp { account: { name: string; config_dir: string }; login_terminal_id: string; login_error?: string; install_error?: string }
 
@@ -25,6 +26,20 @@ const useShellHook = () => useQuery({ queryKey: ['accounts', 'shell'], queryFn: 
 
 const statusText = (s: AccountStatus | null) =>
   !s ? 'status desconhecido' : !s.logged_in ? 'não logada' : ['logada como ' + (s.email || '?'), s.org_name, s.subscription_type].filter(Boolean).join(' · ')
+
+// activeIn: nomes das empresas (conhecidas) em que a conta é a ativa agora.
+const activeIn = (byCompany: Record<string, string> | undefined, companies: Company[], account: string) =>
+  companies.filter((c) => account !== '' && byCompany?.[String(c.id)] === account).map((c) => c.name)
+
+function ActiveIn({ names }: { names: string[] }) {
+  if (names.length === 0) return null
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 8 }}>
+      <span className="badge">ativa</span>
+      <span style={muted}>{names.join(', ')}</span>
+    </span>
+  )
+}
 
 type TermProps = { id: string; fitOnOpen?: boolean; autoFocus?: boolean }
 
@@ -58,7 +73,10 @@ export function ClaudeAccounts({ projects, companies = [], Term = TerminalView a
           <tbody>
             {data.accounts.map((a) => (
               <tr key={a.name || 'padrao'} style={{ borderTop: '1px solid var(--border)' }}>
-                <td style={td}>{a.name || 'atual'}{a.default && <span style={muted}> (padrão)</span>}</td>
+                <td style={td}>
+                  {a.name || 'atual'}{a.default && <span style={muted}> (padrão)</span>}
+                  <ActiveIn names={activeIn(data.active_by_company, companies, a.name)} />
+                </td>
                 <td style={td}><code className="mono">{a.config_dir}</code></td>
                 <td style={td}>{statusText(a.status)}</td>
                 <td style={td}>{a.projects}</td>

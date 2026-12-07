@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { get, patch, post } from '../api/client'
-import { useContextLive, useOverview, useSettings } from '../api/queries'
-import type { AgentSpend, Alert, InstallReport } from '../api/types'
+import { useAccountSwitches, useContextLive, useOverview, useSettings } from '../api/queries'
+import type { AccountSwitch, AgentSpend, Alert, InstallReport } from '../api/types'
 import { ErrorLine } from '../pages/card/shared'
+import { AccountSwitchActions } from '../pages/terminals/AccountSwitchBanner'
 import { SessionContext } from '../pages/context/ContextMeter'
 import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
@@ -86,6 +87,18 @@ function IntegrationActions({ alert, onInstalled, onNavigate }: { alert: Alert; 
   )
 }
 
+// O alerta account_switch só traz o card: a troca dele sai da lista de trocas,
+// entre as que geram alerta (pendente, segurada, recusada), a mais recente.
+// Uma troca mais nova de outra sessão, já concluída, não a esconde.
+function SwitchAlertActions({ cardKey }: { cardKey: string }) {
+  const q = useAccountSwitches()
+  const list = Array.isArray(q.data) ? q.data : []
+  const s = list
+    .filter((x) => x.card_key === cardKey && (x.state === 'pending' || x.state === 'held' || x.state === 'refused'))
+    .reduce<AccountSwitch | undefined>((a, x) => (!a || Date.parse(x.created_at) >= Date.parse(a.created_at) ? x : a), undefined)
+  return s ? <AccountSwitchActions s={s} btnStyle={btn} /> : null
+}
+
 function AlertRow({
   alert, onPause, pausing, onInstalled, onNavigate,
 }: {
@@ -108,6 +121,7 @@ function AlertRow({
       </div>
       {alert.kind === 'integration' && alert.integration && <IntegrationActions alert={alert} onInstalled={onInstalled} onNavigate={onNavigate} />}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {alert.kind === 'account_switch' && alert.card_key && <SwitchAlertActions cardKey={alert.card_key} />}
         {alert.kind === 'stale' && alert.card_key && (
           <button type="button" style={btn} disabled={pausing} onClick={() => onPause(alert.card_key)}>Mover para Pausado</button>
         )}

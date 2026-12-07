@@ -81,6 +81,57 @@ describe('AccountSwitchBanner', () => {
     expect(b.container.querySelector('[role=status]')).toBeNull()
   })
 
+  it('recusada (plataforma): motivo, Tentar de novo sem navegar e Dispensar', async () => {
+    const fn = api([sw({ state: 'refused', error: 'nenhuma outra conta logada', old_terminal_id: '' })])
+    renderBanner({ sessionId: 's1' })
+    expect(await screen.findByText('Troca de conta recusada: nenhuma outra conta logada')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancelar troca' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    await waitFor(() => expect(fn).toHaveBeenCalledWith('/api/account-switches/s1/retry', expect.objectContaining({ method: 'POST' })))
+    fireEvent.click(screen.getByRole('button', { name: 'Dispensar' }))
+    await waitFor(() => expect(fn).toHaveBeenCalledWith('/api/account-switches/s1/dismiss', expect.objectContaining({ method: 'POST' })))
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/)
+  })
+
+  it('recusada (sistema): Tentar de novo segue para o terminal novo', async () => {
+    const fn = api([sw({ state: 'refused', platform: false, error: 'sem terminal livre' })], {
+      'POST /api/account-switches/s1/retry': () => new Response(JSON.stringify({ terminal_id: 'tn' }), { status: 200 }),
+    })
+    renderBanner({ cardKey: 'NAC-162' })
+    expect(await screen.findByText('Troca de conta recusada: sem terminal livre')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reabrir na plataforma' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    await waitFor(() => expect(fn).toHaveBeenCalledWith('/api/account-switches/s1/retry', expect.objectContaining({ method: 'POST' })))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/terminals?id=tn'))
+  })
+
+  it('recusada de novo: o motivo novo aparece uma vez e os botões voltam', async () => {
+    let refusedAgain = false
+    const fn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url === '/api/account-switches/s1/retry') {
+        refusedAgain = true
+        return new Response(JSON.stringify({ error: 'nenhuma outra conta logada' }), { status: 409 })
+      }
+      return new Response(JSON.stringify([sw({ state: 'refused', platform: false, error: refusedAgain ? 'nenhuma outra conta logada' : 'sem terminal livre' })]), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fn)
+    renderBanner({ sessionId: 's1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }))
+    expect(await screen.findByText('Troca de conta recusada: nenhuma outra conta logada')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Tentar de novo' })).toBeEnabled())
+    expect(screen.getByRole('button', { name: 'Dispensar' })).toBeEnabled()
+  })
+
+  it('recusada: o 409 da ação aparece ao lado dos botões', async () => {
+    api([sw({ state: 'refused', error: 'sem terminal livre' })], {
+      'POST /api/account-switches/s1/dismiss': () => new Response(JSON.stringify({ error: 'a troca já começou' }), { status: 409 }),
+    })
+    renderBanner({ sessionId: 's1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Dispensar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('a troca já começou')
+  })
+
   it('reabrir navega mesmo que a lista passe a done e o banner desmonte antes da resposta', async () => {
     let done = false
     const fn = vi.fn(async (_url: string, init?: RequestInit) => {

@@ -17,7 +17,8 @@ const KIND_KEYS: Record<string, string[]> = {
   prompts: ['prompts', 'continue-preview'],
   memories: ['memories'],
   terminals: ['terminals'],
-  plan: ['plan', 'overview'],
+  // 'companies' e 'accounts': a conta ativa da empresa sai das leituras do plano.
+  plan: ['plan', 'overview', 'companies', 'accounts'],
   // 'rtk': o hook pode ter saído do settings.json fora do Cockpit.
   integration: ['overview', 'config-log', 'agents', 'rtk'],
   config_log: ['config-log'],

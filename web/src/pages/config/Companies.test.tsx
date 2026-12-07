@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Companies } from './Companies'
 import type { Company, Project } from '../../api/types'
@@ -144,5 +144,16 @@ describe('Companies', () => {
     mock({ '/api/accounts': managedAccounts })
     show([{ ...companies[1], claude_accounts: ['nobretech', 'bravonix'] }])
     expect(screen.getByText('nobretech, bravonix')).toBeInTheDocument()
+  })
+
+  it('ao lado da lista, a conta ativa com a etiqueta ativa; sem conta ativa, nenhuma etiqueta', () => {
+    mock({ '/api/accounts': managedAccounts })
+    const a = show([{ ...companies[1], claude_accounts: ['nobretech', 'bravonix'], active_claude_account: 'bravonix' }])
+    const cell = screen.getByText('nobretech, bravonix').closest('td') as HTMLElement
+    expect(within(cell).getByText('ativa')).toBeInTheDocument()
+    expect(within(cell).getByText('bravonix')).toBeInTheDocument()
+    a.unmount()
+    show()
+    expect(screen.queryByText('ativa')).toBeNull()
   })
 })

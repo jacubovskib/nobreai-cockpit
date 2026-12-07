@@ -46,6 +46,14 @@ describe('GridTile', () => {
     expect(props.onWake).toHaveBeenCalledOnce()
   })
 
+  it('mostra a conta do Claude no cabeçalho, também no modo simples; sem conta, nada', () => {
+    const a = setup({ t: term({ account: 'bravonix' }), simple: true })
+    expect(within(screen.getByTestId('tile-header')).getByText('Conta: bravonix')).toBeInTheDocument()
+    a.unmount()
+    setup()
+    expect(within(screen.getByTestId('tile-header')).queryByText(/Conta:/)).toBeNull()
+  })
+
   it('ligado renderiza o terminal com grid e readonly', () => {
     setup()
     const el = screen.getByTestId('fake-term')

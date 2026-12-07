@@ -177,6 +177,7 @@ function GridTileView(p: GridTileProps) {
         {card
           ? <Link to={withP(`/cards/${card}`)} className="mono">{card}</Link>
           : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
+        {t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {t.account}</span>}
         {showCtx && simple && <CtxChip pct={pct} limit={limit} />}
         {ended
           ? <span role="status" style={{ color: 'var(--text-2)' }}>{stateText}</span>

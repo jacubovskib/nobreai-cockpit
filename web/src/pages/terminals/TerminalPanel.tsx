@@ -323,6 +323,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
           {cur.cardKey
             ? <Link to={withP(`/cards/${cur.cardKey}`)} className="mono">{cur.cardKey}</Link>
             : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
+          {t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {t.account}</span>}
           <span role="status" style={{ color: stateColor }}>{stateText}</span>
           {!ended && cur.ctxPct !== null && <CtxChip pct={cur.ctxPct} limit={ctxLimit} />}
 
@@ -508,6 +509,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
                       </select>
                       <span style={{ color: secEnded ? 'var(--text-2)' : 'var(--ok)' }}>{secStateText}</span>
                       {secondaryTab.cardKey && <Link to={withP(`/cards/${secondaryTab.cardKey}`)} className="mono">{secondaryTab.cardKey}</Link>}
+                      {secondaryTab.t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {secondaryTab.t.account}</span>}
                     </>
                   ) : (
                     <span style={{ color: 'var(--text-2)' }}>Segundo terminal</span>

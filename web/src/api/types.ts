@@ -18,6 +18,9 @@ export interface Company {
   claude_accounts: string[]
   claude_account: string // legado: o primeiro de claude_accounts
   created_at: string
+  // active_claude_account: a conta da lista em uso agora (só em GET /api/companies;
+  // ausente quando a empresa não tem lista de contas).
+  active_claude_account?: string
 }
 
 export interface Project { id: number; name: string; path: string; capture: boolean; base_branch: string; parent_id: number | null; company_id?: number | null; kind: 'repo' | 'group' }
@@ -534,6 +537,8 @@ export interface AccountPlanLimits {
   five_hour: PlanWindowState | null
   seven_day: PlanWindowState | null
   history: { five_hour: PlanPoint[] | null; seven_day: PlanPoint[] | null }
+  // active_for: empresas (nomes) para as quais esta conta é a ativa agora.
+  active_for?: string[]
 }
 export interface ProviderPlanLimits {
   agent: string
@@ -638,7 +643,8 @@ export interface AccountSwitch {
   pct: number
   // platform: a sessão roda num terminal da plataforma (o Cockpit reabre sozinho).
   platform: boolean
-  state: 'pending' | 'held' | 'cancelled' | 'running' | 'done' | 'failed'
+  // refused: falhou antes de qualquer efeito; o motivo vem em error.
+  state: 'pending' | 'held' | 'cancelled' | 'running' | 'done' | 'failed' | 'refused'
   forced: boolean
   old_terminal_id: string
   new_terminal_id: string
