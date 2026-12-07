@@ -9,6 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+
+	"github.com/nobretech/nobreai-cockpit/internal/paths"
 )
 
 // Member é o membro do time dono do dispositivo.
@@ -41,17 +44,10 @@ type PendingLogout struct {
 // loggedIn diz se o arquivo tem um login (e não só logouts pendentes).
 func (c *Config) loggedIn() bool { return c != nil && c.Token != "" }
 
-// DefaultConfigPath é $XDG_CONFIG_HOME/nobreai-cockpit/team.json (padrão ~/.config).
+// DefaultConfigPath é o caminho padrão de team.json ($XDG_CONFIG_HOME,
+// %APPDATA% no Windows ou ~/.config nos demais).
 func DefaultConfigPath() string {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "."
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "nobreai-cockpit", "team.json")
+	return paths.ConfigDir("team.json")
 }
 
 // LoadConfig lê o arquivo; nil, nil se não existe. Aperta para 0600 um
@@ -65,9 +61,11 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if info, err := f.Stat(); err == nil && info.Mode().Perm()&0o077 != 0 {
-		if err := f.Chmod(0o600); err != nil {
-			return nil, err
+	if runtime.GOOS != "windows" {
+		if info, err := f.Stat(); err == nil && info.Mode().Perm()&0o077 != 0 {
+			if err := f.Chmod(0o600); err != nil {
+				return nil, err
+			}
 		}
 	}
 	var c Config

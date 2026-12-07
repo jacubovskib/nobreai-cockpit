@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/nobretech/nobreai-cockpit/internal/paths"
 )
 
 // EnvVar é a variável com que o Claude Code troca de pasta de configuração.
@@ -25,18 +27,10 @@ type MapEntry struct {
 	ConfigDir  string
 }
 
-// DefaultMapPath é $XDG_CONFIG_HOME/nobreai-cockpit/contas.map (padrão
-// ~/.config).
+// DefaultMapPath é o caminho padrão de contas.map ($XDG_CONFIG_HOME, %APPDATA%
+// no Windows ou ~/.config nos demais).
 func DefaultMapPath() string {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "."
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "nobreai-cockpit", "contas.map")
+	return paths.ConfigDir("contas.map")
 }
 
 // ReadMap lê o mapa: uma linha "<pasta do projeto>\t<pasta da conta>" por
