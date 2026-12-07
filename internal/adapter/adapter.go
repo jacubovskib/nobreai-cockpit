@@ -94,6 +94,17 @@ type Deps struct {
 	// agente que já mandou um de lá. São as perguntas do centro de
 	// conhecimento, que nunca viram sessão. Vazio = nenhuma.
 	IgnoreDir string
+	// AccountSwitch decide, no fim de turno do Claude, a troca de conta
+	// pendente da sessão. nil = desligado.
+	AccountSwitch AccountSwitcher
+}
+
+// AccountSwitcher é o livro de trocas de conta pendentes, visto pelo núcleo
+// dos ganchos. TurnEnd devolve o texto que segura o turno (para registrar
+// "Onde parei") e se tratou o fim de turno; SessionEnded limpa a sessão.
+type AccountSwitcher interface {
+	TurnEnd(sessionID string, stopActive, needsWhereStopped bool) (hold string, handled bool)
+	SessionEnded(sessionID string)
 }
 
 // Detection descreve o agente encontrado na máquina.

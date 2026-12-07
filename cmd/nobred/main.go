@@ -144,7 +144,8 @@ func run(dbPath string, seedDemo bool) error {
 
 	hub := api.NewHub()
 	git := gitinfo.Exec{}
-	claudeAdapter := claude.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
+	switchBook := accounts.NewSwitchBook()
+	claudeAdapter := claude.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir, AccountSwitch: switchBook})
 	paths := claude.DefaultPaths()
 	// PATH das sessões e da busca do claude: o do shell de login do usuário,
 	// consultado na hora (a unidade do systemd só tem o mínimo, de reserva),
@@ -271,7 +272,7 @@ func run(dbPath string, seedDemo bool) error {
 		Launcher:     launch.Exec{},
 		Hub:          hub,
 		AccountMap:   accounts.DefaultMapPath(),
-		Switches:     accounts.NewSwitchBook(),
+		Switches:     switchBook,
 		RotationTick: time.Minute,
 		RefreshPlan:  refreshPlan,
 		NobreBinary:  claudeAdapter.NobreBinary,
@@ -445,3 +446,6 @@ func loadDemo(st *store.Store) error {
 	log.Print("nobred: banco de demonstração já carregado; mantendo os dados")
 	return demo.RefreshLivePID(st, os.Getpid())
 }
+
+// *accounts.SwitchBook satisfaz o AccountSwitcher do núcleo dos ganchos.
+var _ adapter.AccountSwitcher = (*accounts.SwitchBook)(nil)

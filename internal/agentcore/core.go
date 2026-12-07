@@ -246,6 +246,13 @@ func (c *Core) apply(sess domain.Session, ev Event) (Reply, error) {
 		}
 		return r, err
 	case TurnEnd:
+		if r, handled := c.accountSwitch(sess, ev); handled {
+			if r.HoldTurn == nil {
+				c.closeTurn(sess.ID, ev.At)
+			}
+			c.ingest(sess, ev)
+			return r, nil
+		}
 		r, err := c.turnEnd(sess, ev)
 		// Turno segurado pelo Cockpit: o agente continua e o turno segue aberto.
 		if r.HoldTurn == nil {
@@ -255,9 +262,40 @@ func (c *Core) apply(sess domain.Session, ev Event) (Reply, error) {
 		return r, err
 	case Ended:
 		c.outsideSwitch.Delete(sess.ID)
+		if c.d.Name() == "claude" && c.deps.AccountSwitch != nil {
+			c.deps.AccountSwitch.SessionEnded(sess.ID)
+		}
 		return Reply{}, c.end(sess, ev)
 	}
 	return Reply{}, nil
+}
+
+// accountSwitch consulta o livro de trocas de conta no fim de turno do Claude
+// (só sessões com card). handled=true: o turno é segurado com o texto do livro
+// ou, sem texto, a troca já foi disparada e as demais retenções não rodam.
+func (c *Core) accountSwitch(sess domain.Session, ev Event) (Reply, bool) {
+	sw := c.deps.AccountSwitch
+	if sw == nil || c.d.Name() != "claude" || sess.CardID == nil {
+		return Reply{}, false
+	}
+	needs := false
+	if !ev.StopActive {
+		card, err := c.st.GetCardByID(*sess.CardID)
+		if err != nil {
+			log.Printf("sessão %s: card da troca de conta: %v", sess.ID, err)
+		} else if needs, err = c.st.SessionEditedAfter(sess.ID, card.ID, card.WhereStoppedAt); err != nil {
+			log.Printf("sessão %s: edição depois do Onde parei: %v", sess.ID, err)
+			needs = false
+		}
+	}
+	hold, handled := sw.TurnEnd(sess.ID, ev.StopActive, needs)
+	if !handled {
+		return Reply{}, false
+	}
+	if hold != "" {
+		return Reply{HoldTurn: &Decision{Reason: hold}}, true
+	}
+	return Reply{}, true
 }
 
 func (c *Core) promptNote(sess domain.Session, ev Event) string {
