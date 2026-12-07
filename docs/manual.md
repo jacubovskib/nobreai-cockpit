@@ -428,8 +428,8 @@ Em terminais abertos depois disso, entrar numa pasta do mapa troca a conta, e sa
 
 Quando a empresa tem mais de uma conta do Claude (por exemplo, a principal e uma reserva), o Cockpit pode trocar de conta sozinho quando a principal chega perto do limite.
 
-- **Lista ordenada na empresa.** Em Configuração › Contas do Claude, cada empresa tem a lista de contas em ordem: a primeira é a principal e as seguintes são as reservas.
-- **Limite de troca.** Em Configuração, "Trocar de conta do Claude ao chegar em N%". O padrão é 90%, e 0 desliga a troca. Vale para a janela de 5 h e para a semanal.
+- **Lista ordenada na empresa.** Em Configuração › Empresas, cada empresa tem a lista de contas do Claude em ordem: a primeira é a principal e as seguintes são as reservas.
+- **Limite de troca.** Em Configuração › Pronto para handoff, "Trocar de conta do Claude ao chegar em N%". O padrão é 90%, e 0 desliga a troca. Vale para a janela de 5 h e para a semanal.
 - **Aviso com Cancelar.** Ao chegar no limite, o card e o terminal mostram uma faixa: "Conta X em N% do limite de 5h. Ao fim do turno, o card reabre na conta Y." Dá para apertar **Cancelar troca** enquanto o aviso estiver na tela. Se a conta esgotar de vez, a faixa avisa que está reabrindo e não há o que cancelar.
 - **Fim de turno.** A troca espera o agente terminar o turno e registrar o "Onde parei". Nada é cortado no meio.
 - **Reabertura no mesmo card.** O Cockpit reabre o mesmo card na conta reserva, com o pacote de retomada, e a grade de Terminais passa a mostrar o terminal novo no lugar do antigo.

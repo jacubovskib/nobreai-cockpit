@@ -56,6 +56,11 @@ Como escrever:
 
 ### Atenção ao atualizar
 
+- O Cockpit local roda sozinho a migração 034, que guarda a lista ordenada
+  de contas do Claude de cada empresa (a primeira é a principal). (NAC-162)
+- O Continuar não tem mais a opção "Padrão da plataforma" em "Abrir em": a
+  escolha entre terminal da plataforma e do sistema fica lembrada no
+  navegador e vale mais que a da Configuração. (NAC-162)
 - O Cockpit local roda sozinho a migração 027, que cria as tabelas do
   Second Brain. Elas não têm gatilho do time: nada da curadoria vai para o
   servidor do time. (NAC-78)
