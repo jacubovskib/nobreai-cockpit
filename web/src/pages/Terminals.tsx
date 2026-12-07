@@ -235,10 +235,11 @@ export function Terminals() {
     closeFailed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
   }), [])
 
-  // Troca de conta: o servidor tira o terminal antigo da lista ao fechá-lo, antes
-  // de abrir o novo. Enquanto a troca roda (ou terminou e o novo ainda não
-  // chegou na lista), o id antigo guarda a vaga na grade (held); com a troca
-  // concluída e o novo na lista, o novo entra no lugar do antigo (swapped).
+  // Troca de conta: o servidor encerra o terminal antigo, mas o mantém na lista
+  // (encerrado) até o novo existir, e só então o tira. Enquanto a troca roda
+  // (ou terminou e o novo ainda não chegou na lista lida aqui), o id antigo
+  // guarda a vaga na grade (held); com a troca concluída e o novo na lista, o
+  // novo entra no lugar do antigo (swapped).
   const switchesQ = useAccountSwitches()
   const { swapped, held } = useMemo(() => {
     const ids = new Set((data ?? []).map((t) => t.id))
