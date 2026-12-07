@@ -1437,7 +1437,17 @@ func TestSweepSwitchesSemLeituraNaoEAbaixoDoLimite(t *testing.T) {
 				t.Fatalf("com a origem abaixo do limite a troca ficou: %+v", sw)
 			}
 		})
-		t.Run(string(state)+" reset vencido sai", func(t *testing.T) {
+		t.Run(string(state)+" sem leitura mas reset vencido sai", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			refusedOrCancelled(e, state, domain.PlanFiveHour)
+			// A única leitura é a da janela da troca, já vencida: sem leitura vigente.
+			e.reading(t, e.brav, 95, e.now.Add(time.Hour))
+			e.s.sweepSwitches(e.now.Add(2 * time.Hour))
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("com o reset da janela da troca vencido a troca ficou: %+v", sw)
+			}
+		})
+		t.Run(string(state)+" reset vencido com a semanal acima sai", func(t *testing.T) {
 			e := newSwitchEnv(t, false, true)
 			refusedOrCancelled(e, state, domain.PlanFiveHour)
 			e.reading(t, e.brav, 95, e.now.Add(time.Hour))
