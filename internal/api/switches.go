@@ -51,11 +51,19 @@ func (s *server) cancelSwitch(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !ok:
 		writeError(w, http.StatusNotFound, "troca não encontrada")
-	case cur.State == accounts.SwitchRunning || cur.State == accounts.SwitchDone:
-		writeError(w, http.StatusConflict, "a troca já começou")
+	case cur.State == accounts.SwitchCancelled:
+		w.WriteHeader(http.StatusNoContent) // já cancelada: nada a fazer
 	default:
-		w.WriteHeader(http.StatusNoContent) // já cancelada (ou falhou): nada a fazer
+		writeError(w, http.StatusConflict, switchBusyMsg(cur.State))
 	}
+}
+
+// switchBusyMsg explica por que uma troca não aceita mais cancelar nem reabrir.
+func switchBusyMsg(st accounts.SwitchState) string {
+	if st == accounts.SwitchDone || st == accounts.SwitchFailed {
+		return "a troca já terminou"
+	}
+	return "a troca já começou"
 }
 
 // offerSwitch cria a troca de conta pendente da sessão quando a leitura do
@@ -177,7 +185,7 @@ func (s *server) reopenSwitch(w http.ResponseWriter, r *http.Request) {
 	}
 	sw, ok := s.deps.Switches.Claim(id)
 	if !ok {
-		writeError(w, http.StatusConflict, "a troca já começou")
+		writeError(w, http.StatusConflict, switchBusyMsg(cur.State))
 		return
 	}
 	term, code, msg := s.runSwitch(sw, false)
@@ -194,30 +202,41 @@ func (s *server) executeSwitch(sw accounts.Switch) {
 	s.runSwitch(sw, true)
 }
 
-// runSwitch faz a troca já marcada running e a encerra no livro (done com o
-// terminal novo, ou failed com a mensagem). Um pânico vira falha: nunca
-// derruba o daemon nem deixa a troca presa em running.
+// runSwitch faz a troca já marcada running e a encerra no livro: done com o
+// terminal novo; failed com a mensagem se a falha veio depois de desligar o
+// card (o card fica pausado, para Continuar); fora do livro se falhou antes
+// de qualquer efeito (a sessão segue como estava e pode receber outra troca).
+// Um pânico vira falha: nunca derruba o daemon nem deixa a troca presa em running.
 func (s *server) runSwitch(sw accounts.Switch, closeOld bool) (term string, code int, msg string) {
 	s.publish("switches")
+	applied := false
 	defer func() {
+		panicked := false
 		if r := recover(); r != nil {
 			log.Printf("troca de conta da sessão %s: pânico: %v", sw.SessionID, r)
 			term, code, msg = "", http.StatusInternalServerError, fmt.Sprintf("erro interno na troca de conta: %v", r)
+			panicked = true
 		}
 		if s.deps.Switches != nil {
-			s.deps.Switches.Finish(sw.SessionID, term, msg)
+			if msg != "" && !applied && !panicked {
+				log.Printf("troca de conta da sessão %s não feita: %s", sw.SessionID, msg)
+				s.deps.Switches.Drop(sw.SessionID)
+			} else {
+				s.deps.Switches.Finish(sw.SessionID, term, msg)
+			}
 		}
 		s.publish("switches")
 	}()
-	return s.performSwitch(sw, closeOld)
+	return s.performSwitch(sw, closeOld, &applied)
 }
 
 // performSwitch recalcula a conta de destino, confere que o Continuar abriria
 // e só então mexe: grava a nota e (se falta) o "Onde parei" no card, desliga o
 // card da sessão antiga, fecha o terminal da plataforma dela (closeOld) e
 // reabre o card pelo Continuar em segundo plano. O contas.map já aponta o
-// projeto para a conta ativa, que o terminal novo recebe.
-func (s *server) performSwitch(sw accounts.Switch, closeOld bool) (string, int, string) {
+// projeto para a conta ativa, que o terminal novo recebe. *applied vira true
+// depois de desligar o card: daí em diante a falha deixa efeito.
+func (s *server) performSwitch(sw accounts.Switch, closeOld bool, applied *bool) (string, int, string) {
 	sess, err := s.st.GetSession(sw.SessionID)
 	if err != nil {
 		return "", http.StatusNotFound, "sessão não encontrada"
@@ -283,6 +302,7 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool) (string, int, 
 		s.publish("cards")
 		return "", http.StatusInternalServerError, "erro interno: " + err.Error()
 	}
+	*applied = true
 	s.publish("sessions", "cards")
 	if oldTerm != "" {
 		if err := s.deps.Terminals.Remove(oldTerm); err != nil && !errors.Is(err, pty.ErrNotFound) {

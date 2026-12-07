@@ -195,8 +195,16 @@ func TestSwitchCancelarAposIniciarDa409(t *testing.T) {
 	e := newSwitchEnv(t, false, true)
 	e.send(t, e.brav, 91)
 	e.s.deps.Switches.Start("s1")
-	if rec := e.post(t, "/api/account-switches/s1/cancel", nil); rec.Code != http.StatusConflict {
-		t.Fatalf("running: %d", rec.Code)
+	if rec := e.post(t, "/api/account-switches/s1/cancel", nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "a troca já começou") {
+		t.Fatalf("running: %d %s", rec.Code, rec.Body)
+	}
+	for _, errMsg := range []string{"", "falhou ao abrir"} { // done, failed
+		e.s.deps.Switches.Finish("s1", "t9", errMsg)
+		if rec := e.post(t, "/api/account-switches/s1/cancel", nil); rec.Code != http.StatusConflict ||
+			!strings.Contains(rec.Body.String(), "a troca já terminou") {
+			t.Fatalf("terminada (%q): %d %s", errMsg, rec.Code, rec.Body)
+		}
 	}
 }
 
@@ -298,13 +306,14 @@ func (e *execEnv) run(t *testing.T) accounts.Switch {
 	return e.waitFinal(t)
 }
 
+// waitFinal espera a troca terminar: done, failed ou fora do livro.
 func (e *execEnv) waitFinal(t *testing.T) accounts.Switch {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		sw, _ := e.s.deps.Switches.Get("s1")
-		if sw.State == accounts.SwitchDone || sw.State == accounts.SwitchFailed {
-			return sw
+		sw, ok := e.s.deps.Switches.Get("s1")
+		if !ok || sw.State == accounts.SwitchDone || sw.State == accounts.SwitchFailed {
+			return sw // !ok: falhou antes de mexer e saiu do livro (State "")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -473,9 +482,17 @@ func TestSwitchSemContaDisponivelNaoFechaTerminal(t *testing.T) {
 	e := newExecEnv(t, true)
 	e.offer(t)
 	e.reading(t, e.nobre, 95, e.now.Add(time.Hour)) // a reserva chegou ao limite depois da oferta
+	ch, cancel := e.s.hub.Subscribe()
+	defer cancel()
 	got := e.run(t)
-	if got.State != accounts.SwitchFailed || got.Error != "Nenhuma outra conta do Claude disponível para trocar." {
-		t.Fatalf("troca: %+v", got)
+	if got.State != "" {
+		t.Fatalf("falha sem efeito deveria sair do livro: %+v", got)
+	}
+	if !drain(ch)["switches"] {
+		t.Fatal("não publicou switches")
+	}
+	if !e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", From: "bravonix", To: "nobretech", Window: "five_hour", Pct: 92, Platform: true}) {
+		t.Fatal("a sessão não aceita nova troca depois da falha sem efeito")
 	}
 	if _, ok := e.mgr.Get(e.oldTerm); !ok {
 		t.Fatal("fechou o terminal sem ter para onde ir")
@@ -721,7 +738,8 @@ func TestSwitchReabrirTerminalDoSistema(t *testing.T) {
 	if c, _ := e.st.GetCardByID(e.cardID); c.WhereStopped != want {
 		t.Fatalf("Onde parei = %q", c.WhereStopped)
 	}
-	if rec := e.post(t, "/api/account-switches/s1/reopen", nil); rec.Code != http.StatusConflict {
+	if rec := e.post(t, "/api/account-switches/s1/reopen", nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "a troca já terminou") {
 		t.Fatalf("já feita: %d %s", rec.Code, rec.Body)
 	}
 }
@@ -745,8 +763,8 @@ func TestSwitchReabrirSemContaDisponivel(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Nenhuma outra conta do Claude disponível para trocar.") {
 		t.Fatalf("reabrir: %d %s", rec.Code, rec.Body)
 	}
-	if sw, _ := e.s.deps.Switches.Get("s1"); sw.State != accounts.SwitchFailed {
-		t.Fatalf("troca: %+v", sw)
+	if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+		t.Fatalf("falha sem efeito deveria sair do livro: %+v", sw)
 	}
 }
 
@@ -765,6 +783,12 @@ func TestSwitchOrigemVoltouAoLimiteNaoTroca(t *testing.T) {
 	}
 	if n := e.notes(t); len(n) != 0 {
 		t.Fatalf("gravou nota: %q", n)
+	}
+	if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+		t.Fatalf("falha sem efeito deveria sair do livro: %+v", sw)
+	}
+	if !e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", From: "bravonix", To: "nobretech", Window: "five_hour", Pct: 92}) {
+		t.Fatal("a sessão não aceita nova troca")
 	}
 }
 
@@ -836,8 +860,9 @@ func TestSwitchNewLigaExecutorEVarredura(t *testing.T) {
 	book.Offer(accounts.Switch{SessionID: "s1", From: "bravonix", To: "nobretech", Window: "five_hour", Pct: 92, Platform: true})
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		// sem terminal nem agente a troca falha, mas foi o executor de New que rodou
-		if sw, _ := book.Get("s1"); sw.State == accounts.SwitchFailed {
+		// a origem não passou do limite: a troca falha antes de mexer e sai do
+		// livro, mas foi o executor de New que rodou
+		if _, ok := book.Get("s1"); !ok {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

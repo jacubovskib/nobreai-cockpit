@@ -172,6 +172,17 @@ func (b *SwitchBook) SetTarget(sessionID, to, oldTerminalID string) {
 	}
 }
 
+// Drop tira do livro uma troca running que falhou antes de qualquer efeito
+// (nada gravado, card ainda ligado, terminal vivo): a sessão segue como
+// estava e uma nova oferta volta a valer. Outros estados não mudam.
+func (b *SwitchBook) Drop(sessionID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRunning {
+		delete(b.m, sessionID)
+	}
+}
+
 // Finish encerra a troca: failed se errMsg != "", senão done.
 func (b *SwitchBook) Finish(sessionID, newTerminalID, errMsg string) {
 	b.mu.Lock()

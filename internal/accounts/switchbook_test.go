@@ -249,3 +249,30 @@ func TestSwitchBookSetTarget(t *testing.T) {
 	}
 	b.SetTarget("nada", "x", "y") // sem troca: sem pânico
 }
+
+// Drop tira só a troca running (falha antes de qualquer efeito): a sessão
+// pode receber uma oferta nova.
+func TestSwitchBookDrop(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	b.Drop("s1") // pending: fica
+	if sw, ok := b.Get("s1"); !ok || sw.State != SwitchPending {
+		t.Fatalf("drop de pendente mexeu: %+v %v", sw, ok)
+	}
+	if _, ok := b.Claim("s1"); !ok {
+		t.Fatal("claim recusou")
+	}
+	b.Drop("s1")
+	if _, ok := b.Get("s1"); ok {
+		t.Fatal("drop de running deveria tirar a troca")
+	}
+	if !b.Offer(newSw("s1")) {
+		t.Fatal("depois do drop a oferta nova deveria valer")
+	}
+	b.Claim("s1")
+	b.Finish("s1", "t9", "")
+	b.Drop("s1") // done: fica
+	if sw, ok := b.Get("s1"); !ok || sw.State != SwitchDone {
+		t.Fatalf("drop de concluída mexeu: %+v %v", sw, ok)
+	}
+}
