@@ -994,8 +994,9 @@ describe('Terminais em grade', () => {
 
   it('troca de conta concluída: o terminal novo ocupa o lugar do antigo na grade', async () => {
     localStorage.setItem(KEY, JSON.stringify({ order: ['t2', 't1'], sizes: {}, cols: 2, simple: false, tab: 'all', sub: 'all' }))
+    // As trocas chegam depois dos terminais: a vaga do antigo não pode sumir antes.
     api([T2, TN], PROJECTS, [], {
-      '/api/account-switches': [sw({ state: 'done', old_terminal_id: 't1', new_terminal_id: 'tn' })],
+      '/api/account-switches': () => new Promise<Response>((r) => setTimeout(() => r(json([sw({ state: 'done', old_terminal_id: 't1', new_terminal_id: 'tn' })])), 50)),
     })
     renderAt()
     await waitFor(() => expect(tileIds()).toEqual(['t2', 'tn']))
