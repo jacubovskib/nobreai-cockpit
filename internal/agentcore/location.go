@@ -149,8 +149,8 @@ func (c *Core) projectRelative(sess domain.Session, path string) (string, error)
 		}
 		root := c.projectRoot(sess, pr)
 		clean := filepath.Clean(path)
-		if rel, err := filepath.Rel(root, clean); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, "../") {
-			return rel, nil
+		if rel, err := filepath.Rel(root, clean); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(filepath.ToSlash(rel), "../") {
+			return filepath.ToSlash(rel), nil
 		}
 	}
 	return path, nil

@@ -163,7 +163,7 @@ func worktrees(repo string) map[string]string {
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(line, "worktree "):
-			path = strings.TrimPrefix(line, "worktree ")
+			path = filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
 		case strings.HasPrefix(line, "branch refs/heads/"):
 			m[strings.TrimPrefix(line, "branch refs/heads/")] = path
 		}

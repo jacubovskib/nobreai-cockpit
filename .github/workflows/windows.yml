@@ -12,7 +12,7 @@ on:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
@@ -38,12 +38,19 @@ jobs:
           pnpm -C web install
           pnpm -C web build
 
+      # TEMP em RUNNER_TEMP evita o nome curto (RUNNER~1) do temp do usuário,
+      # que não bate com o caminho longo que o git devolve. O pwsh só confere o
+      # código de saída do último comando.
       - name: go vet e go test
         run: |
+          $env:TEMP = $env:RUNNER_TEMP
+          $env:TMP = $env:RUNNER_TEMP
           go vet ./...
-          go test ./...
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -timeout 15m ./...
 
       - name: compilar binários Windows
+        if: success() || failure()
         run: |
           $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
           New-Item -ItemType Directory -Path $bin -Force | Out-Null
@@ -53,6 +60,7 @@ jobs:
           go build -ldflags $ld -o (Join-Path $bin "nobre-team.exe") ./cmd/nobre-team
 
       - name: nobre setup (Task Scheduler de verdade)
+        if: success() || failure()
         run: |
           $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
           $env:Path = "$bin;$env:Path"
@@ -70,11 +78,13 @@ jobs:
           nobre.exe daemon status
 
       - name: smoke da sessão (hook, PID Win32, reconciliador)
+        if: success() || failure()
         run: |
           $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
           pwsh -File scripts/smoke/agent.ps1 $bin
 
       - name: nobre daemon restart troca o processo e setup idempotente mantém PID
+        if: success() || failure()
         run: |
           $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
           $env:Path = "$bin;$env:Path"
@@ -89,6 +99,7 @@ jobs:
           if ($afterSetup -ne $after) { throw "setup idempotente reiniciou o daemon ($after -> $afterSetup)" }
 
       - name: nobre setup --remover
+        if: success() || failure()
         run: |
           $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
           & (Join-Path $bin "nobre.exe") setup --remover
@@ -96,6 +107,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw "tarefa agendada ainda existe" }
 
       - name: install.ps1 com pacotes locais (instalar, atualizar, idempotência e remover)
+        if: success() || failure()
         run: |
           function New-WinPkg([string]$Ver) {
             $work = Join-Path "dist" "work_$Ver"

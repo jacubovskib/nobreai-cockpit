@@ -410,7 +410,7 @@ func (a *Adapter) resolveNobre() string {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = real
 		}
-		sib := filepath.Join(filepath.Dir(exe), "nobre")
+		sib := filepath.Join(filepath.Dir(exe), adapter.ExeName("nobre"))
 		if st, err := os.Stat(sib); err == nil && !st.IsDir() {
 			found = resolveLinks(sib)
 		}

@@ -19,8 +19,8 @@ import (
 )
 
 var (
-	kernel32PTY                = windows.NewLazySystemDLL("kernel32.dll")
-	procUpdateProcThreadAttr   = kernel32PTY.NewProc("UpdateProcThreadAttribute")
+	kernel32PTY              = windows.NewLazySystemDLL("kernel32.dll")
+	procUpdateProcThreadAttr = kernel32PTY.NewProc("UpdateProcThreadAttribute")
 )
 
 func updatePseudoConsoleAttr(al *windows.ProcThreadAttributeListContainer, hpc windows.Handle) error {
@@ -117,6 +117,9 @@ func startPTY(spec StartSpec) (ptyProc, error) {
 	var si windows.StartupInfoEx
 	si.Cb = uint32(unsafe.Sizeof(si))
 	si.ProcThreadAttributeList = al.List()
+	// Sem handles padrão explícitos (nulos), o filho herda os redirecionados de
+	// quem o criou (serviço, CI, go test) e escreve fora do pseudoconsole.
+	si.Flags |= windows.STARTF_USESTDHANDLES
 	var pi windows.ProcessInformation
 
 	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_UNICODE_ENVIRONMENT | windows.CREATE_SUSPENDED)

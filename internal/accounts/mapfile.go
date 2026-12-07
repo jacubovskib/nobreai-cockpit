@@ -9,6 +9,7 @@ package accounts
 import (
 	"bufio"
 	"errors"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -69,7 +70,7 @@ func clean(p string) string {
 	if p == "" {
 		return ""
 	}
-	if p == "~" || strings.HasPrefix(p, "~/") {
+	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, "~"+string(filepath.Separator)) {
 		if home, err := os.UserHomeDir(); err == nil {
 			p = home + p[1:]
 		}
@@ -84,7 +85,7 @@ func Lookup(entries []MapEntry, dir string) (MapEntry, bool) {
 	var best MapEntry
 	found := false
 	for _, e := range entries {
-		if dir != e.ProjectDir && !strings.HasPrefix(dir, strings.TrimSuffix(e.ProjectDir, "/")+"/") {
+		if dir != e.ProjectDir && !pathx.Inside(e.ProjectDir, dir) {
 			continue
 		}
 		if !found || len(e.ProjectDir) > len(best.ProjectDir) {
