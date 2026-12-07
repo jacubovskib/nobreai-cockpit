@@ -109,3 +109,43 @@ func TestHookBlocksWrongClaudeAccountInheritedFromCompany(t *testing.T) {
 		t.Fatalf("conta certa não deveria bloquear ToolBefore: %+v", r)
 	}
 }
+
+func TestHookAcceptsAnyCompanyAccountFromList(t *testing.T) {
+	e, _ := newFake(t)
+	d := &namedDriver{name: "claude"}
+	core := New(e.st, e.c.deps, d)
+
+	p := e.project(t)
+	dirA, dirB, dirOut := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b"), filepath.Join(t.TempDir(), "fora")
+	reg := accounts.Registry{DefaultName: "pessoal", Accounts: []accounts.Account{
+		{Name: "a", ConfigDir: dirA}, {Name: "b", ConfigDir: dirB}, {Name: "fora", ConfigDir: dirOut}}}
+	if err := e.st.PutKV(accounts.RegistryKey, reg); err != nil {
+		t.Fatal(err)
+	}
+	emp, err := e.st.CreateCompany(domain.Company{Name: "Bravonix", AllowedProviders: []string{"claude"}, ClaudeAccounts: []string{"a", "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetProjectCompany(p.ID, &emp.ID); err != nil {
+		t.Fatal(err)
+	}
+	d.next = Event{Kind: Started, ProviderSessionID: "s3", Cwd: p.Path}
+	if _, err := core.Handle(context.Background(), adapter.HookCall{Event: "SessionStart", AgentPID: 44}); err != nil {
+		t.Fatal(err)
+	}
+	prompt := func(dir string) Reply {
+		d.next = Event{Kind: Prompt, ProviderSessionID: "s3", Cwd: p.Path, Prompt: "oi"}
+		if _, err := core.Handle(context.Background(), adapter.HookCall{Event: "UserPromptSubmit", AgentPID: 44, Env: map[string]string{accounts.EnvVar: dir}}); err != nil {
+			t.Fatal(err)
+		}
+		return lastReply(t, &d.fakeDriver)
+	}
+	for _, dir := range []string{dirA, dirB} {
+		if r := prompt(dir); r.HoldTurn != nil {
+			t.Fatalf("conta %s da lista não deveria bloquear: %+v", dir, r)
+		}
+	}
+	if r := prompt(dirOut); r.HoldTurn == nil || !strings.Contains(r.HoldTurn.Reason, `"a"`) {
+		t.Fatalf("conta fora da lista deveria bloquear, veio %+v", r)
+	}
+}

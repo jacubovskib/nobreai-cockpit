@@ -58,23 +58,27 @@ func (c *Core) companyPolicyViolation(sess domain.Session, ev Event) string {
 	if ok, err := c.st.GetKV(accounts.RegistryKey, &reg); err != nil || !ok || !reg.Managed() {
 		return ""
 	}
-	companyAcc := map[int64]string{}
+	companyAcc := map[int64][]string{}
 	if cs, err := c.st.ListCompanies(); err == nil {
 		for _, co := range cs {
-			if co.ClaudeAccount != "" {
-				companyAcc[co.ID] = co.ClaudeAccount
+			if len(co.ClaudeAccounts) > 0 {
+				companyAcc[co.ID] = co.ClaudeAccounts
 			}
 		}
 	}
 	byID := make(map[int64]accounts.ProjectRef, len(ps))
 	for _, p := range ps {
-		acc := ""
+		var list []string
 		if p.CompanyID != nil {
-			acc = companyAcc[*p.CompanyID]
+			list = companyAcc[*p.CompanyID]
 		}
-		byID[p.ID] = accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path, CompanyAccount: acc}
+		ref := accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path, CompanyAccounts: list}
+		if len(list) > 0 {
+			ref.CompanyAccount = list[0]
+		}
+		byID[p.ID] = ref
 	}
-	expectedName := reg.Effective(proj.ID, byID)
+	expectedName, fromCompany := reg.EffectiveFrom(proj.ID, byID)
 	expectedAcc, ok := reg.Find(expectedName)
 	if !ok {
 		return ""
@@ -84,14 +88,23 @@ func (c *Core) companyPolicyViolation(sess domain.Session, ev Event) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		defaultDir = filepath.Join(home, ".claude")
 	}
-	matched := false
-	if expectedAcc.ConfigDir == "" {
-		matched = actualDir == "" || (defaultDir != "" && accounts.SameDir(actualDir, defaultDir))
-	} else {
-		matched = actualDir != "" && accounts.SameDir(actualDir, expectedAcc.ConfigDir)
+	matches := func(acc accounts.Account) bool {
+		if acc.ConfigDir == "" {
+			return actualDir == "" || (defaultDir != "" && accounts.SameDir(actualDir, defaultDir))
+		}
+		return actualDir != "" && accounts.SameDir(actualDir, acc.ConfigDir)
 	}
-	if matched {
+	if matches(expectedAcc) {
 		return ""
+	}
+	// Conta herdada da empresa: qualquer conta da lista da empresa vale (a ativa
+	// muda com o limite de uso).
+	if fromCompany {
+		for _, n := range accounts.CompanyAccountsOf(proj.ID, byID) {
+			if acc, ok := reg.Find(n); ok && matches(acc) {
+				return ""
+			}
+		}
 	}
 	return "NobreAI Cockpit: o projeto " + proj.Name + " usa a conta do Claude \"" + expectedName +
 		"\", mas esta sessão abriu com outra conta. Saia e abra o claude novamente nesta pasta (com o gancho do zsh a conta troca sozinha) ou ajuste a conta em Configuração."

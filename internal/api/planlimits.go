@@ -112,6 +112,9 @@ func (s *server) postPlanLimits(w http.ResponseWriter, r *http.Request) {
 			}
 			if changed {
 				s.publish("plan")
+				if agent == "claude" {
+					s.recheckRotation()
+				}
 			}
 		}
 	}
@@ -302,7 +305,10 @@ func (s *server) planAccountSpecs(projectID *int64, exact bool, companyFilter st
 				}
 				// Empresa sem projetos ainda: mostra a conta configurada na própria empresa.
 				if len(ids) == 0 && reg.Managed() {
-					accName := c.ClaudeAccount
+					accName := s.activeCompanyAccounts()[c.ID]
+					if accName == "" {
+						accName = c.ClaudeAccount
+					}
 					if accName == "" {
 						accName = reg.DefaultName
 					}

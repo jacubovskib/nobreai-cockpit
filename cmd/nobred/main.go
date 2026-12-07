@@ -263,16 +263,17 @@ func run(dbPath string, seedDemo bool) error {
 		}
 	}
 	deps := api.Deps{
-		Team:        apiTeam,
-		Integration: integ,
-		Now:         time.Now,
-		ProcRoot:    proc.Root,
-		Git:         git,
-		Launcher:    launch.Exec{},
-		Hub:         hub,
-		AccountMap:  accounts.DefaultMapPath(),
-		RefreshPlan: refreshPlan,
-		NobreBinary: claudeAdapter.NobreBinary,
+		Team:         apiTeam,
+		Integration:  integ,
+		Now:          time.Now,
+		ProcRoot:     proc.Root,
+		Git:          git,
+		Launcher:     launch.Exec{},
+		Hub:          hub,
+		AccountMap:   accounts.DefaultMapPath(),
+		RotationTick: time.Minute,
+		RefreshPlan:  refreshPlan,
+		NobreBinary:  claudeAdapter.NobreBinary,
 		InstallAccount: func(dir string) error {
 			bin := claudeAdapter.NobreBinary()
 			if bin == "" {

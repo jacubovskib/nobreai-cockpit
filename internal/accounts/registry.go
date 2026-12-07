@@ -34,12 +34,14 @@ type Registry struct {
 }
 
 // ProjectRef é o que o cadastro precisa de um projeto. CompanyAccount é a conta
-// padrão da empresa do projeto ("" = sem conta específica na empresa).
+// ativa da empresa do projeto ("" = sem conta específica na empresa) e
+// CompanyAccounts, a lista inteira de contas da empresa.
 type ProjectRef struct {
-	ID             int64
-	ParentID       *int64
-	Path           string
-	CompanyAccount string
+	ID              int64
+	ParentID        *int64
+	Path            string
+	CompanyAccount  string
+	CompanyAccounts []string
 }
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -202,13 +204,20 @@ func (r *Registry) Link(projectID int64, name string) error {
 // Effective é o nome da conta que vale para o projeto: a dele, senão a do pai
 // mais próximo, senão a da empresa do projeto, senão a padrão.
 func (r Registry) Effective(id int64, byID map[int64]ProjectRef) string {
+	name, _ := r.EffectiveFrom(id, byID)
+	return name
+}
+
+// EffectiveFrom é Effective e diz se a conta veio da empresa (e não de uma
+// ligação própria do projeto ou de um ancestral, nem da padrão).
+func (r Registry) EffectiveFrom(id int64, byID map[int64]ProjectRef) (name string, fromCompany bool) {
 	seen := map[int64]bool{}
 	companyAcc := ""
 	for cur := id; !seen[cur]; {
 		seen[cur] = true
 		if n, ok := r.Projects[strconv.FormatInt(cur, 10)]; ok {
 			if _, found := r.Find(n); found {
-				return n
+				return n, false
 			}
 		}
 		p, ok := byID[cur]
@@ -225,10 +234,31 @@ func (r Registry) Effective(id int64, byID map[int64]ProjectRef) string {
 	}
 	if companyAcc != "" {
 		if _, found := r.Find(companyAcc); found {
-			return companyAcc
+			return companyAcc, true
 		}
 	}
-	return r.DefaultName
+	return r.DefaultName, false
+}
+
+// CompanyAccountsOf é a lista de contas da empresa que vale para o projeto (a
+// do projeto mais próximo, subindo pelos pais, que tem conta de empresa).
+func CompanyAccountsOf(id int64, byID map[int64]ProjectRef) []string {
+	seen := map[int64]bool{}
+	for cur := id; !seen[cur]; {
+		seen[cur] = true
+		p, ok := byID[cur]
+		if !ok {
+			break
+		}
+		if p.CompanyAccount != "" {
+			return p.CompanyAccounts
+		}
+		if p.ParentID == nil {
+			break
+		}
+		cur = *p.ParentID
+	}
+	return nil
 }
 
 // Entries monta o contas.map: uma entrada por projeto com pasta, com a pasta

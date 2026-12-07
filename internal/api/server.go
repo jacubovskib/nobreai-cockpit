@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
@@ -70,12 +71,19 @@ type Deps struct {
 	// (ex.: `agy usage --json` do Antigravity); nil = POST /api/plan-limits/refresh
 	// responde 503.
 	RefreshPlan func(ctx context.Context) error
+	// RotationTick é o intervalo em que o daemon recalcula a conta ativa de cada
+	// empresa (o limite de uma conta vence sem nova leitura); 0 = sem verificador.
+	RotationTick time.Duration
 }
 
 type server struct {
 	st   *store.Store
 	deps Deps
 	hub  *Hub
+
+	// rotMu protege lastActive: o último mapa empresa → conta ativa calculado.
+	rotMu      sync.Mutex
+	lastActive map[int64]string
 }
 
 // New monta o roteador da API.
@@ -121,6 +129,16 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.knowledgeRoutes(mux)
 	mux.Handle("/", spaHandler(distFS()))
 	s.RefreshAccountMap()
+	s.lastActive = s.activeCompanyAccounts()
+	if deps.RotationTick > 0 {
+		go func() {
+			t := time.NewTicker(deps.RotationTick)
+			defer t.Stop()
+			for range t.C {
+				s.recheckRotation()
+			}
+		}()
+	}
 	return localOnly(mux)
 }
 

@@ -81,21 +81,23 @@ func (s *server) rewriteAccountMap(r accounts.Registry) {
 }
 
 func (s *server) projectAccountRefs(ps []domain.Project) []accounts.ProjectRef {
-	companyAcc := map[int64]string{}
+	active := s.activeCompanyAccounts()
+	lists := map[int64][]string{}
 	if cs, err := s.st.ListCompanies(); err == nil {
 		for _, c := range cs {
-			if c.ClaudeAccount != "" {
-				companyAcc[c.ID] = c.ClaudeAccount
+			if len(c.ClaudeAccounts) > 0 {
+				lists[c.ID] = c.ClaudeAccounts
 			}
 		}
 	}
 	refs := make([]accounts.ProjectRef, 0, len(ps))
 	for _, p := range ps {
-		acc := ""
+		ref := accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path}
 		if p.CompanyID != nil {
-			acc = companyAcc[*p.CompanyID]
+			ref.CompanyAccount = active[*p.CompanyID]
+			ref.CompanyAccounts = lists[*p.CompanyID]
 		}
-		refs = append(refs, accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path, CompanyAccount: acc})
+		refs = append(refs, ref)
 	}
 	return refs
 }
