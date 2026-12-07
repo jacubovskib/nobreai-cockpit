@@ -68,6 +68,32 @@ describe('ControlRoom', () => {
     expect(screen.getByRole('link', { name: 'Abrir card' })).toHaveAttribute('href', '/cards/NAC-162')
   })
 
+  it('mostra o alerta account_switch_off só com texto e o link para Configuração', async () => {
+    const text = 'Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração.'
+    mock({
+      '/api/overview': { ...overview, alerts: [{ kind: 'account_switch_off', card_key: '', agent: 'claude', account: 'bravonix', text, resets_at: '2999-01-01T00:00:00Z' }] },
+      '/api/settings': { currency: 'USD', brl_rate: 0 },
+    })
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
+    const row = (await screen.findByRole('link', { name: 'Configuração' })).closest('div')!
+    expect(row).toHaveTextContent(text)
+    expect(screen.getByRole('link', { name: 'Configuração' })).toHaveAttribute('href', '/config')
+    expect(within(row.parentElement!).queryByRole('button')).toBeNull()
+  })
+
+  it('esconde o alerta account_switch_off quando o reset já passou no relógio do cliente', async () => {
+    const text = 'Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração.'
+    mock({
+      '/api/overview': { ...overview, alerts: [...overview.alerts, { kind: 'account_switch_off', card_key: '', agent: 'claude', account: 'bravonix', text, resets_at: '2000-01-01T00:00:00Z' }] },
+      '/api/settings': { currency: 'USD', brl_rate: 0 },
+    })
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
+    expect(await screen.findByText(/NAC-38 está em/)).toBeInTheDocument()
+    expect(screen.queryByText(/esgotada/)).toBeNull()
+  })
+
   describe('alerta account_switch: ações pela troca do card', () => {
     const sw = (o: object = {}) => ({
       session_id: 's1', card_key: 'NAC-162', from: 'bravonix', to: 'nobretech', window: 'five_hour', pct: 91, platform: true,

@@ -353,12 +353,12 @@ export interface TodayTotals {
 }
 
 export interface Alert {
-  kind: 'stale' | 'limit_warn' | 'incomplete' | 'unpriced' | 'plan_limit' | 'integration' | string
+  kind: 'stale' | 'limit_warn' | 'incomplete' | 'unpriced' | 'plan_limit' | 'account_switch' | 'account_switch_off' | 'integration' | string
   card_key: string
   agent: string
   account?: string
   text: string
-  // Só plan_limit: quando a janela reinicia (o alerta some depois disso).
+  // Só plan_limit e account_switch_off: quando a janela reinicia (o alerta some depois disso).
   resets_at?: string | null
   // Só kind 'integration': item da integração e a ação oferecida.
   integration?: IntegrationAlert
