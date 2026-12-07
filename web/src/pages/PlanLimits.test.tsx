@@ -172,6 +172,42 @@ describe('PlanLimits', () => {
   })
 })
 
+describe('PlanLimits: troca automática desligada', () => {
+  const off = 'Troca automática desligada (limite 0 em Configuração)'
+  const w = { used_pct: 12, resets_at: iso(60), received_at: iso(-1), expired: false }
+  const plan = data({
+    accounts: [
+      { name: 'nobretech', default: true, five_hour: w, seven_day: null, history: { five_hour: [], seven_day: [] } },
+      { name: 'bravonix', default: false, five_hour: w, seven_day: null, history: { five_hour: [], seven_day: [] } },
+    ],
+  })
+  const company = (id: number, accounts: string[]) =>
+    ({ id, name: `E${id}`, color: '', allowed_providers: [], claude_accounts: accounts, claude_account: accounts[0] ?? '', created_at: '2026-12-04T00:00:00Z' })
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+
+  it('no topo das contas do Claude, com o limite 0 e empresa com mais de uma conta', async () => {
+    mock({ [URL]: plan, '/api/settings': { account_switch_pct: 0 }, '/api/companies': [company(1, ['nobretech']), company(2, ['nobretech', 'bravonix'])] })
+    wrap(<PlanLimits />)
+    expect(await screen.findByText(off)).toBeInTheDocument()
+  })
+
+  it('não aparece com o limite acima de 0', async () => {
+    mock({ [URL]: plan, '/api/settings': { account_switch_pct: 90 }, '/api/companies': [company(2, ['nobretech', 'bravonix'])] })
+    wrap(<PlanLimits />)
+    expect(await screen.findByText('bravonix')).toBeInTheDocument()
+    await settle()
+    expect(screen.queryByText(off)).toBeNull()
+  })
+
+  it('não aparece sem empresa com mais de uma conta', async () => {
+    mock({ [URL]: plan, '/api/settings': { account_switch_pct: 0 }, '/api/companies': [company(1, ['nobretech']), company(2, [])] })
+    wrap(<PlanLimits />)
+    expect(await screen.findByText('bravonix')).toBeInTheDocument()
+    await settle()
+    expect(screen.queryByText(off)).toBeNull()
+  })
+})
+
 describe('alerta plan_limit na navbar do header', () => {
   it('renderiza com link para o painel, sem card nem agente', async () => {
     const overview: Overview = {

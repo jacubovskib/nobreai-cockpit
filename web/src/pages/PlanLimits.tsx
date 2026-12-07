@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { post } from '../api/client'
-import { usePlanLimits } from '../api/queries'
+import { useCompanies, usePlanLimits, useSettings } from '../api/queries'
 import type { AccountPlanLimits, PlanPoint, PlanWindowState, ProviderPlanLimits } from '../api/types'
 import { useProjectFilter } from '../app/project'
 import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
 import { btn, panel } from './card/shared'
+import { SWITCH_OFF_TEXT } from './config/Companies'
 
 const h2 = { fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em' } as const
 const providerCard: React.CSSProperties = {
@@ -121,6 +122,12 @@ export function PlanLimits() {
   const { projectId, app, companyId } = useProjectFilter()
   const exact = app === 'geral'
   const { data, isPending, isError } = usePlanLimits(24, projectId, exact, companyId)
+  // Troca desligada (limite 0) com alguma empresa de mais de uma conta: a
+  // ativa é sempre a primeira, avisado no topo das contas do Claude.
+  const settings = useSettings()
+  const companies = useCompanies()
+  const switchOff = settings.data?.account_switch_pct === 0 &&
+    (Array.isArray(companies.data) ? companies.data : []).some((c) => (c.claude_accounts?.length ?? 0) > 1)
   const refresh = useMutation({
     mutationFn: () => post('/api/plan-limits/refresh'),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['plan'] }), qc.invalidateQueries({ queryKey: ['overview'] })]),
@@ -245,6 +252,7 @@ export function PlanLimits() {
         </div>
       </div>
       {refresh.isError && <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--err)' }}>{(refresh.error as Error).message}</p>}
+      {switchOff && accounts.length > 0 && <p style={{ margin: 0, fontSize: 12.5, color: 'var(--warn)' }}>{SWITCH_OFF_TEXT}</p>}
       {body}
     </section>
   )
