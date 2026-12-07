@@ -27,19 +27,22 @@ const (
 
 // Switch descreve a troca de conta de uma sessão.
 type Switch struct {
-	SessionID     string      `json:"session_id"`
-	CardKey       string      `json:"card_key"`
-	From          string      `json:"from"`
-	To            string      `json:"to"`
-	Window        string      `json:"window"` // "five_hour" | "seven_day"
-	Pct           float64     `json:"pct"`
-	Platform      bool        `json:"platform"` // sessão num terminal da plataforma
-	State         SwitchState `json:"state"`
-	Forced        bool        `json:"forced"` // cancelada e forçada ao chegar em 100%
-	OldTerminalID string      `json:"old_terminal_id"`
-	NewTerminalID string      `json:"new_terminal_id"`
-	Error         string      `json:"error"`
-	CreatedAt     time.Time   `json:"created_at"`
+	SessionID string `json:"session_id"`
+	CardKey   string `json:"card_key"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+	Window    string `json:"window"` // "five_hour" | "seven_day"
+	// WindowResetsAt é o resets_at da janela que disparou a oferta (nil = a
+	// leitura não trazia): a recusada ou cancelada não atravessa essa janela.
+	WindowResetsAt *time.Time  `json:"window_resets_at,omitempty"`
+	Pct            float64     `json:"pct"`
+	Platform       bool        `json:"platform"` // sessão num terminal da plataforma
+	State          SwitchState `json:"state"`
+	Forced         bool        `json:"forced"` // cancelada e forçada ao chegar em 100%
+	OldTerminalID  string      `json:"old_terminal_id"`
+	NewTerminalID  string      `json:"new_terminal_id"`
+	Error          string      `json:"error"`
+	CreatedAt      time.Time   `json:"created_at"`
 }
 
 // SwitchBook guarda as trocas pendentes por sessão; seguro para uso concorrente.
@@ -245,9 +248,10 @@ func (b *SwitchBook) Dismiss(sessionID string) bool {
 }
 
 // DropBelowLimit tira do livro uma troca refused ou cancelled porque a conta de
-// origem voltou abaixo do limite ou a janela reiniciou: a recusada não tem mais o que fazer e a cancelada (pelo usuário ou recusada
-// dispensada) valia só pela janela; uma nova oferta volta a valer. false nos
-// outros estados ou sem troca.
+// origem voltou abaixo do limite ou a janela da oferta reiniciou: a recusada
+// não tem mais o que fazer e a cancelada (pelo usuário ou recusada dispensada)
+// valia só pela janela; uma nova oferta volta a valer. false nos outros
+// estados ou sem troca.
 func (b *SwitchBook) DropBelowLimit(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

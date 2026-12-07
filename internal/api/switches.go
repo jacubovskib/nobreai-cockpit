@@ -167,6 +167,7 @@ func (s *server) offerSwitch(sess domain.Session, accountKey string, rd domain.P
 	}
 	now := s.now()
 	window, pct := "", -1.0
+	var resetsAt *time.Time
 	for _, c := range []struct {
 		name string
 		w    *domain.PlanWindow
@@ -175,7 +176,11 @@ func (s *server) offerSwitch(sess domain.Session, accountKey string, rd domain.P
 			continue
 		}
 		if c.w.UsedPct > pct {
-			window, pct = c.name, c.w.UsedPct
+			window, pct, resetsAt = c.name, c.w.UsedPct, nil
+			if c.w.ResetsAt != nil {
+				r := *c.w.ResetsAt
+				resetsAt = &r
+			}
 		}
 	}
 	if window == "" || pct < float64(set.AccountSwitchPct) {
@@ -224,7 +229,7 @@ func (s *server) offerSwitch(sess domain.Session, accountKey string, rd domain.P
 		}
 	}
 	if s.deps.Switches.Offer(accounts.Switch{SessionID: sess.ID, CardKey: card.Key, From: from, To: to,
-		Window: window, Pct: pct, Platform: platform}) {
+		Window: window, WindowResetsAt: resetsAt, Pct: pct, Platform: platform}) {
 		s.publish("switches")
 	}
 }
@@ -634,9 +639,24 @@ func (s *server) sweepSwitches(now time.Time) {
 
 // switchSettled diz se a troca recusada ou cancelada não tem mais o que fazer
 // (com a troca ligada): a conta de origem tem leitura e ela está abaixo do
-// limite; ou a janela da troca já reiniciou. Sem leitura da origem não é
-// "abaixo do limite": a troca fica até chegar leitura ou o reset.
+// limite; ou a janela da troca já reiniciou. A janela reiniciou quando a
+// última leitura dela venceu ou, com o resets_at guardado na oferta, quando
+// ele passou ou a leitura atual da janela traz um resets_at posterior (janela
+// nova, mesmo que já acima do limite). Só a janela da troca conta: a semanal
+// sempre reinicia depois da de 5h. Sem leitura da origem não é "abaixo do
+// limite": a troca fica até chegar leitura ou o reset.
 func (s *server) switchSettled(sw accounts.Switch, threshold int, now time.Time) bool {
 	u, ok := s.accountUsage(sw.From, now)
-	return (ok && u.UsedPct(now) < float64(threshold)) || u.WindowReset(sw.Window, now)
+	if (ok && u.UsedPct(now) < float64(threshold)) || u.WindowReset(sw.Window, now) {
+		return true
+	}
+	if r := sw.WindowResetsAt; r != nil {
+		if !now.Before(*r) {
+			return true
+		}
+		if w, ok := u[sw.Window]; ok && w.ResetsAt != nil && w.ResetsAt.After(*r) {
+			return true
+		}
+	}
+	return false
 }

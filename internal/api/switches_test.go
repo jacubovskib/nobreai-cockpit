@@ -106,6 +106,10 @@ func TestSwitchLeituraAcimaDoLimiteCriaTrocaUnica(t *testing.T) {
 	if !strings.HasPrefix(sw.CardKey, "NAC-") && sw.CardKey == "" {
 		t.Fatalf("card_key vazio")
 	}
+	// A troca guarda o resets_at da janela que a disparou.
+	if want := e.now.Add(time.Hour); sw.WindowResetsAt == nil || !sw.WindowResetsAt.Equal(want) {
+		t.Fatalf("window_resets_at = %v, quer %v", sw.WindowResetsAt, want)
+	}
 }
 
 func TestSwitchNaoOferece(t *testing.T) {
@@ -1596,5 +1600,77 @@ func TestSwitchDesligadaNaoExecuta(t *testing.T) {
 	}
 	if n := e.notes(t); len(n) != 0 {
 		t.Fatalf("gravou nota: %q", n)
+	}
+}
+
+// A recusada e a cancelada valem só pela janela da oferta: saem quando ela
+// acaba (now >= WindowResetsAt) ou quando chega leitura de uma janela nova,
+// mesmo que essa leitura já venha acima do limite. Na mesma janela, acima do
+// limite, ficam.
+func TestSweepSwitchesCanceladaNaoAtravessaJanela(t *testing.T) {
+	week := func(t *testing.T, e *switchEnv, pct float64, resets time.Time) {
+		t.Helper()
+		if _, err := e.st.RecordPlanLimits(domain.PlanReading{Agent: "claude", Account: e.brav, At: e.now,
+			SevenDay: &domain.PlanWindow{UsedPct: pct, ResetsAt: &resets}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// offered põe s1 no livro no estado pedido, com a janela de 5h da oferta
+	// reiniciando em uma hora.
+	offered := func(e *switchEnv, state accounts.SwitchState) time.Time {
+		resets := e.now.Add(time.Hour)
+		e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+			Window: domain.PlanFiveHour, WindowResetsAt: &resets, Pct: 92, Platform: true})
+		if state == accounts.SwitchCancelled {
+			e.s.deps.Switches.Cancel("s1")
+		} else {
+			e.s.deps.Switches.Claim("s1")
+			e.s.deps.Switches.Refuse("s1", msgNoSwitchAccount)
+		}
+		return resets
+	}
+	for _, state := range []accounts.SwitchState{accounts.SwitchRefused, accounts.SwitchCancelled} {
+		t.Run(string(state)+" janela nova com a primeira leitura a 95% sai", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			resets := offered(e, state)
+			e.reading(t, e.brav, 95, resets.Add(5*time.Hour))
+			e.s.sweepSwitches(resets.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("a %s atravessou a janela: %+v", state, sw)
+			}
+		})
+		t.Run(string(state)+" leitura com resets_at posterior sai antes do reset guardado", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			resets := offered(e, state)
+			e.reading(t, e.brav, 95, resets.Add(5*time.Hour))
+			ch, cancel := e.s.hub.Subscribe()
+			defer cancel()
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("com leitura de janela nova a %s ficou: %+v", state, sw)
+			}
+			if !drain(ch)["switches"] {
+				t.Fatal("não publicou switches")
+			}
+		})
+		t.Run(string(state)+" mesma janela a 95% fica", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			resets := offered(e, state)
+			e.reading(t, e.brav, 95, resets)
+			// A semanal reinicia depois, mas é outra janela: não conta.
+			week(t, e, 95, e.now.Add(48*time.Hour))
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != state {
+				t.Fatalf("na mesma janela a %s saiu: %+v %v", state, sw, ok)
+			}
+		})
+		t.Run(string(state)+" reset guardado vencido sem leitura sai", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			resets := offered(e, state)
+			e.s.sweepSwitches(resets)
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("com a janela da oferta vencida a %s ficou: %+v", state, sw)
+			}
+		})
 	}
 }

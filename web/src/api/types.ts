@@ -640,6 +640,8 @@ export interface AccountSwitch {
   from: string
   to: string
   window: 'five_hour' | 'seven_day'
+  // window_resets_at: resets_at da janela que disparou a oferta (ausente se a leitura não trazia).
+  window_resets_at?: string
   pct: number
   // platform: a sessão roda num terminal da plataforma (o Cockpit reabre sozinho).
   platform: boolean
