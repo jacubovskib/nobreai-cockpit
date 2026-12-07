@@ -595,8 +595,10 @@ func (s *server) sweepSwitches(now time.Time) {
 	set, setErr := s.st.GetSettings()
 	off := setErr == nil && set.AccountSwitchPct == 0
 	dropped := false
-	// Cadastro e projetos, lidos uma vez e só se alguma troca precisar; com
-	// erro de leitura a regra da origem fica de fora desta varredura.
+	// Cadastro, projetos e empresas, lidos uma vez e só se alguma troca
+	// precisar; com erro de leitura a regra da origem fica de fora desta
+	// varredura (projectAccountRefs engole o erro das empresas e daria listas
+	// vazias: conferido aqui antes).
 	var (
 		originsRead, originsOK bool
 		reg                    accounts.Registry
@@ -608,7 +610,8 @@ func (s *server) sweepSwitches(now time.Time) {
 			var err error
 			reg, err = s.loadRegistry()
 			ps, perr := s.st.ListProjects()
-			if err == nil && perr == nil {
+			_, cerr := s.st.ListCompanies()
+			if err == nil && perr == nil && cerr == nil {
 				byID = map[int64]accounts.ProjectRef{}
 				for _, r := range s.projectAccountRefs(ps) {
 					byID[r.ID] = r

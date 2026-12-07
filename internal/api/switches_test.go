@@ -1709,15 +1709,20 @@ func TestSweepSwitchesOrigemForaDoCadastro(t *testing.T) {
 		e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
 			Window: domain.PlanFiveHour, Pct: 92, Platform: true})
 	}
+	const (
+		whyReg  = `troca de conta da sessão s1 descartada: a conta "bravonix" saiu do cadastro`
+		whyList = `troca de conta da sessão s1 descartada: a conta "bravonix" saiu da lista de contas da empresa`
+	)
 	cases := []struct {
 		name   string
 		state  accounts.SwitchState
 		remove func(t *testing.T, e *switchEnv)
+		log    string
 	}{
-		{"cancelada fora do cadastro", accounts.SwitchCancelled, unregister},
-		{"recusada fora do cadastro", accounts.SwitchRefused, unregister},
-		{"pendente fora do cadastro", accounts.SwitchPending, unregister},
-		{"cancelada fora da lista da empresa", accounts.SwitchCancelled, unlist},
+		{"cancelada fora do cadastro", accounts.SwitchCancelled, unregister, whyReg},
+		{"recusada fora do cadastro", accounts.SwitchRefused, unregister, whyReg},
+		{"pendente fora do cadastro", accounts.SwitchPending, unregister, whyReg},
+		{"cancelada fora da lista da empresa", accounts.SwitchCancelled, unlist, whyList},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+" sai", func(t *testing.T) {
@@ -1740,7 +1745,7 @@ func TestSweepSwitchesOrigemForaDoCadastro(t *testing.T) {
 			if !drain(ch)["switches"] {
 				t.Fatal("não publicou switches")
 			}
-			if !strings.Contains(buf.String(), `troca de conta da sessão s1 descartada: a conta "bravonix" saiu`) {
+			if !strings.Contains(buf.String(), tc.log) {
 				t.Fatalf("log: %q", buf.String())
 			}
 		})

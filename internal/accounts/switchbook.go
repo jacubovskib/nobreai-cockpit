@@ -227,7 +227,9 @@ func (b *SwitchBook) Retry(sessionID string) bool {
 
 // Dismiss esconde uma troca refused, que vira cancelled e segue no livro (sem
 // nova oferta abaixo de 100% na janela; a varredura a tira quando a origem
-// volta abaixo do limite), e tira do livro uma cancelled, failed ou done;
+// volta abaixo do limite, quando a janela da oferta reinicia ou quando a
+// origem sai do cadastro ou da lista da empresa), e tira do livro uma
+// cancelled, failed ou done;
 // false nos outros estados (pending/held/running) ou sem troca.
 func (b *SwitchBook) Dismiss(sessionID string) bool {
 	b.mu.Lock()
