@@ -262,10 +262,11 @@ func (b *SwitchBook) DropBelowLimit(sessionID string) bool {
 	return false
 }
 
-// DropOff tira do livro, com a troca desligada (limite 0), a troca que ainda
-// não rodou: pending, held, refused ou cancelled. A running segue até o fim e
-// as terminadas ficam. false nos outros estados ou sem troca.
-func (b *SwitchBook) DropOff(sessionID string) bool {
+// DropWaiting tira do livro a troca que ainda não rodou: pending, held,
+// refused ou cancelled. Serve à troca desligada (limite 0) e à conta de origem
+// que saiu do cadastro ou da lista da empresa. A running segue até o fim e as
+// terminadas ficam. false nos outros estados ou sem troca.
+func (b *SwitchBook) DropWaiting(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur, ok := b.m[sessionID]; ok {

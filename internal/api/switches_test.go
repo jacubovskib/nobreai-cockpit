@@ -1674,3 +1674,110 @@ func TestSweepSwitchesCanceladaNaoAtravessaJanela(t *testing.T) {
 		})
 	}
 }
+
+// Troca que ainda não rodou cuja conta de origem saiu do cadastro ou da lista
+// de contas da empresa da sessão nunca teria leitura: a varredura a tira do
+// livro, com log, e publica. Origem no cadastro e na lista fica; a running não
+// é tocada.
+func TestSweepSwitchesOrigemForaDoCadastro(t *testing.T) {
+	unregister := func(t *testing.T, e *switchEnv) {
+		t.Helper()
+		reg, err := e.s.loadRegistry()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kept []accounts.Account
+		for _, a := range reg.Accounts {
+			if a.Name != "bravonix" {
+				kept = append(kept, a)
+			}
+		}
+		reg.Accounts = kept
+		if err := e.st.PutKV(accounts.RegistryKey, reg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unlist := func(t *testing.T, e *switchEnv) {
+		t.Helper()
+		c := e.company
+		c.ClaudeAccounts = []string{"nobretech", "pessoal"}
+		if _, err := e.st.UpdateCompany(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending := func(e *switchEnv) {
+		e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+			Window: domain.PlanFiveHour, Pct: 92, Platform: true})
+	}
+	cases := []struct {
+		name   string
+		state  accounts.SwitchState
+		remove func(t *testing.T, e *switchEnv)
+	}{
+		{"cancelada fora do cadastro", accounts.SwitchCancelled, unregister},
+		{"recusada fora do cadastro", accounts.SwitchRefused, unregister},
+		{"pendente fora do cadastro", accounts.SwitchPending, unregister},
+		{"cancelada fora da lista da empresa", accounts.SwitchCancelled, unlist},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name+" sai", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			if tc.state == accounts.SwitchPending {
+				pending(e)
+			} else {
+				refusedOrCancelled(e, tc.state, domain.PlanFiveHour)
+			}
+			tc.remove(t, e)
+			var buf bytes.Buffer
+			log.SetOutput(&buf)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+			ch, cancel := e.s.hub.Subscribe()
+			defer cancel()
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("com a origem fora a troca ficou: %+v", sw)
+			}
+			if !drain(ch)["switches"] {
+				t.Fatal("não publicou switches")
+			}
+			if !strings.Contains(buf.String(), `troca de conta da sessão s1 descartada: a conta "bravonix" saiu`) {
+				t.Fatalf("log: %q", buf.String())
+			}
+		})
+	}
+	for _, state := range []accounts.SwitchState{accounts.SwitchCancelled, accounts.SwitchRefused} {
+		t.Run(string(state)+" com a origem no cadastro e na lista fica", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			refusedOrCancelled(e, state, domain.PlanFiveHour)
+			e.reading(t, e.brav, 95, e.now.Add(time.Hour))
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != state {
+				t.Fatalf("a troca saiu: %+v %v", sw, ok)
+			}
+		})
+	}
+	t.Run("pendente da conta padrão fica", func(t *testing.T) {
+		e := newSwitchEnv(t, false, true)
+		c := e.company
+		c.ClaudeAccounts = []string{"pessoal", "nobretech"}
+		if _, err := e.st.UpdateCompany(c); err != nil {
+			t.Fatal(err)
+		}
+		e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "pessoal", To: "nobretech",
+			Window: domain.PlanFiveHour, Pct: 92})
+		e.s.sweepSwitches(e.now.Add(time.Minute))
+		if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchPending {
+			t.Fatalf("a troca da conta padrão saiu: %+v %v", sw, ok)
+		}
+	})
+	t.Run("running fica", func(t *testing.T) {
+		e := newSwitchEnv(t, false, true)
+		pending(e)
+		e.s.deps.Switches.Claim("s1")
+		unregister(t, e)
+		e.s.sweepSwitches(e.now.Add(time.Minute))
+		if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchRunning {
+			t.Fatalf("a running foi tocada: %+v %v", sw, ok)
+		}
+	})
+}

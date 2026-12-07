@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -582,8 +583,10 @@ func (s *server) switchTarget(projectID int64, from string) (to, msg string, moo
 // vem) ou a troca forçada. Troca de terminal do sistema espera o usuário reabrir.
 // Também limpa as trocas ainda não iniciadas ou recusadas de sessões
 // encerradas (o fim pela reconciliação, processo morto sem gancho, não passa
-// pelo livro) e as recusadas e canceladas que não têm mais o que fazer (a
-// cancelada valia só pela janela): ver switchSettled. Com a troca desligada
+// pelo livro), as que ainda não rodaram e cuja conta de origem saiu do
+// cadastro ou da lista de contas da empresa da sessão (nunca teriam leitura:
+// ver switchOriginGone) e as recusadas e canceladas que não têm mais o que
+// fazer (valiam só pela janela): ver switchSettled. Com a troca desligada
 // (limite 0), tira do livro tudo o que ainda não rodou e não inicia nada.
 func (s *server) sweepSwitches(now time.Time) {
 	if s.deps.Switches == nil {
@@ -592,20 +595,40 @@ func (s *server) sweepSwitches(now time.Time) {
 	set, setErr := s.st.GetSettings()
 	off := setErr == nil && set.AccountSwitchPct == 0
 	dropped := false
+	// Cadastro e projetos, lidos uma vez e só se alguma troca precisar; com
+	// erro de leitura a regra da origem fica de fora desta varredura.
+	var (
+		originsRead, originsOK bool
+		reg                    accounts.Registry
+		byID                   map[int64]accounts.ProjectRef
+	)
+	origins := func() bool {
+		if !originsRead {
+			originsRead = true
+			var err error
+			reg, err = s.loadRegistry()
+			ps, perr := s.st.ListProjects()
+			if err == nil && perr == nil {
+				byID = map[int64]accounts.ProjectRef{}
+				for _, r := range s.projectAccountRefs(ps) {
+					byID[r.ID] = r
+				}
+				originsOK = true
+			}
+		}
+		return originsOK
+	}
 	for _, sw := range s.deps.Switches.List() {
 		if off {
 			// Troca desligada: nada do que ainda não rodou executa.
-			if s.deps.Switches.DropOff(sw.SessionID) {
+			if s.deps.Switches.DropWaiting(sw.SessionID) {
 				dropped = true
 			}
 			continue
 		}
-		if sw.State == accounts.SwitchRefused || sw.State == accounts.SwitchCancelled {
-			if setErr == nil && s.switchSettled(sw, set.AccountSwitchPct, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
-				dropped = true
-				continue
-			}
-		} else if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld {
+		switch sw.State {
+		case accounts.SwitchPending, accounts.SwitchHeld, accounts.SwitchRefused, accounts.SwitchCancelled:
+		default:
 			continue
 		}
 		sess, err := s.st.GetSession(sw.SessionID)
@@ -614,10 +637,25 @@ func (s *server) sweepSwitches(now time.Time) {
 			dropped = true
 			continue
 		}
-		if sw.State == accounts.SwitchRefused {
-			continue // espera Tentar de novo ou Dispensar
+		var project *int64
+		if err == nil {
+			project = sess.ProjectID
 		}
-		if err != nil || !sess.Live() || !sw.Platform || sw.State == accounts.SwitchCancelled {
+		if origins() {
+			if why := switchOriginGone(sw.From, project, reg, byID); why != "" && s.deps.Switches.DropWaiting(sw.SessionID) {
+				log.Printf("troca de conta da sessão %s descartada: a conta %q %s", sw.SessionID, sw.From, why)
+				dropped = true
+				continue
+			}
+		}
+		if sw.State == accounts.SwitchRefused || sw.State == accounts.SwitchCancelled {
+			// A recusada espera Tentar de novo ou Dispensar; a cancelada, o fim da janela.
+			if setErr == nil && s.switchSettled(sw, set.AccountSwitchPct, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
+				dropped = true
+			}
+			continue
+		}
+		if err != nil || !sess.Live() || !sw.Platform {
 			continue
 		}
 		if now.Sub(sess.LastEventAt) < switchIdle {
@@ -635,6 +673,20 @@ func (s *server) sweepSwitches(now time.Time) {
 	if dropped {
 		s.publish("switches")
 	}
+}
+
+// switchOriginGone diz por que a conta de origem from não serve mais à troca
+// ("" = serve): saiu do cadastro (a conta padrão sempre está nele) ou da lista
+// de contas da empresa do projeto da sessão. Sem projeto conhecido (sessão
+// sem projeto ou não lida), só o cadastro conta.
+func switchOriginGone(from string, project *int64, reg accounts.Registry, byID map[int64]accounts.ProjectRef) string {
+	if _, ok := reg.Find(from); !ok {
+		return "saiu do cadastro"
+	}
+	if project != nil && !slices.Contains(accounts.CompanyAccountsOf(*project, byID), from) {
+		return "saiu da lista de contas da empresa"
+	}
+	return ""
 }
 
 // switchSettled diz se a troca recusada ou cancelada não tem mais o que fazer

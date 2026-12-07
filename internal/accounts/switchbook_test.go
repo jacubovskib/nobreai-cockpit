@@ -514,9 +514,9 @@ func TestSwitchBookDropBelowLimit(t *testing.T) {
 	}
 }
 
-// Com a troca desligada, sai do livro tudo o que ainda não rodou (pendente,
+// DropWaiting tira do livro tudo o que ainda não rodou (pendente,
 // segurada, recusada, cancelada); a running e as terminadas ficam.
-func TestDropOff(t *testing.T) {
+func TestDropWaiting(t *testing.T) {
 	b := NewSwitchBook()
 	offer := func(id string) { b.Offer(Switch{SessionID: id, From: "a", To: "b", Platform: true}) }
 	offer("pend")
@@ -536,7 +536,7 @@ func TestDropOff(t *testing.T) {
 		t.Fatalf("held: %+v", sw)
 	}
 	for _, id := range []string{"pend", "held", "ref", "canc"} {
-		if !b.DropOff(id) {
+		if !b.DropWaiting(id) {
 			t.Fatalf("%s não saiu", id)
 		}
 		if _, ok := b.Get(id); ok {
@@ -544,7 +544,7 @@ func TestDropOff(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"run", "done", "nenhuma"} {
-		if b.DropOff(id) {
+		if b.DropWaiting(id) {
 			t.Fatalf("%s saiu", id)
 		}
 	}
