@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 
 	"golang.org/x/sys/windows"
@@ -40,8 +41,10 @@ func startStopListener(addr string, stop func()) func() {
 	if err != nil {
 		return func() {}
 	}
+	// Evento já existente (outro processo ainda o segura) vem com o handle e
+	// ERROR_ALREADY_EXISTS: vale escutar assim mesmo.
 	ev, err := windows.CreateEvent(nil, 1, 0, name)
-	if err != nil || ev == 0 {
+	if ev == 0 || (err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS)) {
 		return func() {}
 	}
 	// O evento é de reinício manual e o nobred anterior pode ainda segurá-lo
