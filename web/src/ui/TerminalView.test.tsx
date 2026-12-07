@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { createRef } from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { wsUrl } from '../api/terminals'
 import { LazyTerminalView } from './LazyTerminalView'
 import { BASE_FONT, MIN_FONT, TerminalView, fontToFit, xtermFactory, type TerminalHandle, type TermLike, type WsLike } from './TerminalView'
@@ -675,6 +675,10 @@ describe('TerminalView na grade', () => {
     const socks: FakeWs[] = []
     render(<LazyTerminalView ref={ref} id="t1" grid readonly termFactory={() => new FakeTerm()} wsFactory={(u) => { const w = new FakeWs(u); socks.push(w); return w }} />)
     await screen.findByRole('group', { name: 'Terminal do agente' })
+    // O grupo aparece no commit do Suspense, fora do act; a conexão (e o
+    // reconnect por trás do ref) nasce no efeito, que o React pode rodar
+    // depois. Chamar o reconnect antes disso não faz nada: espera a conexão.
+    await waitFor(() => expect(socks).toHaveLength(1))
     expect(typeof ref.current?.reconnect).toBe('function')
     act(() => ref.current!.reconnect())
     expect(socks).toHaveLength(2)
