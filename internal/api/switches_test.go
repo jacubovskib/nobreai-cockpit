@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -875,9 +876,16 @@ func TestSwitchReabrirSemContaDisponivel(t *testing.T) {
 // a entregá-la, então a troca falha sem mexer em nada.
 func TestSwitchOrigemVoltouAoLimiteNaoTroca(t *testing.T) {
 	e := newExecEnv(t, false)
+	logs := &syncBuf{}
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	e.offer(t) // leitura de 92% da bravonix vence em 1 h
 	e.now = e.now.Add(2 * time.Hour)
 	rec := e.post(t, "/api/account-switches/s1/reopen", nil)
+	if got := logs.String(); !strings.Contains(got, "troca de conta da sessão s1 descartada") ||
+		!strings.Contains(got, "voltou a ficar abaixo do limite") {
+		t.Fatalf("sem log da troca descartada: %q", got)
+	}
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "A conta bravonix voltou a ficar abaixo do limite") {
 		t.Fatalf("reabrir: %d %s", rec.Code, rec.Body)
 	}

@@ -327,6 +327,7 @@ func (s *server) runSwitch(sw accounts.Switch, closeOld bool) (term string, code
 		if s.deps.Switches != nil {
 			switch {
 			case msg != "" && !run.applied && !panicked && run.moot:
+				log.Printf("troca de conta da sessão %s descartada: %s", sw.SessionID, msg)
 				s.deps.Switches.Drop(sw.SessionID)
 			case msg != "" && !run.applied && !panicked:
 				log.Printf("troca de conta da sessão %s recusada: %s", sw.SessionID, msg)
