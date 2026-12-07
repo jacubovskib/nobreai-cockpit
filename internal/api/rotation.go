@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
 )
 
 // Rotação de contas (NAC-162): cada empresa tem uma lista ordenada de contas do
@@ -63,11 +64,16 @@ func (s *server) accountPct(name string, now time.Time) float64 {
 // conta ativa dela. Com a troca desligada (AccountSwitchPct == 0) vale sempre a
 // principal.
 func (s *server) activeCompanyAccounts() map[int64]string {
-	out := map[int64]string{}
 	cs, err := s.st.ListCompanies()
 	if err != nil {
-		return out
+		return map[int64]string{}
 	}
+	return s.activeAccountsOf(cs)
+}
+
+// activeAccountsOf é o activeCompanyAccounts sobre empresas já lidas.
+func (s *server) activeAccountsOf(cs []domain.Company) map[int64]string {
+	out := map[int64]string{}
 	set, _ := s.st.GetSettings()
 	reg, _ := s.loadRegistry()
 	loggedIn := s.loginFunc(reg)

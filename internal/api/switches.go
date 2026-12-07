@@ -597,8 +597,9 @@ func (s *server) sweepSwitches(now time.Time) {
 	dropped := false
 	// Cadastro, projetos e empresas, lidos uma vez e só se alguma troca
 	// precisar; com erro de leitura a regra da origem fica de fora desta
-	// varredura (projectAccountRefs engole o erro das empresas e daria listas
-	// vazias: conferido aqui antes).
+	// varredura. As empresas são lidas uma vez só e passadas adiante: uma
+	// segunda leitura que falhasse daria listas vazias e tiraria do livro
+	// todas as trocas em espera.
 	var (
 		originsRead, originsOK bool
 		reg                    accounts.Registry
@@ -610,10 +611,10 @@ func (s *server) sweepSwitches(now time.Time) {
 			var err error
 			reg, err = s.loadRegistry()
 			ps, perr := s.st.ListProjects()
-			_, cerr := s.st.ListCompanies()
+			cs, cerr := s.st.ListCompanies()
 			if err == nil && perr == nil && cerr == nil {
 				byID = map[int64]accounts.ProjectRef{}
-				for _, r := range s.projectAccountRefs(ps) {
+				for _, r := range s.projectAccountRefsWith(ps, cs) {
 					byID[r.ID] = r
 				}
 				originsOK = true
@@ -680,8 +681,10 @@ func (s *server) sweepSwitches(now time.Time) {
 
 // switchOriginGone diz por que a conta de origem from não serve mais à troca
 // ("" = serve): saiu do cadastro (a conta padrão sempre está nele) ou da lista
-// de contas da empresa do projeto da sessão. Sem projeto conhecido (sessão
-// sem projeto ou não lida), só o cadastro conta.
+// de contas da empresa do projeto da sessão. Olha só a lista da empresa, sem a
+// ligação própria do projeto no cadastro: projeto com ligação própria não
+// recebe oferta (offerSwitch exige a conta vinda da empresa). Sem projeto
+// conhecido (sessão sem projeto ou não lida), só o cadastro conta.
 func switchOriginGone(from string, project *int64, reg accounts.Registry, byID map[int64]accounts.ProjectRef) string {
 	if _, ok := reg.Find(from); !ok {
 		return "saiu do cadastro"

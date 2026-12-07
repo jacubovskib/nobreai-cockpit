@@ -105,14 +105,24 @@ func (s *server) rewriteAccountMap(r accounts.Registry) {
 	s.writeMap(r, ps)
 }
 
+// projectAccountRefs monta as referências dos projetos com as empresas lidas
+// agora; com erro ao ler as empresas, nenhum projeto tem conta de empresa.
 func (s *server) projectAccountRefs(ps []domain.Project) []accounts.ProjectRef {
-	active := s.activeCompanyAccounts()
+	cs, err := s.st.ListCompanies()
+	if err != nil {
+		cs = nil
+	}
+	return s.projectAccountRefsWith(ps, cs)
+}
+
+// projectAccountRefsWith monta as referências dos projetos a partir das
+// empresas dadas (uma única leitura, passada adiante por quem já leu).
+func (s *server) projectAccountRefsWith(ps []domain.Project, cs []domain.Company) []accounts.ProjectRef {
+	active := s.activeAccountsOf(cs)
 	lists := map[int64][]string{}
-	if cs, err := s.st.ListCompanies(); err == nil {
-		for _, c := range cs {
-			if len(c.ClaudeAccounts) > 0 {
-				lists[c.ID] = c.ClaudeAccounts
-			}
+	for _, c := range cs {
+		if len(c.ClaudeAccounts) > 0 {
+			lists[c.ID] = c.ClaudeAccounts
 		}
 	}
 	refs := make([]accounts.ProjectRef, 0, len(ps))

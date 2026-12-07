@@ -1722,13 +1722,20 @@ func TestSweepSwitchesOrigemForaDoCadastro(t *testing.T) {
 		{"cancelada fora do cadastro", accounts.SwitchCancelled, unregister, whyReg},
 		{"recusada fora do cadastro", accounts.SwitchRefused, unregister, whyReg},
 		{"pendente fora do cadastro", accounts.SwitchPending, unregister, whyReg},
+		{"segurada fora do cadastro", accounts.SwitchHeld, unregister, whyReg},
 		{"cancelada fora da lista da empresa", accounts.SwitchCancelled, unlist, whyList},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+" sai", func(t *testing.T) {
 			e := newSwitchEnv(t, false, true)
-			if tc.state == accounts.SwitchPending {
+			if tc.state == accounts.SwitchPending || tc.state == accounts.SwitchHeld {
 				pending(e)
+				if tc.state == accounts.SwitchHeld {
+					e.s.deps.Switches.TurnEnd("s1", false, true)
+				}
+				if sw, _ := e.s.deps.Switches.Get("s1"); sw.State != tc.state {
+					t.Fatalf("preparo: %+v", sw)
+				}
 			} else {
 				refusedOrCancelled(e, tc.state, domain.PlanFiveHour)
 			}
@@ -1775,6 +1782,23 @@ func TestSweepSwitchesOrigemForaDoCadastro(t *testing.T) {
 			t.Fatalf("a troca da conta padrão saiu: %+v %v", sw, ok)
 		}
 	})
+	// Sem conseguir ler as empresas, a regra da origem fica fora da varredura:
+	// listas vazias tirariam do livro todas as trocas em espera.
+	t.Run("erro ao ler as empresas fica", func(t *testing.T) {
+		e := newSwitchEnv(t, false, true)
+		refusedOrCancelled(e, accounts.SwitchCancelled, domain.PlanFiveHour)
+		e.reading(t, e.brav, 95, e.now.Add(time.Hour))
+		if _, err := e.st.DB.Exec(`ALTER TABLE companies RENAME TO companies_fora`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.ListCompanies(); err == nil {
+			t.Fatal("ListCompanies deveria falhar")
+		}
+		e.s.sweepSwitches(e.now.Add(time.Minute))
+		if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchCancelled {
+			t.Fatalf("com erro ao ler as empresas a troca saiu: %+v %v", sw, ok)
+		}
+	})
 	t.Run("running fica", func(t *testing.T) {
 		e := newSwitchEnv(t, false, true)
 		pending(e)
@@ -1785,4 +1809,32 @@ func TestSweepSwitchesOrigemForaDoCadastro(t *testing.T) {
 			t.Fatalf("a running foi tocada: %+v %v", sw, ok)
 		}
 	})
+}
+
+// projectAccountRefsWith monta as referências a partir das empresas dadas, sem
+// ler as empresas de novo: quem já leu (a varredura) passa a mesma leitura
+// adiante e não corre o risco de uma segunda leitura falhar e vir vazia.
+func TestProjectAccountRefsWithUsaAsEmpresasDadas(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	cs, err := e.st.ListCompanies()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps, err := e.st.ListProjects()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.DB.Exec(`ALTER TABLE companies RENAME TO companies_fora`); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[int64]accounts.ProjectRef{}
+	for _, r := range e.s.projectAccountRefsWith(ps, cs) {
+		byID[r.ID] = r
+	}
+	if got := accounts.CompanyAccountsOf(e.proj.ID, byID); len(got) != 2 || got[0] != "bravonix" || got[1] != "nobretech" {
+		t.Fatalf("lista da empresa = %v", got)
+	}
+	if a := byID[e.proj.ID].CompanyAccount; a != "bravonix" {
+		t.Fatalf("conta ativa = %q", a)
+	}
 }
