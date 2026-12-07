@@ -72,6 +72,28 @@ func (s *server) validateCompanyClaudeAccount(name string) (int, string) {
 	return 0, ""
 }
 
+// validateCompanyClaudeAccounts valida a lista de contas: cada nome cadastrado, sem repetição.
+// Devolve a lista limpa (sem vazios).
+func (s *server) validateCompanyClaudeAccounts(names []string) ([]string, int, string) {
+	clean := make([]string, 0, len(names))
+	seen := map[string]bool{}
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		if n == "" {
+			continue
+		}
+		if seen[n] {
+			return nil, http.StatusBadRequest, "conta do Claude repetida: " + n
+		}
+		seen[n] = true
+		if code, msg := s.validateCompanyClaudeAccount(n); msg != "" {
+			return nil, code, msg
+		}
+		clean = append(clean, n)
+	}
+	return clean, 0, ""
+}
+
 func writeCompanyError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrCompanyName):
@@ -91,6 +113,7 @@ func (s *server) createCompany(w http.ResponseWriter, r *http.Request) {
 		Color            string   `json:"color"`
 		AllowedProviders []string `json:"allowed_providers"`
 		ClaudeAccount    string   `json:"claude_account"`
+		ClaudeAccounts   []string `json:"claude_accounts"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -100,7 +123,12 @@ func (s *server) createCompany(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
-	if code, msg := s.validateCompanyClaudeAccount(in.ClaudeAccount); msg != "" {
+	accounts := in.ClaudeAccounts
+	if in.ClaudeAccounts == nil && strings.TrimSpace(in.ClaudeAccount) != "" {
+		accounts = []string{in.ClaudeAccount}
+	}
+	accounts, code, msg := s.validateCompanyClaudeAccounts(accounts)
+	if msg != "" {
 		writeError(w, code, msg)
 		return
 	}
@@ -108,7 +136,7 @@ func (s *server) createCompany(w http.ResponseWriter, r *http.Request) {
 		Name:             in.Name,
 		Color:            in.Color,
 		AllowedProviders: providers,
-		ClaudeAccount:    strings.TrimSpace(in.ClaudeAccount),
+		ClaudeAccounts:   accounts,
 	})
 	if err != nil {
 		writeCompanyError(w, err)
@@ -140,7 +168,7 @@ func (s *server) patchCompany(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	oldAccount := cur.ClaudeAccount
+	oldAccounts := slices.Clone(cur.ClaudeAccounts)
 	if raw, has := fields["name"]; has {
 		if err := json.Unmarshal(raw, &cur.Name); err != nil {
 			writeError(w, http.StatusBadRequest, "name inválido")
@@ -166,24 +194,39 @@ func (s *server) patchCompany(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.AllowedProviders = clean
 	}
-	if raw, has := fields["claude_account"]; has {
+	if raw, has := fields["claude_accounts"]; has {
+		var list []string
+		if err := json.Unmarshal(raw, &list); err != nil {
+			writeError(w, http.StatusBadRequest, "claude_accounts inválido")
+			return
+		}
+		clean, code, msg := s.validateCompanyClaudeAccounts(list)
+		if msg != "" {
+			writeError(w, code, msg)
+			return
+		}
+		cur.ClaudeAccounts = clean
+		cur.ClaudeAccount = ""
+	} else if raw, has := fields["claude_account"]; has {
 		var acc string
 		if err := json.Unmarshal(raw, &acc); err != nil {
 			writeError(w, http.StatusBadRequest, "claude_account inválido")
 			return
 		}
-		if code, msg := s.validateCompanyClaudeAccount(acc); msg != "" {
+		clean, code, msg := s.validateCompanyClaudeAccounts([]string{acc})
+		if msg != "" {
 			writeError(w, code, msg)
 			return
 		}
-		cur.ClaudeAccount = strings.TrimSpace(acc)
+		cur.ClaudeAccounts = clean
+		cur.ClaudeAccount = ""
 	}
 	upd, err := s.st.UpdateCompany(cur)
 	if err != nil {
 		writeCompanyError(w, err)
 		return
 	}
-	if upd.ClaudeAccount != oldAccount {
+	if !slices.Equal(upd.ClaudeAccounts, oldAccounts) {
 		s.RefreshAccountMap()
 		s.publish("companies", "config", "accounts")
 	} else {

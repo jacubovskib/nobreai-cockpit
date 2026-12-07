@@ -538,3 +538,25 @@ func TestTurnStartECloseOpenTurn(t *testing.T) {
 		t.Fatalf("TurnStart sem sessão = %v", err)
 	}
 }
+
+func TestLiveSessionByProvider(t *testing.T) {
+	s := newTestStore(t)
+	x := newSession("claude:p1", 100)
+	x.ProviderSessionID = "p1"
+	if err := s.StartSession(x); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.LiveSessionByProvider("claude", "p1")
+	if err != nil || got == nil || got.ID != "claude:p1" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if got, _ := s.LiveSessionByProvider("kiro", "p1"); got != nil {
+		t.Fatalf("outro agente = %+v", got)
+	}
+	if err := s.EndSession("claude:p1", "exit", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.LiveSessionByProvider("claude", "p1"); err != nil || got != nil {
+		t.Fatalf("encerrada = %+v, %v", got, err)
+	}
+}

@@ -287,3 +287,59 @@ func TestOverviewAndUsageFilteredByCompany(t *testing.T) {
 		t.Fatalf("totals Vazia = %v, esperava 0", ts)
 	}
 }
+
+func TestCompaniesAPIClaudeAccountsList(t *testing.T) {
+	a := newTestAPI(t)
+	reg := accounts.Registry{
+		DefaultName: "pessoal",
+		Accounts: []accounts.Account{
+			{Name: "bravonix", ConfigDir: filepath.Join(t.TempDir(), "bravonix")},
+			{Name: "nobretech", ConfigDir: filepath.Join(t.TempDir(), "nobretech")},
+		},
+	}
+	if err := a.st.PutKV(accounts.RegistryKey, reg); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := a.do(t, "POST", "/api/companies", map[string]any{"name": "Duas", "claude_accounts": []string{"bravonix", "nobretech"}}, 0)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	emp := decode[domain.Company](t, rec)
+	if !slices.Equal(emp.ClaudeAccounts, []string{"bravonix", "nobretech"}) || emp.ClaudeAccount != "bravonix" {
+		t.Fatalf("emp = %+v", emp)
+	}
+
+	rec = a.do(t, "POST", "/api/companies", map[string]any{"name": "Rep", "claude_accounts": []string{"bravonix", "bravonix"}}, 0)
+	if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec)["error"] != "conta do Claude repetida: bravonix" {
+		t.Fatalf("repetida = %d %s", rec.Code, rec.Body)
+	}
+	if rec := a.do(t, "POST", "/api/companies", map[string]any{"name": "Nada", "claude_accounts": []string{"bravonix", "fantasma"}}, 0); rec.Code != http.StatusBadRequest {
+		t.Fatalf("inexistente = %d %s", rec.Code, rec.Body)
+	}
+
+	rec = a.do(t, "POST", "/api/companies", map[string]any{"name": "Legada", "claude_account": "bravonix"}, 0)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("legado = %d %s", rec.Code, rec.Body)
+	}
+	if leg := decode[domain.Company](t, rec); !slices.Equal(leg.ClaudeAccounts, []string{"bravonix"}) || leg.ClaudeAccount != "bravonix" {
+		t.Fatalf("leg = %+v", leg)
+	}
+
+	// PATCH troca a ordem; a principal muda.
+	rec = a.do(t, "PATCH", fmt.Sprintf("/api/companies/%d", emp.ID), map[string]any{"claude_accounts": []string{"nobretech", "bravonix"}}, 0)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH = %d %s", rec.Code, rec.Body)
+	}
+	upd := decode[domain.Company](t, rec)
+	if !slices.Equal(upd.ClaudeAccounts, []string{"nobretech", "bravonix"}) || upd.ClaudeAccount != "nobretech" {
+		t.Fatalf("upd = %+v", upd)
+	}
+
+	// Conta em qualquer posição da lista impede a remoção.
+	for _, n := range []string{"nobretech", "bravonix"} {
+		if rec := a.do(t, "DELETE", "/api/accounts/"+n, nil, 0); rec.Code != http.StatusConflict {
+			t.Fatalf("DELETE %s = %d %s", n, rec.Code, rec.Body)
+		}
+	}
+}

@@ -28,6 +28,9 @@ type Settings struct {
 	IncompleteAction      string          `json:"incomplete_action"` // "ask_agent" ou "mark"
 	// PlanWarnPct é o percentual dos limites do plano a partir do qual a sala de controle avisa.
 	PlanWarnPct int `json:"plan_warn_pct"`
+	// AccountSwitchPct é o percentual de uso do limite da conta do Claude a partir do qual o Cockpit
+	// troca para a próxima conta da empresa (0 desliga; senão 50 a 100).
+	AccountSwitchPct int `json:"account_switch_pct"`
 	// Demo marca o banco de demonstração (nobred --seed-demo): a UI mostra a faixa "Dados de demonstração".
 	Demo bool `json:"demo"`
 	// AgentCreatesCards: o agente cria card por conta própria; desligado, só quando o usuário pede.
@@ -79,6 +82,7 @@ func DefaultSettings() Settings {
 		Currency:              "USD",
 		IncompleteAction:      "ask_agent",
 		PlanWarnPct:           80,
+		AccountSwitchPct:      90,
 		AgentCreatesCards:     true,
 		InjectPausedCards:     true,
 		MemoryBudgetTokens:    1500,

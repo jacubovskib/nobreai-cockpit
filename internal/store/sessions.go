@@ -176,6 +176,21 @@ func (s *Store) SessionByProviderPID(agent, providerID string, pid int) (*domain
 	return &x, nil
 }
 
+// LiveSessionByProvider devolve a sessão viva mais recente do agente com esse
+// provider_session_id; nil se não houver.
+func (s *Store) LiveSessionByProvider(agent, providerID string) (*domain.Session, error) {
+	x, err := scanSession(s.DB.QueryRow(`SELECT `+sessionCols+` FROM sessions
+		WHERE provider_session_id=? AND agent=? AND `+liveCond+`
+		ORDER BY julianday(last_event_at) DESC, julianday(started_at) DESC, id DESC LIMIT 1`, providerID, agent))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &x, nil
+}
+
 // TouchSession atualiza last_event_at.
 func (s *Store) TouchSession(id string, at time.Time) error {
 	res, err := s.DB.Exec(`UPDATE sessions SET last_event_at=? WHERE id=?`, fmtTime(at), id)

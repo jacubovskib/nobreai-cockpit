@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -397,7 +398,7 @@ func (s *server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if cs, err := s.st.ListCompanies(); err == nil {
 		for _, c := range cs {
-			if c.ClaudeAccount == name {
+			if c.ClaudeAccount == name || slices.Contains(c.ClaudeAccounts, name) {
 				writeError(w, http.StatusConflict, "a conta está ligada à empresa "+c.Name+"; troque a conta dela antes de remover")
 				return
 			}

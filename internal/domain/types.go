@@ -10,12 +10,15 @@ import (
 // Company agrupa projetos raiz e define os providers permitidos e a conta do
 // Claude usada pela empresa. AllowedProviders vazio significa todos permitidos.
 type Company struct {
-	ID               int64     `json:"id"`
-	Name             string    `json:"name"`
-	Color            string    `json:"color"`
-	AllowedProviders []string  `json:"allowed_providers"`
-	ClaudeAccount    string    `json:"claude_account"`
-	CreatedAt        time.Time `json:"created_at"`
+	ID               int64    `json:"id"`
+	Name             string   `json:"name"`
+	Color            string   `json:"color"`
+	AllowedProviders []string `json:"allowed_providers"`
+	// ClaudeAccounts é a lista ordenada de contas do Claude da empresa (a primeira é a principal).
+	ClaudeAccounts []string `json:"claude_accounts"`
+	// ClaudeAccount é sempre ClaudeAccounts[0] (ou ""), mantido por compatibilidade.
+	ClaudeAccount string    `json:"claude_account"`
+	CreatedAt     time.Time `json:"created_at"`
 }
 
 // AllowsProvider diz se a empresa permite o provider/agente (lista vazia = todos).
