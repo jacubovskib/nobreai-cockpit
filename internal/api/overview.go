@@ -120,15 +120,16 @@ type TodayTotals struct {
 }
 
 // Alert é um item de "Precisa de atenção". Kind: stale, limit_warn,
-// incomplete, unpriced, plan_limit, account_switch ou integration.
+// incomplete, unpriced, plan_limit, account_switch, account_switch_off ou
+// integration.
 type Alert struct {
 	Kind    string `json:"kind"`
 	CardKey string `json:"card_key"`
 	Agent   string `json:"agent"`
 	Account string `json:"account,omitempty"`
 	Text    string `json:"text"`
-	// ResetsAt (só plan_limit): quando a janela reinicia; a UI esconde o
-	// alerta quando o relógio do cliente passa dele.
+	// ResetsAt (só plan_limit e account_switch_off): quando a janela reinicia;
+	// a UI esconde o alerta quando o relógio do cliente passa dele.
 	ResetsAt *time.Time `json:"resets_at,omitempty"`
 	// Integration (só integration): o problema e a ação que o conserta.
 	Integration *integration.Problem `json:"integration,omitempty"`
@@ -495,6 +496,7 @@ func (s *server) buildOverview(sc overviewScope) (Overview, error) {
 	}
 	o.Alerts = append(o.Alerts, planAlerts...)
 	o.Alerts = append(o.Alerts, s.switchAlerts()...)
+	o.Alerts = append(o.Alerts, s.switchOffAlerts(now)...)
 	if s.deps.Integration != nil && (sc.Company == nil || sc.Company.AllowsProvider("claude")) {
 		for _, p := range s.deps.Integration.Problems() {
 			p := p

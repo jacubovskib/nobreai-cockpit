@@ -254,6 +254,47 @@ func (s *server) switchAlerts() []Alert {
 	return out
 }
 
+// switchOffAlerts são os avisos de conta esgotada com a troca desligada
+// (limite 0): uma conta de empresa com mais de uma conta em 100% numa janela
+// não vencida. Um por conta (a mesma conta pode estar em várias empresas);
+// some quando a leitura cai abaixo de 100% ou o reset passa. Com as duas
+// janelas em 100%, vale a semanal, que demora mais a reiniciar.
+func (s *server) switchOffAlerts(now time.Time) []Alert {
+	set, err := s.st.GetSettings()
+	if err != nil || set.AccountSwitchPct != 0 {
+		return nil
+	}
+	cs, err := s.st.ListCompanies()
+	if err != nil {
+		return nil
+	}
+	var out []Alert
+	seen := map[string]bool{}
+	for _, c := range cs {
+		if len(c.ClaudeAccounts) < 2 {
+			continue
+		}
+		usage := s.companyUsage(c.ClaudeAccounts)
+		for _, name := range c.ClaudeAccounts {
+			if seen[name] {
+				continue
+			}
+			for _, window := range []string{domain.PlanSevenDay, domain.PlanFiveHour} {
+				w, ok := usage[name][window]
+				if !ok || w.UsedPct < 100 || usage[name].WindowReset(window, now) {
+					continue
+				}
+				seen[name] = true
+				out = append(out, Alert{Kind: "account_switch_off", Agent: "claude", Account: name, ResetsAt: w.ResetsAt,
+					Text: fmt.Sprintf("Conta do Claude %q esgotada (limite %s). A troca automática está desligada — ligue em Configuração.",
+						name, switchWindowText(window))})
+				break
+			}
+		}
+	}
+	return out
+}
+
 // switchWindowText é a janela da troca como a faixa e o pedido de handoff
 // dizem: "de 5h" ou "semanal".
 func switchWindowText(window string) string {

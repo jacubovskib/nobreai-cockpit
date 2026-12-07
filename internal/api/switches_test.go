@@ -1454,3 +1454,92 @@ func TestSweepSwitchesSemLeituraNaoEAbaixoDoLimite(t *testing.T) {
 		})
 	}
 }
+
+// Com a troca desligada (limite 0), uma conta de empresa com mais de uma conta
+// que chega a 100% gera um aviso por conta, até cair abaixo ou o reset passar.
+func TestSwitchOffAlerts(t *testing.T) {
+	setPct := func(t *testing.T, e *switchEnv, pct int) {
+		set, _ := e.st.GetSettings()
+		set.AccountSwitchPct = pct
+		if err := e.st.PutSettings(set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const want5h = `Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração.`
+	t.Run("conta em 100% de empresa com 2 contas", func(t *testing.T) {
+		e := newSwitchEnv(t, false, true)
+		setPct(t, e, 0)
+		resets := e.now.Add(time.Hour)
+		e.reading(t, e.brav, 100, resets)
+		e.reading(t, e.nobre, 60, resets)
+		// Na mesma conta, outra empresa: o aviso é por conta, não por empresa.
+		if _, err := e.st.CreateCompany(domain.Company{Name: "Outra", AllowedProviders: []string{"claude"},
+			ClaudeAccounts: []string{"nobretech", "bravonix"}}); err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		e.h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/overview", nil))
+		var o struct {
+			Alerts []Alert `json:"alerts"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &o); err != nil {
+			t.Fatalf("%v: %s", err, rec.Body)
+		}
+		var got []Alert
+		for _, a := range o.Alerts {
+			if a.Kind == "account_switch_off" {
+				got = append(got, a)
+			}
+		}
+		if len(got) != 1 || got[0].Text != want5h || got[0].Account != "bravonix" || got[0].Agent != "claude" ||
+			got[0].CardKey != "" || got[0].ResetsAt == nil || !got[0].ResetsAt.Equal(resets) {
+			t.Fatalf("alertas account_switch_off: %+v", got)
+		}
+	})
+	t.Run("janela semanal", func(t *testing.T) {
+		e := newSwitchEnv(t, false, true)
+		setPct(t, e, 0)
+		week := e.now.Add(48 * time.Hour)
+		if _, err := e.st.RecordPlanLimits(domain.PlanReading{Agent: "claude", Account: e.brav, At: e.now,
+			SevenDay: &domain.PlanWindow{UsedPct: 100, ResetsAt: &week}}); err != nil {
+			t.Fatal(err)
+		}
+		want := `Conta do Claude "bravonix" esgotada (limite semanal). A troca automática está desligada — ligue em Configuração.`
+		if got := e.s.switchOffAlerts(e.now); len(got) != 1 || got[0].Text != want {
+			t.Fatalf("alertas: %+v", got)
+		}
+	})
+	t.Run("sem aviso", func(t *testing.T) {
+		for name, setup := range map[string]func(t *testing.T, e *switchEnv){
+			"troca ligada": func(t *testing.T, e *switchEnv) {
+				setPct(t, e, 90)
+				e.reading(t, e.brav, 100, e.now.Add(time.Hour))
+			},
+			"abaixo de 100 por cento": func(t *testing.T, e *switchEnv) {
+				setPct(t, e, 0)
+				e.reading(t, e.brav, 99, e.now.Add(time.Hour))
+			},
+			"reset vencido": func(t *testing.T, e *switchEnv) {
+				setPct(t, e, 0)
+				e.reading(t, e.brav, 100, e.now.Add(-time.Minute))
+			},
+			"empresa com uma conta": func(t *testing.T, e *switchEnv) {
+				setPct(t, e, 0)
+				e.reading(t, e.brav, 100, e.now.Add(time.Hour))
+				c := e.company
+				c.ClaudeAccounts = []string{"bravonix"}
+				if _, err := e.st.UpdateCompany(c); err != nil {
+					t.Fatal(err)
+				}
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				e := newSwitchEnv(t, false, true)
+				setup(t, e)
+				if got := e.s.switchOffAlerts(e.now); len(got) != 0 {
+					t.Fatalf("alertas: %+v", got)
+				}
+			})
+		}
+	})
+}
