@@ -245,8 +245,7 @@ func (b *SwitchBook) Dismiss(sessionID string) bool {
 }
 
 // DropBelowLimit tira do livro uma troca refused ou cancelled porque a conta de
-// origem voltou abaixo do limite, a janela reiniciou ou a troca foi desligada:
-// a recusada não tem mais o que fazer e a cancelada (pelo usuário ou recusada
+// origem voltou abaixo do limite ou a janela reiniciou: a recusada não tem mais o que fazer e a cancelada (pelo usuário ou recusada
 // dispensada) valia só pela janela; uma nova oferta volta a valer. false nos
 // outros estados ou sem troca.
 func (b *SwitchBook) DropBelowLimit(sessionID string) bool {
@@ -255,6 +254,22 @@ func (b *SwitchBook) DropBelowLimit(sessionID string) bool {
 	if cur, ok := b.m[sessionID]; ok && (cur.State == SwitchRefused || cur.State == SwitchCancelled) {
 		delete(b.m, sessionID)
 		return true
+	}
+	return false
+}
+
+// DropOff tira do livro, com a troca desligada (limite 0), a troca que ainda
+// não rodou: pending, held, refused ou cancelled. A running segue até o fim e
+// as terminadas ficam. false nos outros estados ou sem troca.
+func (b *SwitchBook) DropOff(sessionID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok {
+		switch cur.State {
+		case SwitchPending, SwitchHeld, SwitchRefused, SwitchCancelled:
+			delete(b.m, sessionID)
+			return true
+		}
 	}
 	return false
 }

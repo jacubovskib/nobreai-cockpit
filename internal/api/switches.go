@@ -27,6 +27,7 @@ const (
 	// SIGKILL vem 3 s depois do SIGTERM e a saída final leva até 2 s.
 	switchKillWait     = 6 * time.Second
 	msgNoSwitchAccount = "Nenhuma outra conta do Claude disponível para trocar."
+	msgSwitchOff       = "A troca automática está desligada (limite 0 em Configuração); a troca não é mais feita."
 )
 
 func (s *server) switchRoutes(mux *http.ServeMux) {
@@ -345,7 +346,7 @@ func (s *server) executeSwitch(sw accounts.Switch) {
 // switchRun é o que performSwitch conta a runSwitch sobre uma falha.
 type switchRun struct {
 	applied bool // o card já foi desligado: a falha deixa efeito
-	moot    bool // a conta de origem voltou abaixo do limite: não há o que trocar
+	moot    bool // a conta de origem voltou abaixo do limite ou a troca foi desligada: não há o que trocar
 }
 
 // runSwitch faz a troca já marcada running e a encerra no livro: done com o
@@ -353,8 +354,8 @@ type switchRun struct {
 // card (o card fica pausado, para Continuar); refused com o motivo se falhou
 // antes de qualquer efeito (a sessão segue como estava; a faixa oferece Tentar
 // de novo e Dispensar); fora do livro, sem aviso, se a origem voltou abaixo do
-// limite. Um pânico vira falha: nunca derruba o daemon nem deixa a troca
-// presa em running.
+// limite ou a troca foi desligada. Um pânico vira falha: nunca derruba o
+// daemon nem deixa a troca presa em running.
 func (s *server) runSwitch(sw accounts.Switch, closeOld bool) (term string, code int, msg string) {
 	s.publish("switches")
 	var run switchRun
@@ -389,8 +390,15 @@ func (s *server) runSwitch(sw accounts.Switch, closeOld bool) (term string, code
 // Continuar em segundo plano. O contas.map já aponta o
 // projeto para a conta ativa, que o terminal novo recebe. run.applied vira
 // true depois de desligar o card: daí em diante a falha deixa efeito;
-// run.moot marca a origem de volta abaixo do limite.
+// run.moot marca a origem de volta abaixo do limite ou a troca desligada
+// (conferida antes de qualquer efeito).
 func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun) (string, int, string) {
+	// Desligada depois da oferta (o fim de turno ou a varredura a iniciaram
+	// antes da limpeza): não há o que trocar.
+	if set, err := s.st.GetSettings(); err == nil && set.AccountSwitchPct == 0 {
+		run.moot = true
+		return "", http.StatusConflict, msgSwitchOff
+	}
 	sess, err := s.st.GetSession(sw.SessionID)
 	if err != nil {
 		return "", http.StatusNotFound, "sessão não encontrada"
@@ -570,14 +578,23 @@ func (s *server) switchTarget(projectID int64, from string) (to, msg string, moo
 // Também limpa as trocas ainda não iniciadas ou recusadas de sessões
 // encerradas (o fim pela reconciliação, processo morto sem gancho, não passa
 // pelo livro) e as recusadas e canceladas que não têm mais o que fazer (a
-// cancelada valia só pela janela): ver switchSettled.
+// cancelada valia só pela janela): ver switchSettled. Com a troca desligada
+// (limite 0), tira do livro tudo o que ainda não rodou e não inicia nada.
 func (s *server) sweepSwitches(now time.Time) {
 	if s.deps.Switches == nil {
 		return
 	}
 	set, setErr := s.st.GetSettings()
+	off := setErr == nil && set.AccountSwitchPct == 0
 	dropped := false
 	for _, sw := range s.deps.Switches.List() {
+		if off {
+			// Troca desligada: nada do que ainda não rodou executa.
+			if s.deps.Switches.DropOff(sw.SessionID) {
+				dropped = true
+			}
+			continue
+		}
 		if sw.State == accounts.SwitchRefused || sw.State == accounts.SwitchCancelled {
 			if setErr == nil && s.switchSettled(sw, set.AccountSwitchPct, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
 				dropped = true
@@ -615,14 +632,11 @@ func (s *server) sweepSwitches(now time.Time) {
 	}
 }
 
-// switchSettled diz se a troca recusada ou cancelada não tem mais o que fazer:
-// a troca está desligada (limite 0); a conta de origem tem leitura e ela está
-// abaixo do limite; ou a janela da troca já reiniciou. Sem leitura da origem
-// não é "abaixo do limite": a troca fica até chegar leitura ou o reset.
+// switchSettled diz se a troca recusada ou cancelada não tem mais o que fazer
+// (com a troca ligada): a conta de origem tem leitura e ela está abaixo do
+// limite; ou a janela da troca já reiniciou. Sem leitura da origem não é
+// "abaixo do limite": a troca fica até chegar leitura ou o reset.
 func (s *server) switchSettled(sw accounts.Switch, threshold int, now time.Time) bool {
-	if threshold == 0 {
-		return true
-	}
 	u, ok := s.accountUsage(sw.From, now)
 	return (ok && u.UsedPct(now) < float64(threshold)) || u.WindowReset(sw.Window, now)
 }

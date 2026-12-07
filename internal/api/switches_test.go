@@ -1274,8 +1274,9 @@ func TestSweepSwitchesLimpaCancelada(t *testing.T) {
 	}
 }
 
-// Com a troca desligada (limite 0) a recusada e a cancelada não têm o que
-// trocar: a varredura as tira do livro e publica; a running não é tocada.
+// Com a troca desligada (limite 0) nada do que ainda não rodou executa: a
+// varredura tira do livro a pendente, a segurada, a recusada e a cancelada e
+// publica; a running não é tocada.
 func TestSweepSwitchesTrocaDesligada(t *testing.T) {
 	off := func(t *testing.T, e *switchEnv) {
 		set, _ := e.st.GetSettings()
@@ -1284,10 +1285,22 @@ func TestSweepSwitchesTrocaDesligada(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, state := range []accounts.SwitchState{accounts.SwitchRefused, accounts.SwitchCancelled} {
+	for _, state := range []accounts.SwitchState{accounts.SwitchPending, accounts.SwitchHeld, accounts.SwitchRefused, accounts.SwitchCancelled} {
 		t.Run(string(state)+" sai", func(t *testing.T) {
 			e := newSwitchEnv(t, false, true)
-			refusedOrCancelled(e, state, domain.PlanFiveHour)
+			switch state {
+			case accounts.SwitchPending, accounts.SwitchHeld:
+				e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+					Window: domain.PlanFiveHour, Pct: 92, Platform: true})
+				if state == accounts.SwitchHeld {
+					e.s.deps.Switches.TurnEnd("s1", false, true)
+				}
+			default:
+				refusedOrCancelled(e, state, domain.PlanFiveHour)
+			}
+			if sw, _ := e.s.deps.Switches.Get("s1"); sw.State != state {
+				t.Fatalf("preparo: %+v", sw)
+			}
 			e.reading(t, e.brav, 95, e.now.Add(time.Hour))
 			off(t, e)
 			ch, cancel := e.s.hub.Subscribe()
@@ -1552,4 +1565,36 @@ func TestSwitchOffAlerts(t *testing.T) {
 			})
 		}
 	})
+}
+
+// A troca desligada depois da oferta (o fim de turno ou a varredura a
+// iniciam antes da limpeza): a execução confere a configuração antes de
+// qualquer efeito e a descarta, sem fechar o terminal nem mexer no card.
+func TestSwitchDesligadaNaoExecuta(t *testing.T) {
+	e := newExecEnv(t, true)
+	logs := &syncBuf{}
+	log.SetOutput(logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	e.offer(t)
+	set, _ := e.st.GetSettings()
+	set.AccountSwitchPct = 0
+	if err := e.st.PutSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	if sw := e.run(t); sw.State != "" {
+		t.Fatalf("a troca deveria sair do livro: %+v", sw)
+	}
+	if got := logs.String(); !strings.Contains(got, "troca de conta da sessão s1 descartada") || !strings.Contains(got, "A troca automática está desligada") {
+		t.Fatalf("sem log da troca desligada: %q", got)
+	}
+	old, ok := e.mgr.Get(e.oldTerm)
+	if !ok || old.Info().EndedAt != nil {
+		t.Fatalf("fechou o terminal antigo: %v %+v", ok, old)
+	}
+	if s, _ := e.st.GetSession("s1"); s.CardID == nil {
+		t.Fatal("desligou o card")
+	}
+	if n := e.notes(t); len(n) != 0 {
+		t.Fatalf("gravou nota: %q", n)
+	}
 }
