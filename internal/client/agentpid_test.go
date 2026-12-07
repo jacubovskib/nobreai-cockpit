@@ -25,7 +25,12 @@ func TestHelperAgentProcess(t *testing.T) {
 	case "agent":
 		// O agente roda o "nobre" por um shell, como os hooks do Claude Code.
 		fmt.Printf("agent=%d\n", os.Getpid())
-		sh := exec.Command("/bin/sh", "-c", `"$NOBRE_HELPER_BIN" -test.run='^TestHelperAgentProcess$'`)
+		var sh *exec.Cmd
+		if runtime.GOOS == "windows" {
+			sh = exec.Command("cmd.exe", "/c", os.Getenv("NOBRE_HELPER_BIN"), "-test.run=^TestHelperAgentProcess$")
+		} else {
+			sh = exec.Command("/bin/sh", "-c", `"$NOBRE_HELPER_BIN" -test.run='^TestHelperAgentProcess$'`)
+		}
 		sh.Env = append(os.Environ(), "NOBRE_HELPER_ROLE=nobre")
 		sh.Stdout, sh.Stderr = os.Stdout, os.Stderr
 		if err := sh.Run(); err != nil {
@@ -45,25 +50,34 @@ func TestHelperAgentProcess(t *testing.T) {
 // (via sh) acha o PID do agente, e o board o vê vivo até ele sair. No macOS
 // isso passa pelo sysctl; no Linux, pelo /proc.
 func TestRealAgentChain(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("só Linux e macOS")
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("só Linux, macOS e Windows")
 	}
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	versioned := filepath.Join(dir, "versions", "9.9.9")
-	if err := os.MkdirAll(filepath.Dir(versioned), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	copyFile(t, self, versioned)
-	link := filepath.Join(dir, "bin", "claude")
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(versioned, link); err != nil {
-		t.Fatal(err)
+	var link string
+	if runtime.GOOS == "windows" {
+		link = filepath.Join(dir, "bin", "claude.exe")
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		copyFile(t, self, link)
+	} else {
+		versioned := filepath.Join(dir, "versions", "9.9.9")
+		if err := os.MkdirAll(filepath.Dir(versioned), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		copyFile(t, self, versioned)
+		link = filepath.Join(dir, "bin", "claude")
+		if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(versioned, link); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	agent := exec.Command(link, "-test.run=^TestHelperAgentProcess$")

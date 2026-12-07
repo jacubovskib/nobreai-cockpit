@@ -1,12 +1,11 @@
-// Package proc identifica o processo do agente: pelo /proc no Linux e pelo
-// sysctl no macOS (native_darwin.go).
+// Package proc identifica o processo do agente: pelo /proc no Linux, pelo
+// sysctl no macOS (native_darwin.go) e via Win32 no Windows (native_windows.go).
 package proc
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -23,7 +22,7 @@ func FindAgentAncestor(root string, start int, names []string) (int, error) {
 			break
 		}
 		for _, n := range got {
-			if slices.Contains(names, n) {
+			if matchProcessName(n, names) {
 				return pid, nil
 			}
 		}
