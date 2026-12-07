@@ -1,0 +1,136 @@
+# Garante que o Cockpit roda nativamente no Windows: suíte Go, ConPTY, serviço
+# de usuário via Task Scheduler (nobre setup), smoke test ponta a ponta de
+# hook/PID/reconciliador e o instalador install.ps1 com pacotes locais.
+name: Windows
+
+on:
+  push:
+    branches: [main, "feat/windows-wsl2"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: compilar interface web
+        run: |
+          pnpm -C web install
+          pnpm -C web build
+
+      - name: go vet e go test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: compilar binários Windows
+        run: |
+          $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
+          New-Item -ItemType Directory -Path $bin -Force | Out-Null
+          $ld = "-X github.com/nobretech/nobreai-cockpit/internal/version.Version=v0.0.0-ci"
+          go build -ldflags $ld -o (Join-Path $bin "nobre.exe") ./cmd/nobre
+          go build -ldflags $ld -o (Join-Path $bin "nobred.exe") ./cmd/nobred
+          go build -ldflags $ld -o (Join-Path $bin "nobre-team.exe") ./cmd/nobre-team
+
+      - name: nobre setup (Task Scheduler de verdade)
+        run: |
+          $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
+          $env:Path = "$bin;$env:Path"
+          "" | nobre.exe setup
+          schtasks /Query /TN "\NobreAICockpit\nobred" | Out-Null
+          $ok = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            try {
+              $h = Invoke-RestMethod -Uri "http://127.0.0.1:7420/api/health" -TimeoutSec 2
+              if ($h.ok) { $ok = $true; break }
+            } catch {}
+            Start-Sleep -Milliseconds 500
+          }
+          if (-not $ok) { throw "nobred.exe não respondeu em http://127.0.0.1:7420/api/health" }
+          nobre.exe daemon status
+
+      - name: smoke da sessão (hook, PID Win32, reconciliador)
+        run: |
+          $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
+          pwsh -File scripts/smoke/agent.ps1 $bin
+
+      - name: nobre daemon restart troca o processo e setup idempotente mantém PID
+        run: |
+          $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
+          $env:Path = "$bin;$env:Path"
+          $before = (Get-Process nobred | Select-Object -First 1).Id
+          nobre.exe daemon restart
+          $after = (Get-Process nobred | Select-Object -First 1).Id
+          Write-Host "pid antes=$before depois=$after"
+          if (-not $after -or $before -eq $after) { throw "daemon restart não trocou o PID" }
+
+          "" | nobre.exe setup
+          $afterSetup = (Get-Process nobred | Select-Object -First 1).Id
+          if ($afterSetup -ne $after) { throw "setup idempotente reiniciou o daemon ($after -> $afterSetup)" }
+
+      - name: nobre setup --remover
+        run: |
+          $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
+          & (Join-Path $bin "nobre.exe") setup --remover
+          schtasks /Query /TN "\NobreAICockpit\nobred" 2>$null
+          if ($LASTEXITCODE -eq 0) { throw "tarefa agendada ainda existe" }
+
+      - name: install.ps1 com pacotes locais (instalar, atualizar, idempotência e remover)
+        run: |
+          function New-WinPkg([string]$Ver) {
+            $work = Join-Path "dist" "work_$Ver"
+            New-Item -ItemType Directory -Path $work -Force | Out-Null
+            $ld = "-X github.com/nobretech/nobreai-cockpit/internal/version.Version=$Ver"
+            go build -ldflags $ld -o (Join-Path $work "nobre.exe") ./cmd/nobre
+            go build -ldflags $ld -o (Join-Path $work "nobred.exe") ./cmd/nobred
+            go build -ldflags $ld -o (Join-Path $work "nobre-team.exe") ./cmd/nobre-team
+            $zip = Join-Path "dist" "nobreai-cockpit_${Ver}_windows_amd64.zip"
+            Compress-Archive -Path "$work\*" -DestinationPath $zip -Force
+            $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path $zip -Leaf)" | Set-Content -LiteralPath (Join-Path "dist" "checksums.txt") -Encoding ascii
+          }
+
+          New-Item -ItemType Directory -Path "dist" -Force | Out-Null
+          New-WinPkg "v0.0.0-ci1"
+          $env:NOBRE_RELEASE_DIR = (Resolve-Path "dist").Path
+          $env:NOBRE_VERSION = "v0.0.0-ci1"
+          $out1 = pwsh -File install.ps1 | Out-String
+          Write-Host $out1
+          if ($out1 -notmatch "nobred v0\.0\.0-ci1") { throw "versão v0.0.0-ci1 não encontrada" }
+
+          $pid1 = (Get-Process nobred | Select-Object -First 1).Id
+          New-WinPkg "v0.0.0-ci2"
+          $env:NOBRE_VERSION = "v0.0.0-ci2"
+          $out2 = pwsh -File install.ps1 | Out-String
+          Write-Host $out2
+          $pid2 = (Get-Process nobred | Select-Object -First 1).Id
+          if ($out2 -notmatch "nobred v0\.0\.0-ci2" -or $pid1 -eq $pid2) { throw "atualização falhou ($pid1 -> $pid2)" }
+
+          $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
+          & (Join-Path $bin "nobre.exe") setup --remover
+
+      - name: log do nobred
+        if: always()
+        run: |
+          $log = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\logs\nobred.log"
+          if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log }

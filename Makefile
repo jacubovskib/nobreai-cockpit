@@ -146,24 +146,37 @@ test-install: ## testa o install.sh com binários falsos
 test-release-notes: ## testa a extração das notas de versão do CHANGELOG.md
 	bash scripts/test-release-notes.sh
 
-# Pacotes da release: um tar.gz por plataforma e o checksums.txt.
-DIST_TARGETS = darwin/arm64 darwin/amd64 linux/amd64 linux/arm64
+# Pacotes da release: tar.gz (macOS e Linux), zip (Windows) e checksums.txt.
+DIST_TARGETS = darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64 windows/arm64
 
-dist: web ## empacota nobre, nobred e nobre-team para macOS e Linux em dist/ (VERSION=v0.1.0)
+dist: web ## empacota nobre, nobred e nobre-team para macOS, Linux e Windows em dist/ (VERSION=v0.1.0)
 	rm -rf dist
 	mkdir -p dist/work
 	@set -e; for t in $(DIST_TARGETS); do \
 	  os=$${t%/*}; arch=$${t#*/}; w=dist/work/$${os}_$${arch}; \
-	  pkg=nobreai-cockpit_$(VERSION)_$${os}_$${arch}.tar.gz; \
-	  echo "==> $$pkg"; \
 	  mkdir -p $$w; \
-	  for c in nobre nobred nobre-team; do \
-	    CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w $(GO_LDFLAGS)" -o $$w/$$c ./cmd/$$c; \
-	  done; \
-	  tar -C $$w -czf dist/$$pkg nobre nobred nobre-team; \
+	  if [ "$$os" = windows ]; then \
+	    pkg=nobreai-cockpit_$(VERSION)_$${os}_$${arch}.zip; \
+	    echo "==> $$pkg"; \
+	    for c in nobre nobred nobre-team; do \
+	      CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w $(GO_LDFLAGS)" -o $$w/$$c.exe ./cmd/$$c; \
+	    done; \
+	    if command -v zip >/dev/null 2>&1; then \
+	      (cd $$w && zip -q -r ../../$$pkg nobre.exe nobred.exe nobre-team.exe); \
+	    else \
+	      python3 -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED); [z.write(sys.argv[2]+"/"+f, f) for f in ("nobre.exe","nobred.exe","nobre-team.exe")]; z.close()' dist/$$pkg $$w; \
+	    fi; \
+	  else \
+	    pkg=nobreai-cockpit_$(VERSION)_$${os}_$${arch}.tar.gz; \
+	    echo "==> $$pkg"; \
+	    for c in nobre nobred nobre-team; do \
+	      CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "-s -w $(GO_LDFLAGS)" -o $$w/$$c ./cmd/$$c; \
+	    done; \
+	    tar -C $$w -czf dist/$$pkg nobre nobred nobre-team; \
+	  fi; \
 	done
 	rm -rf dist/work
-	@cd dist && if command -v sha256sum >/dev/null 2>&1; then sha256sum *.tar.gz; else shasum -a 256 *.tar.gz; fi > checksums.txt
+	@cd dist && if command -v sha256sum >/dev/null 2>&1; then sha256sum *.tar.gz *.zip; else shasum -a 256 *.tar.gz *.zip; fi > checksums.txt
 	@echo "Pacotes e checksums.txt em dist/."
 
 clean: ## apaga os binários, os pacotes e o build da interface

@@ -36,9 +36,9 @@ gerenciado por ele mesmo.</sub>
 
 ## Estado atual
 
-Funciona com o **Claude Code** e o **Kiro** (kiro-cli 3.1 ou mais novo), em
-**Linux com systemd** e **macOS**. Um daemon local (`nobred`) escuta só em
-`127.0.0.1`, guarda tudo num banco SQLite e serve a interface web.
+Funciona com o **Claude Code**, **Kiro** (kiro-cli 3.1+) e **Antigravity CLI (`agy`)**, em
+**Linux com systemd**, **macOS**, **WSL2** e **Windows 10/11 nativo**. Um daemon local
+(`nobred`) escuta só em `127.0.0.1`, guarda tudo num banco SQLite e serve a interface web.
 
 Para times, o **servidor do time** (`nobre-team`) roda à parte: o `nobred` de
 cada dev sobe os cards dos projetos ligados, e o time acompanha o board dos
@@ -59,6 +59,15 @@ cd nobreai-cockpit
 make setup     # compila, instala em ~/.local/bin e configura hooks, skill e serviço
 nobre ui       # abre o Cockpit em http://127.0.0.1:7420
 ```
+
+No **Windows nativo** (PowerShell, sem precisar de Admin):
+
+```powershell
+irm https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.ps1 | iex
+nobre ui
+```
+
+No **WSL2**, ative `systemd=true` em `/etc/wsl.conf` e instale normalmente com `install.sh` (a interface abre direto no navegador do Windows em `http://127.0.0.1:7420`).
 
 Depois, cadastre os preços dos modelos em **Configuração → Preços e moeda**,
 rode `nobre project add` em cada repositório e trabalhe normalmente: o agente

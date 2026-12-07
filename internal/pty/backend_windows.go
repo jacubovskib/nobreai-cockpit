@@ -18,6 +18,27 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var (
+	kernel32PTY                = windows.NewLazySystemDLL("kernel32.dll")
+	procUpdateProcThreadAttr   = kernel32PTY.NewProc("UpdateProcThreadAttribute")
+)
+
+func updatePseudoConsoleAttr(al *windows.ProcThreadAttributeListContainer, hpc windows.Handle) error {
+	r1, _, err := procUpdateProcThreadAttr.Call(
+		uintptr(unsafe.Pointer(al.List())),
+		0,
+		uintptr(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE),
+		uintptr(hpc),
+		unsafe.Sizeof(hpc),
+		0,
+		0,
+	)
+	if r1 == 0 {
+		return err
+	}
+	return nil
+}
+
 type winPTY struct {
 	pid  int
 	hpc  windows.Handle
@@ -66,7 +87,7 @@ func startPTY(spec StartSpec) (ptyProc, error) {
 		return nil, fmt.Errorf("ProcThreadAttributeList: %w", err)
 	}
 	defer al.Delete()
-	if err := al.Update(windows.PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, unsafe.Pointer(hpc), unsafe.Sizeof(hpc)); err != nil {
+	if err := updatePseudoConsoleAttr(al, hpc); err != nil {
 		cleanupPipes()
 		return nil, fmt.Errorf("atualizar atributo ConPTY: %w", err)
 	}
