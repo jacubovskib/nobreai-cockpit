@@ -1,0 +1,206 @@
+package accounts
+
+import (
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func newSw(session string) Switch {
+	return Switch{SessionID: session, CardKey: "NAC-162", From: "bravonix", To: "nobretech", Window: "five_hour", Pct: 91, Platform: true}
+}
+
+func TestSwitchBookOfferTwice(t *testing.T) {
+	b := NewSwitchBook()
+	if !b.Offer(newSw("s1")) {
+		t.Fatal("primeira oferta deveria criar")
+	}
+	if b.Offer(newSw("s1")) {
+		t.Fatal("segunda oferta deveria ser ignorada")
+	}
+	sw, ok := b.Get("s1")
+	if !ok || sw.State != "pending" || sw.CreatedAt.IsZero() {
+		t.Fatalf("estado inesperado: %+v", sw)
+	}
+}
+
+func TestSwitchBookCancelAndForce(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	if !b.Cancel("s1") {
+		t.Fatal("cancel deveria funcionar")
+	}
+	if sw, _ := b.Get("s1"); sw.State != "cancelled" {
+		t.Fatalf("estado %s", sw.State)
+	}
+	if b.Cancel("s1") {
+		t.Fatal("cancel de cancelada deve ser false")
+	}
+	re := newSw("s1")
+	re.Pct = 95
+	if b.Offer(re) {
+		t.Fatal("95 não deve reabrir")
+	}
+	re.Pct = 100
+	if !b.Offer(re) {
+		t.Fatal("100 deve reabrir")
+	}
+	sw, _ := b.Get("s1")
+	if sw.State != "pending" || !sw.Forced {
+		t.Fatalf("esperava pending forçada: %+v", sw)
+	}
+}
+
+func TestSwitchBookTurnEndNoSwitchOrNotPlatform(t *testing.T) {
+	b := NewSwitchBook()
+	if h, ok := b.TurnEnd("x", false, true); h != "" || ok {
+		t.Fatal("sem troca")
+	}
+	sw := newSw("s1")
+	sw.Platform = false
+	b.Offer(sw)
+	if h, ok := b.TurnEnd("s1", false, true); h != "" || ok {
+		t.Fatal("não platform")
+	}
+}
+
+func TestSwitchBookHoldText(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	h, ok := b.TurnEnd("s1", false, true)
+	want := `NobreAI Cockpit: a conta do Claude "bravonix" chegou a 91% do limite de 5h. Ao fim deste turno o card NAC-162 reabre na conta "nobretech". Registre agora onde parou com nobre note "<onde parei>" e encerre o turno sem começar outra tarefa.`
+	if !ok || h != want {
+		t.Fatalf("hold=%q ok=%v", h, ok)
+	}
+	if sw, _ := b.Get("s1"); sw.State != "held" {
+		t.Fatalf("estado %s", sw.State)
+	}
+	sw := newSw("s2")
+	sw.Window = "seven_day"
+	sw.Pct = 99.6
+	if got := HoldText(sw); !strings.Contains(got, "100% do limite semanal") {
+		t.Fatalf("texto: %s", got)
+	}
+}
+
+func TestSwitchBookHeldStopActiveRunsExecutorOnce(t *testing.T) {
+	b := NewSwitchBook()
+	ch := make(chan Switch, 4)
+	b.SetExecutor(func(sw Switch) { ch <- sw })
+	b.Offer(newSw("s1"))
+	b.TurnEnd("s1", false, true)
+	h, ok := b.TurnEnd("s1", true, true)
+	if h != "" || !ok {
+		t.Fatalf("h=%q ok=%v", h, ok)
+	}
+	select {
+	case sw := <-ch:
+		if sw.SessionID != "s1" {
+			t.Fatal("sessão errada")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("executor não chamado")
+	}
+	if h, ok := b.TurnEnd("s1", true, true); h != "" || ok {
+		t.Fatal("running não trata")
+	}
+	select {
+	case <-ch:
+		t.Fatal("executor chamado duas vezes")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestSwitchBookStartIdempotentConcurrent(t *testing.T) {
+	b := NewSwitchBook()
+	var mu sync.Mutex
+	n := 0
+	done := make(chan struct{}, 16)
+	b.SetExecutor(func(Switch) { mu.Lock(); n++; mu.Unlock(); done <- struct{}{} })
+	b.Offer(newSw("s1"))
+	var wg sync.WaitGroup
+	var cm sync.Mutex
+	trues := 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if b.Start("s1") {
+				cm.Lock()
+				trues++
+				cm.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	<-done
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if trues != 1 || n != 1 {
+		t.Fatalf("trues=%d n=%d", trues, n)
+	}
+}
+
+func TestSwitchBookStartWithoutExecutor(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	if !b.Start("s1") {
+		t.Fatal("deveria iniciar")
+	}
+	if sw, _ := b.Get("s1"); sw.State != "running" {
+		t.Fatal("running")
+	}
+	if b.Start("nada") {
+		t.Fatal("sem troca")
+	}
+}
+
+func TestSwitchBookFinish(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	b.Start("s1")
+	b.Finish("s1", "t2", "")
+	sw, _ := b.Get("s1")
+	if sw.State != "done" || sw.NewTerminalID != "t2" {
+		t.Fatalf("%+v", sw)
+	}
+	b.Offer(newSw("s2"))
+	b.Start("s2")
+	b.Finish("s2", "", "boom")
+	sw, _ = b.Get("s2")
+	if sw.State != "failed" || sw.Error != "boom" {
+		t.Fatalf("%+v", sw)
+	}
+}
+
+func TestSwitchBookSessionEnded(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("p"))
+	b.Offer(newSw("r"))
+	b.Start("r")
+	b.Offer(newSw("d"))
+	b.Start("d")
+	b.Finish("d", "t", "")
+	b.Offer(newSw("c"))
+	b.Cancel("c")
+	for _, id := range []string{"p", "r", "d", "c"} {
+		b.SessionEnded(id)
+	}
+	if _, ok := b.Get("p"); ok {
+		t.Fatal("p deveria sumir")
+	}
+	if _, ok := b.Get("c"); ok {
+		t.Fatal("c deveria sumir")
+	}
+	if _, ok := b.Get("r"); !ok {
+		t.Fatal("r deveria ficar")
+	}
+	if _, ok := b.Get("d"); !ok {
+		t.Fatal("d deveria ficar")
+	}
+	if len(b.List()) != 2 {
+		t.Fatal("list")
+	}
+}

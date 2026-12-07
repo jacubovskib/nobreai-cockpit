@@ -1,0 +1,192 @@
+package accounts
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"sync"
+	"time"
+)
+
+// SwitchState é o estado de uma troca de conta pendente.
+type SwitchState string
+
+const (
+	SwitchPending   SwitchState = "pending"
+	SwitchHeld      SwitchState = "held"
+	SwitchCancelled SwitchState = "cancelled"
+	SwitchRunning   SwitchState = "running"
+	SwitchDone      SwitchState = "done"
+	SwitchFailed    SwitchState = "failed"
+)
+
+// Switch descreve a troca de conta de uma sessão.
+type Switch struct {
+	SessionID     string      `json:"session_id"`
+	CardKey       string      `json:"card_key"`
+	From          string      `json:"from"`
+	To            string      `json:"to"`
+	Window        string      `json:"window"` // "five_hour" | "seven_day"
+	Pct           float64     `json:"pct"`
+	Platform      bool        `json:"platform"` // sessão num terminal da plataforma
+	State         SwitchState `json:"state"`
+	Forced        bool        `json:"forced"` // cancelada e forçada ao chegar em 100%
+	OldTerminalID string      `json:"old_terminal_id"`
+	NewTerminalID string      `json:"new_terminal_id"`
+	Error         string      `json:"error"`
+	CreatedAt     time.Time   `json:"created_at"`
+}
+
+// SwitchBook guarda as trocas pendentes por sessão; seguro para uso concorrente.
+type SwitchBook struct {
+	mu   sync.Mutex
+	m    map[string]*Switch
+	exec func(Switch)
+}
+
+func NewSwitchBook() *SwitchBook {
+	return &SwitchBook{m: map[string]*Switch{}}
+}
+
+// SetExecutor define quem executa a troca quando ela inicia.
+func (b *SwitchBook) SetExecutor(f func(Switch)) {
+	b.mu.Lock()
+	b.exec = f
+	b.mu.Unlock()
+}
+
+// Offer cria a troca da sessão. Se já existe: pending/held/running/done → false;
+// cancelled com sw.Pct >= 100 → volta a pending com Forced=true.
+func (b *SwitchBook) Offer(sw Switch) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sw.SessionID]; ok {
+		if cur.State == SwitchCancelled && sw.Pct >= 100 {
+			cur.State = SwitchPending
+			cur.Forced = true
+			cur.Pct = sw.Pct
+			return true
+		}
+		return false
+	}
+	sw.State = SwitchPending
+	if sw.CreatedAt.IsZero() {
+		sw.CreatedAt = time.Now()
+	}
+	b.m[sw.SessionID] = &sw
+	return true
+}
+
+// Cancel cancela uma troca pending/held.
+func (b *SwitchBook) Cancel(sessionID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[sessionID]
+	if !ok || (cur.State != SwitchPending && cur.State != SwitchHeld) {
+		return false
+	}
+	cur.State = SwitchCancelled
+	return true
+}
+
+func (b *SwitchBook) Get(sessionID string) (Switch, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[sessionID]
+	if !ok {
+		return Switch{}, false
+	}
+	return *cur, true
+}
+
+// List devolve as trocas ordenadas por criação.
+func (b *SwitchBook) List() []Switch {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]Switch, 0, len(b.m))
+	for _, s := range b.m {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].SessionID < out[j].SessionID
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
+	return out
+}
+
+// SessionEnded remove a troca se estiver pending/held/cancelled.
+func (b *SwitchBook) SessionEnded(sessionID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok {
+		switch cur.State {
+		case SwitchPending, SwitchHeld, SwitchCancelled:
+			delete(b.m, sessionID)
+		}
+	}
+}
+
+// Start marca running e roda o executor numa goroutine; false se não estava pending/held.
+func (b *SwitchBook) Start(sessionID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.startLocked(sessionID)
+}
+
+func (b *SwitchBook) startLocked(sessionID string) bool {
+	cur, ok := b.m[sessionID]
+	if !ok || (cur.State != SwitchPending && cur.State != SwitchHeld) {
+		return false
+	}
+	cur.State = SwitchRunning
+	if b.exec != nil {
+		go b.exec(*cur)
+	}
+	return true
+}
+
+// Finish encerra a troca: failed se errMsg != "", senão done.
+func (b *SwitchBook) Finish(sessionID, newTerminalID, errMsg string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[sessionID]
+	if !ok {
+		return
+	}
+	cur.NewTerminalID = newTerminalID
+	if errMsg != "" {
+		cur.State = SwitchFailed
+		cur.Error = errMsg
+		return
+	}
+	cur.State = SwitchDone
+	cur.Error = ""
+}
+
+// TurnEnd decide o que fazer no fim de um turno da sessão.
+func (b *SwitchBook) TurnEnd(sessionID string, stopActive, needsWhereStopped bool) (hold string, handled bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[sessionID]
+	if !ok || !cur.Platform || (cur.State != SwitchPending && cur.State != SwitchHeld) {
+		return "", false
+	}
+	if cur.State == SwitchPending && !stopActive && needsWhereStopped {
+		cur.State = SwitchHeld
+		return HoldText(*cur), true
+	}
+	b.startLocked(sessionID)
+	return "", true
+}
+
+// HoldText é a instrução dada à sessão antes de trocar de conta.
+func HoldText(sw Switch) string {
+	win := "de 5h"
+	if sw.Window == "seven_day" {
+		win = "semanal"
+	}
+	return fmt.Sprintf(`NobreAI Cockpit: a conta do Claude "%s" chegou a %d%% do limite %s. Ao fim deste turno o card %s reabre na conta "%s". Registre agora onde parou com nobre note "<onde parei>" e encerre o turno sem começar outra tarefa.`,
+		sw.From, int(math.Round(sw.Pct)), win, sw.CardKey, sw.To)
+}
