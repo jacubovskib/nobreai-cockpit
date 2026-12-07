@@ -4,21 +4,12 @@ import { ApiError, post } from '../../api/client'
 import { useAgents, usePrompts, useSettings } from '../../api/queries'
 import type { Company } from '../../api/types'
 import { isProviderAllowed } from '../../app/companyPolicy'
+import { getLaunchChoice, setLaunchChoice, type LaunchChoice } from '../../app/launchChoice'
 import { agentInfo } from '../../ui/agents'
 import { ErrorLine, btnPrimary, h2, input, muted, panel } from './shared'
 
-const PLATFORM_MODE = 'platform'
-const BACKGROUND_MODE = 'background'
-
 const NO_PROMPT = 'nenhum'
 const linkBtn: React.CSSProperties = { alignSelf: 'flex-start', background: 'none', border: 'none', padding: 0, color: 'var(--text)', textDecoration: 'underline', font: 'inherit', fontSize: 13, cursor: 'pointer', minHeight: 24 }
-
-// Nomes dos modos como aparecem na Configuração.
-const LAUNCH_MODE_NAMES: Record<string, string> = {
-  terminal: 'Nova janela do terminal',
-  tmux: 'Sessão tmux',
-  background: 'Segundo plano, com saída na interface',
-}
 
 // `enabled` liga o botão. Os agentes vêm de /api/agents (instalados ficam
 // escolhíveis); o padrão é `lastAgent` (agente da sessão mais recente do card),
@@ -28,13 +19,12 @@ export function ContinuePanel({ cardKey, enabled = false, onTerminal, lastAgent,
   const qc = useQueryClient()
   const prompts = usePrompts()
   const settings = useSettings().data
-  const modeName = settings ? LAUNCH_MODE_NAMES[settings.launch_mode || 'terminal'] : undefined
-  const platformLabel = `Padrão da plataforma (${modeName ?? 'definido em Configuração'})`
   const agents = useAgents().data ?? []
   const [picked, setPicked] = useState<string | null>(null)
   const found = (id?: string | null) => agents.some((a) => a.agent === id && a.detection.found && isProviderAllowed(a.agent, company))
   const agent = found(picked) ? picked! : found(lastAgent) ? lastAgent! : agents.find((a) => a.detection.found && isProviderAllowed(a.agent, company))?.agent ?? ''
-  const [mode, setMode] = useState(PLATFORM_MODE)
+  const [pickedMode, setPickedMode] = useState<LaunchChoice | null>(null)
+  const mode = pickedMode ?? getLaunchChoice(settings?.launch_mode)
   const [slug, setSlug] = useState<string | null>(null)
   const list = prompts.data ?? []
   const effectiveSlug = slug ?? list.find((p) => p.is_default_handoff)?.slug ?? ''
@@ -113,10 +103,10 @@ export function ContinuePanel({ cardKey, enabled = false, onTerminal, lastAgent,
       </div>
       <label style={{ display: 'flex', flexDirection: 'column', gap: 4, ...muted }}>
         Abrir em
-        <select style={input} value={mode} onChange={(e) => setMode(e.target.value)}>
-          <option value={PLATFORM_MODE}>{platformLabel}</option>
+        <select style={input} value={mode} onChange={(e) => { const m = e.target.value as LaunchChoice; setLaunchChoice(m); setPickedMode(m) }}>
+          <option value="background">Terminal da plataforma</option>
+          <option value="terminal">Terminal do sistema (nova janela)</option>
           <option value="tmux" disabled>Sessão tmux (em breve)</option>
-          <option value={BACKGROUND_MODE}>Em segundo plano, com saída aqui na interface</option>
         </select>
       </label>
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -135,9 +125,9 @@ export function ContinuePanel({ cardKey, enabled = false, onTerminal, lastAgent,
       )}
       {start.isSuccess && <p role="status" style={{ ...muted, margin: 0 }}>{start.data?.terminal_id ? 'Agente iniciado em segundo plano — terminal abaixo.' : 'Terminal aberto.'}</p>}
       <p style={{ ...muted, margin: 0 }}>
-        {mode === BACKGROUND_MODE
-          ? 'Inicia o agente em segundo plano, no diretório do projeto, no branch do card, com o pacote de retomada como contexto. A saída aparece no painel Terminal deste card. A sessão atual, se houver, não é encerrada.'
-          : 'Segue o modo padrão da Configuração: abre uma nova janela do terminal ou inicia em segundo plano, no diretório do projeto, no branch do card, com o pacote de retomada como contexto. A sessão atual, se houver, não é encerrada.'}
+        {mode === 'background'
+          ? 'Inicia o agente no terminal da plataforma, no diretório do projeto, no branch do card, com o pacote de retomada como contexto. A saída aparece no painel Terminal deste card. A sessão atual, se houver, não é encerrada.'
+          : 'Abre uma nova janela do terminal do sistema, no diretório do projeto, no branch do card, com o pacote de retomada como contexto. A sessão atual, se houver, não é encerrada.'}
       </p>
     </section>
   )

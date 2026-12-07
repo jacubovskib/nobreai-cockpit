@@ -5,8 +5,8 @@ import { AppRoutes } from './routes'
 import { COMPANY_STORAGE_KEY } from './project'
 
 const companies = [
-  { id: 1, name: 'Pessoal', color: '', allowed_providers: [], claude_account: '', created_at: '2026-12-04T00:00:00Z' },
-  { id: 2, name: 'Bravonix', color: '#3987E5', allowed_providers: ['claude', 'kiro'], claude_account: 'empresa', created_at: '2026-12-04T00:00:00Z' },
+  { id: 1, name: 'Pessoal', color: '', allowed_providers: [], claude_accounts: [], claude_account: '', created_at: '2026-12-04T00:00:00Z' },
+  { id: 2, name: 'Bravonix', color: '#3987E5', allowed_providers: ['claude', 'kiro'], claude_accounts: ['empresa'], claude_account: 'empresa', created_at: '2026-12-04T00:00:00Z' },
 ]
 const projects = [
   { id: 1, name: 'cockpit', path: '/w/cockpit', capture: true, base_branch: 'main', parent_id: null, company_id: 1, kind: 'repo' },

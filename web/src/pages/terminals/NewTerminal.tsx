@@ -224,8 +224,8 @@ export function NewTerminal({ projects, cards, defaultProjectId, initialPreset, 
         {installed.length > 0 && allowed.length === 0 && company && (
           <p style={note}>Nenhum agente instalado é permitido pela empresa {company.name}.</p>
         )}
-        {agent === 'claude' && company?.claude_account && (
-          <p style={note}>Conta do Claude: <span className="mono">{company.claude_account}</span></p>
+        {agent === 'claude' && (company?.claude_accounts?.length ?? 0) > 0 && (
+          <p style={note}>Contas do Claude: <span className="mono">{company!.claude_accounts.join(', ')}</span></p>
         )}
         {(modelOptions.length > 1 || supportsEffort(agent)) && (
           <div style={{ display: 'grid', gridTemplateColumns: supportsEffort(agent) ? '1fr 1fr' : '1fr', gap: 10 }}>

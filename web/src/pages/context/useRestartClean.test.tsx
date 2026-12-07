@@ -24,10 +24,10 @@ function setup(o: Partial<RestartCleanOptions> = {}) {
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   return renderHook(() => useRestartClean({ sessionId: 's1', whereStopped: 'Parei', whereStoppedAt: new Date().toISOString(), ...o }), { wrapper })
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 
 describe('useRestartClean', () => {
-  it('registro recente sem edição: corpo {} ou só o mode', async () => {
+  it('registro recente sem edição: só o mode (escolha salva ou explícito)', async () => {
     const fn = mock({ [`POST ${URL}`]: { ok: true } })
     const a = setup()
     act(() => a.result.current.send())
@@ -35,7 +35,7 @@ describe('useRestartClean', () => {
     const b = setup({ mode: 'background' })
     act(() => b.result.current.send())
     await waitFor(() => expect(b.result.current.done).toBe(true))
-    expect(bodies(fn)).toEqual([{}, { mode: 'background' }])
+    expect(bodies(fn)).toEqual([{ mode: 'terminal' }, { mode: 'background' }])
   })
   it('texto editado com mode vai junto', async () => {
     const fn = mock({ [`POST ${URL}`]: { ok: true } })
@@ -78,5 +78,13 @@ describe('useRestartClean', () => {
     await waitFor(() => expect(h.result.current.error?.message).toBe('sessão sem card'))
     expect(h.result.current.done).toBe(false)
     expect(h.result.current.needsText).toBe(false)
+  })
+  it('sem mode explícito envia a escolha salva do Continuar', async () => {
+    localStorage.setItem('nobre.launchChoice', 'background')
+    const fn = mock({ [`POST ${URL}`]: { ok: true } })
+    const h = setup()
+    act(() => h.result.current.send())
+    await waitFor(() => expect(h.result.current.done).toBe(true))
+    expect(bodies(fn)).toEqual([{ mode: 'background' }])
   })
 })

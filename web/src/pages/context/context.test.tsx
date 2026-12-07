@@ -26,7 +26,7 @@ function wrap(ui: React.ReactNode) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={qc}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>)
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 
 const ctx = (o: Partial<ContextLive> = {}): ContextLive => ({
   tokens: 620000, model: 'claude-opus-5-5', window_tokens: 1000000, window_estimated: false, pct: 62, growth_per_turn: 12000,
@@ -98,7 +98,7 @@ describe('RestartCleanDialog', () => {
     expect(screen.getByRole('textbox')).toHaveValue('Parei no passo 3')
     fireEvent.click(screen.getByRole('button', { name: 'Recomeçar limpo' }))
     expect(await screen.findByText('Terminal novo aberto.')).toBeInTheDocument()
-    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{}])
+    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{ mode: 'terminal' }])
   })
   it('texto editado vai no corpo', async () => {
     const fn = mock({ 'POST /api/sessions/s1/restart-clean': { ok: true } })
@@ -106,7 +106,7 @@ describe('RestartCleanDialog', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'novo texto' } })
     fireEvent.click(screen.getByRole('button', { name: 'Recomeçar limpo' }))
     await screen.findByText('Terminal novo aberto.')
-    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{ where_stopped: 'novo texto' }])
+    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{ where_stopped: 'novo texto', mode: 'terminal' }])
   })
   it('registro velho exige texto e o envia', async () => {
     const fn = mock({ 'POST /api/sessions/s1/restart-clean': { ok: true } })
@@ -116,7 +116,7 @@ describe('RestartCleanDialog', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'onde parei agora' } })
     fireEvent.click(screen.getByRole('button', { name: 'Recomeçar limpo' }))
     await screen.findByText('Terminal novo aberto.')
-    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{ where_stopped: 'onde parei agora' }])
+    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{ where_stopped: 'onde parei agora', mode: 'terminal' }])
   })
   it('mostra o erro do servidor literalmente e, se pediu o texto, passa a exigi-lo', async () => {
     const fn = mock({ 'POST /api/sessions/s1/restart-clean': { status: 400, body: { error: 'registre onde parou antes de recomeçar' } } })

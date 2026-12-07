@@ -31,7 +31,7 @@ function wrap(ui: React.ReactNode, path = '/cards/NAC-42') {
     </QueryClientProvider>,
   )
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 
 const det = (found: boolean, installable = true, status_line = false) => ({ found, path: '/usr/bin/x', version: '3.1', checks: [{ key: 'hooks', label: 'Hooks', detail: '', ok: false }] , installable, status_line })
 const agentsApi = (rows: [string, boolean][]) => rows.map(([agent, found]) => ({ agent, detection: { found, path: '', version: '', checks: [] }, installable: true, status_line: false }))

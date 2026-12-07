@@ -15,7 +15,8 @@ export interface Company {
   name: string
   color: string
   allowed_providers: string[]
-  claude_account: string
+  claude_accounts: string[]
+  claude_account: string // legado: o primeiro de claude_accounts
   created_at: string
 }
 
@@ -154,6 +155,7 @@ export interface Settings {
   grace_min: number
   reminder_edit_threshold: number
   launch_mode: string
+  account_switch_pct: number
   terminal_cmd: string[]
   currency: 'USD' | 'BRL' | string
   brl_rate: number

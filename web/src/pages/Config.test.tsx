@@ -28,7 +28,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 const settings = {
   rules: { goal: true, where_stopped: true, essential_file: true, todo_open: true, how_to_test: true, no_open_questions: false },
-  where_stopped_ttl_min: 15, grace_min: 15, reminder_edit_threshold: 3, launch_mode: 'terminal', terminal_cmd: ['x-terminal-emulator', '-e'],
+  where_stopped_ttl_min: 15, grace_min: 15, reminder_edit_threshold: 3, launch_mode: 'terminal', account_switch_pct: 90, terminal_cmd: ['x-terminal-emulator', '-e'],
   currency: 'USD', brl_rate: 0, incomplete_action: 'ask_agent', demo: false,
   agent_creates_cards: true, inject_paused_cards: true, memory_budget_tokens: 1500,
   plan_patterns: ['docs/plan*.md', '.kiro/specs/*/tasks.md'],
@@ -130,6 +130,31 @@ describe('Config opções reais', () => {
     fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
     expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ grace_min: 20, terminal_cmd: ['kitty', '-e'] })
+  })
+
+  it('salva o limite de troca de conta e oferece os modos de terminal', async () => {
+    const fn = mock(routes())
+    wrap(<Config />, '/config#handoff')
+    const sec = await screen.findByRole('region', { name: /pronto para handoff/ })
+    const pct = within(sec).getByLabelText('Limite de troca de conta (%)')
+    expect(pct).toHaveValue('90')
+    expect(within(sec).getByText('Vale para empresas com mais de uma conta. 0 desliga.')).toBeInTheDocument()
+    expect(within(sec).getByRole('option', { name: 'Terminal da plataforma' })).toHaveValue('background')
+    expect(within(sec).getByRole('option', { name: 'Terminal do sistema (nova janela)' })).toHaveValue('terminal')
+    fireEvent.change(pct, { target: { value: '80' } })
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
+    expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ account_switch_pct: 80 })
+  })
+
+  it('limite de troca fora de 0 ou 50 a 100 não salva', async () => {
+    const fn = mock(routes())
+    wrap(<Config />, '/config#handoff')
+    const sec = await screen.findByRole('region', { name: /pronto para handoff/ })
+    fireEvent.change(within(sec).getByLabelText('Limite de troca de conta (%)'), { target: { value: '30' } })
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
+    expect(await within(sec).findByRole('alert')).toBeInTheDocument()
+    expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(0)
   })
 
   it('esconde o comando do terminal fora do modo terminal', async () => {
