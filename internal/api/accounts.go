@@ -58,9 +58,9 @@ func (s *server) loadRegistry() (accounts.Registry, error) {
 
 // accountForEnv é o nome da conta do Claude com que um terminal do agente
 // abre com o ambiente env: a conta cadastrada cuja pasta é o CLAUDE_CONFIG_DIR
-// (a primeira ocorrência, como o getenv); sem a variável ou com a pasta padrão,
-// a conta padrão. Vazio para outros agentes, cadastro não gerenciado, erro ao
-// ler o cadastro ou pasta fora dele.
+// (a última ocorrência, como o exec, que fica com o último valor repetido);
+// sem a variável ou com a pasta padrão, a conta padrão. Vazio para outros
+// agentes, cadastro não gerenciado, erro ao ler o cadastro ou pasta fora dele.
 func (s *server) accountForEnv(agent string, env []string) string {
 	if agent != "claude" {
 		return ""
@@ -73,7 +73,6 @@ func (s *server) accountForEnv(agent string, env []string) string {
 	for _, kv := range env {
 		if v, ok := strings.CutPrefix(kv, accounts.EnvVar+"="); ok {
 			dir = v
-			break
 		}
 	}
 	if acc, ok := reg.FindByDir(dir, s.defaultConfigDir()); ok {

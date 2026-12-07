@@ -151,7 +151,7 @@ func TestAccountForEnv(t *testing.T) {
 		{"sem a variável", "claude", []string{"PATH=/bin"}, "pessoal"},
 		{"pasta padrão", "claude", []string{accounts.EnvVar + "=" + e.s.defaultConfigDir()}, "pessoal"},
 		{"conta cadastrada", "claude", []string{"PATH=/bin", accounts.EnvVar + "=" + e.nobre}, "nobretech"},
-		{"primeira ocorrência vale", "claude", []string{accounts.EnvVar + "=" + e.brav, accounts.EnvVar + "=" + e.nobre}, "bravonix"},
+		{"última ocorrência vale, como no exec", "claude", []string{accounts.EnvVar + "=" + e.brav, accounts.EnvVar + "=" + e.nobre}, "nobretech"},
 		{"pasta fora do cadastro", "claude", []string{accounts.EnvVar + "=" + other}, ""},
 		{"outro agente", "codex", []string{accounts.EnvVar + "=" + e.nobre}, ""},
 		{"sem agente", "", []string{accounts.EnvVar + "=" + e.nobre}, ""},
