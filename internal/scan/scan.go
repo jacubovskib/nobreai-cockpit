@@ -243,11 +243,11 @@ func plansIn(repo, root string, now time.Time) []Plan {
 			return nil
 		}
 		relRoot, _ := filepath.Rel(root, p)
-		shown := p
+		shown := p // fora do repo: absoluto, no formato do sistema
 		if r, err := filepath.Rel(repo, p); err == nil && !strings.HasPrefix(r, "..") {
-			shown = r
+			shown = filepath.ToSlash(r)
 		}
-		ps = append(ps, Plan{Path: filepath.ToSlash(shown), Open: open, Done: done, Modified: info.ModTime(), rel: filepath.ToSlash(relRoot)})
+		ps = append(ps, Plan{Path: shown, Open: open, Done: done, Modified: info.ModTime(), rel: filepath.ToSlash(relRoot)})
 		return nil
 	})
 	sort.SliceStable(ps, func(i, j int) bool { return ps[i].Modified.After(ps[j].Modified) })

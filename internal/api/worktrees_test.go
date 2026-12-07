@@ -14,6 +14,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/resources"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func gitRun(t *testing.T, dir string, args ...string) {
@@ -140,7 +141,7 @@ func TestWorktreesJoinsSessionsAndCards(t *testing.T) {
 	// Sessão anterior à migração (sem worktree gravado): casa pelo cwd.
 	start("claude:legado", filepath.Join(wt, "pkg"), "", false)
 	// Viva num worktree que já foi removido.
-	start("claude:orfa", "/tmp/sumiu", "/tmp/sumiu", true)
+	start("claude:orfa", testpath.Abs("/tmp/sumiu"), testpath.Abs("/tmp/sumiu"), true)
 
 	rec := a.do(t, "GET", "/api/worktrees", nil, 0)
 	if rec.Code != http.StatusOK {
@@ -191,7 +192,7 @@ func TestWorktreesJoinsSessionsAndCards(t *testing.T) {
 		t.Fatalf("cards do branch = %+v", w.Cards)
 	}
 
-	if len(api.Orphans) != 1 || api.Orphans[0].ID != "claude:orfa" || api.Orphans[0].Worktree != "/tmp/sumiu" {
+	if len(api.Orphans) != 1 || api.Orphans[0].ID != "claude:orfa" || api.Orphans[0].Worktree != testpath.Abs("/tmp/sumiu") {
 		t.Fatalf("órfãs = %+v", api.Orphans)
 	}
 }
@@ -247,8 +248,8 @@ func TestWorktreesResources(t *testing.T) {
 	fr := &fakeResources{ready: true, disk: map[string][]string{}, procs: []resources.Proc{
 		{PID: 10, PPID: 1, Comm: "claude", Cwd: main, CPU: 4, RSS: 300 << 20},
 		{PID: 20, PPID: 1, Comm: "node", Cwd: filepath.Join(wt, "web"), CPU: 120, RSS: 900 << 20},
-		{PID: 21, PPID: 20, Comm: "esbuild", Cwd: "/tmp", CPU: 60, RSS: 100 << 20},
-		{PID: 30, PPID: 1, Comm: "chrome", Cwd: "/home/u", CPU: 99, RSS: 5 << 30},
+		{PID: 21, PPID: 20, Comm: "esbuild", Cwd: testpath.Abs("/tmp"), CPU: 60, RSS: 100 << 20},
+		{PID: 30, PPID: 1, Comm: "chrome", Cwd: testpath.Abs("/home/u"), CPU: 99, RSS: 5 << 30},
 	}}
 	st, err := store.Open(t.TempDir() + "/cockpit.db")
 	if err != nil {
@@ -363,7 +364,7 @@ func TestWorktreeDetail(t *testing.T) {
 	}
 	fr := &fakeResources{ready: true, disk: map[string][]string{}, procs: []resources.Proc{
 		{PID: 20, PPID: 1, Comm: "node", Cwd: filepath.Join(wt, "web"), CPU: 120, RSS: 900 << 20},
-		{PID: 21, PPID: 20, Comm: "esbuild", Cwd: "/tmp", CPU: 60, RSS: 100 << 20},
+		{PID: 21, PPID: 20, Comm: "esbuild", Cwd: testpath.Abs("/tmp"), CPU: 60, RSS: 100 << 20},
 		{PID: 10, PPID: 1, Comm: "claude", Cwd: main, CPU: 4, RSS: 300 << 20},
 	}}
 	st, err := store.Open(t.TempDir() + "/cockpit.db")
@@ -416,7 +417,7 @@ func TestWorktreeDetail(t *testing.T) {
 	if d.Project.ID != p.ID || d.Worktree.Path != wt || d.Worktree.Branch != "feat/wt" || d.Worktree.Resources == nil || d.Worktree.Resources.Procs != 2 {
 		t.Fatalf("worktree = %+v", d.Worktree)
 	}
-	if len(d.Processes) != 2 || d.Processes[0].Comm != "node" || d.Processes[0].Cwd != filepath.Join(wt, "web") || d.Processes[1].Cwd != "/tmp" {
+	if len(d.Processes) != 2 || d.Processes[0].Comm != "node" || d.Processes[0].Cwd != filepath.Join(wt, "web") || d.Processes[1].Cwd != testpath.Abs("/tmp") {
 		t.Fatalf("processos = %+v", d.Processes)
 	}
 	g := d.Git
@@ -479,12 +480,12 @@ func familyAPI(t *testing.T) (*testAPI, *fakeWorktrees) {
 
 func TestWorktreesListsMonorepoOnce(t *testing.T) {
 	a, g := familyAPI(t)
-	mono, err := a.st.CreateProject("mono", "/w/mono")
+	mono, err := a.st.CreateProject("mono", testpath.Abs("/w/mono"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"web", "api"} {
-		app, _, err := a.st.CreateChild(n, "/w/mono/"+n, mono.ID)
+		app, _, err := a.st.CreateChild(n, testpath.Abs("/w/mono/")+n, mono.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -500,7 +501,7 @@ func TestWorktreesListsMonorepoOnce(t *testing.T) {
 	if len(got) != 1 || got[0].Project.ID != mono.ID {
 		t.Fatalf("itens = %+v", got)
 	}
-	if g.calls["/w/mono"] != 1 || len(g.calls) != 1 {
+	if g.calls[testpath.Abs("/w/mono")] != 1 || len(g.calls) != 1 {
 		t.Fatalf("chamadas ao git = %v", g.calls)
 	}
 	if len(got[0].Worktrees) != 1 || len(got[0].Worktrees[0].Cards) != 2 {
@@ -515,7 +516,7 @@ func TestWorktreesGroupRunsNoGitOnEmptyPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"svc-a", "svc-b"} {
-		if _, _, err := a.st.CreateChild(n, "/w/"+n, grp.ID); err != nil {
+		if _, _, err := a.st.CreateChild(n, testpath.Abs("/w/")+n, grp.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -535,7 +536,7 @@ func TestWorktreesGroupRunsNoGitOnEmptyPath(t *testing.T) {
 			t.Fatalf("filho %s = %+v", x.Project.Name, x)
 		}
 	}
-	if g.calls["/w/svc-a"] != 1 || g.calls["/w/svc-b"] != 1 {
+	if g.calls[testpath.Abs("/w/svc-a")] != 1 || g.calls[testpath.Abs("/w/svc-b")] != 1 {
 		t.Fatalf("chamadas = %v", g.calls)
 	}
 }

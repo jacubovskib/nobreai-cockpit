@@ -13,6 +13,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 const sampleUsageJSON = `{
@@ -152,19 +153,19 @@ func TestLiveCostLimitBlocksMidTurn(t *testing.T) {
 	a := New(st, adapter.Deps{Now: func() time.Time { return now }})
 	a.retries = nil
 
-	start := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"SessionStart","transcriptPath":"` + trPath + `"}`
+	start := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"SessionStart","transcriptPath":"` + testpath.Esc(trPath) + `"}`
 	if _, err := a.HandleHook(context.Background(), adapter.HookCall{Event: "SessionStart", Payload: json.RawMessage(start), AgentPID: 4242}); err != nil {
 		t.Fatal(err)
 	}
 	// PostToolUse dispara ingestão incremental ainda durante o turno.
-	post := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"PostToolUse","result":"ok","stepIdx":3,"toolCall":{"name":"read_file","args":{"Path":"/w/api/a.txt"}},"transcriptPath":"` + trPath + `"}`
+	post := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"PostToolUse","result":"ok","stepIdx":3,"toolCall":{"name":"read_file","args":{"Path":"/w/api/a.txt"}},"transcriptPath":"` + testpath.Esc(trPath) + `"}`
 	if _, err := a.HandleHook(context.Background(), adapter.HookCall{Event: "PostToolUse", Payload: json.RawMessage(post), AgentPID: 4242}); err != nil {
 		t.Fatal(err)
 	}
 	a.Wait()
 
 	// Próximo PreToolUse é bloqueado pelo limite diário do Antigravity.
-	pre := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"PreToolUse","stepIdx":4,"toolCall":{"name":"edit_file","args":{"Path":"/w/api/a.txt"}},"transcriptPath":"` + trPath + `"}`
+	pre := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"PreToolUse","stepIdx":4,"toolCall":{"name":"edit_file","args":{"Path":"/w/api/a.txt"}},"transcriptPath":"` + testpath.Esc(trPath) + `"}`
 	rep, err := a.HandleHook(context.Background(), adapter.HookCall{Event: "PreToolUse", Payload: json.RawMessage(pre), AgentPID: 4242})
 	if err != nil {
 		t.Fatal(err)

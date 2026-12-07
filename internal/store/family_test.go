@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func mustProject(t *testing.T, s *Store, name, path string) domain.Project {
@@ -386,12 +387,12 @@ func TestUpdateProjectKeepsFamilyInvariants(t *testing.T) {
 func TestUpdateGroupWithChildrenGainsPathOnlyAroundThem(t *testing.T) {
 	s := newTestStore(t)
 	g, _ := s.CreateGroup("g")
-	mustChild(t, s, "front", "/r/front", g.ID)
-	g.Path = "/x"
+	mustChild(t, s, "front", testpath.Abs("/r/front"), g.ID)
+	g.Path = testpath.Abs("/x")
 	if err := s.UpdateProject(g); !errors.Is(err, ErrFamily) {
 		t.Fatalf("pasta que deixa filho fora: %v", err)
 	}
-	g.Path = "/r"
+	g.Path = testpath.Abs("/r")
 	if err := s.UpdateProject(g); err != nil {
 		t.Fatalf("pasta que contém os filhos: %v", err)
 	}

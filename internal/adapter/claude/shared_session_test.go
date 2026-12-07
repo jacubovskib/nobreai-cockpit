@@ -11,6 +11,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // childID é o id da sessão filha do processo pid na conversa de sessID.
@@ -29,8 +30,8 @@ func sharedEnv(t *testing.T) (*env, domain.Card) {
 	}
 	e.call(t, "session_start", withPID(100), withEnv("NOBRE_RESUME", c.Key))
 	// A principal roda num worktree ligado (o fakeGit não lê worktrees).
-	if err := e.st.UpdateSessionLocation(sessID, store.SessionLocation{Cwd: "/w/api", Branch: "main", GitHead: "abc123",
-		Worktree: "/w/api", WorktreeLinked: true}); err != nil {
+	if err := e.st.UpdateSessionLocation(sessID, store.SessionLocation{Cwd: testpath.Abs("/w/api"), Branch: "main", GitHead: "abc123",
+		Worktree: testpath.Abs("/w/api"), WorktreeLinked: true}); err != nil {
 		t.Fatal(err)
 	}
 	e.now = t0.Add(time.Minute)
@@ -65,7 +66,7 @@ func TestSession_SecondLiveProcessGetsChild(t *testing.T) {
 	}
 	if child.ProjectID == nil || *child.ProjectID != *main.ProjectID || !child.FullCapture ||
 		child.Cwd != main.Cwd || child.Branch != main.Branch || child.GitHead != main.GitHead ||
-		child.Worktree != "/w/api" || !child.WorktreeLinked ||
+		child.Worktree != testpath.Abs("/w/api") || !child.WorktreeLinked ||
 		child.TranscriptPath != main.TranscriptPath || child.ProviderSessionID != main.ProviderSessionID {
 		t.Fatalf("filha não herdou da principal: filha %+v principal %+v", child, main)
 	}
@@ -391,15 +392,15 @@ func TestSession_ChildBornInOwnCwd(t *testing.T) {
 	e, _ := sharedEnv(t)
 	e.alive[300] = true
 	e.now = t0.Add(2 * time.Minute)
-	e.call(t, "post_tool_use_edit", withPID(300), with("cwd", "/w/api-outro"))
+	e.call(t, "post_tool_use_edit", withPID(300), with("cwd", testpath.Abs("/w/api-outro")))
 	child, err := e.st.GetSession(childID(300))
 	if err != nil {
 		t.Fatalf("filha não criada: %v", err)
 	}
-	if child.Cwd != "/w/api-outro" || child.Worktree == "/w/api" || child.WorktreeLinked {
+	if child.Cwd != testpath.Abs("/w/api-outro") || child.Worktree == testpath.Abs("/w/api") || child.WorktreeLinked {
 		t.Fatalf("filha não ficou no próprio diretório: %+v", child)
 	}
-	if m, _ := e.st.GetSession(sessID); m.Cwd != "/w/api" {
+	if m, _ := e.st.GetSession(sessID); m.Cwd != testpath.Abs("/w/api") {
 		t.Fatalf("principal mudou de diretório: %+v", m)
 	}
 }
@@ -410,12 +411,12 @@ func TestSession_ChildBornFromSubagentKeepsMainCwd(t *testing.T) {
 	e, _ := sharedEnv(t)
 	e.alive[300] = true
 	e.now = t0.Add(2 * time.Minute)
-	e.call(t, "post_tool_use_edit", withPID(300), with("cwd", "/w/sub-wt"), with("agent_id", "a1"))
+	e.call(t, "post_tool_use_edit", withPID(300), with("cwd", testpath.Abs("/w/sub-wt")), with("agent_id", "a1"))
 	child, err := e.st.GetSession(childID(300))
 	if err != nil {
 		t.Fatalf("filha não criada: %v", err)
 	}
-	if child.Cwd != "/w/api" || child.Worktree != "/w/api" {
+	if child.Cwd != testpath.Abs("/w/api") || child.Worktree != testpath.Abs("/w/api") {
 		t.Fatalf("filha seguiu o cwd do subagente: %+v", child)
 	}
 }

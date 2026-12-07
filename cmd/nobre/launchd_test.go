@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -75,10 +76,13 @@ func TestSetupDarwinInstallsLaunchAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// unitPATH lê um PATH Unix; o launchd não existe no Windows.
+	if want := "<key>PATH</key>\n\t\t<string>/opt/x/bin:/usr/bin:/home/u/.local/bin:/usr/local/bin:/bin</string>"; runtime.GOOS != "windows" && !strings.Contains(string(plist), want) {
+		t.Fatalf("plist sem %q:\n%s", want, plist)
+	}
 	for _, want := range []string{
 		"<string>io.nobretech.nobred</string>",
 		"<array>\n\t\t<string>/opt/x/bin/nobred</string>\n\t</array>",
-		"<key>PATH</key>\n\t\t<string>/opt/x/bin:/usr/bin:/home/u/.local/bin:/usr/local/bin:/bin</string>",
 		"<key>SuccessfulExit</key>\n\t\t<false/>",
 		"<key>AbandonProcessGroup</key>\n\t<true/>",
 		"<key>ProcessType</key>\n\t<string>Interactive</string>",

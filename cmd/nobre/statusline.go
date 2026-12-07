@@ -124,19 +124,20 @@ func spawnStatuslineSender(addr string) func([]byte) {
 		if err != nil {
 			return
 		}
-		defer r.Close()
-		_, werr := w.Write(payload)
-		w.Close()
-		if werr != nil {
-			return
-		}
+		defer w.Close()
 		cmd := exec.Command(exe, "statusline", "--enviar")
 		cmd.Stdin = r
 		cmd.Env = append(os.Environ(), "NOBRE_ADDR="+addr)
 		detachStatuslineCmd(cmd)
-		if cmd.Start() == nil {
-			cmd.Process.Release()
+		err = cmd.Start()
+		r.Close()
+		if err != nil {
+			return
 		}
+		// Só com o filho lendo: o buffer do pipe no Windows é de poucos KiB e
+		// escrever antes travaria a status line.
+		w.Write(payload)
+		cmd.Process.Release()
 	}
 }
 

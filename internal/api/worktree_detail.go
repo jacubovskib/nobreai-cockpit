@@ -4,11 +4,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"github.com/nobretech/nobreai-cockpit/internal/resources"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
@@ -119,7 +119,7 @@ func (s *server) worktreeDetail(w http.ResponseWriter, r *http.Request) {
 		for i, x := range pw.Worktrees {
 			paths[i] = x.Path
 		}
-		for _, pr := range resources.Attribute(procs, paths)[strings.TrimRight(v.Path, "/")].All {
+		for _, pr := range resources.Attribute(procs, paths)[pathx.Trim(v.Path)].All {
 			d.Processes = append(d.Processes, ProcDetail{Proc: pr, Cwd: pr.Cwd})
 		}
 	}

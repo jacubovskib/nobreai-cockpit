@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -118,6 +119,9 @@ func TestUsage(t *testing.T) {
 	}
 }
 
+// unixPerm: o Windows não tem bits de permissão (o Go os simula).
+const unixPerm = runtime.GOOS != "windows"
+
 func TestOpenDBPermissions(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "dados")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -130,7 +134,7 @@ func TestOpenDBPermissions(t *testing.T) {
 	st.Close()
 	for p, want := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, "team.db"): 0o600} {
 		fi, err := os.Stat(p)
-		if err != nil || fi.Mode().Perm() != want {
+		if err != nil || unixPerm && fi.Mode().Perm() != want {
 			t.Fatalf("%s: %v %v, quero %o", p, fi, err, want)
 		}
 	}
@@ -141,8 +145,8 @@ func TestOpenDBPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
-	if fi, _ := os.Stat(novo); fi.Mode().Perm() != 0o700 {
-		t.Fatalf("dir novo = %v", fi.Mode())
+	if fi, err := os.Stat(novo); err != nil || unixPerm && fi.Mode().Perm() != 0o700 {
+		t.Fatalf("dir novo = %v %v", fi, err)
 	}
 }
 
@@ -288,6 +292,9 @@ func TestResetPasswordCommand(t *testing.T) {
 }
 
 func TestOpenDBApertaArquivosExistentes(t *testing.T) {
+	if !unixPerm {
+		t.Skip("o Windows não tem bits de permissão para apertar")
+	}
 	dir := t.TempDir()
 	db := filepath.Join(dir, "team.db")
 	st, err := openDB(db)

@@ -67,3 +67,13 @@ func TestTerminalArgvWindowsNative(t *testing.T) {
 		}
 	}
 }
+
+// A conta padrão chega como "env -u CLAUDE_CONFIG_DIR <agente>"; o PowerShell
+// remove a variável sem chamar o env, que não existe no Windows.
+func TestScriptPS1UnsetsVariableWithoutEnv(t *testing.T) {
+	body := scriptPS1("", `D:\repo`, nil, []string{"env", "-u", "CLAUDE_CONFIG_DIR", `C:\bin\claude.exe`, "--"})
+	if !strings.Contains(body, "Remove-Item -LiteralPath 'Env:CLAUDE_CONFIG_DIR'") ||
+		!strings.Contains(body, `& 'C:\bin\claude.exe' '--'`) || strings.Contains(body, "'env'") {
+		t.Fatalf("script:\n%s", body)
+	}
+}

@@ -106,7 +106,7 @@ func TestWatchedFiles(t *testing.T) {
 	e := newEnv(t)
 	e.a.SetPaths(Paths{SettingsPath: "/s/settings.json", SkillsDir: "/s/skills", NobreBin: "/b/nobre"})
 	got := e.a.WatchedFiles()
-	want := []string{"/s/settings.json", "/s/skills/nobre-cockpit/SKILL.md", "/b/nobre"}
+	want := []string{"/s/settings.json", filepath.Join("/s/skills", "nobre-cockpit", "SKILL.md"), "/b/nobre"}
 	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Fatalf("%v", got)
 	}

@@ -1,21 +1,25 @@
 package store
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
+)
 
 func TestReassignSessionsRespectsBoundary(t *testing.T) {
 	s := newTestStore(t)
-	for i, cwd := range []string{"/r", "/r/sub", "/r-outro", "/x"} {
+	for i, cwd := range []string{testpath.Abs("/r"), testpath.Abs("/r/sub"), testpath.Abs("/r-outro"), testpath.Abs("/x")} {
 		x := newSession("claude:"+string(rune('a'+i)), 10+i)
 		x.Cwd = cwd
 		if err := s.StartSession(x); err != nil {
 			t.Fatal(err)
 		}
 	}
-	p, err := s.CreateProject("r", "/r")
+	p, err := s.CreateProject("r", testpath.Abs("/r"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := s.ReassignSessions(p.ID, "/r")
+	n, err := s.ReassignSessions(p.ID, testpath.Abs("/r"))
 	if err != nil || n != 2 {
 		t.Fatalf("n = %d, %v", n, err)
 	}

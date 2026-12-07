@@ -15,12 +15,13 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // liveSession cria uma sessão viva com o PID e, se key != "", liga ao card.
 func (a *testAPI) liveSession(t *testing.T, id string, pid int, key string) {
 	t.Helper()
-	if err := a.st.StartSession(domain.Session{ID: id, Agent: "claude", PID: pid, Cwd: "/w/api/sub", StartedAt: testNow}); err != nil {
+	if err := a.st.StartSession(domain.Session{ID: id, Agent: "claude", PID: pid, Cwd: testpath.Abs("/w/api/sub"), StartedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	if key != "" {
@@ -431,7 +432,7 @@ func TestMeStartBranchFollowsWorkingBranchNotBase(t *testing.T) {
 	}
 	for i, c := range []struct{ branch, want string }{{"main", ""}, {"feat/x", "feat/x"}} {
 		id, pid := "claude:s"+strconv.Itoa(i), 4300+i
-		if err := a.st.StartSession(domain.Session{ID: id, Agent: "claude", PID: pid, Cwd: "/w/api", Branch: c.branch, StartedAt: testNow}); err != nil {
+		if err := a.st.StartSession(domain.Session{ID: id, Agent: "claude", PID: pid, Cwd: testpath.Abs("/w/api"), Branch: c.branch, StartedAt: testNow}); err != nil {
 			t.Fatal(err)
 		}
 		rec := a.do(t, "POST", "/api/me/start", map[string]string{"title": "T" + c.branch}, pid)
@@ -522,7 +523,7 @@ func TestMeNoProjectCitesAgentGuide(t *testing.T) {
 		{"kiro:s", "kiro", 4343, base + " (veja as instruções do Cockpit no steering do Kiro)."},
 		{"codex:s", "codex", 4444, base + "."},
 	} {
-		if err := st.StartSession(domain.Session{ID: c.id, Agent: c.agent, PID: c.pid, Cwd: "/w/fora", StartedAt: testNow}); err != nil {
+		if err := st.StartSession(domain.Session{ID: c.id, Agent: c.agent, PID: c.pid, Cwd: testpath.Abs("/w/fora"), StartedAt: testNow}); err != nil {
 			t.Fatal(err)
 		}
 		rec := a.do(t, "POST", "/api/me/cards", map[string]string{"title": "B"}, c.pid)
@@ -547,7 +548,7 @@ func (a *testAPI) staleSession(t *testing.T, pid int) domain.Project {
 	if err := a.st.SetProjectBase(p.ID, "main"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.st.StartSession(domain.Session{ID: "claude:s", Agent: "claude", PID: pid, Cwd: "/w/api",
+	if err := a.st.StartSession(domain.Session{ID: "claude:s", Agent: "claude", PID: pid, Cwd: testpath.Abs("/w/api"),
 		Branch: "feat/old", StartedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
@@ -566,7 +567,7 @@ func TestMeStartUsesLiveBranch(t *testing.T) {
 	if got := decode[domain.Card](t, rec); got.Branch != "feat/new" {
 		t.Fatalf("branch do card = %q", got.Branch)
 	}
-	if s, _ := a.st.GetSession("claude:s"); s.Branch != "feat/new" || s.Cwd != "/w/api" {
+	if s, _ := a.st.GetSession("claude:s"); s.Branch != "feat/new" || s.Cwd != testpath.Abs("/w/api") {
 		t.Fatalf("sessão = %+v", s)
 	}
 }
@@ -781,7 +782,7 @@ func TestMeBlockNormalizesKey(t *testing.T) {
 func TestMeAppMovesCard(t *testing.T) {
 	a := newTestAPI(t)
 	c := a.card(t)
-	web, _, err := a.st.CreateChild("web", "/w/api/apps/web", c.ProjectID)
+	web, _, err := a.st.CreateChild("web", testpath.Abs("/w/api/apps/web"), c.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -809,8 +810,8 @@ func TestMeAppMovesCard(t *testing.T) {
 func TestMeAppUnknownListsApps(t *testing.T) {
 	a := newTestAPI(t)
 	c := a.card(t)
-	a.st.CreateChild("web", "/w/api/apps/web", c.ProjectID)
-	a.st.CreateChild("admin", "/w/api/apps/admin", c.ProjectID)
+	a.st.CreateChild("web", testpath.Abs("/w/api/apps/web"), c.ProjectID)
+	a.st.CreateChild("admin", testpath.Abs("/w/api/apps/admin"), c.ProjectID)
 	a.liveSession(t, "claude:s", 4242, c.Key)
 	rec := a.do(t, "POST", "/api/me/app", map[string]any{"app": "mobile"}, 4242)
 	want := "app desconhecido: mobile. Apps deste projeto: admin, web"
@@ -835,7 +836,7 @@ func TestMeAppGeralRefusedWhenFamilyRootIsAGroup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, _, err := a.st.CreateChild("api", "/w/loja/api", g.ID)
+	repo, _, err := a.st.CreateChild("api", testpath.Abs("/w/loja/api"), g.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -878,7 +879,7 @@ func (a *testAPI) doSessionHeader(t *testing.T, header string, pid int) *httptes
 
 func (a *testAPI) kiroSession(t *testing.T, id string, pid int, key string) {
 	t.Helper()
-	if err := a.st.StartSession(domain.Session{ID: id, Agent: "kiro", PID: pid, Cwd: "/w/api/sub", StartedAt: testNow}); err != nil {
+	if err := a.st.StartSession(domain.Session{ID: id, Agent: "kiro", PID: pid, Cwd: testpath.Abs("/w/api/sub"), StartedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.st.AttachSession(id, key, false); err != nil {
@@ -1126,7 +1127,7 @@ func TestEpicSkipsBranchSync(t *testing.T) {
 	if err := a.st.SetProjectBase(p.ID, "main"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.st.StartSession(domain.Session{ID: "claude:s", Agent: "claude", PID: 4242, Cwd: "/w/api", Branch: "feat/x", StartedAt: testNow}); err != nil {
+	if err := a.st.StartSession(domain.Session{ID: "claude:s", Agent: "claude", PID: 4242, Cwd: testpath.Abs("/w/api"), Branch: "feat/x", StartedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	rec := a.do(t, "POST", "/api/me/start", map[string]any{"title": "E", "type": "epico"}, 4242)

@@ -33,15 +33,18 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/agentcore"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 const (
 	// SessionID e Cwd são os valores que a bateria injeta nos marcadores.
 	SessionID = "sess_contract0001"
-	Cwd       = "/w/api"
 
 	agentPID = 4242
 )
+
+// Cwd é o diretório do projeto cadastrado, no formato do sistema.
+var Cwd = testpath.Abs("/w/api")
 
 var t0 = time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 
@@ -409,7 +412,7 @@ func (h *harness) call(event string, payload []byte, env map[string]string) adap
 	if len(payload) == 0 {
 		h.t.Fatalf("contracttest: payload vazio para o evento %q", event)
 	}
-	body := strings.NewReplacer("{{session}}", SessionID, "{{cwd}}", h.cwd, "{{transcript}}", h.transcript).Replace(string(payload))
+	body := strings.NewReplacer("{{session}}", SessionID, "{{cwd}}", testpath.Esc(h.cwd), "{{transcript}}", testpath.Esc(h.transcript)).Replace(string(payload))
 	reply, err := h.a.HandleHook(context.Background(), adapter.HookCall{
 		Event: event, Payload: json.RawMessage(body), AgentPID: agentPID, Env: env,
 	})

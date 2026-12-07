@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 )
 
 const gainJSON = `{"summary":{},"daily":[{"date":"2026-11-19","commands":2,"input_tokens":3471,"output_tokens":3458,"saved_tokens":13,"savings_pct":0.37,"total_time_ms":16,"avg_time_ms":8}]}`
@@ -47,6 +51,64 @@ type env struct {
 	tool     *Tool
 }
 
+// fakeDirEnv diz ao rtk falso onde ficam args.log, fail e o settings.json.
+const fakeDirEnv = "NOBRE_FAKE_RTK_DIR"
+
+// TestMain faz o próprio binário de teste agir como o rtk falso quando é
+// chamado pelo nome rtk (um script sh não roda no Windows).
+func TestMain(m *testing.M) {
+	if dir := os.Getenv(fakeDirEnv); dir != "" && strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") == "rtk" {
+		os.Exit(rtkFalso(dir, os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func rtkFalso(dir string, args []string) int {
+	log, err := os.OpenFile(filepath.Join(dir, "args.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		fmt.Println(err)
+		return 2
+	}
+	fmt.Fprintln(log, strings.Join(args, " "))
+	log.Close()
+	switch args[0] {
+	case "--version":
+		fmt.Println("rtk 1.2.0")
+	case "gain":
+		fmt.Println(gainJSON)
+	case "init":
+		if _, err := os.Stat(filepath.Join(dir, "fail")); err == nil {
+			fmt.Println("falhou feio")
+			return 1
+		}
+		// Sem a pasta do settings.json a escrita falha e o init segue.
+		_ = os.WriteFile(filepath.Join(dir, "claude", "settings.json"), []byte(`{"mudou":1}`), 0o644)
+		fmt.Println("feito")
+	}
+	return 0
+}
+
+// instalaFalso põe o binário de teste em dst. No Unix basta um link (sem o
+// risco de "text file busy" da cópia); no Windows um link do executável em uso
+// não deixaria o t.TempDir ser apagado.
+func instalaFalso(t *testing.T, dst string) {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && os.Link(self, dst) == nil {
+		return
+	}
+	b, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // novo monta um ambiente com um rtk falso e um settings.json temporário.
 func novo(t *testing.T, withBin bool, settings string) *env {
 	t.Helper()
@@ -68,16 +130,9 @@ func novo(t *testing.T, withBin bool, settings string) *env {
 		if err := os.MkdirAll(bindir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		e.bin = filepath.Join(bindir, "rtk")
-		script := "#!/bin/sh\necho \"$@\" >> " + e.args + "\n" +
-			"case \"$1\" in\n" +
-			"--version) echo 'rtk 1.2.0';;\n" +
-			"gain) echo '" + gainJSON + "';;\n" +
-			"init) if [ -n \"$RTK_FAIL\" ] || [ -f " + filepath.Join(dir, "fail") + " ]; then echo 'falhou feio'; exit 1; fi; echo '{\"mudou\":1}' > " + e.settings + "; echo 'feito';;\n" +
-			"esac\n"
-		if err := os.WriteFile(e.bin, []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		e.bin = filepath.Join(bindir, adapter.ExeName("rtk"))
+		instalaFalso(t, e.bin)
+		t.Setenv(fakeDirEnv, dir)
 	}
 	e.tool = &Tool{
 		SettingsPath: e.settings,
@@ -105,15 +160,17 @@ func TestFind_Fallbacks(t *testing.T) {
 	// ~/.local/bin também vale
 	local := filepath.Join(e.tool.Home, ".local", "bin")
 	os.MkdirAll(local, 0o755)
-	os.Rename(e.bin, filepath.Join(local, "rtk"))
-	if got := e.tool.Find(); got != filepath.Join(local, "rtk") {
+	local1 := filepath.Join(local, adapter.ExeName("rtk"))
+	os.Rename(e.bin, local1)
+	if got := e.tool.Find(); got != local1 {
 		t.Fatalf("Find = %q", got)
 	}
 	// PATH tem prioridade
 	pdir := t.TempDir()
-	os.WriteFile(filepath.Join(pdir, "rtk"), []byte("#!/bin/sh\n"), 0o755)
+	prtk := filepath.Join(pdir, adapter.ExeName("rtk"))
+	os.WriteFile(prtk, []byte("#!/bin/sh\n"), 0o755)
 	e.tool.SearchPATH = func() string { return pdir }
-	if got := e.tool.Find(); got != filepath.Join(pdir, "rtk") {
+	if got := e.tool.Find(); got != prtk {
 		t.Fatalf("Find = %q", got)
 	}
 	e2 := novo(t, false, "")
@@ -359,13 +416,11 @@ func TestApply_DeactivateWithoutSettings(t *testing.T) {
 
 func TestFind_IgnoresRelativePATH(t *testing.T) {
 	e := novo(t, false, "")
-	e.tool.SearchPATH = func() string { return ":bin:." }
+	e.tool.SearchPATH = func() string { return strings.Join([]string{"", "bin", "."}, string(os.PathListSeparator)) }
 	dir := t.TempDir()
 	os.MkdirAll(filepath.Join(dir, "bin"), 0o755)
-	os.WriteFile(filepath.Join(dir, "bin", "rtk"), []byte("#!/bin/sh\n"), 0o755)
-	cwd, _ := os.Getwd()
-	defer os.Chdir(cwd)
-	os.Chdir(dir)
+	os.WriteFile(filepath.Join(dir, "bin", adapter.ExeName("rtk")), []byte("#!/bin/sh\n"), 0o755)
+	t.Chdir(dir)
 	if got := e.tool.Find(); got != "" {
 		t.Fatalf("Find = %q", got)
 	}
@@ -480,10 +535,22 @@ func TestGain_ConcurrentCallsShareOneRun(t *testing.T) {
 			errs <- err
 		}()
 	}
-	<-started
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select { // sem prazo, um rtk não achado travaria o pacote inteiro
+	case <-started:
+	case <-done:
+		t.Fatalf("nenhuma chamada rodou o rtk: %v", <-errs)
+	case <-time.After(10 * time.Second):
+		t.Fatal("o rtk gain não começou")
+	}
 	time.Sleep(20 * time.Millisecond) // deixa as outras chamadas chegarem enquanto roda
 	close(release)
-	wg.Wait()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("as chamadas não voltaram")
+	}
 	close(errs)
 	for err := range errs {
 		if err != nil {

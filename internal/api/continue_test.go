@@ -3,7 +3,6 @@ package api
 import (
 	"encoding/json"
 	"errors"
-	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,10 +13,12 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 type fakeLauncher struct{ calls [][]string }
@@ -47,6 +48,9 @@ const sessionPATH = "/usr/bin:/opt/nobre/bin"
 func fakeClaude(t *testing.T) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "claude")
+	if fakeExes {
+		return installFake(t, p, fakeSpec{Mode: "exit"})
+	}
 	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +101,7 @@ func continueAPIDeps(t *testing.T, g gitinfo.GitInfo, mgr *pty.Manager, tweak fu
 		tweak(&deps)
 	}
 	a := &testAPI{st: st, hub: hub, h: New(st, deps)}
-	p, err := st.CreateProject("api", "/w/api")
+	p, err := st.CreateProject("api", testpath.Abs("/w/api"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,9 +171,9 @@ func TestContinueStartsWithEnv(t *testing.T) {
 	argv := l.calls[0]
 	last := argv[len(argv)-1]
 	if argv[0] != "/usr/bin/terminator" || argv[1] != "-e" || len(argv) != 3 ||
-		!strings.Contains(last, "cd ") || !strings.Contains(last, "/w/api") ||
+		!strings.Contains(last, "cd ") || !strings.Contains(last, testpath.Abs("/w/api")) ||
 		!strings.Contains(last, "NOBRE_RESUME") || !strings.Contains(last, "NAC-1") ||
-		!strings.Contains(last, "export PATH=") || !strings.Contains(last, sessionPATH) || !strings.Contains(last, "/claude") || strings.Contains(last, "'claude'") {
+		!strings.Contains(last, "export PATH=") || !strings.Contains(last, sessionPATH) || !strings.Contains(last, string(filepath.Separator)+"claude") || strings.Contains(last, "'claude'") {
 		t.Fatalf("argv = %q", argv)
 	}
 	p, err := a.st.GetPrompt("retomar-card")
@@ -231,7 +235,7 @@ func TestPutSettingsValidatesLaunch(t *testing.T) {
 	if len(st.TerminalCmd) != 2 || st.LaunchMode != "tmux" {
 		t.Fatalf("settings = %+v", st)
 	}
-	if rec := a.do(t, "PUT", "/api/settings", map[string]any{"terminal_cmd": []string{"/usr/bin/gnome-terminal", "--"}}, 0); rec.Code != 200 {
+	if rec := a.do(t, "PUT", "/api/settings", map[string]any{"terminal_cmd": []string{testpath.Abs("/usr/bin/gnome-terminal"), "--"}}, 0); rec.Code != 200 {
 		t.Fatalf("ok = %d %s", rec.Code, rec.Body)
 	}
 }
@@ -333,9 +337,9 @@ func (g wtFakeGit) Worktrees(string) ([]gitinfo.Worktree, error) { return g.list
 
 func TestContinueOpensInCardWorktree(t *testing.T) {
 	g := wtFakeGit{fakeGit: &fakeGit{branch: "main", clean: false}, list: []gitinfo.Worktree{
-		{Path: "/w/api", Branch: "main", Main: true},
-		{Path: "/w/api-velho", Branch: "feat/x", Prunable: true},
-		{Path: "/w/api-feat", Branch: "feat/x"},
+		{Path: testpath.Abs("/w/api"), Branch: "main", Main: true},
+		{Path: testpath.Abs("/w/api-velho"), Branch: "feat/x", Prunable: true},
+		{Path: testpath.Abs("/w/api-feat"), Branch: "feat/x"},
 	}}
 	a, l := continueAPI(t, g)
 	// Árvore suja no principal não importa: nada de checkout lá.
@@ -346,7 +350,7 @@ func TestContinueOpensInCardWorktree(t *testing.T) {
 		t.Fatalf("não deveria trocar de branch: %v", g.checkouts)
 	}
 	last := l.calls[0][len(l.calls[0])-1]
-	if !strings.Contains(last, "/w/api-feat") || strings.Contains(last, "/w/api-velho") {
+	if !strings.Contains(last, testpath.Abs("/w/api-feat")) || strings.Contains(last, testpath.Abs("/w/api-velho")) {
 		t.Fatalf("deveria abrir no worktree do branch: %q", last)
 	}
 }
@@ -355,6 +359,9 @@ func TestContinueOpensInCardWorktree(t *testing.T) {
 func bgClaude(t *testing.T) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "claude")
+	if fakeExes {
+		return installFake(t, "", fakeSpec{Mode: "echo", Format: "RESUME=$NOBRE_RESUME PWD=$(pwd)"})
+	}
 	if err := os.WriteFile(p, []byte("#!/bin/sh\necho \"RESUME=$NOBRE_RESUME PWD=$(pwd)\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +375,7 @@ func TestContinueBackgroundAtTerminalLimit(t *testing.T) {
 	g := &fakeGit{branch: "main", clean: true}
 	mgr := pty.NewManager(pty.Options{MaxLive: 1})
 	t.Cleanup(mgr.Close)
-	if _, err := mgr.Start(pty.StartSpec{Argv: []string{"cat"}}); err != nil {
+	if _, err := mgr.Start(pty.StartSpec{Argv: []string{catBin(t)}}); err != nil {
 		t.Fatal(err)
 	}
 	a, _ := continueAPIWith(t, g, mgr, bgClaude(t))
@@ -425,7 +432,7 @@ func TestContinueBackgroundStartsTerminal(t *testing.T) {
 	snap, _, cancel := tm.Subscribe()
 	cancel()
 	info := tm.Info()
-	if !strings.Contains(string(snap), "RESUME=NAC-2") || !strings.Contains(string(snap), "PWD="+proj) {
+	if out := plain(string(snap)); !strings.Contains(out, "RESUME=NAC-2") || !strings.Contains(out, "PWD="+proj) {
 		t.Fatalf("saída = %q", snap)
 	}
 	if info.CardKey != "NAC-2" || info.Origin != "plataforma" || info.Agent != "claude" {
@@ -547,7 +554,9 @@ func TestContinuePreviewMatchesWhatIsSent(t *testing.T) {
 func TestContinuePreviewEqualsAgentArgument(t *testing.T) {
 	got := filepath.Join(t.TempDir(), "arg")
 	claudeBin := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\nprintf '%s' \"$2\" > "+got+"\n"), 0o755); err != nil {
+	if fakeExes {
+		claudeBin = installFake(t, "", fakeSpec{Mode: "writearg", Out: got})
+	} else if err := os.WriteFile(claudeBin, []byte("#!/bin/sh\nprintf '%s' \"$2\" > "+got+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	mgr := pty.NewManager(pty.Options{})

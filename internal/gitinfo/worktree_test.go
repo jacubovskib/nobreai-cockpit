@@ -105,9 +105,9 @@ func TestParseWorktrees(t *testing.T) {
 		"worktree /bare\nbare\n"
 	got := parseWorktrees(out)
 	want := []Worktree{
-		{Path: "/r", Head: "aaaa", Branch: "main", Main: true},
-		{Path: "/r-x", Head: "bbbb", Detached: true, Locked: true, LockReason: "motivo qualquer"},
-		{Path: "/bare", Bare: true},
+		{Path: filepath.FromSlash("/r"), Head: "aaaa", Branch: "main", Main: true},
+		{Path: filepath.FromSlash("/r-x"), Head: "bbbb", Detached: true, Locked: true, LockReason: "motivo qualquer"},
+		{Path: filepath.FromSlash("/bare"), Bare: true},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("parseWorktrees = %+v", got)

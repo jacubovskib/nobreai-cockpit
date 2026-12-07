@@ -3,6 +3,7 @@ package claude
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -625,7 +626,7 @@ func (e *env) subPath(id string) string {
 func (e *env) writeSub(t *testing.T, id string, at time.Duration) string {
 	t.Helper()
 	p := e.subPath(id)
-	if err := os.MkdirAll(strings.TrimSuffix(p, "/agent-"+id+".jsonl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	appendFile(t, p, wPrompt("su", "", "procure o handler", at)+

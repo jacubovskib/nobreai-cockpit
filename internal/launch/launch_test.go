@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -104,7 +105,7 @@ func TestPathWithDir(t *testing.T) {
 		{"/usr/bin", "", "/usr/bin"},
 	}
 	for _, c := range cases {
-		if got := PathWithDir(c.path, c.dir); got != c.want {
+		if got := pathWithDirOn("linux", c.path, c.dir); got != c.want {
 			t.Errorf("PathWithDir(%q, %q) = %q, quero %q", c.path, c.dir, got, c.want)
 		}
 	}
@@ -121,6 +122,9 @@ func TestAppleScriptString(t *testing.T) {
 func TestResolveBinaryDarwinFallsBackToOsascript(t *testing.T) {
 	dir := t.TempDir()
 	osa := filepath.Join(dir, "osascript")
+	if runtime.GOOS == "windows" {
+		osa += ".exe" // o LookPath do Windows só acha com extensão
+	}
 	if err := os.WriteFile(osa, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +159,7 @@ func TestTerminalArgvWSLWindowsTerminalUsesScriptFile(t *testing.T) {
 	t.Setenv("WSL_DISTRO_NAME", "Ubuntu-24.04")
 	res := fakeResolve(map[string]string{"x-terminal-emulator": "/mnt/c/Users/u/AppData/Local/Microsoft/WindowsApps/wt.exe"})
 	agent := []string{"claude", "--", "linha 1\nlinha 2"}
-	argv := TerminalArgvWith(res, []string{"x-terminal-emulator", "-e"}, "/usr/bin", "/w/api", map[string]string{"NOBRE_RESUME": "NAC-161"}, agent)
+	argv := terminalArgvOn("linux", res, []string{"x-terminal-emulator", "-e"}, "/usr/bin", "/w/api", map[string]string{"NOBRE_RESUME": "NAC-161"}, agent)
 	if len(argv) != 11 || argv[0] != "/mnt/c/Users/u/AppData/Local/Microsoft/WindowsApps/wt.exe" ||
 		argv[1] != "-w" || argv[2] != "0" || argv[3] != "nt" || argv[4] != "--" ||
 		argv[5] != "wsl.exe" || argv[6] != "-d" || argv[7] != "Ubuntu-24.04" ||
@@ -180,7 +184,7 @@ func TestTerminalArgvOsascriptUsesScriptFile(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	res := fakeResolve(map[string]string{"osascript": "/usr/bin/osascript"})
 	agent := []string{"claude", "--", "linha 1\n\tlinha 2 'x' \"y\""}
-	argv := TerminalArgvWith(res, []string{"osascript"}, "/usr/bin", "/w/api", map[string]string{"NOBRE_RESUME": "NAC-1"}, agent)
+	argv := terminalArgvOn("darwin", res, []string{"osascript"}, "/usr/bin", "/w/api", map[string]string{"NOBRE_RESUME": "NAC-1"}, agent)
 	if len(argv) != 9 || argv[0] != "/usr/bin/osascript" || argv[2] != `tell application "Terminal"` || argv[6] != "activate" || argv[8] != "end tell" {
 		t.Fatalf("argv = %q", argv)
 	}
@@ -200,7 +204,7 @@ func TestTerminalArgvOsascriptUsesScriptFile(t *testing.T) {
 	if string(b) != want {
 		t.Fatalf("script =\n%s\nwant\n%s", b, want)
 	}
-	if st, _ := os.Stat(file); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(file); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Fatalf("modo = %v", st.Mode().Perm())
 	}
 }
@@ -208,6 +212,9 @@ func TestTerminalArgvOsascriptUsesScriptFile(t *testing.T) {
 // TestExecStartOsascriptError: o osascript que sai com erro (Automação
 // negada) vira erro do Start, em vez de sumir no log.
 func TestExecStartOsascriptError(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("o osascript só existe no macOS e o falso é um script sh")
+	}
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "osascript")
 	script := "#!/bin/sh\necho 'execution error: Not authorized to send Apple events to Terminal. (-1743)' >&2\nexit 1\n"

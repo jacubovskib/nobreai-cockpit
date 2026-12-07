@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/nobretech/nobreai-cockpit/internal/board"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"github.com/nobretech/nobreai-cockpit/internal/resources"
 )
 
@@ -69,8 +69,7 @@ func newNeedsConfirm(msg string) needsConfirm {
 
 // under diz se path é dir ou está dentro dele.
 func under(path, dir string) bool {
-	dir = strings.TrimRight(dir, "/")
-	return path == dir || strings.HasPrefix(path, dir+"/")
+	return pathx.Within(dir, path)
 }
 
 // removeWorktree: DELETE /api/worktrees. Só apaga um worktree ligado que o
@@ -202,7 +201,7 @@ func (s *server) removeWorktree(w http.ResponseWriter, r *http.Request) {
 			for i, x := range pw.Worktrees {
 				paths[i] = x.Path
 			}
-			for _, pr := range resources.Attribute(procs, paths)[strings.TrimRight(v.Path, "/")].All {
+			for _, pr := range resources.Attribute(procs, paths)[pathx.Trim(v.Path)].All {
 				nc.Processes = append(nc.Processes, removeProc{PID: pr.PID, Name: pr.Comm})
 			}
 		}

@@ -1,13 +1,15 @@
 package api
 
+import "github.com/nobretech/nobreai-cockpit/internal/testpath"
+
 import "testing"
 
 func TestAllowedDirWindowsAndUnix(t *testing.T) {
 	// Unix: exige estar dentro da home.
-	if !allowedDir("linux", false, "/home/u/proj", "/home/u") {
+	if !allowedDir("linux", false, testpath.Abs("/home/u/proj"), testpath.Abs("/home/u")) {
 		t.Fatal("linux dentro da home deveria passar")
 	}
-	if allowedDir("linux", false, "/etc", "/home/u") {
+	if allowedDir("linux", false, "/etc", testpath.Abs("/home/u")) {
 		t.Fatal("linux fora da home deveria recusar")
 	}
 	// Windows: aceita drives locais (C:\, D:\...) e bloqueia UNC.

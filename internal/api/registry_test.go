@@ -29,15 +29,16 @@ func newNamedTermEnv(t *testing.T, names ...string) *termEnv {
 	t.Cleanup(func() { st.Close() })
 	hub := NewHub()
 	t.Cleanup(hub.Close)
+	dir := t.TempDir() // antes do Cleanup do mgr (ver termEnv.dir)
 	mgr := pty.NewManager(pty.Options{})
 	t.Cleanup(mgr.Close)
 	var list []adapter.Adapter
 	for _, n := range names {
-		list = append(list, &namedAgent{binAdapter: binAdapter{bin: "/bin/cat"}, n: n})
+		list = append(list, &namedAgent{binAdapter: binAdapter{bin: catBin(t)}, n: n})
 	}
 	srv := httptest.NewServer(New(st, Deps{Hub: hub, Terminals: mgr, Agents: agents.New(list...)}))
 	t.Cleanup(srv.Close)
-	return &termEnv{srv: srv, mgr: mgr, hub: hub}
+	return &termEnv{srv: srv, mgr: mgr, hub: hub, dir: dir}
 }
 
 func TestTerminalsAceitamQualquerAgenteRegistrado(t *testing.T) {
@@ -94,8 +95,8 @@ func TestAgentsListaSpendsCredits(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	plain := &namedAgent{binAdapter: binAdapter{bin: "/bin/cat"}, n: "claude"}
-	cred := &creditsAgent{namedAgent{binAdapter: binAdapter{bin: "/bin/cat"}, n: "kiro"}}
+	plain := &namedAgent{binAdapter: binAdapter{bin: catBin(t)}, n: "claude"}
+	cred := &creditsAgent{namedAgent{binAdapter: binAdapter{bin: catBin(t)}, n: "kiro"}}
 	h := New(st, Deps{Agents: agents.New(plain, cred)})
 	a := &testAPI{st: st, h: h}
 	rows := decode[[]map[string]any](t, a.do(t, "GET", "/api/agents", nil, 0))

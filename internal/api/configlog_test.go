@@ -9,6 +9,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func (a *testAPI) startSess(t *testing.T, id, cwd string, project *int64, capture bool) {
@@ -31,10 +32,10 @@ func (a *testAPI) logKinds(t *testing.T) []domain.ConfigLogEntry {
 
 func TestPutSettingsCountsNotifiedSessions(t *testing.T) {
 	a := newTestAPI(t)
-	p, _ := a.st.CreateProject("api", "/w/api")
+	p, _ := a.st.CreateProject("api", testpath.Abs("/w/api"))
 	seen := domain.SeenConfig{AgentCreatesCards: true, Capture: true}
 	for _, id := range []string{"claude:a", "claude:b", "claude:c"} {
-		a.startSess(t, id, "/w/api", &p.ID, true)
+		a.startSess(t, id, testpath.Abs("/w/api"), &p.ID, true)
 		if ok, err := a.st.SwapSeenConfig(id, nil, seen); err != nil || !ok {
 			t.Fatalf("seen: %v %v", ok, err)
 		}
@@ -77,9 +78,9 @@ func TestPutSettingsUnchangedNoLog(t *testing.T) {
 
 func TestPatchProjectCaptureOffStopsLiveSessions(t *testing.T) {
 	a := newTestAPI(t)
-	p, _ := a.st.CreateProject("api", "/w/api")
-	a.startSess(t, "claude:s", "/w/api", &p.ID, true)
-	rec := a.do(t, "PATCH", fmt.Sprintf("/api/projects/%d", p.ID), map[string]any{"name": "api", "path": "/w/api", "capture": false}, 0)
+	p, _ := a.st.CreateProject("api", testpath.Abs("/w/api"))
+	a.startSess(t, "claude:s", testpath.Abs("/w/api"), &p.ID, true)
+	rec := a.do(t, "PATCH", fmt.Sprintf("/api/projects/%d", p.ID), map[string]any{"name": "api", "path": testpath.Abs("/w/api"), "capture": false}, 0)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH = %d %s", rec.Code, rec.Body)
 	}
@@ -97,17 +98,17 @@ func TestPatchProjectCaptureOffStopsLiveSessions(t *testing.T) {
 
 func TestPatchProjectCaptureOnAdoptsSessions(t *testing.T) {
 	a := newTestAPI(t)
-	p, _ := a.st.CreateProject("api", "/w/api")
+	p, _ := a.st.CreateProject("api", testpath.Abs("/w/api"))
 	patch := func(capture bool) map[string]any {
-		rec := a.do(t, "PATCH", fmt.Sprintf("/api/projects/%d", p.ID), map[string]any{"name": "api", "path": "/w/api", "capture": capture}, 0)
+		rec := a.do(t, "PATCH", fmt.Sprintf("/api/projects/%d", p.ID), map[string]any{"name": "api", "path": testpath.Abs("/w/api"), "capture": capture}, 0)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("PATCH = %d %s", rec.Code, rec.Body)
 		}
 		return decode[map[string]any](t, rec)
 	}
 	patch(false)
-	a.startSess(t, "claude:s", "/w/api/src", nil, false)
-	a.startSess(t, "claude:out", "/w/other", nil, false)
+	a.startSess(t, "claude:s", testpath.Abs("/w/api/src"), nil, false)
+	a.startSess(t, "claude:out", testpath.Abs("/w/other"), nil, false)
 	if n := patch(true)["notified_sessions"]; n != float64(1) {
 		t.Fatalf("notified = %v", n)
 	}
@@ -122,13 +123,13 @@ func TestPatchProjectCaptureOnAdoptsSessions(t *testing.T) {
 
 func TestPatchProjectCaptureOnTurnsBackFamilySessionsOnly(t *testing.T) {
 	a := newTestAPI(t)
-	p, _ := a.st.CreateProject("api", "/w/api")
-	a.startSess(t, "claude:off", "/w/api", &p.ID, false)
-	a.startSess(t, "claude:on", "/w/api", &p.ID, true)
+	p, _ := a.st.CreateProject("api", testpath.Abs("/w/api"))
+	a.startSess(t, "claude:off", testpath.Abs("/w/api"), &p.ID, false)
+	a.startSess(t, "claude:on", testpath.Abs("/w/api"), &p.ID, true)
 	if _, err := a.st.DB.Exec(`UPDATE projects SET capture=0 WHERE id=?`, p.ID); err != nil {
 		t.Fatal(err)
 	}
-	rec := a.do(t, "PATCH", fmt.Sprintf("/api/projects/%d", p.ID), map[string]any{"name": "api", "path": "/w/api", "capture": true}, 0)
+	rec := a.do(t, "PATCH", fmt.Sprintf("/api/projects/%d", p.ID), map[string]any{"name": "api", "path": testpath.Abs("/w/api"), "capture": true}, 0)
 	if n := decode[map[string]any](t, rec)["notified_sessions"]; n != float64(1) {
 		t.Fatalf("notified = %v (%s)", n, rec.Body)
 	}
@@ -136,14 +137,14 @@ func TestPatchProjectCaptureOnTurnsBackFamilySessionsOnly(t *testing.T) {
 
 func TestPatchParentCaptureFamily(t *testing.T) {
 	a := newTestAPI(t)
-	parent, _ := a.st.CreateProject("mono", "/w/mono")
-	child, _, err := a.st.CreateChild("web", "/w/mono/apps/web", parent.ID)
+	parent, _ := a.st.CreateProject("mono", testpath.Abs("/w/mono"))
+	child, _, err := a.st.CreateChild("web", testpath.Abs("/w/mono/apps/web"), parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.startSess(t, "claude:child", "/w/mono/apps/web", &child.ID, true)
+	a.startSess(t, "claude:child", testpath.Abs("/w/mono/apps/web"), &child.ID, true)
 	path := fmt.Sprintf("/api/projects/%d", parent.ID)
-	rec := a.do(t, "PATCH", path, map[string]any{"name": "mono", "path": "/w/mono", "capture": false}, 0)
+	rec := a.do(t, "PATCH", path, map[string]any{"name": "mono", "path": testpath.Abs("/w/mono"), "capture": false}, 0)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH = %d %s", rec.Code, rec.Body)
 	}
@@ -154,8 +155,8 @@ func TestPatchParentCaptureFamily(t *testing.T) {
 		t.Fatalf("sessão do filho segue capturando: %+v", x)
 	}
 	// Ligar de novo adota a sessão sem projeto sob a pasta do filho, no filho.
-	a.startSess(t, "claude:loose", "/w/mono/apps/web/src", nil, false)
-	rec = a.do(t, "PATCH", path, map[string]any{"name": "mono", "path": "/w/mono", "capture": true}, 0)
+	a.startSess(t, "claude:loose", testpath.Abs("/w/mono/apps/web/src"), nil, false)
+	rec = a.do(t, "PATCH", path, map[string]any{"name": "mono", "path": testpath.Abs("/w/mono"), "capture": true}, 0)
 	if n := decode[map[string]any](t, rec)["notified_sessions"]; n != float64(2) {
 		t.Fatalf("notified = %v (%s)", n, rec.Body)
 	}
@@ -216,10 +217,10 @@ func TestPutSettingsLogsRulesAndSameLengthTerminalCmd(t *testing.T) {
 
 func TestPatchProjectCaptureOffCountsOnlyCapturing(t *testing.T) {
 	a := newTestAPI(t)
-	p, _ := a.st.CreateProject("api", "/w/api")
-	a.startSess(t, "claude:on", "/w/api", &p.ID, true)
-	a.startSess(t, "claude:off", "/w/api", &p.ID, false)
-	rec := a.do(t, "PATCH", fmt.Sprintf("/api/projects/%d", p.ID), map[string]any{"name": "api", "path": "/w/api", "capture": false}, 0)
+	p, _ := a.st.CreateProject("api", testpath.Abs("/w/api"))
+	a.startSess(t, "claude:on", testpath.Abs("/w/api"), &p.ID, true)
+	a.startSess(t, "claude:off", testpath.Abs("/w/api"), &p.ID, false)
+	rec := a.do(t, "PATCH", fmt.Sprintf("/api/projects/%d", p.ID), map[string]any{"name": "api", "path": testpath.Abs("/w/api"), "capture": false}, 0)
 	if n := decode[map[string]any](t, rec)["notified_sessions"]; n != float64(1) {
 		t.Fatalf("notified = %v (%s)", n, rec.Body)
 	}
@@ -269,12 +270,12 @@ func (a *testAPI) owner(t *testing.T, id string) (*int64, bool) {
 // sessões na pasta dele (como no hook): ligar a captura de A não as adota.
 func TestCaptureOnSkipsSessionsOwnedByNestedProject(t *testing.T) {
 	a := newTestAPI(t)
-	fam, _ := a.st.CreateProject("a", "/w/a")
-	b, _ := a.st.CreateProject("b", "/w/a/b")
+	fam, _ := a.st.CreateProject("a", testpath.Abs("/w/a"))
+	b, _ := a.st.CreateProject("b", testpath.Abs("/w/a/b"))
 	a.patchCapture(t, fam, false)
 	a.patchCapture(t, b, false)
-	a.startSess(t, "claude:b", "/w/a/b/src", nil, false)
-	a.startSess(t, "claude:a", "/w/a/src", nil, false)
+	a.startSess(t, "claude:b", testpath.Abs("/w/a/b/src"), nil, false)
+	a.startSess(t, "claude:a", testpath.Abs("/w/a/src"), nil, false)
 	if n := a.patchCapture(t, fam, true); n != 1 {
 		t.Fatalf("notified = %v", n)
 	}
@@ -291,19 +292,19 @@ func TestCaptureOnSkipsSessionsOwnedByNestedProject(t *testing.T) {
 func TestCaptureOnAdoptsLinkedWorktreeSessionsInApp(t *testing.T) {
 	a := newTestAPI(t)
 	g := &locGit{fakeGit: &fakeGit{branch: "main"}, mains: map[string]string{
-		"/r/loja/.worktrees/x": "/r/loja", "/tmp/wt": "/r/loja",
+		testpath.Abs("/r/loja/.worktrees/x"): testpath.Abs("/r/loja"), testpath.Abs("/tmp/wt"): testpath.Abs("/r/loja"),
 	}}
 	a.h = New(a.st, Deps{Now: func() time.Time { return testNow }, Hub: a.hub, Git: g})
-	mono, _ := a.st.CreateProject("loja", "/r/loja")
-	web, _, err := a.st.CreateChild("web", "/r/loja/apps/web", mono.ID)
+	mono, _ := a.st.CreateProject("loja", testpath.Abs("/r/loja"))
+	web, _, err := a.st.CreateChild("web", testpath.Abs("/r/loja/apps/web"), mono.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.patchCapture(t, mono, false)
-	a.startLinkedSess(t, "claude:in", "/r/loja/.worktrees/x/apps/web/src", "/r/loja/.worktrees/x")
-	a.startLinkedSess(t, "claude:out", "/tmp/wt/apps/web", "/tmp/wt")
-	a.startLinkedSess(t, "claude:root", "/tmp/wt", "/tmp/wt")
-	a.startLinkedSess(t, "claude:other", "/tmp/outro", "/tmp/outro")
+	a.startLinkedSess(t, "claude:in", testpath.Abs("/r/loja/.worktrees/x/apps/web/src"), testpath.Abs("/r/loja/.worktrees/x"))
+	a.startLinkedSess(t, "claude:out", testpath.Abs("/tmp/wt/apps/web"), testpath.Abs("/tmp/wt"))
+	a.startLinkedSess(t, "claude:root", testpath.Abs("/tmp/wt"), testpath.Abs("/tmp/wt"))
+	a.startLinkedSess(t, "claude:other", testpath.Abs("/tmp/outro"), testpath.Abs("/tmp/outro"))
 	if n := a.patchCapture(t, mono, true); n != 3 {
 		t.Fatalf("notified = %v", n)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func TestCompaniesAPI(t *testing.T) {
@@ -243,11 +244,11 @@ func TestOverviewAndUsageFilteredByCompany(t *testing.T) {
 	empB := decode[domain.Company](t, a.do(t, "POST", "/api/companies", map[string]any{"name": "Empresa B"}, 0))
 	empEmpty := decode[domain.Company](t, a.do(t, "POST", "/api/companies", map[string]any{"name": "Vazia"}, 0))
 
-	pA, err := a.st.CreateProject("proj-a", "/w/a")
+	pA, err := a.st.CreateProject("proj-a", testpath.Abs("/w/a"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pB, err := a.st.CreateProject("proj-b", "/w/b")
+	pB, err := a.st.CreateProject("proj-b", testpath.Abs("/w/b"))
 	if err != nil {
 		t.Fatal(err)
 	}

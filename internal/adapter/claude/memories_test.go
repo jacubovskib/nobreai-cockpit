@@ -8,6 +8,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/memory"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func addMem(t *testing.T, e *env, project *int64, rule string) {
@@ -35,7 +36,7 @@ func TestSessionStart_InjectsMemories(t *testing.T) {
 
 func TestSessionStart_MemoriesFollowCardApp(t *testing.T) {
 	e, loja, web := newMonorepoWorktreeEnv(t)
-	api, _, err := e.st.CreateChild("api", "/r/loja/apps/api", loja.ID)
+	api, _, err := e.st.CreateChild("api", testpath.Abs("/r/loja/apps/api"), loja.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,14 +47,14 @@ func TestSessionStart_MemoriesFollowCardApp(t *testing.T) {
 	if _, err := e.st.CreateCard(domain.Card{Title: "Tela", ProjectID: loja.ID, Branch: "feat/x"}); err != nil {
 		t.Fatal(err)
 	}
-	e.call(t, "session_start", with("cwd", "/r/loja"))
+	e.call(t, "session_start", with("cwd", testpath.Abs("/r/loja")))
 	if err := e.st.AttachSession(sessID, "NAC-1", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.st.DB.Exec(`UPDATE cards SET project_id=? WHERE key='NAC-1'`, web.ID); err != nil {
 		t.Fatal(err)
 	}
-	ctx := additionalContext(t, e.call(t, "session_start", with("cwd", "/r/loja"), with("source", "resume")))
+	ctx := additionalContext(t, e.call(t, "session_start", with("cwd", testpath.Abs("/r/loja")), with("source", "resume")))
 	for _, want := range []string{"regra do app web", "regra da raiz", "regra global"} {
 		if !strings.Contains(ctx, want) {
 			t.Fatalf("sem %q:\n%s", want, ctx)

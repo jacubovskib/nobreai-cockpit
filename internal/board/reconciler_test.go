@@ -11,6 +11,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func newStore(t *testing.T) *store.Store {
@@ -26,7 +27,7 @@ func newStore(t *testing.T) *store.Store {
 // liveCard cria um card em andamento com uma sessão viva de PID pid.
 func liveCard(t *testing.T, st *store.Store, pid int) (domain.Card, domain.Session) {
 	t.Helper()
-	p, err := st.CreateProject("api", "/w/api")
+	p, err := st.CreateProject("api", testpath.Abs("/w/api"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +299,7 @@ func TestReconcileUnknownAgentOnlyNeedsPID(t *testing.T) {
 // recalcula o épico da filha.
 func TestEpicReconcilePath(t *testing.T) {
 	st := newStore(t)
-	p, err := st.CreateProject("api", "/w/api")
+	p, err := st.CreateProject("api", testpath.Abs("/w/api"))
 	if err != nil {
 		t.Fatal(err)
 	}

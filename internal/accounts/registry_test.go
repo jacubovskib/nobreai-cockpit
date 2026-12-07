@@ -3,6 +3,7 @@ package accounts
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -86,15 +87,15 @@ func TestRegistryEffectiveHerdaDoGrupo(t *testing.T) {
 
 func TestWriteMapCabecalhoOrdemEPermissao(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "sub", "contas.map")
-	if err := WriteMap(p, []MapEntry{{"/w", ""}, {"/w/a/b", "/c/e"}}); err != nil {
+	if err := WriteMap(p, []MapEntry{{abs("/w"), ""}, {abs("/w/a/b"), abs("/c/e")}}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(p)
 	s := string(b)
-	if !strings.HasPrefix(s, "# Gerado pelo NobreAI Cockpit") || strings.Index(s, "/w/a/b") > strings.Index(s, "/w\t\n") {
+	if !strings.HasPrefix(s, "# Gerado pelo NobreAI Cockpit") || strings.Index(s, abs("/w/a/b")) > strings.Index(s, abs("/w")+"\t\n") {
 		t.Fatalf("conteúdo: %q", s)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(p); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("perm %v", fi.Mode().Perm())
 	}
 	got, _ := ReadMap(p)

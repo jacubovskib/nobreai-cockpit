@@ -14,6 +14,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 var askCite = regexp.MustCompile(`(?m)^\[(b\d+)\]`)
@@ -51,7 +52,7 @@ func (a *kAPI) withAsker(t *testing.T, run knowledge.Runner) *knowledge.Asker {
 	logf := func(format string, args ...any) { a.logf(format, args...) }
 	as := &knowledge.Asker{St: a.st, Run: run, Dir: kdir,
 		Env:    func() []string { return []string{"PATH=/usr/bin:/bin"} },
-		Bins:   func() (string, string) { return "/x/claude", "" },
+		Bins:   func() (string, string) { return testpath.Abs("/x/claude"), "" },
 		Source: a.svc.Shared.Get, IfCurrent: a.svc.Shared.IfCurrent,
 		Publish: a.hub.Publish, Logf: logf}
 	a.svc.Asker = as
@@ -281,7 +282,7 @@ func TestAskRouteScope(t *testing.T) {
 	a := newKnowledgeAPI(t)
 	a.withAsker(t, &askRunner{})
 	p := a.project(t)
-	q, err := a.st.CreateProject("web", "/w/web")
+	q, err := a.st.CreateProject("web", testpath.Abs("/w/web"))
 	if err != nil {
 		t.Fatal(err)
 	}

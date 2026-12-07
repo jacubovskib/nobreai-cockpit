@@ -198,7 +198,7 @@ func (s *server) claudeStatus(configDir string, fresh bool) *accountStatus {
 func withoutVar(env []string, k string) []string {
 	out := env[:0:0]
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, k+"=") {
+		if !envIs(kv, k) {
 			out = append(out, kv)
 		}
 	}
@@ -281,7 +281,7 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a pasta precisa ser um caminho absoluto (ou começar com ~/)")
 		return
 	}
-	if dir == "/" || filepath.Clean(dir) == filepath.Clean(s.home()) {
+	if filepath.Dir(dir) == dir || filepath.Clean(dir) == filepath.Clean(s.home()) {
 		writeError(w, http.StatusBadRequest, "escolha uma pasta só para a conta, não a home nem a raiz")
 		return
 	}

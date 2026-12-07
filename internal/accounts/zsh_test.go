@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +132,7 @@ func TestInstallZshrcIdempotenteERemoveSoOBloco(t *testing.T) {
 	if ok, _ := ZshrcStatus(z); !ok {
 		t.Fatal("status")
 	}
-	if fi, _ := os.Stat(z); fi.Mode().Perm() != 0o640 {
+	if fi, _ := os.Stat(z); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o640 {
 		t.Fatalf("perm %v", fi.Mode().Perm())
 	}
 	if _, err := os.Stat(z + ".nobre-20261204-100000.bak"); err != nil {

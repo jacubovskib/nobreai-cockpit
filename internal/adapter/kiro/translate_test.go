@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/nobretech/nobreai-cockpit/internal/agentcore"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 const providerID = "sess_0b6f3c1e-5a2d-4e8f-9c7b-2d1e0f3a4b5c"
@@ -23,10 +25,20 @@ func readFixture(t *testing.T, name string) []byte {
 // translate traduz a fixture com o nome do evento que o `nobre hook kiro`
 // repassa e, de novo, sem ele (o nome vem do hook_event_name): os dois
 // caminhos dão o mesmo evento.
+// nativeFixture troca os caminhos do projeto no fixture pelo formato do
+// sistema.
+func nativeFixture(raw []byte) []byte {
+	return wapiPath.ReplaceAllFunc(raw, func(m []byte) []byte {
+		return []byte(`"` + testpath.Esc(testpath.Abs(string(m[1:len(m)-1]))) + `"`)
+	})
+}
+
+var wapiPath = regexp.MustCompile(`"/w/api[^"\\]*"`)
+
 func translate(t *testing.T, event, name string) agentcore.Event {
 	t.Helper()
 	a := New(nil, adapterDeps())
-	raw := readFixture(t, name)
+	raw := nativeFixture(readFixture(t, name))
 	ev, err := a.Translate(event, raw)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
@@ -38,7 +50,7 @@ func translate(t *testing.T, event, name string) agentcore.Event {
 	if fromPayload.Kind != ev.Kind {
 		t.Fatalf("%s: Kind com nome %v, sem nome %v", name, ev.Kind, fromPayload.Kind)
 	}
-	if ev.ProviderSessionID != providerID || ev.Cwd != "/w/api" {
+	if ev.ProviderSessionID != providerID || ev.Cwd != testpath.Abs("/w/api") {
 		t.Fatalf("%s: sessão %q cwd %q", name, ev.ProviderSessionID, ev.Cwd)
 	}
 	return ev
@@ -68,10 +80,10 @@ func TestTranslateFixtures(t *testing.T) {
 		path    string
 		command string
 	}{
-		{"pre_tool_use_read", agentcore.ToolBefore, agentcore.ToolRead, "read_file", "/w/api/a.txt", ""},
-		{"post_tool_use_read", agentcore.ToolAfter, agentcore.ToolRead, "read_file", "/w/api/a.txt", ""},
-		{"pre_tool_use_write", agentcore.ToolBefore, agentcore.ToolEdit, "fs_write", "/w/api/b.txt", ""},
-		{"post_tool_use_write", agentcore.ToolAfter, agentcore.ToolEdit, "fs_write", "/w/api/b.txt", ""},
+		{"pre_tool_use_read", agentcore.ToolBefore, agentcore.ToolRead, "read_file", testpath.Abs("/w/api/a.txt"), ""},
+		{"post_tool_use_read", agentcore.ToolAfter, agentcore.ToolRead, "read_file", testpath.Abs("/w/api/a.txt"), ""},
+		{"pre_tool_use_write", agentcore.ToolBefore, agentcore.ToolEdit, "fs_write", testpath.Abs("/w/api/b.txt"), ""},
+		{"post_tool_use_write", agentcore.ToolAfter, agentcore.ToolEdit, "fs_write", testpath.Abs("/w/api/b.txt"), ""},
 		{"pre_tool_use_bash", agentcore.ToolBefore, agentcore.ToolCommand, "execute_bash", "", "echo oi"},
 		{"post_tool_use_bash", agentcore.ToolAfter, agentcore.ToolCommand, "execute_bash", "", "echo oi"},
 	} {
@@ -109,7 +121,7 @@ func TestTranslateFixtures(t *testing.T) {
 // toolPayload monta um PostToolUse do Kiro.
 func toolPayload(t *testing.T, tool string, input map[string]any, response any) []byte {
 	t.Helper()
-	m := map[string]any{"session_id": providerID, "hook_event_name": "PostToolUse", "cwd": "/w/api",
+	m := map[string]any{"session_id": providerID, "hook_event_name": "PostToolUse", "cwd": testpath.Abs("/w/api"),
 		"tool_name": tool, "tool_input": input}
 	if response != nil {
 		m["tool_response"] = response
@@ -132,18 +144,18 @@ func TestTranslateToolKinds(t *testing.T) {
 		path  string
 		cmd   string
 	}{
-		{"str_replace", map[string]any{"path": "/w/api/x.go", "oldStr": "a", "newStr": "b"}, agentcore.ToolEdit, "/w/api/x.go", ""},
-		{"fs_append", map[string]any{"path": "/w/api/x.go", "text": "c"}, agentcore.ToolEdit, "/w/api/x.go", ""},
-		{"delete_file", map[string]any{"path": "/w/api/x.go"}, agentcore.ToolEdit, "/w/api/x.go", ""},
+		{"str_replace", map[string]any{"path": testpath.Abs("/w/api/x.go"), "oldStr": "a", "newStr": "b"}, agentcore.ToolEdit, testpath.Abs("/w/api/x.go"), ""},
+		{"fs_append", map[string]any{"path": testpath.Abs("/w/api/x.go"), "text": "c"}, agentcore.ToolEdit, testpath.Abs("/w/api/x.go"), ""},
+		{"delete_file", map[string]any{"path": testpath.Abs("/w/api/x.go")}, agentcore.ToolEdit, testpath.Abs("/w/api/x.go"), ""},
 		// Caminho relativo: o do cwd do hook.
-		{"fs_write", map[string]any{"path": "auth/oauth.go", "text": "x"}, agentcore.ToolEdit, "/w/api/auth/oauth.go", ""},
-		{"read_file", map[string]any{"path": "README.md"}, agentcore.ToolRead, "/w/api/README.md", ""},
+		{"fs_write", map[string]any{"path": "auth/oauth.go", "text": "x"}, agentcore.ToolEdit, testpath.Abs("/w/api/auth/oauth.go"), ""},
+		{"read_file", map[string]any{"path": "README.md"}, agentcore.ToolRead, testpath.Abs("/w/api/README.md"), ""},
 		// Buscas leem, mas não um arquivo: o path delas é a pasta da busca.
-		{"grep_search", map[string]any{"pattern": "TODO", "path": "/w/api/auth"}, agentcore.ToolRead, "", ""},
-		{"file_search", map[string]any{"pattern": "*.go", "path": "/w/api"}, agentcore.ToolRead, "", ""},
+		{"grep_search", map[string]any{"pattern": "TODO", "path": testpath.Abs("/w/api/auth")}, agentcore.ToolRead, "", ""},
+		{"file_search", map[string]any{"pattern": "*.go", "path": testpath.Abs("/w/api")}, agentcore.ToolRead, "", ""},
 		{"execute_pwsh", map[string]any{"command": "Get-ChildItem"}, agentcore.ToolCommand, "", "Get-ChildItem"},
 		{"run_command", map[string]any{"command": "make test"}, agentcore.ToolCommand, "", "make test"},
-		{"mcp_github_create_issue", map[string]any{"path": "/w/api/x.go", "title": "t"}, agentcore.ToolOther, "", ""},
+		{"mcp_github_create_issue", map[string]any{"path": testpath.Abs("/w/api/x.go"), "title": "t"}, agentcore.ToolOther, "", ""},
 		{"web_fetch", map[string]any{"url": "https://example.com"}, agentcore.ToolOther, "", ""},
 	} {
 		ev, err := a.Translate("PostToolUse", toolPayload(t, c.tool, c.input, "ok"))

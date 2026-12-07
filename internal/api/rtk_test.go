@@ -59,7 +59,14 @@ func novoRTK(t *testing.T, settings string, gainFails bool) *rtkEnv {
 		"*--uninstall*) echo '{}' > " + e.settings + "; echo 'removido';;\n" +
 		"*) echo '" + rtkHookSettings + "' > " + e.settings + "; echo 'feito';;\n" +
 		"esac;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(bindir, "rtk"), []byte(script), 0o755); err != nil {
+	if fakeExes {
+		fg := rtkGain
+		if gainFails {
+			fg = ""
+		}
+		installFake(t, filepath.Join(bindir, "rtk"), fakeSpec{Mode: "rtk", Fail: filepath.Join(dir, "fail"),
+			Settings: e.settings, Hook: rtkHookSettings, Gain: fg})
+	} else if err := os.WriteFile(filepath.Join(bindir, "rtk"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	a := newTestAPI(t)
@@ -252,7 +259,7 @@ func TestRTKApply_NotInstalled(t *testing.T) {
 	if p := e.mon.CheckNow(); len(p) != 0 {
 		t.Fatalf("%+v", p)
 	}
-	if err := os.Remove(filepath.Join(e.dir, "home", ".cargo", "bin", "rtk")); err != nil {
+	if err := os.Remove(filepath.Join(e.dir, "home", ".cargo", "bin", adapter.ExeName("rtk"))); err != nil {
 		t.Fatal(err)
 	}
 	for _, action := range []string{"deactivate", "activate"} {

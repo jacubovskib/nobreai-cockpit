@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func put(t *testing.T, path, body string) {
@@ -33,8 +36,8 @@ func origem(t *testing.T) string {
 	put(t, src+"/projects/p/s.jsonl", "historico")
 	put(t, src+"/plugins/cache/mk/p1/1.0/plugin.json", "{}")
 	put(t, src+"/plugins/marketplaces/mk/README", "mk")
-	put(t, src+"/plugins/installed_plugins.json", `{"version":2,"plugins":{"p1@mk":[{"scope":"user","installPath":"`+src+`/plugins/cache/mk/p1/1.0"}],"p2@mk":[]}}`)
-	put(t, src+"/plugins/known_marketplaces.json", `{"mk":{"source":{"source":"github"},"installLocation":"`+src+`/plugins/marketplaces/mk"}}`)
+	put(t, src+"/plugins/installed_plugins.json", `{"version":2,"plugins":{"p1@mk":[{"scope":"user","installPath":"`+testpath.Esc(src)+`/plugins/cache/mk/p1/1.0"}],"p2@mk":[]}}`)
+	put(t, src+"/plugins/known_marketplaces.json", `{"mk":{"source":{"source":"github"},"installLocation":"`+testpath.Esc(src)+`/plugins/marketplaces/mk"}}`)
 	return src
 }
 
@@ -73,7 +76,7 @@ func TestCopyNuncaLevaLoginNemHistorico(t *testing.T) {
 			t.Fatalf("%s foi copiado", p)
 		}
 	}
-	if fi, _ := os.Stat(dst); fi.Mode().Perm() != 0o700 {
+	if fi, _ := os.Stat(dst); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
 		t.Fatalf("perm da pasta %v", fi.Mode().Perm())
 	}
 }
@@ -114,14 +117,14 @@ func TestCopyPluginReescreveCaminhosELiga(t *testing.T) {
 	}
 	inst := readMap(t, dst+"/plugins/installed_plugins.json")
 	p1 := inst["plugins"].(map[string]any)["p1@mk"].([]any)[0].(map[string]any)
-	if p1["installPath"] != dst+"/plugins/cache/mk/p1/1.0" {
+	if p1["installPath"] != filepath.Join(dst, "plugins", "cache", "mk", "p1", "1.0") {
 		t.Fatalf("installPath %v", p1["installPath"])
 	}
 	if _, err := os.Stat(dst + "/plugins/cache/mk/p1/1.0/plugin.json"); err != nil {
 		t.Fatal("cache do plugin não copiado")
 	}
 	mk := readMap(t, dst+"/plugins/known_marketplaces.json")["mk"].(map[string]any)
-	if mk["installLocation"] != dst+"/plugins/marketplaces/mk" {
+	if mk["installLocation"] != filepath.Join(dst, "plugins", "marketplaces", "mk") {
 		t.Fatalf("marketplace %v", mk)
 	}
 	if _, err := os.Stat(dst + "/plugins/marketplaces/mk/README"); err != nil {
@@ -131,7 +134,7 @@ func TestCopyPluginReescreveCaminhosELiga(t *testing.T) {
 		t.Fatal("plugin não ligado")
 	}
 	b, _ := os.ReadFile(dst + "/plugins/installed_plugins.json")
-	if strings.Contains(string(b), src) {
+	if strings.Contains(string(b), testpath.Esc(src)) {
 		t.Fatal("sobrou caminho da origem")
 	}
 }

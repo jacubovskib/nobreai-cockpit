@@ -20,6 +20,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // leakWords são as palavras que não podem chegar a um agente: B (Para
@@ -282,7 +283,7 @@ func checkStartContext(t *testing.T, a *kAPI) {
 	t.Cleanup(ad.Wait)
 	h := New(a.st, Deps{Now: func() time.Time { return testNow }, Hub: a.hub, Agents: agents.New(ad)})
 	hooks := &testAPI{st: a.st, h: h, hub: a.hub}
-	payload := json.RawMessage(`{"session_id":"vaz","transcript_path":"/nao/existe.jsonl","cwd":"/w/api","hook_event_name":"SessionStart","source":"startup"}`)
+	payload := json.RawMessage(`{"session_id":"vaz","transcript_path":"/nao/existe.jsonl","cwd":"` + testpath.Esc(testpath.Abs("/w/api")) + `","hook_event_name":"SessionStart","source":"startup"}`)
 	rec := hooks.do(t, "POST", "/api/hooks/claude", adapter.HookCall{Event: "SessionStart", Payload: payload, AgentPID: 5151}, 0)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("SessionStart: %d %s", rec.Code, rec.Body)

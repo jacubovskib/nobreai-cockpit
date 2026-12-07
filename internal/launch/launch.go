@@ -160,7 +160,8 @@ func writeScriptPS1(script string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	body := "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n" + script + "\r\n"
+	// O BOM faz o Windows PowerShell 5.1 ler o script como UTF-8 (acentos do prompt).
+	body := "\ufeffRemove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n" + script + "\r\n"
 	_, werr := f.WriteString(body)
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
@@ -190,6 +191,12 @@ func scriptPS1(path, dir string, env map[string]string, agentArgv []string) stri
 		lines = append(lines, "$env:PATH = "+quotePS(path))
 	}
 	lines = append(lines, "Set-Location -LiteralPath "+quotePS(dir))
+	// "env -u NOME" (accounts.UnsetPrefix) não existe no Windows: a variável
+	// sai pelo próprio PowerShell.
+	for len(agentArgv) >= 3 && agentArgv[0] == "env" && agentArgv[1] == "-u" {
+		lines = append(lines, "Remove-Item -LiteralPath "+quotePS("Env:"+agentArgv[2])+" -ErrorAction SilentlyContinue")
+		agentArgv = agentArgv[3:]
+	}
 	for _, k := range keys {
 		lines = append(lines, "$env:"+k+" = "+quotePS(env[k]))
 	}

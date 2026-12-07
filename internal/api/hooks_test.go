@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"log"
 	"net/http"
 	"os"
@@ -14,8 +13,10 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // fakeAdapter devolve reply/err fixos e guarda a última chamada.
@@ -34,7 +35,7 @@ func (f *fakeAdapter) HandleHook(ctx context.Context, h adapter.HookCall) (adapt
 }
 func (f *fakeAdapter) Detect() adapter.Detection               { return adapter.Detection{} }
 func (f *fakeAdapter) Install() (adapter.InstallReport, error) { return adapter.InstallReport{}, nil }
-func (f *fakeAdapter) Binary() string                          { return "/x/fake" }
+func (f *fakeAdapter) Binary() string                          { return testpath.Abs("/x/fake") }
 func (f *fakeAdapter) LaunchCommand(bin, p string) []string    { return []string{bin, p} }
 
 func newHookAPI(t *testing.T, adapters *agents.Registry) *testAPI {
@@ -105,11 +106,11 @@ func TestHookClaudeEndToEnd(t *testing.T) {
 	t.Cleanup(ad.Wait)
 	a = &testAPI{st: st, hub: hub, h: New(st, Deps{Now: func() time.Time { return testNow }, Hub: hub,
 		Agents: agents.New(ad)})}
-	if _, err := st.CreateProject("api", "/w/api"); err != nil {
+	if _, err := st.CreateProject("api", testpath.Abs("/w/api")); err != nil {
 		t.Fatal(err)
 	}
 
-	payload := json.RawMessage(`{"session_id":"abc","transcript_path":"/nao/existe.jsonl","cwd":"/w/api","hook_event_name":"SessionStart","source":"startup"}`)
+	payload := json.RawMessage(`{"session_id":"abc","transcript_path":"/nao/existe.jsonl","cwd":"` + testpath.Esc(testpath.Abs("/w/api")) + `","hook_event_name":"SessionStart","source":"startup"}`)
 	rec := a.do(t, "POST", "/api/hooks/claude", adapter.HookCall{Event: "SessionStart", Payload: payload, AgentPID: 4242}, 0)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("code = %d %s", rec.Code, rec.Body)
@@ -192,14 +193,14 @@ func TestHookAcceptsLargePayload(t *testing.T) {
 	ad := claude.New(st, adapter.Deps{Now: func() time.Time { return testNow }})
 	t.Cleanup(ad.Wait)
 	a := &testAPI{st: st, h: New(st, Deps{Now: func() time.Time { return testNow }, Agents: agents.New(ad)})}
-	if _, err := st.CreateProject("api", "/w/api"); err != nil {
+	if _, err := st.CreateProject("api", testpath.Abs("/w/api")); err != nil {
 		t.Fatal(err)
 	}
 	content := strings.Repeat("x", 1<<20) // Write leva o conteúdo duas vezes: ~2 MiB
 	payload, _ := json.Marshal(map[string]any{
-		"session_id": "big", "transcript_path": "/nao/existe.jsonl", "cwd": "/w/api", "hook_event_name": "PostToolUse",
-		"tool_name": "Write", "tool_input": map[string]any{"file_path": "/w/api/big.txt", "content": content},
-		"tool_response": map[string]any{"type": "create", "filePath": "/w/api/big.txt", "content": content},
+		"session_id": "big", "transcript_path": testpath.Abs("/nao/existe.jsonl"), "cwd": testpath.Abs("/w/api"), "hook_event_name": "PostToolUse",
+		"tool_name": "Write", "tool_input": map[string]any{"file_path": testpath.Abs("/w/api/big.txt"), "content": content},
+		"tool_response": map[string]any{"type": "create", "filePath": testpath.Abs("/w/api/big.txt"), "content": content},
 	})
 	rec := a.do(t, "POST", "/api/hooks/claude", adapter.HookCall{Event: "PostToolUse", Payload: payload, AgentPID: 4242}, 0)
 	if rec.Code != http.StatusOK {

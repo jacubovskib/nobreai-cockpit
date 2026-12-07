@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 type memJSON struct {
@@ -37,7 +39,7 @@ type simRow struct {
 // memSession cria uma sessão viva ligada ao projeto (sem card).
 func (a *testAPI) memSession(t *testing.T, id string, pid int, projectID int64) {
 	t.Helper()
-	if err := a.st.StartSession(domain.Session{ID: id, Agent: "claude", PID: pid, Cwd: "/w", ProjectID: &projectID, StartedAt: testNow}); err != nil {
+	if err := a.st.StartSession(domain.Session{ID: id, Agent: "claude", PID: pid, Cwd: testpath.Abs("/w"), ProjectID: &projectID, StartedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -154,11 +156,11 @@ func TestMemoriesMove(t *testing.T) {
 func TestListMemoriesScopes(t *testing.T) {
 	a := newTestAPI(t)
 	root := a.project(t)
-	app, _, err := a.st.CreateChild("web", "/w/api/web", root.ID)
+	app, _, err := a.st.CreateChild("web", testpath.Abs("/w/api/web"), root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _ := a.st.CreateProject("outro", "/w/outro")
+	other, _ := a.st.CreateProject("outro", testpath.Abs("/w/outro"))
 	a.mem(t, &app.ID, "do app", "ativa")
 	a.mem(t, &root.ID, "da raiz", "ativa")
 	a.mem(t, nil, "global", "ativa")
@@ -301,7 +303,7 @@ func TestPreviewRespectsBudget(t *testing.T) {
 func TestRememberScopesAndSimilar(t *testing.T) {
 	a := newTestAPI(t)
 	root := a.project(t)
-	app, _, _ := a.st.CreateChild("web", "/w/api/web", root.ID)
+	app, _, _ := a.st.CreateChild("web", testpath.Abs("/w/api/web"), root.ID)
 	a.memSession(t, "claude:app", 4242, app.ID)
 
 	rec := a.do(t, "POST", "/api/me/remember", map[string]string{"rule": "rodar go vet antes do commit", "do": "go vet", "category": "shell", "scope": "raiz"}, 4242)
@@ -368,7 +370,7 @@ func TestRememberErrors(t *testing.T) {
 func TestMeMemoriesFiltersByTerm(t *testing.T) {
 	a := newTestAPI(t)
 	root := a.project(t)
-	app, _, _ := a.st.CreateChild("web", "/w/api/web", root.ID)
+	app, _, _ := a.st.CreateChild("web", testpath.Abs("/w/api/web"), root.ID)
 	a.memSession(t, "claude:app", 4242, app.ID)
 	a.mem(t, &app.ID, "regra do app", "ativa")
 	a.mem(t, &root.ID, "regra da raiz com Ação", "ativa")
@@ -580,6 +582,9 @@ func TestConcurrentImportsNoDuplicates(t *testing.T) {
 }
 
 func TestImportReadErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod não tira a leitura de um arquivo no Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root lê qualquer arquivo")
 	}
@@ -615,7 +620,7 @@ func TestImportSharedPathRootClaims(t *testing.T) {
 	d := t.TempDir()
 	// O app é cadastrado primeiro (menor id) mas a raiz tem a pasta.
 	root, _ := a.st.CreateProject("raiz", d)
-	app, _, err := a.st.CreateChild("app", d+"/sub", root.ID)
+	app, _, err := a.st.CreateChild("app", filepath.FromSlash(d+"/sub"), root.ID)
 	if err != nil {
 		t.Skip("filho em pasta própria:", err)
 	}
@@ -630,10 +635,10 @@ func TestImportSharedPathRootClaims(t *testing.T) {
 func TestNapkinOwnersPrefersRoot(t *testing.T) {
 	pid := int64(1)
 	got := napkinOwners([]domain.Project{
-		{ID: 2, Path: "/x", ParentID: &pid},
-		{ID: 3, Path: "/x"},
+		{ID: 2, Path: testpath.Abs("/x"), ParentID: &pid},
+		{ID: 3, Path: testpath.Abs("/x")},
 	})
-	if got["/x/.claude/napkin.md"] != 3 {
+	if got[testpath.Abs("/x/.claude/napkin.md")] != 3 {
 		t.Fatalf("got = %v", got)
 	}
 }
@@ -687,8 +692,8 @@ func TestListMemoriesInvalidStatus(t *testing.T) {
 func TestListMemoriesFamily(t *testing.T) {
 	a := newTestAPI(t)
 	root := a.project(t)
-	web, _, _ := a.st.CreateChild("web", "/w/api/web", root.ID)
-	other, _ := a.st.CreateProject("outro", "/w/outro")
+	web, _, _ := a.st.CreateChild("web", testpath.Abs("/w/api/web"), root.ID)
+	other, _ := a.st.CreateProject("outro", testpath.Abs("/w/outro"))
 	a.mem(t, &web.ID, "candidata do app", "candidata")
 	a.mem(t, &web.ID, "ativa do app", "ativa")
 	a.mem(t, &root.ID, "da raiz", "ativa")

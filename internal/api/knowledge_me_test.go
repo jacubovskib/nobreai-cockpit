@@ -10,6 +10,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // meBlocksJSON é a resposta de GET /api/me/blocks.
@@ -57,7 +58,7 @@ func newMeScene(t *testing.T, a *kAPI) meScene {
 	var s meScene
 	s.p = a.project(t)
 	var err error
-	if s.q, err = a.st.CreateProject("web", "/w/web"); err != nil {
+	if s.q, err = a.st.CreateProject("web", testpath.Abs("/w/web")); err != nil {
 		t.Fatal(err)
 	}
 	eng := a.space(t, "ENG", nil)
@@ -123,7 +124,7 @@ func TestMeBlocksScopeAndVerified(t *testing.T) {
 	}
 
 	// Sessão sem projeto: só os globais.
-	if err := a.st.StartSession(domain.Session{ID: "claude:solta", Agent: "claude", PID: 5050, Cwd: "/tmp", StartedAt: testNow}); err != nil {
+	if err := a.st.StartSession(domain.Session{ID: "claude:solta", Agent: "claude", PID: 5050, Cwd: testpath.Abs("/tmp"), StartedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	solta := decode[meBlocksJSON](t, a.meBlocks(t, "q=pagamento", 5050)).Blocks

@@ -9,9 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 type setupEnv struct {
@@ -72,7 +75,7 @@ func TestSetupInstallsEverythingAndRegistersProject(t *testing.T) {
 		case r.Method == "POST" && r.URL.Path == "/api/projects":
 			json.NewDecoder(r.Body).Decode(&posted)
 			w.WriteHeader(201)
-			w.Write([]byte(`{"id":1,"name":"repo","path":"` + posted["path"] + `"}`))
+			w.Write([]byte(`{"id":1,"name":"repo","path":"` + testpath.Esc(posted["path"]) + `"}`))
 		default:
 			t.Errorf("rota inesperada %s %s", r.Method, r.URL.Path)
 		}
@@ -92,7 +95,11 @@ func TestSetupInstallsEverythingAndRegistersProject(t *testing.T) {
 	// KillMode=process: terminais/agentes abertos pelo "Continuar" (filhos do
 	// nobred) sobrevivem a restart/stop do serviço.
 	if !strings.Contains(string(unit), "ExecStart=/opt/x/bin/nobred\n") || !strings.Contains(string(unit), "Restart=on-failure") ||
-		!strings.Contains(string(unit), "\nKillMode=process\n") ||
+		!strings.Contains(string(unit), "\nKillMode=process\n") {
+		t.Fatalf("unit: %s", unit)
+	}
+	// unitPATH lê um PATH Unix: no Windows não há unidade do systemd.
+	if runtime.GOOS != "windows" &&
 		!strings.Contains(string(unit), "\nEnvironment=\"PATH=/opt/x/bin:/usr/bin:/home/u/.local/bin:/usr/local/bin:/bin\"\n") {
 		t.Fatalf("unit: %s", unit)
 	}
@@ -357,7 +364,7 @@ func TestSetupRemoverUndoesEverything(t *testing.T) {
 		strings.Join(e.ran[1], " ") != "systemctl --user daemon-reload" {
 		t.Fatalf("ran = %v", e.ran)
 	}
-	if !strings.Contains(r.stdout, "/opt/x/bin") {
+	if !strings.Contains(r.stdout, filepath.Dir(e.d.NobreBin)) {
 		t.Fatalf("não lembrou dos binários: %s", r.stdout)
 	}
 
@@ -435,6 +442,9 @@ func TestSetupGivesUpWaitingForDaemon(t *testing.T) {
 // terminal do setup e os do sistema, sem repetir. Com bash/zsh o daemon põe
 // o PATH do shell de login na frente (launch.UserPATH).
 func TestUnitPATHFallbackOrder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unitPATH só vale para systemd e launchd (PATH separado por \":\")")
+	}
 	claudeDir := t.TempDir()
 	os.WriteFile(filepath.Join(claudeDir, "claude"), []byte("#!/bin/sh\n"), 0o755)
 	term := "/home/u/.venv/bin:/home/u/.local/share/mise/installs/node/24/bin:" + claudeDir + ":/usr/bin"

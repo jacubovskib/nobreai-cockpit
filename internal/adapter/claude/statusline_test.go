@@ -72,7 +72,7 @@ func TestStatusLineIdempotentAndReinstallOtherPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := readSL(t, p)["command"].(string)
-	if got != "{ '"+other+"' statusline || cat; } | {\n"+userCmd+"\n}" || strings.Count(got, "statusline") != 1 {
+	if got != "{ "+adapter.QuoteCommandBin(other)+" statusline || cat; } | {\n"+userCmd+"\n}" || strings.Count(got, "statusline") != 1 {
 		t.Fatalf("command = %q", got)
 	}
 	// E de volta, sem duplicar.
@@ -185,7 +185,7 @@ func TestStatusLineWrapperShapesRoundTrip(t *testing.T) {
 		if orig == "# só comentário" || strings.HasSuffix(orig, "\\") {
 			continue
 		}
-		if out, err := exec.Command("bash", "-n", "-c", w).CombinedOutput(); err != nil {
+		if out, err := bashSyntax(w); err != nil {
 			t.Errorf("%q: sintaxe inválida: %v %s", orig, err, out)
 		}
 	}
@@ -243,7 +243,7 @@ func TestStatusLineWrappedCommandSameOutputAsOriginal(t *testing.T) {
 	}
 	wrapped := readSL(t, p)["command"].(string)
 	home, _ := os.UserHomeDir()
-	in := `{"workspace":{"current_dir":"` + home + `/proj"},"rate_limits":{"five_hour":{"used_percentage":12}}}`
+	in := `{"workspace":{"current_dir":"` + filepath.ToSlash(home) + `/proj"},"rate_limits":{"five_hour":{"used_percentage":12}}}`
 	// O original usa substituição do bash: compara-se sob bash. Qual shell o
 	// Claude Code usa para statusLine.command não é documentado; o wrapper só
 	// usa sintaxe POSIX (pipe e grupo { ; }), então roda igual em sh.
@@ -355,7 +355,7 @@ func TestStatusLineMissingNobreSameOutputAsOriginal(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "sumiu", "nobre")
 	wrapped := wrapCommand(missing, userCmd)
 	home, _ := os.UserHomeDir()
-	in := `{"workspace":{"current_dir":"` + home + `/proj"},"rate_limits":{"five_hour":{"used_percentage":12}}}`
+	in := `{"workspace":{"current_dir":"` + filepath.ToSlash(home) + `/proj"},"rate_limits":{"five_hour":{"used_percentage":12}}}`
 	run := func(sh, cmd string) (string, int) {
 		c := exec.Command(sh, "-c", cmd)
 		c.Stdin = strings.NewReader(in)
@@ -387,6 +387,14 @@ func TestStatusLineMissingNobreSameOutputAsOriginal(t *testing.T) {
 	if ran == 0 {
 		t.Skip("nenhum shell")
 	}
+}
+
+// bashSyntax confere a sintaxe de script, passado pelo stdin: no Windows, o
+// bash do Git relê a linha de comando e junta as barras invertidas.
+func bashSyntax(script string) ([]byte, error) {
+	c := exec.Command("bash", "-n")
+	c.Stdin = strings.NewReader(script)
+	return c.CombinedOutput()
 }
 
 func TestStatusLineRefusesUnsafeOriginal(t *testing.T) {
@@ -430,7 +438,7 @@ func TestStatusLineRefusesUnsafeOriginal(t *testing.T) {
 			t.Fatalf("%q: %v", orig, err)
 		}
 		w := readSL(t, p)["command"].(string)
-		if out, err := exec.Command("bash", "-n", "-c", w).CombinedOutput(); err != nil {
+		if out, err := bashSyntax(w); err != nil {
 			t.Fatalf("%q: sintaxe inválida: %v %s", orig, err, out)
 		}
 	}
