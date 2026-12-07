@@ -318,5 +318,44 @@ export interface StoryView {
   package: string
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface ChatDraft {
+  title: string
+  goal: string
+  done_when: string
+  type: 'historia' | 'bug' | 'tarefa'
+  criteria: string[]
+}
+
+export interface ChatResponse {
+  reply: string
+  draft?: ChatDraft
+  agent?: string
+}
+
+export interface CardTriage {
+  id: number
+  card_id: number
+  card_key: string
+  card_title: string
+  project_id: number | null
+  project_name: string
+  assignee_id: number
+  assignee_name: string
+  status: 'pending' | 'summarizing' | 'done' | 'error'
+  summary: string
+  error: string
+  requested_by: number
+  requested_by_name: string
+  requested_at: string
+  started_at: string | null
+  completed_at: string | null
+  seen_by_product_at: string | null
+}
+
 // Limites de texto aplicados pelo servidor.
 export const LIMITS = { title: 200, long: 4000, question: 2000 }

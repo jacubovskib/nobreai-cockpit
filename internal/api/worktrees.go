@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -29,14 +30,28 @@ type ProjectWorktrees struct {
 	Orphans   []WorktreeSession `json:"orphans"`
 }
 
+// WorktreeGitSummary resume o estado git e a sugestão de limpeza de um worktree
+// na listagem (sem ler o log de commits para manter o endpoint rápido).
+type WorktreeGitSummary struct {
+	Dirty         bool   `json:"dirty"`
+	Changes       int    `json:"changes"`
+	Base          string `json:"base,omitempty"`
+	Ahead         int    `json:"ahead"`
+	Behind        int    `json:"behind"`
+	MergedInBase  bool   `json:"merged_in_base"`
+	CleanupReason string `json:"cleanup_reason,omitempty"` // duplicate | merged | prunable | idle
+	DuplicateOf   string `json:"duplicate_of,omitempty"`
+}
+
 // WorktreeView é um worktree com as sessões que rodam (ou rodaram nas
 // últimas 24 h) nele, os cards abertos do seu branch e o que consome da
 // máquina (nil sem Deps.Resources).
 type WorktreeView struct {
 	gitinfo.Worktree
-	Sessions  []WorktreeSession  `json:"sessions"`
-	Cards     []CardRef          `json:"cards"`
-	Resources *WorktreeResources `json:"resources"`
+	Sessions   []WorktreeSession   `json:"sessions"`
+	Cards      []CardRef           `json:"cards"`
+	Resources  *WorktreeResources  `json:"resources"`
+	GitSummary *WorktreeGitSummary `json:"git_summary,omitempty"`
 }
 
 // ResourceReader é o que a API precisa do medidor de recursos.
@@ -78,7 +93,9 @@ func cardRef(c domain.Card) *CardRef { return &CardRef{Key: c.Key, Title: c.Titl
 
 func (s *server) worktreeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/worktrees", s.listWorktrees)
+	mux.HandleFunc("POST /api/worktrees", s.createWorktree)
 	mux.HandleFunc("GET /api/worktrees/detail", s.worktreeDetail)
+	mux.HandleFunc("GET /api/worktrees/diff", s.worktreeDiff)
 	mux.HandleFunc("DELETE /api/worktrees", s.removeWorktree)
 }
 
@@ -183,7 +200,102 @@ func (s *server) projectWorktrees(p domain.Project) (ProjectWorktrees, error) {
 		// Vivas primeiro; dentro de cada grupo, a ordem do store (mais recente antes).
 		sort.SliceStable(ss, func(a, b int) bool { return ss[a].Live && !ss[b].Live })
 	}
+	s.attachGitSummaries(p, pw.Worktrees)
 	return pw, nil
+}
+
+// attachGitSummaries preenche o resumo git de cada worktree e marca sugestões
+// de limpeza (duplicados com mesmo HEAD limpo, já integrados na base, prunable ou ociosos).
+func (s *server) attachGitSummaries(p domain.Project, list []WorktreeView) {
+	insp, hasInsp := s.deps.Git.(gitinfo.WorktreeInspector)
+	base := p.BaseBranch
+	if base == "" {
+		for _, v := range list {
+			if v.Main && v.Branch != "" {
+				base = v.Branch
+				break
+			}
+		}
+	}
+	// Primeiro passo: lê estado git leve (commits=0) de cada worktree.
+	for i := range list {
+		v := &list[i]
+		gs := &WorktreeGitSummary{Base: base}
+		if v.Prunable {
+			gs.CleanupReason = "prunable"
+			v.GitSummary = gs
+			continue
+		}
+		if v.Bare || !hasInsp {
+			v.GitSummary = gs
+			continue
+		}
+		in, err := insp.Inspect(v.Path, base, v.Branch, 0)
+		if err == nil {
+			gs.Changes = in.TotalFiles
+			gs.Dirty = in.TotalFiles > 0
+			gs.Ahead = in.Ahead
+			gs.Behind = in.Behind
+			gs.MergedInBase = in.MergedInBase
+		}
+		v.GitSummary = gs
+	}
+	// Segundo passo: detecta worktrees iguais (mesmo HEAD e árvore limpa).
+	// Para cada SHA, escolhe o "dono" preferindo main > com sessão viva > com card > primeiro.
+	keeperByHead := map[string]int{}
+	score := func(v WorktreeView) int {
+		sc := 0
+		if v.Main {
+			sc += 100
+		}
+		for _, ss := range v.Sessions {
+			if ss.Live {
+				sc += 20
+				break
+			}
+		}
+		if len(v.Cards) > 0 {
+			sc += 10
+		}
+		return sc
+	}
+	for i, v := range list {
+		if v.Head == "" || v.Bare || v.Prunable || (v.GitSummary != nil && v.GitSummary.Dirty) {
+			continue
+		}
+		if prev, ok := keeperByHead[v.Head]; !ok || score(v) > score(list[prev]) {
+			keeperByHead[v.Head] = i
+		}
+	}
+	for i := range list {
+		v := &list[i]
+		gs := v.GitSummary
+		if gs == nil || v.Main || v.Bare || gs.CleanupReason != "" {
+			continue
+		}
+		hasLive := false
+		for _, ss := range v.Sessions {
+			if ss.Live {
+				hasLive = true
+				break
+			}
+		}
+		if hasLive || gs.Dirty {
+			continue
+		}
+		if v.Head != "" {
+			if keeper, ok := keeperByHead[v.Head]; ok && keeper != i {
+				gs.CleanupReason = "duplicate"
+				gs.DuplicateOf = filepath.Base(list[keeper].Path)
+				continue
+			}
+		}
+		if gs.MergedInBase {
+			gs.CleanupReason = "merged"
+		} else if len(v.Cards) == 0 {
+			gs.CleanupReason = "idle"
+		}
+	}
 }
 
 // worktreeOf acha o worktree da sessão: pelo worktree gravado ou, nas

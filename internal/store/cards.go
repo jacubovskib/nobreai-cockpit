@@ -21,7 +21,7 @@ type CardFilter struct {
 	Agent      string  // cards com alguma sessão desse agente
 }
 
-const cardCols = `id, key, title, goal, done_when, where_stopped, where_stopped_at, how_to_test, branch, project_id, col, created_at, updated_at, branch_head, branch_diverged, branch_merged_at, pause_reason, handoff_incomplete, blocked_by, type, parent_id, priority, points, col_at, (SELECT group_concat(label, char(31)) FROM (SELECT label FROM card_labels WHERE card_id=cards.id ORDER BY rowid))`
+const cardCols = `id, key, title, goal, done_when, where_stopped, where_stopped_at, how_to_test, branch, project_id, col, created_at, updated_at, branch_head, branch_diverged, branch_merged_at, pause_reason, handoff_incomplete, blocked_by, type, parent_id, priority, points, col_at, assignee, due_at, pm_summary, pm_summary_at, (SELECT group_concat(label, char(31)) FROM (SELECT label FROM card_labels WHERE card_id=cards.id ORDER BY rowid))`
 
 func requireAffected(res sql.Result) error {
 	n, err := res.RowsAffected()
@@ -46,10 +46,10 @@ func scanCard(sc interface{ Scan(...any) error }) (domain.Card, error) {
 	var mergedAt sql.NullString
 	var parent sql.NullInt64
 	var points sql.NullFloat64
-	var labels, colAt sql.NullString
+	var labels, colAt, pmSumAt sql.NullString
 	err := sc.Scan(&c.ID, &c.Key, &c.Title, &c.Goal, &c.DoneWhen, &c.WhereStopped, &stopAt,
 		&c.HowToTest, &c.Branch, &c.ProjectID, &c.Column, &created, &updated, &c.BranchHead, &c.BranchDiverged, &mergedAt, &c.PauseReason, &c.HandoffIncomplete, &c.BlockedBy,
-		&c.Type, &parent, &c.Priority, &points, &colAt, &labels)
+		&c.Type, &parent, &c.Priority, &points, &colAt, &c.Assignee, &c.DueAt, &c.PMSummary, &pmSumAt, &labels)
 	if err != nil {
 		return c, err
 	}
@@ -68,6 +68,13 @@ func scanCard(sc interface{ Scan(...any) error }) (domain.Card, error) {
 			return c, err
 		}
 		c.ColumnAt = &t
+	}
+	if pmSumAt.Valid && pmSumAt.String != "" {
+		t, err := time.Parse(time.RFC3339Nano, pmSumAt.String)
+		if err != nil {
+			return c, err
+		}
+		c.PMSummaryAt = &t
 	}
 	if mergedAt.Valid {
 		t, err := time.Parse(time.RFC3339Nano, mergedAt.String)
@@ -170,11 +177,11 @@ func createCardTx(tx *sql.Tx, c domain.Card, now time.Time) (domain.Card, error)
 		// Épico nasce sem filhas: a coluna vem delas, não do pedido.
 		c.Column = domain.EpicColumn(c.Column, nil)
 	}
-	res, err := tx.Exec(`INSERT INTO cards(key, project_id, title, goal, done_when, where_stopped, where_stopped_at, how_to_test, branch, col, created_at, updated_at, type, parent_id, priority, points)
-		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	res, err := tx.Exec(`INSERT INTO cards(key, project_id, title, goal, done_when, where_stopped, where_stopped_at, how_to_test, branch, col, created_at, updated_at, type, parent_id, priority, points, assignee, due_at)
+		VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ProjectID, c.Title, c.Goal, c.DoneWhen, c.WhereStopped, nullableTime(c.WhereStoppedAt),
 		c.HowToTest, c.Branch, string(c.Column), fmtTime(now), fmtTime(now),
-		string(c.Type), nullableInt(c.ParentID), string(c.Priority), nullableFloat(c.Points))
+		string(c.Type), nullableInt(c.ParentID), string(c.Priority), nullableFloat(c.Points), c.Assignee, c.DueAt)
 	if err != nil {
 		return c, fmt.Errorf("criar card: %w", err)
 	}
@@ -314,10 +321,10 @@ func (s *Store) UpdateCard(c domain.Card) error {
 	if err := tx.QueryRow(`SELECT parent_id FROM cards WHERE id=?`, c.ID).Scan(&oldParent); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	res, err := tx.Exec(`UPDATE cards SET title=?, goal=?, done_when=?, where_stopped=?, where_stopped_at=?, how_to_test=?, branch=?, project_id=?, col=?, pause_reason=?, handoff_incomplete=?, blocked_by=?, type=?, parent_id=?, priority=?, points=?, updated_at=? WHERE id=?`,
+	res, err := tx.Exec(`UPDATE cards SET title=?, goal=?, done_when=?, where_stopped=?, where_stopped_at=?, how_to_test=?, branch=?, project_id=?, col=?, pause_reason=?, handoff_incomplete=?, blocked_by=?, type=?, parent_id=?, priority=?, points=?, assignee=?, due_at=?, updated_at=? WHERE id=?`,
 		c.Title, c.Goal, c.DoneWhen, c.WhereStopped, nullableTime(c.WhereStoppedAt), c.HowToTest, c.Branch,
 		c.ProjectID, string(c.Column), c.PauseReason, c.HandoffIncomplete, c.BlockedBy,
-		string(c.Type), nullableInt(c.ParentID), string(c.Priority), nullableFloat(c.Points), fmtTime(time.Now()), c.ID)
+		string(c.Type), nullableInt(c.ParentID), string(c.Priority), nullableFloat(c.Points), c.Assignee, c.DueAt, fmtTime(time.Now()), c.ID)
 	if err != nil {
 		return err
 	}
@@ -501,6 +508,68 @@ func (s *Store) DoneFromLimit(cardID int64, at time.Time) (bool, error) {
 // SetHandoffIncomplete grava a marca de handoff incompleto do card.
 func (s *Store) SetHandoffIncomplete(cardID int64, v bool, at time.Time) error {
 	res, err := s.DB.Exec(`UPDATE cards SET handoff_incomplete=?, updated_at=? WHERE id=?`, v, fmtTime(at), cardID)
+	if err != nil {
+		return err
+	}
+	return requireAffected(res)
+}
+
+// CardIDsActiveBetween devolve os IDs dos cards que tiveram atividade no
+// intervalo [from, to): atualização, mudança de coluna, "onde parei", sessão,
+// evento, uso ou atualização de tarefa do plano.
+func (s *Store) CardIDsActiveBetween(from, to time.Time) (map[int64]bool, error) {
+	f, t := fmtTime(from), fmtTime(to)
+	rows, err := s.DB.Query(`
+		SELECT DISTINCT card_id FROM (
+			SELECT id AS card_id FROM cards
+				WHERE (julianday(updated_at) >= julianday(?) AND julianday(updated_at) < julianday(?))
+				   OR (col_at IS NOT NULL AND julianday(col_at) >= julianday(?) AND julianday(col_at) < julianday(?))
+				   OR (where_stopped_at IS NOT NULL AND julianday(where_stopped_at) >= julianday(?) AND julianday(where_stopped_at) < julianday(?))
+			UNION
+			SELECT card_id FROM sessions
+				WHERE card_id IS NOT NULL
+				  AND julianday(started_at) < julianday(?)
+				  AND (
+					  (ended_at IS NOT NULL AND julianday(ended_at) >= julianday(?))
+					  OR (julianday(last_event_at) >= julianday(?))
+				  )
+			UNION
+			SELECT card_id FROM events
+				WHERE card_id IS NOT NULL
+				  AND julianday(at) >= julianday(?) AND julianday(at) < julianday(?)
+			UNION
+			SELECT card_id FROM usage
+				WHERE card_id IS NOT NULL
+				  AND julianday(at) >= julianday(?) AND julianday(at) < julianday(?)
+			UNION
+			SELECT card_id FROM plan_tasks
+				WHERE julianday(updated_at) >= julianday(?) AND julianday(updated_at) < julianday(?)
+		)`,
+		f, t, f, t, f, t,
+		t, f, f,
+		f, t,
+		f, t,
+		f, t,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]bool{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// SetCardPMSummary grava o resumo técnico gerado por um agente para o card.
+func (s *Store) SetCardPMSummary(cardID int64, summary string, at time.Time) error {
+	res, err := s.DB.Exec(`UPDATE cards SET pm_summary=?, pm_summary_at=?, updated_at=? WHERE id=?`,
+		strings.TrimSpace(summary), fmtTime(at), fmtTime(at), cardID)
 	if err != nil {
 		return err
 	}

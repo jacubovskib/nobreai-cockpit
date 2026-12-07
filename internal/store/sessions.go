@@ -808,6 +808,70 @@ func (s *Store) EventsByKind(kind string, limit int) ([]EventWithContext, error)
 		return nil, err
 	}
 	defer rows.Close()
+	return scanEventsWithContext(rows)
+}
+
+// PromptHistoryFilter filtra e pagina os prompts capturados nas sessões.
+type PromptHistoryFilter struct {
+	Limit  int
+	Offset int
+	Query  string
+	Agent  string
+}
+
+// PromptHistory devolve uma página dos prompts capturados (com texto não vazio),
+// do mais novo para o mais antigo, e o total correspondente ao filtro.
+func (s *Store) PromptHistory(f PromptHistoryFilter) ([]EventWithContext, int, error) {
+	where := `e.kind = ? AND TRIM(COALESCE(json_extract(e.data, '$.text'), '')) <> ''`
+	args := []any{domain.EvPrompt}
+	if f.Agent != "" {
+		where += ` AND s.agent = ?`
+		args = append(args, f.Agent)
+	}
+	if f.Query != "" {
+		like := "%" + strings.ToLower(f.Query) + "%"
+		where += ` AND (LOWER(COALESCE(json_extract(e.data, '$.text'), '')) LIKE ? OR LOWER(COALESCE(c.key, '')) LIKE ?)`
+		args = append(args, like, like)
+	}
+
+	var total int
+	countSQL := `SELECT COUNT(*)
+		FROM events e
+		LEFT JOIN sessions s ON s.id = e.session_id
+		LEFT JOIN cards c ON c.id = e.card_id
+		WHERE ` + where
+	if err := s.DB.QueryRow(countSQL, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	offset := f.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	querySQL := `SELECT e.id, e.session_id, e.card_id, e.kind, e.data, e.at,
+			COALESCE(s.agent, ''), COALESCE(c.key, '')
+		FROM events e
+		LEFT JOIN sessions s ON s.id = e.session_id
+		LEFT JOIN cards c ON c.id = e.card_id
+		WHERE ` + where + ` ORDER BY e.id DESC LIMIT ? OFFSET ?`
+	rows, err := s.DB.Query(querySQL, append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out, err := scanEventsWithContext(rows)
+	if err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}
+
+func scanEventsWithContext(rows *sql.Rows) ([]EventWithContext, error) {
 	var out []EventWithContext
 	for rows.Next() {
 		var e EventWithContext
@@ -820,6 +884,7 @@ func (s *Store) EventsByKind(kind string, limit int) ([]EventWithContext, error)
 			e.CardID = &cardID.Int64
 		}
 		e.Data = json.RawMessage(data)
+		var err error
 		if e.At, err = time.Parse(time.RFC3339Nano, at); err != nil {
 			return nil, err
 		}

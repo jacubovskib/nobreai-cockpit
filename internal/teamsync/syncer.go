@@ -63,6 +63,7 @@ type Syncer struct {
 	Logf       func(string, ...any)
 	OnChange   func(kinds ...string)
 	HC         *http.Client
+	Summarizer Summarizer
 
 	mu           sync.Mutex
 	cfg          *Config     // cache de team.json
@@ -256,6 +257,7 @@ func (s *Syncer) tick(ctx context.Context) {
 	if !s.sendPendingUnlinks(ctx, cl, cfg) || !s.pushOutbox(ctx, cl, cfg) {
 		return
 	}
+	s.pullTriages(ctx, cl, cfg)
 	s.mu.Lock()
 	due := s.lastContact.IsZero() || s.now().Sub(s.lastContact) >= heartbeatGap
 	s.mu.Unlock()

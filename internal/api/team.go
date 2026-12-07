@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,6 +42,8 @@ func (s *server) teamRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/team/link", s.teamOn(s.teamLink))
 	mux.HandleFunc("POST /api/team/unlink", s.teamOn(s.teamUnlink))
 	mux.HandleFunc("PUT /api/team/share-cost", s.teamOn(s.teamShareCost))
+	mux.HandleFunc("GET /api/team/notifications", s.teamNotifications)
+	mux.HandleFunc("POST /api/team/notifications/{id}/read", s.teamNotificationRead)
 }
 
 // teamOn devolve 503 sem sincronização (modo demo).
@@ -287,5 +291,32 @@ func (s *server) teamUnlink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.publish("team", "cards")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) teamNotifications(w http.ResponseWriter, r *http.Request) {
+	items, err := s.st.ListTeamNotifications(30)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *server) teamNotificationRead(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	if err := s.st.MarkTeamNotificationRead(id, time.Now()); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "notificação não encontrada")
+			return
+		}
+		writeStoreError(w, err, "")
+		return
+	}
+	s.publish("notifications")
 	w.WriteHeader(http.StatusNoContent)
 }

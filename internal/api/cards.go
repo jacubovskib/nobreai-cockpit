@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/resume"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
+	"github.com/nobretech/nobreai-cockpit/internal/teamsync"
 )
 
 const (
@@ -25,6 +28,7 @@ func (s *server) cardRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/cards/{key}/continue", s.continueCard)
 	mux.HandleFunc("POST /api/cards/{key}/continue/preview", s.continuePreview)
 	mux.HandleFunc("GET /api/cards/{key}/resume", s.cardResume)
+	mux.HandleFunc("POST /api/cards/{key}/summarize", s.summarizeCard)
 	mux.HandleFunc("POST /api/cards/{key}/decisions", s.withCardKey(s.addDecision))
 	mux.HandleFunc("POST /api/cards/{key}/files", s.withCardKey(s.addFile))
 	mux.HandleFunc("POST /api/cards/{key}/todos", s.withCardKey(s.addTodo))
@@ -121,7 +125,17 @@ type cardInput struct {
 	HowToTest string `json:"how_to_test"`
 	Branch    string `json:"branch"`
 	ProjectID int64  `json:"project_id"`
+	Assignee  string `json:"assignee"`
+	DueAt     string `json:"due_at"`
 	hierarchyInput
+}
+
+func validDueAt(s string) bool {
+	if s == "" {
+		return true
+	}
+	_, err := time.Parse("2006-01-02", s)
+	return err == nil
 }
 
 func (s *server) createCard(w http.ResponseWriter, r *http.Request) {
@@ -155,8 +169,13 @@ func (s *server) createCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msgGroupNoBranch)
 		return
 	}
+	if !validDueAt(strings.TrimSpace(in.DueAt)) {
+		writeError(w, http.StatusBadRequest, "prazo inválido (use AAAA-MM-DD)")
+		return
+	}
 	nc := domain.Card{Title: in.Title, Goal: in.Goal, DoneWhen: in.DoneWhen,
-		HowToTest: in.HowToTest, Branch: in.Branch, ProjectID: in.ProjectID}
+		HowToTest: in.HowToTest, Branch: in.Branch, ProjectID: in.ProjectID,
+		Assignee: strings.TrimSpace(in.Assignee), DueAt: strings.TrimSpace(in.DueAt)}
 	if code, msg := s.applyHierarchy(&nc, in.hierarchyInput, true); code != 0 {
 		writeError(w, code, msg)
 		return
@@ -195,6 +214,8 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request) {
 		Column       *domain.Column `json:"column"`
 		BlockedBy    *string        `json:"blocked_by"`
 		ProjectID    *int64         `json:"project_id"`
+		Assignee     *string        `json:"assignee"`
+		DueAt        *string        `json:"due_at"`
 		hierarchyInput
 	}
 	if !readJSON(w, r, &in) {
@@ -241,6 +262,17 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request) {
 	set(&c.Goal, in.Goal)
 	set(&c.DoneWhen, in.DoneWhen)
 	set(&c.HowToTest, in.HowToTest)
+	if in.Assignee != nil {
+		c.Assignee = strings.TrimSpace(*in.Assignee)
+	}
+	if in.DueAt != nil {
+		d := strings.TrimSpace(*in.DueAt)
+		if !validDueAt(d) {
+			writeError(w, http.StatusBadRequest, "prazo inválido (use AAAA-MM-DD)")
+			return
+		}
+		c.DueAt = d
+	}
 	if in.WhereStopped != nil {
 		now := s.now()
 		c.WhereStopped, c.WhereStoppedAt = *in.WhereStopped, &now
@@ -409,4 +441,42 @@ func (s *server) cardResume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"markdown": md})
+}
+
+func (s *server) summarizeCard(w http.ResponseWriter, r *http.Request) {
+	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
+	if err != nil {
+		writeStoreError(w, err, msgCardNotFound)
+		return
+	}
+	var projectDir, projectName string
+	if p, err := s.projectByID(c.ProjectID); err == nil && p != nil {
+		projectDir = p.Path
+		projectName = p.Name
+	}
+	task := syncproto.TriageTask{
+		CardKey:     c.Key,
+		ProjectName: projectName,
+		Title:       c.Title,
+		Goal:        c.Goal,
+		DoneWhen:    c.DoneWhen,
+	}
+	if tc, terr := s.st.TeamCard(c.ID); terr == nil && tc.TeamKey != "" {
+		task.CardKey = tc.TeamKey
+	}
+	summary, err := (teamsync.CLISummarizer{}).Summarize(r.Context(), projectDir, task)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	now := s.now()
+	if err := s.st.SetCardPMSummary(c.ID, summary, now); err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	s.publish("cards")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"summary":    strings.TrimSpace(summary),
+		"updated_at": now,
+	})
 }

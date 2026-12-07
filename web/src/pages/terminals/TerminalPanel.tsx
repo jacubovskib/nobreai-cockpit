@@ -23,18 +23,20 @@ export interface TerminalPanelProps {
   onClosed(id: string): void // DELETE ok
   onCloseFailed(id: string): void // DELETE falhou: a lista pode estar velha
   onClose(): void // fecha o painel
+  onCreateNew?: (forSplit?: boolean) => void // cria um novo terminal com o painel aberto
 }
 
 // O que o corpo do terminal ativo informa ao cabeçalho e à aba.
 interface BodyState { id: string; status: Status; endedHere: boolean }
 
-const btn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 28, minHeight: 28, padding: '0 10px', borderRadius: 6, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)', font: 'inherit', cursor: 'pointer' }
+const btn: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, minWidth: 28, minHeight: 28, padding: '0 10px', borderRadius: 6, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)', font: 'inherit', cursor: 'pointer' }
+const btnOn: React.CSSProperties = { ...btn, background: '#222836', borderColor: '#4E6AA8' }
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]'
 
 const query = (q: string) => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(q) : null)
 
-// Abaixo de 900 px a coluna de peças desce para baixo do terminal.
+// Abaixo de 900 px a coluna de peças desce para baixo do terminal (e o split empilha).
 function useNarrow(): boolean {
   const [narrow, setNarrow] = useState(() => query('(max-width: 899.98px)')?.matches ?? false)
   useEffect(() => {
@@ -69,13 +71,21 @@ function TabCloser({ id, label, live, onClosed, onCancel, onBusy, onError }: {
   )
 }
 
-export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onActivate, onClosed, onCloseFailed, onClose }: TerminalPanelProps) {
+export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onActivate, onClosed, onCloseFailed, onClose, onCreateNew }: TerminalPanelProps) {
   const withP = useWithProject()
   const narrow = useNarrow()
   const closeBtn = useRef<HTMLButtonElement>(null)
   const strip = useRef<HTMLDivElement>(null)
   const [shown, setShown] = useState(false)
   const [body, setBody] = useState<BodyState | null>(null)
+  const [secondaryBody, setSecondaryBody] = useState<BodyState | null>(null)
+  // Barra lateral de Busca & Peças: recolhida por padrão, expande sob demanda.
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  // Modo lado a lado (2 terminais abertos simultaneamente).
+  const [splitOpen, setSplitOpen] = useState(false)
+  const [secondaryId, setSecondaryId] = useState<string | null>(null)
+  const [focusedPane, setFocusedPane] = useState<'primary' | 'secondary'>('primary')
+
   // Aba com o × pedido; n remonta a confirmação a cada clique (tentar de novo).
   const [closing, setClosing] = useState<{ id: string; n: number } | null>(null)
   // Abas com o DELETE em andamento: o × delas fica desligado até o pedido
@@ -102,10 +112,21 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
 
   const cur = tabs.find((x) => x.t.id === active) ?? tabs[0]
   const t = cur.t
+  // Segundo terminal no modo lado a lado (nunca repete o primário).
+  const secondaryTab = splitOpen
+    ? (tabs.find((x) => x.t.id === secondaryId && x.t.id !== t.id)
+      ?? tabs.find((x) => x.t.id !== t.id && isLive(x.t))
+      ?? tabs.find((x) => x.t.id !== t.id)
+      ?? null)
+    : null
+  const effectiveFocusedPane: 'primary' | 'secondary' = splitOpen && secondaryTab ? focusedPane : 'primary'
+  const sidebarTarget = effectiveFocusedPane === 'secondary' && secondaryTab ? secondaryTab : cur
+
   // O que o corpo informou vale só para o terminal dele (o corpo novo ainda não falou).
   const status = body?.id === t.id ? body.status : 'conectando'
-  const endedHere = (id: string) => body?.id === id && body.endedHere
+  const endedHere = (id: string) => (body?.id === id && body.endedHere) || (secondaryBody?.id === id && secondaryBody.endedHere)
   const ended = !isLive(t) || endedHere(t.id)
+  const sidebarTargetEnded = !isLive(sidebarTarget.t) || endedHere(sidebarTarget.t.id)
   const agent = agentInfo(t.agent)
   const reduced = query('(prefers-reduced-motion: reduce)')?.matches ?? false
   const closingTab = closing && tabs.find((x) => x.t.id === closing.id)
@@ -138,9 +159,9 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
     if (items.length === 0) return
     const first = items[0]
     const lastEl = items[items.length - 1]
-    const cur = document.activeElement
-    if (e.shiftKey && (cur === first || !root.current.contains(cur))) { e.preventDefault(); lastEl.focus() }
-    else if (!e.shiftKey && (cur === lastEl || !root.current.contains(cur))) { e.preventDefault(); first.focus() }
+    const curEl = document.activeElement
+    if (e.shiftKey && (curEl === first || !root.current.contains(curEl))) { e.preventDefault(); lastEl.focus() }
+    else if (!e.shiftKey && (curEl === lastEl || !root.current.contains(curEl))) { e.preventDefault(); first.focus() }
   }
 
   // Entra de baixo para cima: o primeiro quadro nasce deslocado.
@@ -215,11 +236,63 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
     onActivate(next.t.id)
   }
 
+  const toggleSplit = () => {
+    if (splitOpen) {
+      setSplitOpen(false)
+      setSecondaryId(null)
+      setFocusedPane('primary')
+      return
+    }
+    const other = tabs.find((x) => x.t.id !== t.id && isLive(x.t)) ?? tabs.find((x) => x.t.id !== t.id) ?? null
+    setSecondaryId(other ? other.t.id : null)
+    setSplitOpen(true)
+  }
+
+  const selectPrimary = (nextId: string) => {
+    if (nextId === t.id) return
+    if (splitOpen && secondaryTab && nextId === secondaryTab.t.id) {
+      setSecondaryId(t.id)
+    }
+    onActivate(nextId)
+  }
+
+  const selectSecondary = (nextId: string) => {
+    if (secondaryTab && nextId === secondaryTab.t.id) return
+    if (nextId === t.id) {
+      if (secondaryTab) onActivate(secondaryTab.t.id)
+      setSecondaryId(t.id)
+      return
+    }
+    setSecondaryId(nextId)
+  }
+
+  const swapPanes = () => {
+    if (!secondaryTab) return
+    const prevPrimary = t.id
+    const prevSecondary = secondaryTab.t.id
+    setSecondaryId(prevPrimary)
+    onActivate(prevSecondary)
+  }
+
+  const onTabClick = (clickedId: string) => {
+    if (splitOpen && effectiveFocusedPane === 'secondary') {
+      selectSecondary(clickedId)
+    } else {
+      selectPrimary(clickedId)
+    }
+  }
+
   const lost = !ended && status === 'desconectado'
   const stateText = ended
     ? `encerrado${t.exit_code != null ? ` (código ${t.exit_code})` : ''}`
     : lost ? 'Desconectado' : status === 'reconectando' ? 'reconectando' : 'ao vivo'
   const stateColor = ended ? 'var(--text-2)' : lost ? 'var(--warn)' : 'var(--ok)'
+
+  const secEnded = secondaryTab ? (!isLive(secondaryTab.t) || endedHere(secondaryTab.t.id)) : false
+  const secStatus = secondaryTab && secondaryBody?.id === secondaryTab.t.id ? secondaryBody.status : 'conectando'
+  const secStateText = secondaryTab
+    ? (secEnded ? 'encerrado' : secStatus === 'desconectado' ? 'Desconectado' : secStatus === 'reconectando' ? 'reconectando' : 'ao vivo')
+    : ''
 
   return (
     <>
@@ -251,21 +324,56 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
             : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
           <span role="status" style={{ color: stateColor }}>{stateText}</span>
           {!ended && cur.ctxPct !== null && <CtxChip pct={cur.ctxPct} limit={ctxLimit} />}
-          <button ref={closeBtn} type="button" style={{ ...btn, marginLeft: 'auto' }} onClick={onClose}>Fechar</button>
+
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
+            {onCreateNew && (
+              <button type="button" style={btn} onClick={() => onCreateNew(false)}>
+                + Novo terminal
+              </button>
+            )}
+            <button
+              type="button"
+              aria-pressed={splitOpen}
+              style={splitOpen ? btnOn : btn}
+              onClick={toggleSplit}
+            >
+              {splitOpen ? '1 terminal' : 'Lado a lado'}
+            </button>
+            <button
+              type="button"
+              aria-expanded={sidebarOpen}
+              aria-controls="painel-pecas"
+              style={sidebarOpen ? btnOn : btn}
+              onClick={() => setSidebarOpen((v) => !v)}
+            >
+              {sidebarOpen ? 'Recolher busca ›' : 'Buscar / Peças ‹'}
+            </button>
+            <button ref={closeBtn} type="button" style={btn} onClick={onClose}>Fechar</button>
+          </div>
         </header>
         <div ref={strip} role="tablist" aria-label="Terminais" onKeyDown={onStripKey} style={{ position: 'relative', display: 'flex', gap: 4, padding: '4px 8px', overflowX: 'auto', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
           {tabs.map((x) => {
             const on = x.t.id === t.id
+            const onRight = splitOpen && secondaryTab?.t.id === x.t.id
             const off = !isLive(x.t) || endedHere(x.t.id)
             return (
-              <span key={x.t.id} data-tab-id={x.t.id} data-active={on ? '1' : undefined} style={{ display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', borderRadius: 6, border: `1px solid ${on ? '#4A505D' : 'transparent'}`, background: on ? '#2A2F3A' : 'transparent' }}>
+              <span
+                key={x.t.id}
+                data-tab-id={x.t.id}
+                data-active={on ? '1' : undefined}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', borderRadius: 6,
+                  border: `1px solid ${on ? '#4A505D' : onRight ? '#38517A' : 'transparent'}`,
+                  background: on ? '#2A2F3A' : onRight ? '#1A2232' : 'transparent',
+                }}
+              >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={on}
                   tabIndex={on ? 0 : -1}
                   title={x.label}
-                  onClick={() => onActivate(x.t.id)}
+                  onClick={() => onTabClick(x.t.id)}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 28, padding: '0 4px 0 8px', border: 0, background: 'transparent', font: 'inherit', cursor: 'pointer', color: off ? 'var(--text-2)' : 'var(--text)' }}
                 >
                   <AgentIcon agent={x.t.agent} size={12} />
@@ -324,17 +432,149 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
             {x.label}: {errors.get(x.t.id)}
           </p>
         ))}
-        <PanelBody key={t.id} tab={cur} narrow={narrow} fallback={closeBtn} onState={setBody} />
+
+        {/* Área principal: 1 ou 2 terminais + coluna recolhível de Busca & Peças */}
+        <div
+          style={{
+            flex: '1 1 auto', minHeight: 0, display: 'grid', gap: 0,
+            gridTemplateColumns: !sidebarOpen
+              ? 'minmax(0, 1fr)'
+              : narrow ? 'minmax(0, 1fr)' : 'minmax(0, 4fr) minmax(240px, 1fr)',
+            gridTemplateRows: !sidebarOpen
+              ? 'minmax(0, 1fr)'
+              : narrow ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)',
+          }}
+        >
+          <div
+            data-testid={splitOpen ? 'split-panes' : 'single-pane'}
+            style={{
+              minHeight: 0, minWidth: 0, display: 'grid', gap: 0,
+              gridTemplateColumns: splitOpen && !narrow ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)',
+              gridTemplateRows: splitOpen && narrow ? 'minmax(0, 1fr) minmax(0, 1fr)' : 'minmax(0, 1fr)',
+            }}
+          >
+            {/* Painel Esquerdo (Primário) */}
+            <div
+              data-testid="pane-primary"
+              onMouseDown={() => setFocusedPane('primary')}
+              style={{
+                display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0,
+                borderTop: splitOpen ? `2px solid ${effectiveFocusedPane === 'primary' ? '#4E6AA8' : 'transparent'}` : undefined,
+              }}
+            >
+              {splitOpen && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderBottom: '1px solid var(--border)', background: '#11141B', fontSize: 12 }}>
+                  <AgentIcon agent={t.agent} size={13} />
+                  <select
+                    aria-label="Terminal da esquerda"
+                    value={t.id}
+                    onChange={(e) => selectPrimary(e.target.value)}
+                    style={{ font: 'inherit', fontSize: 12, padding: '2px 6px', borderRadius: 6, border: '1px solid #3A3F4B', background: '#14171D', color: 'var(--text)', maxWidth: 220 }}
+                  >
+                    {tabs.map((x) => <option key={x.t.id} value={x.t.id}>{x.label}</option>)}
+                  </select>
+                  <span style={{ color: stateColor }}>{stateText}</span>
+                  {cur.cardKey && <Link to={withP(`/cards/${cur.cardKey}`)} className="mono" style={{ marginLeft: 'auto' }}>{cur.cardKey}</Link>}
+                </div>
+              )}
+              <PanelBody key={t.id} tab={cur} fallback={closeBtn} autoFocus onState={setBody} />
+            </div>
+
+            {/* Painel Direito (Secundário — somente no modo lado a lado) */}
+            {splitOpen && (
+              <div
+                data-testid="pane-secondary"
+                onMouseDown={() => setFocusedPane('secondary')}
+                style={{
+                  display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0,
+                  borderLeft: narrow ? 0 : '1px solid var(--border)',
+                  borderTop: narrow
+                    ? '1px solid var(--border)'
+                    : `2px solid ${effectiveFocusedPane === 'secondary' ? '#4E6AA8' : 'transparent'}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px', borderBottom: '1px solid var(--border)', background: '#11141B', fontSize: 12 }}>
+                  {secondaryTab ? (
+                    <>
+                      <AgentIcon agent={secondaryTab.t.agent} size={13} />
+                      <select
+                        aria-label="Terminal da direita"
+                        value={secondaryTab.t.id}
+                        onChange={(e) => selectSecondary(e.target.value)}
+                        style={{ font: 'inherit', fontSize: 12, padding: '2px 6px', borderRadius: 6, border: '1px solid #3A3F4B', background: '#14171D', color: 'var(--text)', maxWidth: 220 }}
+                      >
+                        {tabs.map((x) => <option key={x.t.id} value={x.t.id}>{x.label}</option>)}
+                      </select>
+                      <span style={{ color: secEnded ? 'var(--text-2)' : 'var(--ok)' }}>{secStateText}</span>
+                      {secondaryTab.cardKey && <Link to={withP(`/cards/${secondaryTab.cardKey}`)} className="mono">{secondaryTab.cardKey}</Link>}
+                    </>
+                  ) : (
+                    <span style={{ color: 'var(--text-2)' }}>Segundo terminal</span>
+                  )}
+                  <div style={{ display: 'inline-flex', gap: 4, marginLeft: 'auto' }}>
+                    {secondaryTab && (
+                      <button type="button" aria-label="Trocar lados" title="Trocar lados" style={{ ...btn, minHeight: 22, padding: '0 6px', fontSize: 12 }} onClick={swapPanes}>⇄</button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Fechar divisão"
+                      title="Fechar divisão"
+                      style={{ ...btn, minHeight: 22, padding: '0 6px', fontSize: 12 }}
+                      onClick={() => { setSplitOpen(false); setSecondaryId(null); setFocusedPane('primary') }}
+                    >×</button>
+                  </div>
+                </div>
+                {secondaryTab ? (
+                  <PanelBody key={secondaryTab.t.id} tab={secondaryTab} fallback={closeBtn} autoFocus={false} onState={setSecondaryBody} />
+                ) : (
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 20, color: 'var(--text-2)', textAlign: 'center' }}>
+                    <p style={{ margin: 0, fontSize: 13.5 }}>Só há um terminal aberto no momento.</p>
+                    {onCreateNew && (
+                      <button type="button" style={btnOn} onClick={() => onCreateNew(true)}>
+                        + Criar segundo terminal
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {sidebarOpen && (
+            <div
+              id="painel-pecas"
+              style={{
+                minHeight: 0, minWidth: 0,
+                borderLeft: narrow ? 0 : '1px solid var(--border)',
+                borderTop: narrow ? '1px solid var(--border)' : 0,
+                display: 'flex', maxHeight: narrow ? '35vh' : undefined,
+              }}
+            >
+              <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                <PanelColumn
+                  terminalId={sidebarTarget.t.id}
+                  agent={sidebarTarget.t.agent}
+                  project={sidebarTarget.project}
+                  cardKey={sidebarTarget.cardKey}
+                  ended={sidebarTargetEnded}
+                  autoFocusSearch
+                  onCollapse={() => setSidebarOpen(false)}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </>
   )
 }
 
-// Corpo de um terminal (view, barra, coluna de peças). Remontado por id: a view
+// Corpo de um terminal (view + barra de entrada). Remontado por id: a view
 // que sai devolve o tamanho do PTY; a que entra ajusta ao painel.
-function PanelBody({ tab, narrow, fallback, onState }: {
-  tab: PanelTab; narrow: boolean
+function PanelBody({ tab, fallback, autoFocus, onState }: {
+  tab: PanelTab
   fallback: RefObject<HTMLButtonElement | null>
+  autoFocus: boolean
   onState(s: BodyState): void
 }) {
   const { t, project, cardKey } = tab
@@ -352,46 +592,34 @@ function PanelBody({ tab, narrow, fallback, onState }: {
   useEffect(() => { onState({ id: t.id, status, endedHere }) }, [t.id, status, endedHere])
 
   // Foco na barra (registrada pelos efeitos dos filhos, que rodam antes deste);
-  // sem barra, no Fechar.
+  // sem barra, no Fechar (somente no painel primário).
   useEffect(() => {
+    if (!autoFocus) return
     const h = inputFor(t.id)
     if (h) h.focus()
     else fallback.current?.focus()
   }, [])
 
   return (
-    <div
-      style={{
-        flex: '1 1 auto', minHeight: 0, display: 'grid', gap: 0,
-        gridTemplateColumns: narrow ? 'minmax(0, 1fr)' : 'minmax(0, 4fr) minmax(220px, 1fr)',
-        gridTemplateRows: narrow ? 'minmax(0, 1fr) auto' : 'minmax(0, 1fr)',
-      }}
-    >
-      <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-        <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
-          <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-            <LazyTerminalView
-              id={t.id}
-              grid
-              active
-              readonly={watch ? true : undefined}
-              fitOnOpen={watch ? undefined : true}
-              restoreOnClose={watch ? undefined : true}
-              maxFont={watch ? RUN_MAX_FONT : undefined}
-              onStatus={setStatus}
-              onEnded={() => setEndedHere(true)}
-            />
-          </div>
-        </div>
-        {!ended && (
-          <TileInput terminalId={t.id} agent={t.agent} agentName={agent.name} cardKey={cardKey} project={project} run={run} simple={false} />
-        )}
-      </div>
-      <div style={{ minHeight: 0, minWidth: 0, borderLeft: narrow ? 0 : '1px solid var(--border)', borderTop: narrow ? '1px solid var(--border)' : 0, display: 'flex', maxHeight: narrow ? '30vh' : undefined }}>
-        <div style={{ flex: 1, minHeight: 0, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <PanelColumn terminalId={t.id} agent={t.agent} project={project} cardKey={cardKey} ended={ended} />
+    <div style={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+      <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+          <LazyTerminalView
+            id={t.id}
+            grid
+            active
+            readonly={watch ? true : undefined}
+            fitOnOpen={watch ? undefined : true}
+            restoreOnClose={watch ? undefined : true}
+            maxFont={watch ? RUN_MAX_FONT : undefined}
+            onStatus={setStatus}
+            onEnded={() => setEndedHere(true)}
+          />
         </div>
       </div>
+      {!ended && (
+        <TileInput terminalId={t.id} agent={t.agent} agentName={agent.name} cardKey={cardKey} project={project} run={run} simple={false} />
+      )}
     </div>
   )
 }

@@ -59,13 +59,16 @@ describe('Board por projeto', () => {
     expect(rev).not.toHaveTextContent(/parado/)
     expect(screen.getByRole('article', { name: /NAC-1/ })).not.toHaveTextContent('sem sessão')
   })
-  it('com ?projeto=2 mostra só o card do projeto, sem etiqueta', async () => {
+  it('ignora ?projeto= da sidebar e filtra pelo listbox de Projeto no Board', async () => {
     mock(routes)
     wrap(<Board />, '/board?projeto=2')
     expect(await screen.findByText('Card do web')).toBeInTheDocument()
+    expect(screen.getByText('Card parado')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filtrar por projeto' }))
+    fireEvent.click(screen.getByRole('option', { name: 'web' }))
+    expect(screen.getByText('Card do web')).toBeInTheDocument()
     expect(screen.queryByText('Card parado')).toBeNull()
     expect(screen.queryByText('Card revisão')).toBeNull()
-    expect(screen.queryByText('web')).toBeNull()
   })
   it('o link do card leva o projeto escolhido', async () => {
     mock(routes)
@@ -106,10 +109,13 @@ describe('Board com família', () => {
     expect(screen.getByText('Card do app')).toBeInTheDocument()
     expect(screen.getByText('loja › web')).toBeInTheDocument()
   })
-  it('child filter hides parent cards', async () => {
+  it('child project filter via listbox hides parent cards', async () => {
     mock(fam)
-    wrap(<Board />, '/board?projeto=2')
-    expect(await screen.findByText('Card do app')).toBeInTheDocument()
+    wrap(<Board />, '/board')
+    expect(await screen.findByText('Card do pai')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filtrar por projeto' }))
+    fireEvent.click(screen.getByRole('option', { name: 'loja › web' }))
+    expect(screen.getByText('Card do app')).toBeInTheDocument()
     expect(screen.queryByText('Card do pai')).toBeNull()
   })
 })
@@ -424,9 +430,99 @@ describe('Board enxuto (NAC-61)', () => {
     fireEvent.change(box, { target: { value: 'nac-2' } })
     expect(screen.getAllByRole('article')).toHaveLength(4) // NAC-2 e NAC-21..25 cortados em 3
     fireEvent.change(box, { target: { value: '' } })
-    fireEvent.change(screen.getByLabelText('Filtrar por tipo'), { target: { value: 'bug' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Filtrar por tipo de card' }))
+    fireEvent.click(screen.getByRole('option', { name: /Bug/ }))
     expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toEqual(['NAC-1 Card cru'])
     fireEvent.change(box, { target: { value: 'pausado' } })
     expect(screen.queryAllByRole('article')).toHaveLength(0)
+  })
+})
+
+describe('Board estilo Jira (drawer, raias e criação inline)', () => {
+  it('clicar no card abre o drawer lateral e permite editar prioridade', async () => {
+    const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (url === '/api/projects') return new Response(JSON.stringify(routes['/api/projects']), { status: 200 })
+      if (url === '/api/cards') return new Response(JSON.stringify([card({ id: 1, key: 'NAC-1', title: 'Ajustar drawer', priority: 'media', where_stopped: 'Falta CSS' })]), { status: 200 })
+      if (url === '/api/cards/NAC-1' && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify({
+          ...card({ id: 1, key: 'NAC-1', title: 'Ajustar drawer', priority: 'media', goal: 'Abrir sem sair do board', where_stopped: 'Falta CSS' }),
+          content: { decisions: [], files: [], todos: [{ id: 1, card_id: 1, text: 'Testar Esc', done: false, session_id: '' }], questions: [], plan: null },
+          totals: { cost_usd: 1.25, unpriced: false, credits: 0 },
+          readiness: { met: 3, total: 5, ready: false, items: [] },
+        }), { status: 200 })
+      }
+      if (url === '/api/cards/NAC-1' && init?.method === 'PATCH') return new Response('{}', { status: 200 })
+      return new Response('{}', { status: 404 })
+    })
+    vi.stubGlobal('fetch', fn)
+    wrap(<Board />, '/board')
+    const art = await screen.findByRole('article', { name: 'NAC-1 Ajustar drawer' })
+    fireEvent.click(art)
+    const drawer = await screen.findByRole('complementary', { name: 'Detalhes do card NAC-1' })
+    expect(await within(drawer).findByText('Abrir sem sair do board')).toBeInTheDocument()
+    expect(within(drawer).getByText('○ Testar Esc')).toBeInTheDocument()
+    fireEvent.change(within(drawer).getByLabelText('Prioridade do card'), { target: { value: 'alta' } })
+    await waitFor(() => expect(fn.mock.calls.some(([u, i]) => u === '/api/cards/NAC-1' && i?.method === 'PATCH' && i.body === JSON.stringify({ priority: 'alta' }))).toBe(true))
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Fechar' }))
+    expect(screen.queryByRole('complementary', { name: 'Detalhes do card NAC-1' })).toBeNull()
+  })
+
+  it('agrupar por prioridade cria raias recolhíveis', async () => {
+    mock({
+      '/api/projects': routes['/api/projects'],
+      '/api/cards': [
+        card({ id: 1, key: 'NAC-1', title: 'Crítico', priority: 'mais_alta' }),
+        card({ id: 2, key: 'NAC-2', title: 'Normal', priority: 'media' }),
+      ],
+    })
+    wrap(<Board />, '/board')
+    await screen.findByText('Crítico')
+    fireEvent.change(screen.getByLabelText('Agrupar por raia'), { target: { value: 'priority' } })
+    const laneBtn = await screen.findByRole('button', { name: /Mais alta/ })
+    expect(laneBtn).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(laneBtn)
+    expect(laneBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Crítico')).toBeNull()
+    expect(screen.getByText('Normal')).toBeInTheDocument()
+  })
+
+  it('botão + Criar no Backlog cria card inline', async () => {
+    const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (url === '/api/projects') return new Response(JSON.stringify([{ id: 1, name: 'api', path: '/w/api', capture: true, kind: 'repo' }]), { status: 200 })
+      if (url === '/api/cards' && init?.method === 'POST') return new Response(JSON.stringify({ key: 'NAC-99' }), { status: 200 })
+      if (url === '/api/cards') return new Response(JSON.stringify([]), { status: 200 })
+      return new Response('{}', { status: 404 })
+    })
+    vi.stubGlobal('fetch', fn)
+    wrap(<Board />, '/board')
+    const backlog = await screen.findByRole('region', { name: 'Backlog' })
+    fireEvent.click(await within(backlog).findByRole('button', { name: '+ Criar' }))
+    fireEvent.change(within(backlog).getByLabelText('Título do novo card'), { target: { value: 'Novo card inline' } })
+    fireEvent.change(within(backlog).getByLabelText('Tipo do novo card'), { target: { value: 'bug' } })
+    fireEvent.click(within(backlog).getByRole('button', { name: 'Criar' }))
+    await waitFor(() => expect(fn.mock.calls.some(([u, i]) => u === '/api/cards' && i?.method === 'POST' && i.body === JSON.stringify({ title: 'Novo card inline', type: 'bug', project_id: 1 }))).toBe(true))
+  })
+
+  it('filtra por pessoa e prazo usando listboxes', async () => {
+    mock({
+      '/api/projects': routes['/api/projects'],
+      '/api/cards': [
+        card({ id: 1, key: 'NAC-1', title: 'Card Breno atrasado', assignee: 'Breno', due_at: '2020-01-01', column: 'backlog' }),
+        card({ id: 2, key: 'NAC-2', title: 'Card Ana sem prazo', assignee: 'Ana', due_at: '', column: 'backlog' }),
+      ],
+    })
+    wrap(<Board />, '/board')
+    expect(await screen.findByText('Card Breno atrasado')).toBeInTheDocument()
+    expect(screen.getByText('Card Ana sem prazo')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filtrar por pessoa' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Breno' }))
+    expect(screen.getByText('Card Breno atrasado')).toBeInTheDocument()
+    expect(screen.queryByText('Card Ana sem prazo')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar filtros' }))
+    expect(screen.getByText('Card Ana sem prazo')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Filtrar por prazo' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Atrasados' }))
+    expect(screen.getByText('Card Breno atrasado')).toBeInTheDocument()
+    expect(screen.queryByText('Card Ana sem prazo')).toBeNull()
   })
 })

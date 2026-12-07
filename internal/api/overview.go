@@ -18,13 +18,54 @@ import (
 
 // Overview alimenta a sala de controle.
 type Overview struct {
-	Active []ActiveSession `json:"active"`
-	Today  TodayTotals     `json:"today"`
-	Alerts []Alert         `json:"alerts"`
+	Active    []ActiveSession  `json:"active"`
+	Today     TodayTotals      `json:"today"`
+	Yesterday YesterdaySummary `json:"yesterday"`
+	Alerts    []Alert          `json:"alerts"`
 	// NoCard: sessões sem card não encerradas e as encerradas nas últimas 24 h
 	// (ended_at preenchido), para "Criar card desta sessão".
 	NoCard []SessionWithUsage `json:"no_card"`
 	Events []domain.Event     `json:"events"`
+}
+
+// YesterdaySummary resume o dia civil anterior: cards concluídos/em revisão,
+// cards que continuam pendentes/em andamento e o custo do dia por modelo.
+type YesterdaySummary struct {
+	Date         string          `json:"date"`
+	Implemented  []YesterdayCard `json:"implemented"`
+	ToContinue   []YesterdayCard `json:"to_continue"`
+	ByModel      []ModelSpend    `json:"by_model"`
+	CostUSD      float64         `json:"cost_usd"`
+	Credits      float64         `json:"credits,omitempty"`
+	CostUnpriced bool            `json:"cost_unpriced,omitempty"`
+}
+
+// YesterdayCard é um item do resumo do dia anterior.
+type YesterdayCard struct {
+	Key          string        `json:"key"`
+	Title        string        `json:"title"`
+	Column       domain.Column `json:"column"`
+	ProjectID    int64         `json:"project_id"`
+	WhereStopped string        `json:"where_stopped,omitempty"`
+	TasksDone    int           `json:"tasks_done,omitempty"`
+	TasksTotal   int           `json:"tasks_total,omitempty"`
+	TodosOpen    int           `json:"todos_open,omitempty"`
+	CostUSD      float64       `json:"cost_usd"`
+	Credits      float64       `json:"credits,omitempty"`
+	Unpriced     bool          `json:"unpriced,omitempty"`
+}
+
+// ModelSpend é o custo de um modelo em um dia.
+type ModelSpend struct {
+	Model      string  `json:"model"`
+	Agent      string  `json:"agent"`
+	CostUSD    float64 `json:"cost_usd"`
+	Credits    float64 `json:"credits,omitempty"`
+	Unpriced   bool    `json:"unpriced,omitempty"`
+	Input      int64   `json:"input"`
+	Output     int64   `json:"output"`
+	CacheWrite int64   `json:"cache_write"`
+	CacheRead  int64   `json:"cache_read"`
 }
 
 // noCardWindow é até quando uma sessão sem card encerrada aparece em NoCard.
@@ -474,5 +515,134 @@ func (s *server) buildOverview(sc overviewScope) (Overview, error) {
 	} else {
 		o.Events = nonNil(rawEvents)
 	}
+
+	// Resumo do dia anterior (ontem local: [00:00 ontem, 00:00 hoje)).
+	yFrom, yTo := board.DayBounds(now.AddDate(0, 0, -1))
+	ySummary, err := s.buildYesterday(yFrom, yTo, cards, sc.ProjectIDs)
+	if err != nil {
+		return o, err
+	}
+	o.Yesterday = ySummary
 	return o, nil
+}
+
+func (s *server) buildYesterday(from, to time.Time, cards []domain.Card, projectIDs []int64) (YesterdaySummary, error) {
+	ys := YesterdaySummary{
+		Date:        from.Format("2006-01-02"),
+		Implemented: []YesterdayCard{},
+		ToContinue:  []YesterdayCard{},
+		ByModel:     []ModelSpend{},
+	}
+	activeIDs, err := s.st.CardIDsActiveBetween(from, to)
+	if err != nil {
+		return ys, err
+	}
+	yCardTotals, err := s.st.Totals(store.TotalsFilter{From: from, To: to, GroupBy: "card", ProjectIDs: projectIDs})
+	if err != nil {
+		return ys, err
+	}
+	yByCard := make(map[string]store.Total, len(yCardTotals))
+	for _, ct := range yCardTotals {
+		yByCard[ct.Key] = ct
+	}
+	yModels, err := s.st.Totals(store.TotalsFilter{From: from, To: to, GroupBy: "model", ProjectIDs: projectIDs})
+	if err != nil {
+		return ys, err
+	}
+	for _, m := range yModels {
+		ys.CostUSD += m.CostUSD
+		ys.Credits += m.Credits
+		ys.CostUnpriced = ys.CostUnpriced || m.Unpriced
+		ys.ByModel = append(ys.ByModel, ModelSpend{
+			Model:      m.Key,
+			Agent:      m.Agent,
+			CostUSD:    m.CostUSD,
+			Credits:    m.Credits,
+			Unpriced:   m.Unpriced,
+			Input:      m.Input,
+			Output:     m.Output,
+			CacheWrite: m.CacheWrite,
+			CacheRead:  m.CacheRead,
+		})
+	}
+	sort.Slice(ys.ByModel, func(i, j int) bool {
+		if ys.ByModel[i].CostUSD != ys.ByModel[j].CostUSD {
+			return ys.ByModel[i].CostUSD > ys.ByModel[j].CostUSD
+		}
+		if ys.ByModel[i].Credits != ys.ByModel[j].Credits {
+			return ys.ByModel[i].Credits > ys.ByModel[j].Credits
+		}
+		return ys.ByModel[i].Model < ys.ByModel[j].Model
+	})
+
+	type cardEntry struct {
+		yc      YesterdayCard
+		updated time.Time
+	}
+	var impl, cont []cardEntry
+	for _, c := range cards {
+		if c.Type == domain.TypeEpico || !activeIDs[c.ID] {
+			continue
+		}
+		switch c.Column {
+		case domain.Revisao, domain.Concluido, domain.EmAndamento, domain.Pausado:
+		default:
+			continue
+		}
+		ct, err := s.st.CardContent(c.ID)
+		if err != nil {
+			return ys, err
+		}
+		tasksDone, tasksTotal := 0, 0
+		if ct.Plan != nil {
+			tasksTotal = len(ct.Plan.Tasks)
+			for _, tk := range ct.Plan.Tasks {
+				if tk.Status == domain.TaskDone {
+					tasksDone++
+				}
+			}
+		}
+		todosOpen := 0
+		for _, td := range ct.Todos {
+			if !td.Done {
+				todosOpen++
+			}
+		}
+		usage := yByCard[c.Key]
+		entry := cardEntry{
+			yc: YesterdayCard{
+				Key:          c.Key,
+				Title:        c.Title,
+				Column:       c.Column,
+				ProjectID:    c.ProjectID,
+				WhereStopped: c.WhereStopped,
+				TasksDone:    tasksDone,
+				TasksTotal:   tasksTotal,
+				TodosOpen:    todosOpen,
+				CostUSD:      usage.CostUSD,
+				Credits:      usage.Credits,
+				Unpriced:     usage.Unpriced,
+			},
+			updated: c.UpdatedAt,
+		}
+		if c.Column == domain.Revisao || c.Column == domain.Concluido {
+			impl = append(impl, entry)
+		} else {
+			cont = append(cont, entry)
+		}
+	}
+	sort.Slice(impl, func(i, j int) bool { return impl[i].updated.After(impl[j].updated) })
+	sort.Slice(cont, func(i, j int) bool {
+		if cont[i].yc.Column != cont[j].yc.Column {
+			return cont[i].yc.Column == domain.EmAndamento
+		}
+		return cont[i].updated.After(cont[j].updated)
+	})
+	for _, e := range impl {
+		ys.Implemented = append(ys.Implemented, e.yc)
+	}
+	for _, e := range cont {
+		ys.ToContinue = append(ys.ToContinue, e.yc)
+	}
+	return ys, nil
 }

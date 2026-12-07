@@ -87,3 +87,12 @@ func (a *Adapter) GuideName() string { return "as instruções do Cockpit no ste
 func (a *Adapter) LaunchCommand(bin, initialPrompt string) []string {
 	return []string{bin, "chat", "--v3", initialPrompt}
 }
+
+// ResumeCommand retoma uma conversa do Kiro pelo id, ou abre o chat V3 sem
+// prompt quando sessionID é vazio.
+func (a *Adapter) ResumeCommand(bin, sessionID string) []string {
+	if sessionID == "" {
+		return []string{bin, "chat", "--v3"}
+	}
+	return []string{bin, "chat", "--v3", "--resume-id", sessionID}
+}

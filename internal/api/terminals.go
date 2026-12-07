@@ -19,6 +19,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
@@ -54,6 +55,11 @@ func (s *server) terminalRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/terminals/{id}", guard(s.deleteTerminal))
 	mux.HandleFunc("GET /api/terminals/{id}/ws", guard(s.terminalWS))
 	mux.HandleFunc("POST /api/terminals/{id}/input", guard(s.terminalInput))
+	mux.HandleFunc("GET /api/terminals/{id}/messages", guard(s.terminalMessages))
+	mux.HandleFunc("GET /api/terminals/{id}/messages/stream", guard(s.terminalMessagesStream))
+	mux.HandleFunc("POST /api/terminals/{id}/key", guard(s.terminalKey))
+	mux.HandleFunc("POST /api/terminals/{id}/attachments", guard(s.terminalAttach))
+	mux.HandleFunc("GET /api/terminals/{id}/files", guard(s.terminalFiles))
 }
 
 func (s *server) listTerminals(w http.ResponseWriter, r *http.Request) {
@@ -72,8 +78,13 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 		Origin  string   `json:"origin"`
 		// ResumeKey liga o agente ao card (vira NOBRE_RESUME); `nobre run` o repassa.
 		ResumeKey string `json:"resume_key"`
+		// ResumeSessionID retoma uma conversa existente do agente (ex.: após reinício do daemon).
+		ResumeSessionID string `json:"resume_session_id"`
 		// Title é o título dado pelo usuário; vazio mantém o automático.
 		Title string `json:"title"`
+		// Model e Effort são opcionais ("cheapest" escolhe o mais barato do agente).
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
 		// Env é a lista permitida de variáveis do CLI (pty.AllowedEnv).
 		Env map[string]string `json:"env"`
 	}
@@ -110,9 +121,18 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "resume_key inválida (use NAC-<número>)")
 		return
 	}
+	if in.ResumeSessionID != "" && (len(in.ResumeSessionID) > 256 || strings.IndexFunc(in.ResumeSessionID, unicode.IsControl) >= 0) {
+		writeError(w, http.StatusBadRequest, "resume_session_id inválido")
+		return
+	}
 	title, ok := cleanTitle(in.Title)
 	if !ok {
 		writeError(w, http.StatusBadRequest, msgTitleInvalid)
+		return
+	}
+	model, effort, err := validateModelEffort(in.Model, in.Effort)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	for k, v := range in.Env {
@@ -170,8 +190,13 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 			in.CardKey = in.ResumeKey
 		}
 	}
+	argv := append([]string{bin}, modelEffortArgs(in.Agent, model, effort)...)
+	argv = append(argv, in.Args...)
+	if in.ResumeSessionID != "" {
+		argv = adapter.ResumeCommand(ad, bin, in.ResumeSessionID)
+	}
 	tm, err := s.startTerminal(pty.StartSpec{
-		Argv: append([]string{bin}, in.Args...), Dir: in.Dir, Env: env,
+		Argv: argv, Dir: in.Dir, Env: env,
 		Cols: in.Cols, Rows: in.Rows, CardKey: in.CardKey, Agent: in.Agent, Origin: in.Origin,
 		Title: title,
 	})
@@ -353,11 +378,15 @@ type wsInfo struct {
 	pty.Info
 }
 
-// wsExit: Reason é pty.EndAgent, EndKilled ou EndDaemon.
+// wsExit: Reason é pty.EndAgent, EndKilled ou EndDaemon. Quando Reason é
+// EndDaemon, CardKey e SessionID trazem o card e a conversa atuais para o
+// `nobre run` reabrir no mesmo contexto assim que o daemon voltar.
 type wsExit struct {
-	Type   string `json:"type"`
-	Code   int    `json:"code"`
-	Reason string `json:"reason"`
+	Type      string `json:"type"`
+	Code      int    `json:"code"`
+	Reason    string `json:"reason"`
+	CardKey   string `json:"card_key,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
 }
 
 // wsCloseSlow é o motivo de fechamento do cliente que não acompanhou a saída.
@@ -379,6 +408,7 @@ func (s *server) terminalWS(w http.ResponseWriter, r *http.Request) {
 	}
 	readonly := r.URL.Query().Get("readonly") == "1"
 	batch := r.URL.Query().Get("batch") == "1"
+	isCLI := r.URL.Query().Get("cli") == "1"
 	// A checagem de Origin acima é nossa (aceita a ausência, usada pelo CLI);
 	// a da biblioteca rejeitaria esse caso.
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -390,6 +420,10 @@ func (s *server) terminalWS(w http.ResponseWriter, r *http.Request) {
 	// No desligamento, Close espera este cliente entregar a mensagem de fim.
 	release, _ := s.deps.Terminals.Hold()
 	defer release()
+	if isCLI {
+		releaseCLI := tm.AttachCLI()
+		defer releaseCLI()
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -455,7 +489,16 @@ func (s *server) terminalWS(w http.ResponseWriter, r *http.Request) {
 		case b, open := <-out:
 			if !open {
 				if in := tm.Info(); in.ExitCode != nil {
-					exit, _ := json.Marshal(wsExit{Type: "exit", Code: *in.ExitCode, Reason: in.EndReason})
+					msg := wsExit{Type: "exit", Code: *in.ExitCode, Reason: in.EndReason}
+					if in.EndReason == pty.EndDaemon {
+						ck, sid := tm.ResumeHint()
+						if ck == "" {
+							ck = in.CardKey
+						}
+						msg.CardKey = ck
+						msg.SessionID = sid
+					}
+					exit, _ := json.Marshal(msg)
 					if write(websocket.MessageText, exit) {
 						conn.Close(websocket.StatusNormalClosure, "")
 					}

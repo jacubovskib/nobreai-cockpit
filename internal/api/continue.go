@@ -121,7 +121,9 @@ type continueInput struct {
 	PromptSlug string `json:"prompt_slug"`
 	Force      bool   `json:"force"`
 	// Title só vale no modo background (título do terminal); vazio = automático.
-	Title string `json:"title"`
+	Title  string `json:"title"`
+	Model  string `json:"model"`
+	Effort string `json:"effort"`
 }
 
 // continuePlan é tudo o que o Continuar decide antes de abrir o agente.
@@ -254,7 +256,12 @@ func (s *server) prepareContinue(w http.ResponseWriter, key string, in continueI
 	if !skipCheckout {
 		dir, inWorktree = s.cardWorktreeDir(c, p.Path)
 	}
-	cmd := ad.LaunchCommand(bin, initial)
+	model, effort, err := validateModelEffort(in.Model, in.Effort)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return none, false
+	}
+	cmd := insertFlagsAfterBin(ad.LaunchCommand(bin, initial), modelEffortArgs(in.Agent, model, effort))
 	argv := cmd
 	if !background {
 		resolve := s.deps.ResolveTerminal

@@ -26,6 +26,21 @@ type Adapter interface {
 	LaunchCommand(bin, initialPrompt string) []string
 }
 
+// Resumer é opcional: adaptador que sabe reabrir uma conversa anterior pelo
+// id de sessão do provedor (ou abrir sem prompt quando sessionID é vazio).
+type Resumer interface {
+	ResumeCommand(bin, sessionID string) []string
+}
+
+// ResumeCommand devolve o argv para reabrir uma sessão do agente (usando
+// Resumer quando implementado, ou só bin como fallback).
+func ResumeCommand(ad Adapter, bin, sessionID string) []string {
+	if r, ok := ad.(Resumer); ok {
+		return r.ResumeCommand(bin, sessionID)
+	}
+	return []string{bin}
+}
+
 // StatusLiner é opcional: adaptador cuja status line o Cockpit integra. Fica
 // fora de Install() porque mexe num comando do usuário: só com pedido explícito.
 type StatusLiner interface {

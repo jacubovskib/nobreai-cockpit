@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, post } from './client'
-import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo } from './types'
+import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo } from './types'
 
 export const useHealth = () =>
   useQuery({ queryKey: ['health'], queryFn: () => get<Health>('/api/health'), refetchInterval: 15000, retry: false })
@@ -73,6 +73,23 @@ export const useSessions = (limit = 50) =>
 
 export const usePromptEvents = (limit = 50) =>
   useQuery({ queryKey: ['events', 'prompt', limit], queryFn: () => get<PromptEvent[]>(`/api/events?kind=prompt&limit=${limit}`) })
+
+export const usePromptHistory = (params: { limit?: number; offset?: number; q?: string; agent?: string } = {}) => {
+  const limit = params.limit ?? 20
+  const offset = params.offset ?? 0
+  const q = params.q?.trim() ?? ''
+  const agent = params.agent?.trim() ?? ''
+  return useQuery({
+    queryKey: ['events', 'prompt', 'history', limit, offset, q, agent],
+    queryFn: () => {
+      const sp = new URLSearchParams({ limit: String(limit), offset: String(offset) })
+      if (q) sp.set('q', q)
+      if (agent) sp.set('agent', agent)
+      return get<PromptHistoryPage>(`/api/prompts/history?${sp}`)
+    },
+    placeholderData: keepPreviousData,
+  })
+}
 
 export const useAgents = () =>
   useQuery({ queryKey: ['agents'], queryFn: () => get<AgentDetection[]>('/api/agents') })
@@ -197,3 +214,37 @@ export const useSessionContext = (id: string) =>
     queryFn: () => get<ContextLive>(`/api/sessions/${encodeURIComponent(id)}/context`),
     refetchInterval: 30_000,
   })
+
+export interface TeamNotification {
+  id: number
+  triage_id: number
+  card_key: string
+  project_path: string
+  project_name: string
+  title: string
+  goal: string
+  done_when: string
+  requested_by: string
+  status: 'pending' | 'summarizing' | 'done' | 'error'
+  summary: string
+  error: string
+  received_at: string
+  completed_at: string | null
+  read_at: string | null
+}
+
+export const useTeamNotifications = () =>
+  useQuery({
+    queryKey: ['team-notifications'],
+    queryFn: () => get<TeamNotification[]>('/api/team/notifications'),
+    refetchInterval: 10_000,
+    retry: false,
+  })
+
+export function useMarkTeamNotificationRead() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => post<void>(`/api/team/notifications/${id}/read`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['team-notifications'] }),
+  })
+}

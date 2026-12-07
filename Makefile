@@ -5,6 +5,7 @@ PREFIX     ?= $(HOME)/.local
 BINDIR     ?= $(PREFIX)/bin
 NOBRE_ADDR ?= 127.0.0.1:7420
 DEMO_ADDR  ?= 127.0.0.1:7421
+DEV_ADDR   ?= 127.0.0.1:7422
 
 # Versão gravada nos binários (git describe; "dev" fora de um repositório).
 VERSION    ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -34,7 +35,7 @@ SVC_LOGS       = journalctl --user -u nobred -f
 endif
 
 .DEFAULT_GOAL := help
-.PHONY: help check web build build-team install setup setup-dry-run update restart status logs demo dev test test-install test-release-notes dist clean uninstall uninstall-dry-run
+.PHONY: help check web build build-team install setup setup-dry-run update restart status logs demo dev dev-web dev-demo test test-install test-release-notes dist clean uninstall uninstall-dry-run
 
 help: ## mostra esta ajuda
 	@echo "NobreAI Cockpit"
@@ -95,10 +96,10 @@ setup: install ## instala e configura: hooks, skill e status line do Claude Code
 setup-dry-run: install ## mostra o que o setup mudaria, sem gravar nada
 	"$(BINDIR)/nobre" setup --dry-run $(SETUP_ARGS)
 
-update: install ## reinstala os binários e reinicia o daemon (fecha os terminais da plataforma)
+update: install ## reinstala os binários e reinicia o daemon (reabre os terminais abertos)
 	@$(MAKE) --no-print-directory restart
 
-restart: ## reinicia o nobred (os terminais abertos na plataforma são encerrados)
+restart: ## reinicia o nobred e reabre os terminais abertos
 	@$(SVC_INSTALLED) || { echo "! o serviço do nobred não está instalado: rode make setup"; exit 1; }
 	$(SVC_RESTART)
 	@for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS -o /dev/null "http://$(NOBRE_ADDR)/api/health" 2>/dev/null && break; sleep 0.5; done
@@ -129,9 +130,15 @@ demo: build ## sobe um nobred com dados de demonstração em DEMO_ADDR (banco se
 	@echo "Demonstração em http://$(DEMO_ADDR) (Ctrl+C para sair)"
 	NOBRE_ADDR=$(DEMO_ADDR) ./nobred --seed-demo
 
-# Desenvolvimento: nobred em :7420 e Vite (com proxy de /api) em :5173.
-dev: ## explica como rodar daemon e interface em modo de desenvolvimento
-	@echo "Rode 'go run ./cmd/nobred' em um terminal e 'pnpm -C web dev' em outro."
+# Desenvolvimento: HMR instantâneo na interface (http://127.0.0.1:5173) sem `make update`.
+dev: ## sobe nobred em DEV_ADDR (com auto-reload Go) + Vite HMR em :5173
+	DEV_ADDR=$(DEV_ADDR) bash scripts/dev.sh
+
+dev-web: ## sobe só o Vite HMR em :5173 apontando para o nobred já ativo em :7420
+	pnpm -C web dev
+
+dev-demo: ## igual a make dev, mas com banco de demonstração isolado (--seed-demo)
+	DEV_ADDR=$(DEV_ADDR) bash scripts/dev.sh --seed-demo
 
 test: ## roda go vet, testes Go, testes da interface, do install.sh e das notas de versão
 	go vet ./... && go test ./... && pnpm -C web test --run

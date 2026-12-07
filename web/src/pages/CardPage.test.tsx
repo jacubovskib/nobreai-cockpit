@@ -63,16 +63,58 @@ describe('CardPage', () => {
     expect(screen.getByText('· NAC-42')).toBeInTheDocument()
     expect(screen.getByText('do time')).toBeInTheDocument()
   })
-  it('mostra o documento de handoff e o painel Continuar habilitado', async () => {
+
+  it('mostra área de resumo técnico para card do time e dispara POST /summarize', async () => {
+    const fn = mock({
+      ...base,
+      '/api/cards/NAC-42': { ...detail, team_key: 'PRD-3' },
+      'POST /api/cards/NAC-42/summarize': { summary: 'Resumo técnico pronto', updated_at: '2026-12-05T11:00:00Z' },
+    })
+    wrap(<CardPage />)
+    expect(await screen.findByRole('heading', { name: 'Resumo técnico (PM / Modo time)' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Gerar resumo com agente' }))
+    await waitFor(() => expect(fn.mock.calls.some(([u, i]) => u === '/api/cards/NAC-42/summarize' && i?.method === 'POST')).toBe(true))
+  })
+
+  it('permite editar título, pessoa e prazo, e trocar para aba Contexto do agente', async () => {
+    const fn = mock({
+      ...base,
+      '/api/cards/NAC-42': detail,
+      '/api/cards/NAC-42/resume': { markdown: '# Retomada\nConteúdo do pacote' },
+      'PATCH /api/cards/NAC-42': {},
+    })
+    wrap(<CardPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar título' }))
+    fireEvent.change(screen.getByLabelText('Editar título do card'), { target: { value: 'Novo título' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(bodies(fn, 'PATCH', '/api/cards/NAC-42')).toContainEqual({ title: 'Novo título' }))
+
+    const pessoa = screen.getByLabelText('Pessoa responsável')
+    fireEvent.change(pessoa, { target: { value: 'Breno' } })
+    fireEvent.blur(pessoa)
+    await waitFor(() => expect(bodies(fn, 'PATCH', '/api/cards/NAC-42')).toContainEqual({ assignee: 'Breno' }))
+
+    fireEvent.change(screen.getByLabelText('Prazo do card'), { target: { value: '2026-12-10' } })
+    await waitFor(() => expect(bodies(fn, 'PATCH', '/api/cards/NAC-42')).toContainEqual({ due_at: '2026-12-10' }))
+
+    // Testa a aba Arquivos e a prévia do pacote de retomada
+    fireEvent.click(screen.getByRole('tab', { name: /Arquivos/ }))
+    expect(await screen.findByText('internal/auth/oauth.go')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Ver o pacote de retomada' }))
+    expect(await screen.findByRole('heading', { name: 'Pacote de retomada (prévia)' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Copiar pacote' })).toBeInTheDocument()
+  })
+  it('mostra o documento de handoff e o painel Continuar sob demanda', async () => {
     mock({ ...base, '/api/cards/NAC-42': detail })
     wrap(<CardPage />)
     expect(await screen.findByRole('heading', { name: 'Onde parei' })).toBeInTheDocument()
     expect(screen.getByText('4 de 5')).toBeInTheDocument()
     expect(screen.getByText('Falta store.Delete')).toBeInTheDocument()
     expect(screen.getByText('Total do card')).toBeInTheDocument()
-    expect(screen.getByText('ao vivo')).toBeInTheDocument()
     expect(screen.getByText('nobre resume NAC-42')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Iniciar Claude Code neste card' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: /Continuar com/ }))
+    expect(await screen.findByRole('button', { name: 'Iniciar Claude Code neste card' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('tab', { name: /Arquivos/ }))
     expect(screen.getByText(/2 arquivos tocados/)).toBeInTheDocument()
     expect(screen.queryByText('a.go')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Ver arquivos tocados' }))
@@ -83,6 +125,7 @@ describe('CardPage', () => {
     const child = { ...sess, id: 's2', parent_session_id: 's1' }
     mock({ ...base, '/api/cards/NAC-42': { ...detail, sessions: [{ ...sess, parent_session_id: '' }, child] } })
     wrap(<CardPage />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Sessões & Contexto/ }))
     expect(await screen.findAllByText('outra janela')).toHaveLength(1)
   })
 
@@ -90,6 +133,7 @@ describe('CardPage', () => {
     const dead = { ...sess, card_id: 1, pid_dead_at: new Date(Date.now() - 4 * 60_000).toISOString() }
     mock({ ...base, '/api/cards/NAC-42': { ...detail, column: 'em_andamento', sessions: [dead], live: null } })
     wrap(<CardPage />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Sessões & Contexto/ }))
     expect(await screen.findByText('processo encerrado há 4 min')).toBeInTheDocument()
     expect(screen.queryByText(/ao vivo/i)).not.toBeInTheDocument()
   })
@@ -234,6 +278,7 @@ describe('ContinuePanel', () => {
     wrap(<CardPage />)
     expect(await screen.findByRole('heading', { name: 'Terminal' })).toBeInTheDocument()
     expect(await screen.findByTestId('tv')).toHaveTextContent('tt1 (somente assistir)') // painel do card nunca toma o PTY
+    fireEvent.click(await screen.findByRole('button', { name: /Continuar com/ }))
     fireEvent.change(await screen.findByLabelText('Abrir em'), { target: { value: 'background' } })
     fireEvent.click(screen.getByRole('button', { name: /Iniciar Claude Code neste card/ }))
     await waitFor(() => expect(bodies(fn, 'POST', '/api/cards/NAC-42/continue')[0]).toMatchObject({ mode: 'background' }))
@@ -245,6 +290,7 @@ describe('ContinuePanel', () => {
     const term = { id: 'tt1', card_key: 'NAC-42', agent: 'claude', origin: 'plataforma', title: '', pid: 1, started_at: '2026-11-05T10:00:00Z', ended_at: null, exit_code: null, cols: 80, rows: 24, clients: 0 }
     mock({ ...base, '/api/cards/NAC-42': detail, '/api/terminals': [term], 'POST /api/cards/NAC-42/continue': { terminal_id: 'tt1' } })
     wrap(<CardPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Continuar com/ }))
     fireEvent.click(await screen.findByRole('button', { name: /Iniciar Claude Code neste card/ }))
     expect(await screen.findByText('Agente iniciado em segundo plano — terminal abaixo.')).toBeInTheDocument()
     await waitFor(() => expect(scroll).toHaveBeenCalled())
@@ -294,6 +340,7 @@ describe('CardPage contexto', () => {
   it('mostra o contexto das sessões vivas do card e recomeça limpo', async () => {
     const fn = mock({ ...base, '/api/cards/NAC-42': detail, '/api/context/live': live('NAC-42'), '/api/sessions/s1/context': ctx, 'POST /api/sessions/s1/restart-clean': { ok: true, terminal_id: 't1' } })
     wrap(<CardPage />)
+    fireEvent.click(await screen.findByRole('tab', { name: /Sessões & Contexto/ }))
     expect(await screen.findByRole('heading', { name: 'Contexto' })).toBeInTheDocument()
     expect(await screen.findByText('Cache aproveitado')).toBeInTheDocument()
     expect(screen.getByText('62% · 620 mil / 1 milhão')).toBeInTheDocument()
@@ -432,7 +479,7 @@ describe('CardPage · âncora (NAC-61)', () => {
     Element.prototype.scrollIntoView = scroll
     mock({ ...base, '/api/cards/NAC-42': { ...detail, live: null } })
     wrap(<CardPage />)
-    await screen.findByRole('heading', { name: 'Continuar com outro agente' })
+    await screen.findByRole('heading', { name: 'Onde parei' })
     expect(scroll).not.toHaveBeenCalled()
   })
 })

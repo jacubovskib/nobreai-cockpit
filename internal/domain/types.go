@@ -74,13 +74,17 @@ type Card struct {
 	ProjectID         int64  `json:"project_id"`
 	Column            Column `json:"column"`
 	// Type, ParentID (card pai, sempre um épico), Priority, Points (nil = sem
-	// estimativa) e Labels classificam o card.
+	// estimativa), Labels, Assignee (pessoa) e DueAt (prazo YYYY-MM-DD) classificam o card.
 	Type      CardType  `json:"type"`
 	ParentID  *int64    `json:"parent_id"`
 	Priority  Priority  `json:"priority"`
 	Points    *float64  `json:"points"`
 	Labels    []string  `json:"labels"`
-	CreatedAt time.Time `json:"created_at"`
+	Assignee    string     `json:"assignee"`
+	DueAt       string     `json:"due_at"`
+	PMSummary   string     `json:"pm_summary,omitempty"`
+	PMSummaryAt *time.Time `json:"pm_summary_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	// ColumnAt é quando o card entrou na coluna atual (nil = sem registro).
 	ColumnAt *time.Time `json:"column_at"`

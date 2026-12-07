@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ControlRoom } from './ControlRoom'
+import { HeaderBar } from '../app/HeaderBar'
 import { CardsList } from './CardsList'
 import { Board } from './Board'
 import type { Overview, CardSummary } from '../api/types'
@@ -47,40 +48,58 @@ function wrap(ui: React.ReactNode, at = '/') {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ControlRoom', () => {
-  it('mostra o alerta stale e a ação Mover para Pausado', async () => {
+  it('mostra o alerta stale na navbar e a ação Mover para Pausado', async () => {
     const fn = mock({ '/api/overview': overview, '/api/settings': { currency: 'USD', brl_rate: 0 }, 'PATCH /api/cards/NAC-38': {} })
-    wrap(<ControlRoom />)
+    wrap(<><HeaderBar /><ControlRoom /></>)
+    expect(await screen.findByText('1 sem sessão viva')).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     expect(await screen.findByText(/NAC-38 está em “Em andamento” sem sessão viva há 12 min/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Mover para Pausado' })).toBeInTheDocument()
-    expect(screen.getByText('1 sem sessão viva')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Mover para Pausado' }))
     await waitFor(() => expect(calls(fn, 'PATCH', '/api/cards/NAC-38')).toEqual([{ column: 'pausado' }]))
   })
 
-  const noCard = {
-    id: 's1', agent: 'claude', project_id: 7, cwd: '/home/x/site', started_at: new Date().toISOString(),
-    usage: total, unpriced: false,
-  }
-  it('criar card desta sessão: attach falha (409), retry só refaz o attach', async () => {
-    let attachN = 0
-    const fn = mock({
-      '/api/overview': { ...overview, alerts: [], no_card: [noCard] },
-      '/api/settings': {},
-      'POST /api/cards': { key: 'NAC-9' },
-      'POST /api/cards/NAC-9/attach': () => (++attachN === 1 ? { status: 409, body: { error: 'NAC-9 já tem uma sessão viva.' } } : {}),
+  it('não exibe sessões sem card no Overview mesmo quando a API retorna no_card', async () => {
+    const noCard = {
+      id: 's1', agent: 'claude', project_id: 7, cwd: '/home/x/site', started_at: new Date().toISOString(),
+      usage: total, unpriced: false,
+    }
+    mock({ '/api/overview': { ...overview, alerts: [], no_card: [noCard] }, '/api/settings': {} })
+    wrap(<ControlRoom />)
+    expect(await screen.findByRole('heading', { name: 'Overview', level: 1 })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Sessões sem card' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Criar card desta sessão' })).not.toBeInTheDocument()
+  })
+
+  it('exibe o resumo do dia anterior com implementados, a continuar e custo por modelo', async () => {
+    const yesterday = {
+      date: '2026-12-04',
+      implemented: [{ key: 'NAC-10', title: 'Login OAuth', column: 'concluido' as const, project_id: 1, cost_usd: 4.5 }],
+      to_continue: [{
+        key: 'NAC-11', title: 'Sync AWS', column: 'pausado' as const, project_id: 1,
+        where_stopped: 'Falta conectar gRPC', tasks_done: 1, tasks_total: 3, todos_open: 2, cost_usd: 1.5,
+      }],
+      by_model: [
+        { model: 'claude-opus-4-6', agent: 'claude', cost_usd: 4.5, input: 100000, output: 50000, cache_write: 0, cache_read: 0 },
+        { model: 'gemini-4-neon', agent: 'agy', cost_usd: 1.5, input: 80000, output: 20000, cache_write: 0, cache_read: 0 },
+      ],
+      cost_usd: 6,
+    }
+    mock({
+      '/api/overview': { ...overview, alerts: [], yesterday },
+      '/api/settings': { currency: 'USD', brl_rate: 0 },
+      '/api/projects': [{ id: 1, name: 'cockpit', path: '/w/cockpit', capture: true }],
     })
     wrap(<ControlRoom />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Criar card desta sessão' }))
-    fireEvent.change(screen.getByLabelText('Título do card'), { target: { value: 'Meu card' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Criar e vincular' }))
-    const alert = (await screen.findByText(/já tem uma sessão viva/)).closest('[role="alert"]')!
-    expect(alert).toHaveTextContent('NAC-9')
-    expect(alert).toHaveTextContent('já tem uma sessão viva')
-    expect(calls(fn, 'POST', '/api/cards')).toEqual([{ title: 'Meu card', project_id: 7 }])
-    fireEvent.click(screen.getByRole('button', { name: 'Vincular ao card criado' }))
-    await waitFor(() => expect(calls(fn, 'POST', '/api/cards/NAC-9/attach')).toHaveLength(2))
-    expect(calls(fn, 'POST', '/api/cards')).toHaveLength(1)
-    expect(calls(fn, 'POST', '/api/cards/NAC-9/attach')[0]).toEqual({ session_id: 's1' })
+    const sec = await screen.findByRole('region', { name: 'Resumo do dia anterior' })
+    expect(within(sec).getByText('Login OAuth')).toBeInTheDocument()
+    expect(within(sec).getByText('Sync AWS')).toBeInTheDocument()
+    expect(within(sec).getByText('Falta conectar gRPC')).toBeInTheDocument()
+    expect(within(sec).getByText('1/3 tarefas')).toBeInTheDocument()
+    expect(within(sec).getByText('2 pendências')).toBeInTheDocument()
+    expect(within(sec).getByText('claude-opus-4-6')).toBeInTheDocument()
+    expect(within(sec).getByText('gemini-4-neon')).toBeInTheDocument()
+    expect(within(sec).getByText('US$ 6,00')).toBeInTheDocument()
   })
 
   it('sessão com processo morto mostra "processo encerrado há N min", não "Ao vivo"', async () => {
@@ -113,13 +132,14 @@ describe('ControlRoom', () => {
     expect(hrefs).toEqual(['/terminals?id=tA', '/terminals?id=tB', '/terminals?id=tC', '/terminals?id=tD'])
   })
 
-  it('limite: texto segue a ação, marcador em warn_pct e "+ sem preço" no uso misto', async () => {
+  it('limite no widget do header: texto segue a ação, marcador em warn_pct e "+ sem preço" no uso misto', async () => {
     const per_agent = [
       { agent: 'claude', spent_usd: 5, daily_usd: 10, pct: 50, warn_pct: 60, action: 'pause', unpriced: true },
       { agent: 'codex', spent_usd: 1, daily_usd: 10, pct: 10, warn_pct: 80, action: 'warn', unpriced: false },
     ]
     mock({ '/api/overview': { ...overview, today: { ...overview.today, per_agent } }, '/api/settings': {} })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Custo hoje × limite diário' }))
     expect(await screen.findByText(/Claude Code: em 100% o agente é bloqueado \(a partir da próxima etapa\)/)).toBeInTheDocument()
     expect(screen.getByText(/Codex: em 100% só avisa/)).toBeInTheDocument()
     expect(screen.queryByText(/a sessão é pausada/)).not.toBeInTheDocument()
@@ -128,32 +148,35 @@ describe('ControlRoom', () => {
     expect(screen.getByText('+ sem preço')).toBeInTheDocument()
   })
 
-  it('gasto de hoje por agente mostra os créditos ao lado, sem somar', async () => {
+  it('gasto de hoje por agente no widget do header abre ao passar o mouse e mostra os créditos ao lado', async () => {
     const per_agent = [
       { agent: 'claude', spent_usd: 5, daily_usd: 10, pct: 50, warn_pct: 80, action: 'warn', unpriced: false, credits: 0 },
       { agent: 'kiro', spent_usd: 0, daily_usd: 0, pct: 0, warn_pct: 0, action: '', unpriced: false, credits: 12.5 },
     ]
     mock({ '/api/overview': { ...overview, today: { ...overview.today, per_agent } }, '/api/settings': {} })
-    wrap(<ControlRoom />)
-    const kiro = (await screen.findByTitle('Kiro: sem limite diário'))
+    wrap(<HeaderBar />)
+    const trigger = await screen.findByRole('button', { name: 'Custo hoje × limite diário' })
+    fireEvent.mouseEnter(trigger.parentElement!)
+    const kiro = await screen.findByTitle('Kiro: sem limite diário')
     expect(kiro).toHaveTextContent('US$ 0,00 · 12,50 créditos / sem limite')
     expect(screen.getByTitle(/^Claude Code:/)).not.toHaveTextContent(/créditos/)
   })
 
-  it('sessão sem card encerrada aparece marcada e permite criar card', async () => {
-    const ended = { ...noCard, id: 's2', ended_at: new Date(Date.now() - 3600_000).toISOString() }
-    mock({ '/api/overview': { ...overview, alerts: [], no_card: [ended] }, '/api/settings': {} })
-    wrap(<ControlRoom />)
-    expect(await screen.findByText('encerrada')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Criar card desta sessão' })).toBeInTheDocument()
-  })
-
-  it('sessão sem card com processo morto aparece como "processo encerrado"', async () => {
-    const dead = { ...noCard, id: 's3', ended_at: null, pid_dead_at: new Date(Date.now() - 5 * 60_000).toISOString() }
-    mock({ '/api/overview': { ...overview, alerts: [], no_card: [dead] }, '/api/settings': {} })
-    wrap(<ControlRoom />)
-    expect(await screen.findByText('processo encerrado')).toBeInTheDocument()
-    expect(screen.queryByText(/\d+ min/)).not.toBeInTheDocument()
+  it('contexto das sessões no widget do header abre ao clicar ou passar o mouse', async () => {
+    mock({
+      '/api/overview': { ...overview, alerts: [] },
+      '/api/settings': {},
+      '/api/context/live': [
+        { id: 's1', card_key: 'NAC-42', card_title: 'Cache', tokens: 120000, window_tokens: 200000, pct: 60, over80: false, rewrite: false, idle_over_ttl: false },
+      ],
+    })
+    wrap(<HeaderBar />)
+    await screen.findByText('1 · 60%')
+    const btn = screen.getByRole('button', { name: 'Contexto das sessões' })
+    fireEvent.click(btn)
+    expect(await screen.findByText('Contexto das sessões vivas')).toBeInTheDocument()
+    expect(screen.getByText('NAC-42')).toBeInTheDocument()
+    expect(screen.getByText('Cache')).toBeInTheDocument()
   })
 
   it('Nova tarefa cria o card com o projeto escolhido', async () => {
@@ -214,11 +237,12 @@ describe('Board', () => {
     expect(within(screen.getByRole('region', { name: 'Concluído' })).queryByText('t-NAC-1')).not.toBeInTheDocument()
   })
 
-  it('filtro por agente esconde cards de outros agentes', async () => {
+  it('filtro por agente via listbox esconde cards de outros agentes', async () => {
     mock({ '/api/cards': cards })
     wrap(<Board />)
     await screen.findByText('t-NAC-1')
-    fireEvent.click(screen.getByRole('button', { name: 'Codex' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filtrar por agente' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Codex' }))
     expect(screen.queryByText('t-NAC-1')).not.toBeInTheDocument()
     expect(screen.getByText('t-NAC-2')).toBeInTheDocument()
   })
@@ -298,26 +322,18 @@ describe('ControlRoom · projeto', () => {
       expect(screen.getAllByText(/^Ao vivo · /)).toHaveLength(2)
     })
   }
-  it('sessão sem card mostra a etiqueta do projeto', async () => {
-    mock({
-      '/api/overview': { ...overview, alerts: [], no_card: [{ id: 's9', agent: 'claude', project_id: 1, cwd: '/w/api', started_at: new Date().toISOString(), usage: total, unpriced: false }] },
-      '/api/settings': {}, '/api/projects': [{ id: 1, name: 'api', path: '/w/api', capture: true }],
-    })
-    wrap(<ControlRoom />, '/')
-    expect(await screen.findByText('api')).toBeInTheDocument()
-  })
-
   const integ = (key: string, action: string, text: string) => ({
     ...overview, alerts: [{ kind: 'integration', card_key: '', agent: 'claude', text, integration: { key, text, action, again: false } }],
   })
 
-  it('integration alert rtk reativa direto', async () => {
+  it('integration alert rtk reativa direto na navbar', async () => {
     const fn = mock({
       '/api/overview': integ('rtk', 'rtk', 'O hook do RTK sumiu do ~/.claude/settings.json.'),
       '/api/settings': {},
       'POST /api/rtk': { output: 'ok', backup: '/b', status: {} },
     })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Reativar' }))
     await waitFor(() => expect(calls(fn, 'POST', '/api/rtk')).toEqual([{ action: 'activate' }]))
   })
@@ -329,7 +345,8 @@ describe('ControlRoom · projeto', () => {
       '/api/agents/claude/install/plan': { changed: ['Stop', 'SessionEnd'], backup: '', messages: [] },
       'POST /api/agents/claude/install': { changed: ['Stop', 'SessionEnd'], backup: '/b', messages: ['Hooks instalados.'] },
     })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Reinstalar' }))
     expect(await screen.findByText('Vai alterar: Stop, SessionEnd. O resto do arquivo não muda.')).toBeInTheDocument()
     expect(calls(fn, 'POST', '/api/agents/claude/install')).toHaveLength(0)
@@ -346,7 +363,8 @@ describe('ControlRoom · projeto', () => {
       '/api/agents/claude/install/plan': { changed: ['skill'], backup: '', messages: [] },
       'POST /api/agents/claude/install': { changed: ['skill'], backup: '', messages: ['Skill instalada.'] },
     })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Reinstalar' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Confirmar' }))
     expect(await screen.findByText('Skill instalada.')).toBeInTheDocument()
@@ -359,7 +377,8 @@ describe('ControlRoom · projeto', () => {
       '/api/settings': {},
       '/api/agents/claude/install/plan': { changed: [], backup: '', messages: [] },
     })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Reinstalar' }))
     expect(await screen.findByText('Nada a alterar.')).toBeInTheDocument()
     expect(screen.queryByText(/Vai alterar/)).not.toBeInTheDocument()
@@ -372,7 +391,8 @@ describe('ControlRoom · projeto', () => {
       'POST /api/agents/claude/statusline': {},
       'POST /api/integration/statusline/ignore': {},
     })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Restaurar a do Cockpit' }))
     await waitFor(() => expect(calls(fn, 'POST', '/api/agents/claude/statusline')).toEqual([{ action: 'install' }]))
     fireEvent.click(screen.getByRole('button', { name: 'Manter a atual' }))
@@ -385,14 +405,16 @@ describe('ControlRoom · projeto', () => {
       '/api/settings': {},
       'POST /api/integration/hooks/ignore': {},
     })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Ignorar' }))
     await waitFor(() => expect(calls(fn, 'POST', '/api/integration/hooks/ignore')).toHaveLength(1))
   })
 
   it('restart alert has no buttons', async () => {
     mock({ '/api/overview': integ('daemon', 'restart', 'O Cockpit foi atualizado; reinicie o daemon (make restart).'), '/api/settings': {} })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     expect(await screen.findByText('make restart')).toHaveClass('mono')
     expect(screen.queryByRole('button', { name: 'Reinstalar' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Ignorar' })).not.toBeInTheDocument()

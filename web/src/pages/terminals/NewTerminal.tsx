@@ -6,12 +6,14 @@ import type { Card, Project } from '../../api/types'
 import { companyOfProject, isProviderAllowed } from '../../app/companyPolicy'
 import { agentInfo } from '../../ui/agents'
 import { FolderPicker } from '../config/FolderPicker'
+import { EFFORT_OPTIONS, modelsForAgent, supportsEffort, type EffortLevel } from './agentModels'
 import { OTHER, cardsForProject, createTerminal } from './newTerminalModel'
 
 export interface NewTerminalProps {
   projects: Project[]
   cards: Card[]
   defaultProjectId: number | null // projeto da aba atual; null em "Todos"
+  initialPreset?: 'cheapest'
   onCreated(terminalId: string): void
   onClose(): void
 }
@@ -39,7 +41,7 @@ const defaultProject = (projects: Project[], id: number | null) =>
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
 const suggestTitle = (t: string) => Array.from(t.replace(CONTROL, ' ')).slice(0, 80).join('')
 
-export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onClose }: NewTerminalProps) {
+export function NewTerminal({ projects, cards, defaultProjectId, initialPreset, onCreated, onClose }: NewTerminalProps) {
   const agentsQ = useAgents()
   const companiesQ = useCompanies(projects.some((p) => p.company_id != null))
   const companies = Array.isArray(companiesQ.data) ? companiesQ.data : []
@@ -60,6 +62,8 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   // "Outra pasta…" sem pasta ainda.
   const [picking, setPicking] = useState(false)
   const [title, setTitle] = useState('')
+  const [model, setModel] = useState(initialPreset === 'cheapest' ? 'cheapest' : '')
+  const [effort, setEffort] = useState<EffortLevel>(initialPreset === 'cheapest' ? 'low' : '')
   // Último título aplicado pelo card: só ele (ou vazio) é trocado ao mudar o card.
   const [suggested, setSuggested] = useState('')
 
@@ -75,11 +79,17 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
   const noDir = !other && !!proj && !proj.path && card === ''
   const valid = agent !== '' && (card !== '' || dir.startsWith('/'))
 
+  const modelOptions = modelsForAgent(agent)
+  const effectiveModel = modelOptions.some((o) => o.value === model) ? model : ''
+  const effectiveEffort = supportsEffort(agent) ? effort : ''
+
   // sending: trava síncrona; isPending só chega no render seguinte e dois
   // envios no mesmo instante virariam dois terminais.
   const sending = useRef(false)
   const start = useMutation({
-    mutationFn: (force: boolean) => createTerminal({ agent, dir, cardKey: card, title, force }),
+    mutationFn: (force: boolean) => createTerminal({
+      agent, dir, cardKey: card, title, force, model: effectiveModel, effort: effectiveEffort,
+    }),
     onSuccess: (id) => onCreated(id),
     onSettled: () => { sending.current = false },
   })
@@ -216,6 +226,24 @@ export function NewTerminal({ projects, cards, defaultProjectId, onCreated, onCl
         )}
         {agent === 'claude' && company?.claude_account && (
           <p style={note}>Conta do Claude: <span className="mono">{company.claude_account}</span></p>
+        )}
+        {(modelOptions.length > 1 || supportsEffort(agent)) && (
+          <div style={{ display: 'grid', gridTemplateColumns: supportsEffort(agent) ? '1fr 1fr' : '1fr', gap: 10 }}>
+            <label style={field}>
+              Modelo
+              <select style={control} value={effectiveModel} onChange={(e) => { setModel(e.target.value); edited() }}>
+                {modelOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </label>
+            {supportsEffort(agent) && (
+              <label style={field}>
+                Esforço
+                <select style={control} value={effectiveEffort} onChange={(e) => { setEffort(e.target.value as EffortLevel); edited() }}>
+                  {EFFORT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
         )}
         {!other && (
           <label style={field}>

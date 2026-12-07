@@ -165,3 +165,17 @@ func (c *Client) Logout(ctx context.Context) error {
 	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/logout", nil, nil)
 	return err
 }
+
+// PendingTriages busca os cards atribuídos ao membro dono do dispositivo que
+// aguardam resumo técnico pelo agente local.
+func (c *Client) PendingTriages(ctx context.Context) ([]syncproto.TriageTask, error) {
+	var out []syncproto.TriageTask
+	_, err := c.do(ctx, http.MethodGet, "/api/sync/v1/triages", nil, &out)
+	return out, err
+}
+
+// UpdateTriage reporta o progresso ou resumo técnico da triagem ao servidor.
+func (c *Client) UpdateTriage(ctx context.Context, triageID int64, upd syncproto.TriageUpdate) error {
+	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/triages/"+strconv.FormatInt(triageID, 10), upd, nil)
+	return err
+}

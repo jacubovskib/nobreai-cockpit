@@ -33,6 +33,8 @@ type Deps struct {
 	StaleAfter time.Duration
 	// Can é a política da camada Scrum; nil vale scrum.Can. Os testes trocam.
 	Can scrum.Policy
+	// ChatRunner executa o agente de terminal do chat de produto; nil vale CLIChatRunner.
+	ChatRunner ChatRunner
 }
 
 const (
@@ -135,6 +137,10 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/markdown/parse", s.member(s.parseMarkdown))
 	mux.HandleFunc("GET /api/device/code/{user_code}", s.member(s.deviceCodeInfo))
 	mux.HandleFunc("POST /api/device/approve", s.member(s.deviceApprove))
+	mux.HandleFunc("POST /api/chat", s.member(s.productChat))
+	mux.HandleFunc("POST /api/chat/dispatch", s.member(s.chatDispatch))
+	mux.HandleFunc("GET /api/triages", s.member(s.listTriages))
+	mux.HandleFunc("POST /api/triages/{id}/seen", s.member(s.markTriageSeen))
 
 	// Dispositivo (nobred): só Authorization: Bearer, nunca cookie.
 	mux.HandleFunc("GET /api/sync/v1/projects", s.device(s.syncProjects))
@@ -142,6 +148,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("PUT /api/sync/v1/cards/{local_id}", s.device(s.syncPush))
 	mux.HandleFunc("POST /api/sync/v1/unlink", s.device(s.syncUnlink))
 	mux.HandleFunc("POST /api/sync/v1/logout", s.device(s.syncLogout))
+	mux.HandleFunc("GET /api/sync/v1/triages", s.device(s.syncTriages))
+	mux.HandleFunc("POST /api/sync/v1/triages/{id}", s.device(s.syncTriageUpdate))
 
 	// Admin.
 	mux.HandleFunc("POST /api/invites", s.admin(s.invite))

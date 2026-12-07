@@ -328,4 +328,46 @@ describe('WorktreeDetailPage', () => {
       expect(screen.getByRole('heading', { level: 1, name: 'Worktrees' })).toBeInTheDocument()
     })
   })
+
+  it('clicar num arquivo alterado carrega e exibe o diff inline', async () => {
+    mockApi({
+      [detailURL]: detail,
+      '/api/settings': {},
+      '/api/worktrees/diff?project=1&path=%2Fw%2Fapi-oauth&file=auth%2Foauth.go': { diff: '@@ -1 +1 @@\n-old\n+new' },
+    })
+    wrap()
+    const fileBtn = await screen.findByRole('button', { name: /auth\/oauth\.go/ })
+    fireEvent.click(fileBtn)
+    expect(await screen.findByText('+new')).toBeInTheDocument()
+    expect(screen.getByText('-old')).toBeInTheDocument()
+  })
+
+  it('mostra revisão mini-PR com conflito, arquivos da branch vs base e commits exclusivos', async () => {
+    const miniPR: WorktreeDetail = {
+      ...detail,
+      git: {
+        ...detail.git!,
+        merge_conflict: true,
+        added_total: 15,
+        removed_total: 4,
+        branch_files: [{ path: 'internal/auth.go', added: 15, removed: 4 }],
+        branch_commits: [{ hash: '1234567890abcdef1234567890abcdef12345678', subject: 'adiciona PKCE', author: 'Breno', at: ago(15) }],
+      },
+    }
+    mockApi({
+      [detailURL]: miniPR,
+      '/api/settings': {},
+      '/api/worktrees/diff?project=1&path=%2Fw%2Fapi-oauth&file=internal%2Fauth.go&scope=branch': { diff: '@@ -1 +1 @@\n+func pkce() {}' },
+    })
+    wrap()
+
+    expect(await screen.findByText('Possível conflito com main')).toBeInTheDocument()
+    expect(screen.getAllByText('+15').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('-4').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('adiciona PKCE')).toBeInTheDocument()
+
+    const branchFileBtn = screen.getByRole('button', { name: /internal\/auth\.go/ })
+    fireEvent.click(branchFileBtn)
+    expect(await screen.findByText('+func pkce() {}')).toBeInTheDocument()
+  })
 })

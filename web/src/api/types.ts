@@ -45,6 +45,10 @@ export interface Card {
   priority: Priority
   points: number | null
   labels: string[]
+  assignee?: string
+  due_at?: string
+  pm_summary?: string
+  pm_summary_at?: string | null
   created_at: string
   updated_at: string
 }
@@ -86,6 +90,14 @@ export interface DomainEvent {
 
 // GET /api/events?kind=prompt
 export interface PromptEvent extends DomainEvent { agent: string; card_key: string }
+
+// GET /api/prompts/history
+export interface PromptHistoryPage {
+  items: PromptEvent[]
+  total: number
+  limit: number
+  offset: number
+}
 
 export interface Decision { id: number; card_id: number; what: string; why: string; session_id: string; at: string }
 export interface EssentialFile { id: number; card_id: number; path: string; lines: string; why: string }
@@ -353,10 +365,47 @@ export interface IntegrationAlert { key: string; text: string; action: Integrati
 // GET /api/config-log
 export interface ConfigLogEntry { id: number; at: string; kind: string; data: Record<string, unknown> }
 
+export interface YesterdayCard {
+  key: string
+  title: string
+  column: Column
+  project_id: number
+  where_stopped?: string
+  tasks_done?: number
+  tasks_total?: number
+  todos_open?: number
+  cost_usd: number
+  credits?: number
+  unpriced?: boolean
+}
+
+export interface ModelSpend {
+  model: string
+  agent: string
+  cost_usd: number
+  credits?: number
+  unpriced?: boolean
+  input: number
+  output: number
+  cache_write: number
+  cache_read: number
+}
+
+export interface YesterdaySummary {
+  date: string
+  implemented: YesterdayCard[]
+  to_continue: YesterdayCard[]
+  by_model: ModelSpend[]
+  cost_usd: number
+  credits?: number
+  cost_unpriced?: boolean
+}
+
 // GET /api/overview
 export interface Overview {
   active: ActiveSession[]
   today: TodayTotals
+  yesterday?: YesterdaySummary
   alerts: Alert[]
   no_card: SessionWithUsage[]
   events: DomainEvent[]
@@ -375,6 +424,17 @@ export interface CardRef { key: string; title: string; column: Column }
 // Sessão no seu worktree: vivas e encerradas nas últimas 24 h. last_activity só nas vivas.
 export interface WorktreeSession extends Session { live: boolean; last_activity: string; card: CardRef | null }
 
+export interface WorktreeGitSummary {
+  dirty: boolean
+  changes: number
+  base?: string
+  ahead: number
+  behind: number
+  merged_in_base: boolean
+  cleanup_reason?: 'duplicate' | 'merged' | 'prunable' | 'idle' | ''
+  duplicate_of?: string
+}
+
 export interface Worktree {
   path: string
   head: string
@@ -391,6 +451,7 @@ export interface Worktree {
   cards: CardRef[]
   // resources: null quando o daemon não mede recursos.
   resources: WorktreeResources | null
+  git_summary?: WorktreeGitSummary | null
 }
 
 // Processo que mais consome; cpu_pct em % de um núcleo (200 = dois núcleos).
@@ -423,6 +484,7 @@ export interface ProjectWorktrees {
 export interface ProcDetail extends ProcUsage { cwd: string }
 export interface FileChange { path: string; code: string }
 export interface GitCommit { hash: string; subject: string; author: string; at: string }
+export interface BranchFileStat { path: string; added: number; removed: number; binary?: boolean }
 export interface GitDetail {
   staged: number
   modified: number
@@ -436,6 +498,12 @@ export interface GitDetail {
   compared: boolean
   ahead: number
   behind: number
+  merged_in_base?: boolean
+  merge_conflict?: boolean
+  branch_files?: BranchFileStat[]
+  branch_commits?: GitCommit[]
+  added_total?: number
+  removed_total?: number
   error: string
 }
 export interface WorktreeSessionDetail extends WorktreeSession { usage: Total; unpriced: boolean }

@@ -6,6 +6,7 @@ export interface TileInputHandle {
   insert(piece: string): void // insere na posição do cursor e foca a barra
   pickPrompt(slug: string): void // mesmo efeito de escolher na lista do #
   focus(): void
+  getText?(): string // texto atual digitado na barra (ex.: pré-preencher "Salvar prompt")
 }
 
 const handles = new Map<string, TileInputHandle>()

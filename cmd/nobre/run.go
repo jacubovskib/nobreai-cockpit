@@ -24,12 +24,15 @@ import (
 )
 
 const (
-	detachKey      = 0x1d // Ctrl+]
-	msgNoPlatform  = "NobreAI Cockpit fora do ar: rodando sem a plataforma"
-	msgDaemonEnded = "O NobreAI Cockpit parou e encerrou a sessão; retome com `claude --continue` no mesmo diretório."
-	msgKilled      = "O agente foi encerrado pela plataforma."
-	runCreateLimit = 5 * time.Second
-	runKillLimit   = 2 * time.Second
+	detachKey            = 0x1d // Ctrl+]
+	msgNoPlatform        = "NobreAI Cockpit fora do ar: rodando sem a plataforma"
+	msgReconnecting      = "NobreAI Cockpit reiniciando; reconectando…"
+	msgDaemonEnded       = "O NobreAI Cockpit parou e encerrou a sessão; retome com `claude --continue` no mesmo diretório."
+	msgKilled            = "O agente foi encerrado pela plataforma."
+	runCreateLimit       = 5 * time.Second
+	runKillLimit         = 2 * time.Second
+	defaultReconnectWait = 15 * time.Second
+	defaultReconnectPoll = 250 * time.Millisecond
 )
 
 // kittyDetach é Ctrl+] no protocolo de teclado do kitty (CSI u), que o agente
@@ -51,14 +54,16 @@ var resumeKeyRe = regexp.MustCompile(`^NAC-[0-9]+$`)
 
 // runDeps são os pontos do terminal local que os testes substituem.
 type runDeps struct {
-	isTTY    func() bool
-	size     func() (cols, rows int)
-	raw      func() (restore func(), err error)
-	winch    func() (<-chan os.Signal, func())
-	signals  func() (<-chan os.Signal, func())
-	environ  func() []string
-	lookPath func(string) (string, error)
-	exec     func(path string, argv []string) error
+	isTTY         func() bool
+	size          func() (cols, rows int)
+	raw           func() (restore func(), err error)
+	winch         func() (<-chan os.Signal, func())
+	signals       func() (<-chan os.Signal, func())
+	environ       func() []string
+	lookPath      func(string) (string, error)
+	exec          func(path string, argv []string) error
+	reconnectWait time.Duration
+	reconnectPoll time.Duration
 }
 
 func defaultRunDeps() *runDeps {
@@ -127,9 +132,47 @@ func (c *cli) safeOut(b []byte) {
 	c.out.Write(b)
 }
 
+type runExitMsg struct {
+	Code      int    `json:"code"`
+	Reason    string `json:"reason"`
+	CardKey   string `json:"card_key"`
+	SessionID string `json:"session_id"`
+}
+
+func (c *cli) createRunTerminal(rd *runDeps, cl *client.Client, agent, dir string, args []string, resumeKey, resumeSessionID string) (string, error) {
+	cols, rows := rd.size()
+	body := map[string]any{
+		"agent":  agent,
+		"dir":    dir,
+		"cols":   cols,
+		"rows":   rows,
+		"origin": "nobre run",
+		"env":    rd.allowedEnv(),
+	}
+	if resumeSessionID != "" {
+		body["resume_session_id"] = resumeSessionID
+	} else {
+		body["args"] = append([]string{}, args...)
+	}
+	if resumeKey != "" {
+		body["resume_key"] = resumeKey
+		body["card_key"] = resumeKey
+	}
+	cctx, cancel := context.WithTimeout(context.Background(), runCreateLimit)
+	defer cancel()
+	var info struct {
+		ID string `json:"id"`
+	}
+	if err := cl.Do(cctx, "POST", "/api/terminals", body, &info); err != nil {
+		return "", err
+	}
+	return info.ID, nil
+}
+
 // runAgent implementa `nobre run <agente> [args...]`: pede um terminal ao
 // daemon e liga o terminal local a ele. Sem TTY (pipes) ou sem daemon, roda o
-// agente direto.
+// agente direto. Se o daemon reiniciar (make update / restart), reconecta
+// automaticamente retomando a conversa e o card.
 func (c *cli) runAgent(args []string) (code int) {
 	if len(args) == 0 {
 		fmt.Fprintln(c.err, "uso: nobre run <agente> [args...]")
@@ -145,27 +188,113 @@ func (c *cli) runAgent(args []string) (code int) {
 		fmt.Fprintln(c.err, err)
 		return 1
 	}
-	cols, rows := rd.size()
-	body := map[string]any{"agent": agent, "dir": dir, "args": append([]string{}, rest...),
-		"cols": cols, "rows": rows, "origin": "nobre run", "env": rd.allowedEnv()}
+	resumeKey := ""
 	if k := c.getenv("NOBRE_RESUME"); k != "" {
 		if resumeKeyRe.MatchString(k) {
-			body["resume_key"] = k
+			resumeKey = k
 		} else {
 			fmt.Fprintf(c.err, "NOBRE_RESUME inválido (%q), ignorando\n", k)
 		}
 	}
 	cl := c.client()
-	cctx, cancel := context.WithTimeout(context.Background(), runCreateLimit)
-	var info struct {
-		ID string `json:"id"`
-	}
-	err = cl.Do(cctx, "POST", "/api/terminals", body, &info)
-	cancel()
+	termID, err := c.createRunTerminal(rd, cl, agent, dir, rest, resumeKey, "")
 	if err != nil {
 		return c.runDirect(rd, agent, rest, platformWarning(err))
 	}
-	termPath := "/api/terminals/" + url.PathEscape(info.ID)
+
+	winch, stopWinch := rd.winch()
+	defer stopWinch()
+	sigs, stopSigs := rd.signals()
+	defer stopSigs()
+
+	// Um único leitor de stdin para toda a vida do processo (sobrevive a reconexões).
+	stdinCh := make(chan []byte)
+	go func() {
+		defer close(stdinCh)
+		buf := make([]byte, 4096)
+		for {
+			n, err := c.in.Read(buf)
+			if n > 0 {
+				cp := append([]byte(nil), buf[:n]...)
+				stdinCh <- cp
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	curArgs := rest
+	resumeSessionID := ""
+	first := true
+	for {
+		exitCode, daemonExit, dialErr := c.attachRunTerminal(rd, cl, termID, stdinCh, winch, sigs)
+		if dialErr != nil {
+			if first {
+				return c.runDirect(rd, agent, rest, refusedWarning(dialErr.Error()))
+			}
+			fmt.Fprintf(c.err, "\n%s\n", msgDaemonEnded)
+			return 1
+		}
+		first = false
+		if daemonExit == nil {
+			return exitCode
+		}
+		if daemonExit.CardKey != "" {
+			resumeKey = daemonExit.CardKey
+		}
+		if daemonExit.SessionID != "" {
+			resumeSessionID = daemonExit.SessionID
+			curArgs = nil
+		}
+		fmt.Fprintf(c.err, "\n%s\n", msgReconnecting)
+		nextID, sigCode, ok := c.waitReconnect(rd, cl, agent, dir, curArgs, resumeKey, resumeSessionID, sigs)
+		if sigCode != 0 {
+			return sigCode
+		}
+		if !ok {
+			fmt.Fprintf(c.err, "\n%s\n", msgDaemonEnded)
+			return daemonExit.Code
+		}
+		termID = nextID
+	}
+}
+
+func (c *cli) waitReconnect(rd *runDeps, cl *client.Client, agent, dir string, args []string, resumeKey, resumeSessionID string, sigs <-chan os.Signal) (termID string, sigCode int, ok bool) {
+	wait := rd.reconnectWait
+	if wait <= 0 {
+		wait = defaultReconnectWait
+	}
+	poll := rd.reconnectPoll
+	if poll <= 0 {
+		poll = defaultReconnectPoll
+	}
+	deadline := time.Now().Add(wait)
+	// Breve espera inicial para o daemon antigo encerrar antes da primeira tentativa.
+	timer := time.NewTimer(poll)
+	defer timer.Stop()
+	for {
+		select {
+		case sig := <-sigs:
+			n := 1
+			if ss, ok := sig.(syscall.Signal); ok {
+				n = int(ss)
+			}
+			return "", 128 + n, false
+		case <-timer.C:
+		}
+		if id, err := c.createRunTerminal(rd, cl, agent, dir, args, resumeKey, resumeSessionID); err == nil {
+			return id, 0, true
+		}
+		if time.Now().After(deadline) {
+			return "", 0, false
+		}
+		timer.Reset(poll)
+	}
+}
+
+func (c *cli) attachRunTerminal(rd *runDeps, cl *client.Client, termID string, stdinCh <-chan []byte, winch, sigs <-chan os.Signal) (code int, daemonExit *runExitMsg, dialErr error) {
+	termPath := "/api/terminals/" + url.PathEscape(termID)
 	killAgent := func(limit time.Duration) error {
 		dctx, dcancel := context.WithTimeout(context.Background(), limit)
 		defer dcancel()
@@ -174,13 +303,13 @@ func (c *cli) runAgent(args []string) (code int) {
 
 	wctx, wcancel := context.WithCancel(context.Background())
 	defer wcancel()
-	conn, _, err := websocket.Dial(wctx, "ws://"+c.addr()+termPath+"/ws", nil)
+	conn, _, err := websocket.Dial(wctx, "ws://"+c.addr()+termPath+"/ws?cli=1", nil)
 	if err != nil {
 		// Terminal criado mas sem conexão: desfaz para não deixar um agente órfão.
 		if derr := killAgent(runCreateLimit); derr != nil {
-			fmt.Fprintf(c.err, "não consegui desfazer o terminal %s: %v\n", info.ID, derr)
+			fmt.Fprintf(c.err, "não consegui desfazer o terminal %s: %v\n", termID, derr)
 		}
-		return c.runDirect(rd, agent, rest, refusedWarning(err.Error()))
+		return 1, nil, err
 	}
 	defer conn.CloseNow()
 	conn.SetReadLimit(1 << 20)
@@ -209,6 +338,7 @@ func (c *cli) runAgent(args []string) (code int) {
 			leave(true)
 			fmt.Fprintf(c.err, "erro inesperado no nobre run: %v\n", r)
 			code = 1
+			daemonExit = nil
 		}
 	}()
 
@@ -219,11 +349,7 @@ func (c *cli) runAgent(args []string) (code int) {
 			fatal <- r
 		}
 	}
-	type exitMsg struct {
-		Code   int    `json:"code"`
-		Reason string `json:"reason"`
-	}
-	exited := make(chan exitMsg, 1)
+	exited := make(chan runExitMsg, 1)
 	readDone := make(chan struct{})
 	go func() { // saída do agente -> stdout
 		defer close(readDone)
@@ -239,48 +365,18 @@ func (c *cli) runAgent(args []string) (code int) {
 			}
 			var m struct {
 				Type string `json:"type"`
-				exitMsg
+				runExitMsg
 			}
 			if json.Unmarshal(data, &m) == nil && m.Type == "exit" {
 				select {
-				case exited <- m.exitMsg:
+				case exited <- m.runExitMsg:
 				default:
 				}
 			}
 		}
 	}()
 
-	detach := make(chan struct{})
-	go func() { // stdin -> agente; Ctrl+] solta o terminal local
-		defer guard()
-		buf := make([]byte, 4096)
-		for {
-			n, err := c.in.Read(buf)
-			if n > 0 {
-				data := buf[:n]
-				if i := detachIndex(data); i >= 0 {
-					if i > 0 {
-						conn.Write(wctx, websocket.MessageBinary, data[:i])
-					}
-					close(detach)
-					return
-				}
-				if conn.Write(wctx, websocket.MessageBinary, data) != nil {
-					return
-				}
-			}
-			if err != nil {
-				return
-			}
-		}
-	}()
-
-	winch, stopWinch := rd.winch()
-	defer stopWinch()
-	sigs, stopSigs := rd.signals()
-	defer stopSigs()
-
-	detachedMsg := fmt.Sprintf("desconectado; o agente segue na plataforma: http://%s/terminals?id=%s", c.addr(), url.QueryEscape(info.ID))
+	detachedMsg := fmt.Sprintf("desconectado; o agente segue na plataforma: http://%s/terminals?id=%s", c.addr(), url.QueryEscape(termID))
 	// hangUp corta a conexão e espera o leitor parar: depois dela nenhum byte
 	// do agente chega ao stdout, então o reset de leave fica por último.
 	hangUp := func() {
@@ -289,18 +385,29 @@ func (c *cli) runAgent(args []string) (code int) {
 		<-readDone
 	}
 
+	inCh := stdinCh
 	for {
 		select {
+		case data, open := <-inCh:
+			if !open {
+				inCh = nil
+				continue
+			}
+			if i := detachIndex(data); i >= 0 {
+				if i > 0 {
+					conn.Write(wctx, websocket.MessageBinary, data[:i])
+				}
+				hangUp()
+				leave(true)
+				fmt.Fprintf(c.err, "\n%s\n", detachedMsg)
+				return 0, nil, nil
+			}
+			_ = conn.Write(wctx, websocket.MessageBinary, data)
 		case <-winch:
 			if w, h := rd.size(); w > 0 && h > 0 {
 				m, _ := json.Marshal(map[string]any{"type": "resize", "cols": w, "rows": h})
 				conn.Write(wctx, websocket.MessageText, m)
 			}
-		case <-detach: // Ctrl+]: solta só o terminal local; o agente segue
-			hangUp()
-			leave(true)
-			fmt.Fprintf(c.err, "\n%s\n", detachedMsg)
-			return 0
 		case sig := <-sigs:
 			// Janela fechada (SIGHUP), kill (SIGTERM) ou SIGINT/SIGQUIT de fora
 			// (no modo raw o Ctrl+C vai como tecla): o agente morre junto.
@@ -312,19 +419,19 @@ func (c *cli) runAgent(args []string) (code int) {
 			hangUp()
 			leave(true)
 			if kerr != nil {
-				fmt.Fprintf(c.err, "\nnão consegui encerrar o agente (%v); ele segue na plataforma: http://%s/terminals?id=%s\n", kerr, c.addr(), url.QueryEscape(info.ID))
+				fmt.Fprintf(c.err, "\nnão consegui encerrar o agente (%v); ele segue na plataforma: http://%s/terminals?id=%s\n", kerr, c.addr(), url.QueryEscape(termID))
 			}
-			return 128 + n
+			return 128 + n, nil, nil
 		case r := <-fatal:
 			fmt.Fprintf(c.err, "\nerro inesperado no nobre run: %v\n", r)
 			conn.CloseNow()
 			wcancel()
-			return 1
+			return 1, nil, nil
 		case <-readDone:
 			select {
 			case r := <-fatal:
 				fmt.Fprintf(c.err, "\nerro inesperado no nobre run: %v\n", r)
-				return 1
+				return 1, nil, nil
 			default:
 			}
 			select {
@@ -334,18 +441,18 @@ func (c *cli) runAgent(args []string) (code int) {
 				leave(m.Code >= 128 || m.Reason != pty.EndAgent)
 				switch m.Reason {
 				case pty.EndDaemon:
-					fmt.Fprintf(c.err, "\n%s\n", msgDaemonEnded)
+					return m.Code, &m, nil
 				case pty.EndKilled:
 					fmt.Fprintf(c.err, "\n%s\n", msgKilled)
 				}
-				return m.Code
+				return m.Code, nil, nil
 			default:
 			}
 			// Fechou sem mensagem de fim (cliente lento, queda da conexão): o
 			// agente segue no daemon.
 			leave(true)
 			fmt.Fprintf(c.err, "\n%s\n", detachedMsg)
-			return 1
+			return 1, nil, nil
 		}
 	}
 }

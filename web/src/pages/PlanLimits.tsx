@@ -9,7 +9,15 @@ import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
 import { btn, panel } from './card/shared'
 
-const h2 = { fontSize: 15, fontWeight: 600 } as const
+const h2 = { fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em' } as const
+const providerCard: React.CSSProperties = {
+  display: 'flex', flexDirection: 'column', gap: 12, padding: '14px 16px', borderRadius: 10,
+  background: '#0F1116', border: '1px solid #1E222C', minWidth: 0,
+}
+const pill: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '2px 8px', borderRadius: 999,
+  background: 'var(--bg)', border: '1px solid var(--border)', fontSize: 11.5, color: 'var(--text-2)',
+}
 const WEEKDAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb']
 const pad = (n: number) => String(n).padStart(2, '0')
 
@@ -74,23 +82,26 @@ function WindowRow({ name, label, w, history, warn, now, weekday, color = 'var(-
       <>
         <div
           role="meter" aria-label={`${label}: ${pct(w.used_pct)} usado`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(w.used_pct)}
-          style={{ position: 'relative', height: 8, borderRadius: 4, background: 'var(--border)' }}
+          style={{ position: 'relative', height: 10, borderRadius: 5, background: 'var(--border)' }}
         >
-          <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 4, width: `${Math.min(w.used_pct, 100)}%`, background: color, boxShadow: over ? '0 0 0 2px #FAB219' : undefined }} />
-          <div data-testid={`plan-warn-marker-${testPrefix}${name}`} aria-hidden="true" style={{ position: 'absolute', left: `${warn}%`, top: -3, width: 2, height: 14, background: '#6B7280' }} />
+          <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, borderRadius: 5, width: `${Math.min(w.used_pct, 100)}%`, background: color, boxShadow: over ? '0 0 0 2px #FAB219' : undefined }} />
+          <div data-testid={`plan-warn-marker-${testPrefix}${name}`} aria-hidden="true" style={{ position: 'absolute', left: `${warn}%`, top: -3, width: 2, height: 16, background: '#6B7280' }} />
         </div>
-        <span style={sub}>
+        <span style={{ ...sub, fontSize: 12.5 }}>
           {resetCopy} · atualizado há {duration(now - new Date(w.received_at).getTime())}
         </span>
       </>
     )
   }
+  const pctColor = w && !expired ? (w.used_pct >= 95 ? 'var(--err)' : w.used_pct >= warn ? 'var(--warn)' : 'var(--text)') : undefined
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, gap: 8 }}>
-        <span>{label}</span>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', fontSize: 13, gap: 8 }}>
+        <span style={{ fontWeight: 500, color: 'var(--text)' }}>{label}</span>
         {w && !expired && (
-          <strong style={{ fontWeight: 600 }}>{pct(w.used_pct)}{w.used_pct >= warn && <span style={{ color: 'var(--warn)', fontWeight: 400 }}> · aviso</span>}</strong>
+          <strong style={{ fontSize: 17, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: pctColor }}>
+            {pct(w.used_pct)}{w.used_pct >= warn && <span style={{ fontSize: 12, color: 'var(--warn)', fontWeight: 500 }}> · aviso</span>}
+          </strong>
         )}
       </div>
       {body}
@@ -146,9 +157,9 @@ export function PlanLimits() {
     if (accounts.length === 1 && anyClaudeData) {
       const a = accounts[0]
       blocks.push(
-        <div key="claude-single" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div key="claude-single" style={providerCard}>
           {showClaudeHeading && (
-            <strong style={{ fontSize: 13, fontWeight: 600 }}>
+            <strong style={{ fontSize: 13.5, fontWeight: 600 }}>
               <AgentSwatch agent="claude" />{a.name ? <span style={{ fontWeight: 400, color: 'var(--text-2)' }}> · {a.name}</span> : null}
             </strong>
           )}
@@ -159,12 +170,9 @@ export function PlanLimits() {
     } else if (accounts.length > 1) {
       accounts.forEach((a, i) => {
         blocks.push(
-          <div
-            key={`claude-${a.name || i}`}
-            style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: blocks.length > 0 ? 12 : 0, borderTop: blocks.length > 0 ? '1px solid var(--border)' : undefined }}
-          >
+          <div key={`claude-${a.name || i}`} style={providerCard}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-              <strong style={{ fontSize: 13, fontWeight: 600 }}>
+              <strong style={{ fontSize: 13.5, fontWeight: 600 }}>
                 {showClaudeHeading && <><AgentSwatch agent="claude" /> · </>}
                 {a.name || 'padrão'}{a.default && a.name ? <span style={{ fontWeight: 400, color: 'var(--text-2)' }}> (padrão)</span> : null}
               </strong>
@@ -187,12 +195,9 @@ export function PlanLimits() {
       const color = p.agent === 'agy' ? 'var(--agy)' : info.color
       const prefix = `${p.agent}-${i}-`
       blocks.push(
-        <div
-          key={`prov-${p.agent}-${p.group || i}`}
-          style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: blocks.length > 0 ? 12 : 0, borderTop: blocks.length > 0 ? '1px solid var(--border)' : undefined }}
-        >
+        <div key={`prov-${p.agent}-${p.group || i}`} style={providerCard}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-            <strong style={{ fontSize: 13, fontWeight: 600 }}>
+            <strong style={{ fontSize: 13.5, fontWeight: 600 }}>
               <AgentSwatch agent={p.agent} />{p.group ? <span style={{ fontWeight: 400, color: 'var(--text-2)' }}> · {p.group}</span> : null}
             </strong>
           </div>
@@ -203,18 +208,22 @@ export function PlanLimits() {
     })
     body = (
       <>
-        {blocks}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: 14 }}>
+          {blocks}
+        </div>
         <p style={{ margin: 0, fontSize: 12, color: 'var(--text-2)' }}>Marcador cinza = aviso em {data.warn_pct}%.</p>
       </>
     )
   }
 
   return (
-    <section id="plano-limites" aria-labelledby="plano-t" style={{ ...panel, gap: 14 }}>
+    <section id="plano-limites" aria-labelledby="plano-t" style={{ ...panel, gap: 14, padding: 20, borderColor: '#2C3344' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <h2 id="plano-t" style={h2}>Limites do plano</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <h2 id="plano-t" style={h2}>Limites do plano</h2>
+          {singleName && !showClaudeHeading && <span style={pill}>conta {singleName}</span>}
+        </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {singleName && !showClaudeHeading && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>conta {singleName}</span>}
           {data?.refreshable && (
             <button
               type="button"

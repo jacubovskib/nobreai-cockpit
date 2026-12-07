@@ -206,9 +206,14 @@ describe('Prompts', () => {
   const prompt = { id: 1, name: 'Retomar', slug: 'retomar', tag: 'Retomada', description: 'd', body: 'Oi {{card.id}} {{xx}}', agents: ['claude'], project_id: null, is_default_handoff: false, uses: 2, last_used_at: null }
   const routes = {
     '/api/prompts': [prompt], '/api/projects': [], '/api/cards': [{ key: 'NAC-1', title: 'T', id: 1 }],
-    '/api/events?kind=prompt&limit=50': [{ id: 9, session_id: 's', card_id: 1, kind: 'prompt', data: { text: 'faz isso' }, at: new Date().toISOString(), agent: 'codex', card_key: 'NAC-1' }],
+    '/api/prompts/history?limit=20&offset=0': {
+      items: [{ id: 9, session_id: 's', card_id: 1, kind: 'prompt', data: { text: 'faz isso' }, at: new Date().toISOString(), agent: 'codex', card_key: 'NAC-1' }],
+      total: 1,
+      limit: 20,
+      offset: 0,
+    },
     'POST /api/prompts/render': { status: 422, body: { error: 'variáveis desconhecidas: xx', unknown: ['xx'] } },
-    'POST /api/prompts': { ...prompt, slug: 'faz-isso' },
+    'POST /api/prompts': { ...prompt, slug: 'faz-isso', name: 'faz isso', body: 'faz isso' },
   }
 
   it('prévia com variável desconhecida mostra o erro 422', async () => {
@@ -227,10 +232,12 @@ describe('Prompts', () => {
     expect(await screen.findByText(/No Continuar, \{\{card\.pacote\}\} fica vazio/)).toBeInTheDocument()
   })
 
-  it('"Salvar como prompt" abre o editor com o texto capturado e cria', async () => {
+  it('"Salvar como prompt" abre o editor no drawer inferior com o texto capturado e cria', async () => {
     const fn = mock(routes)
     wrap(<Prompts />)
+    fireEvent.click(screen.getByRole('tab', { name: /Histórico/ }))
     fireEvent.click(await screen.findByRole('button', { name: /Salvar como prompt/ }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
     expect(screen.getByLabelText('Texto')).toHaveValue('faz isso')
     expect(screen.getByLabelText('Atalho no CLI')).toHaveValue('faz-isso')
     fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
@@ -245,7 +252,7 @@ describe('Prompts · projeto', () => {
   const routes = {
     '/api/prompts': [mk(1, 'Global', null), mk(2, 'DoApi', 1), mk(3, 'DoWeb', 2)],
     '/api/projects': [{ id: 1, name: 'api', path: '/w/api', capture: true }, { id: 2, name: 'web', path: '/w/web', capture: true }],
-    '/api/cards': [], '/api/events?kind=prompt&limit=50': [],
+    '/api/cards': [],
   }
   it('com ?projeto=1 mostra o global e o do projeto, não o de outro', async () => {
     mock(routes)

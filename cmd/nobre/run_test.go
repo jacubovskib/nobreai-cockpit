@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"io"
 	"net/http"
@@ -114,6 +115,8 @@ func newHarness(t *testing.T, addr string, in io.Reader, tty bool, env map[strin
 				h.execPath, h.execArgv = p, a
 				return nil
 			},
+			reconnectWait: 120 * time.Millisecond,
+			reconnectPoll: 20 * time.Millisecond,
 		}}
 	t.Setenv("NOBRE_AGENT_PID", "77")
 	return h
@@ -473,5 +476,83 @@ func TestRunNeedsAgent(t *testing.T) {
 	h := newHarness(t, "127.0.0.1:1", strings.NewReader(""), false, nil)
 	if code := h.c.run([]string{"run"}); code != 2 {
 		t.Fatalf("code = %d", code)
+	}
+}
+
+func TestRunReconnectsAfterDaemonRestart(t *testing.T) {
+	var mu sync.Mutex
+	var posts []map[string]any
+	var cliFlags []string
+	attempt := 0
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/api/terminals" {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Errorf("decode POST: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			attempt++
+			cur := attempt
+			posts = append(posts, body)
+			mu.Unlock()
+			if cur == 2 {
+				// Simula daemon ainda reiniciando na primeira tentativa de reconexão.
+				w.WriteHeader(http.StatusServiceUnavailable)
+				w.Write([]byte(`{"error":"reiniciando"}`))
+				return
+			}
+			id := "t-1"
+			if cur >= 3 {
+				id = "t-2"
+			}
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"id":"` + id + `"}`))
+			return
+		}
+		mu.Lock()
+		cliFlags = append(cliFlags, r.URL.Query().Get("cli"))
+		mu.Unlock()
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		if strings.Contains(r.URL.Path, "t-1") {
+			c.Write(r.Context(), websocket.MessageBinary, []byte("antes"))
+			c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"exit","code":143,"reason":"daemon","card_key":"NAC-42","session_id":"sess-abc"}`))
+			return
+		}
+		c.Write(r.Context(), websocket.MessageBinary, []byte("depois"))
+		c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"exit","code":0,"reason":"agent"}`))
+	})
+	h := newHarness(t, addr, strings.NewReader(""), true, nil)
+	h.c.rd.reconnectWait = 2 * time.Second
+	h.c.rd.reconnectPoll = 15 * time.Millisecond
+	code := h.c.run([]string{"run", "claude", "--old-arg"})
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%q out=%q", code, h.err.String(), h.out.String())
+	}
+	if !strings.Contains(h.out.String(), "antes") || !strings.Contains(h.out.String(), "depois") {
+		t.Fatalf("saída = %q", h.out.String())
+	}
+	if !strings.Contains(h.err.String(), msgReconnecting) {
+		t.Fatalf("stderr = %q", h.err.String())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(posts) < 3 {
+		t.Fatalf("esperava ao menos 3 POSTs (inicial + falha + reconexão), tive %d", len(posts))
+	}
+	reconn := posts[len(posts)-1]
+	if reconn["resume_key"] != "NAC-42" || reconn["card_key"] != "NAC-42" || reconn["resume_session_id"] != "sess-abc" {
+		t.Fatalf("POST de reconexão = %#v", reconn)
+	}
+	if _, hasArgs := reconn["args"]; hasArgs {
+		t.Fatalf("com resume_session_id não deve repassar args antigos: %#v", reconn["args"])
+	}
+	if len(cliFlags) != 2 || cliFlags[0] != "1" || cliFlags[1] != "1" {
+		t.Fatalf("ws ?cli=1 esperado nas duas conexões: %v", cliFlags)
 	}
 }

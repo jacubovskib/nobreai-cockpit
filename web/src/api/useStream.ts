@@ -21,7 +21,8 @@ const KIND_KEYS: Record<string, string[]> = {
   // 'rtk': o hook pode ter saído do settings.json fora do Cockpit.
   integration: ['overview', 'config-log', 'agents', 'rtk'],
   config_log: ['config-log'],
-  team: ['team'],
+  team: ['team', 'team-notifications'],
+  notifications: ['team-notifications'],
   knowledge: ['knowledge'],
   accounts: ['accounts', 'plan', 'overview'],
   companies: ['companies', 'projects', 'overview', 'plan'],

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { teamFetch } from './api'
-import { useMe, useSettings, useSprintBoard, useTeamStatus } from './queries'
+import { useMarkTriageSeen, useMe, useSettings, useSprintBoard, useTeamStatus, useTriages } from './queries'
 import { Admin } from './pages/Admin'
 import { AcceptInvite } from './pages/AcceptInvite'
 import { Backlog } from './pages/Backlog'
@@ -11,6 +11,7 @@ import { CardPage } from './pages/CardPage'
 import { Device } from './pages/Device'
 import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
+import { ProductChat } from './pages/ProductChat'
 import { ResetPassword } from './pages/ResetPassword'
 import { Sprint } from './pages/Sprint'
 import { Story } from './pages/Story'
@@ -22,6 +23,8 @@ function Shell() {
   const me = useMe()
   const settings = useSettings()
   const ts = useTeamStatus()
+  const triages = useTriages()
+  const markSeen = useMarkTriageSeen()
   const nav = useNavigate()
   const qc = useQueryClient()
   const [logoutError, setLogoutError] = useState('')
@@ -40,6 +43,7 @@ function Shell() {
   if (me.isPending) return <p style={{ padding: 24, color: 'var(--text-2)' }}>Carregando…</p>
   if (me.isError) return <p role="alert" style={{ padding: 24, color: 'var(--err)' }}>Não foi possível entrar. <Link to="/login">Ir para o login</Link></p>
   const link = ({ isActive }: { isActive: boolean }) => (isActive ? 'active' : undefined)
+  const unreadTriages = (triages.data ?? []).filter((t) => (t.status === 'done' || t.status === 'error') && !t.seen_by_product_at)
   return (
     <div className="team-shell">
       <aside className="team-sidebar">
@@ -53,6 +57,9 @@ function Shell() {
             <span style={secao}>Produto</span>
             <NavLink to="/sprint" className={link}>Sprint ativo</NavLink>
             <NavLink to="/backlog" className={link}>Backlog</NavLink>
+            <NavLink to="/chat" className={link}>
+              Assistente{unreadTriages.length > 0 ? ` (${unreadTriages.length})` : ''}
+            </NavLink>
             {(pode(me.data, 'editar_backlog') || pode(me.data, 'editar_epico')) && <NavLink to="/novo" className={link}>Nova história</NavLink>}
           </div>
           <div className="team-section">
@@ -72,7 +79,41 @@ function Shell() {
           {ts.isSuccess && <span className="team-count">{ts.data.members} membros · {ts.data.devices_synced} nobred sincronizados</span>}
         </div>
       </aside>
-      <main className="main team-content"><Outlet /></main>
+      <main className="main team-content">
+        {unreadTriages.length > 0 && (
+          <div role="status" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {unreadTriages.map((t) => (
+              <div
+                key={t.id}
+                style={{
+                  padding: '12px 14px',
+                  borderRadius: 10,
+                  border: t.status === 'done' ? '1px solid var(--ok)' : '1px solid var(--err)',
+                  background: 'var(--surface)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong>
+                    {t.status === 'done'
+                      ? `Resumo do agente de ${t.assignee_name} para ${t.card_key} (${t.card_title})`
+                      : `Erro no agente de ${t.assignee_name} para ${t.card_key}`}
+                  </strong>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <Link to={`/historia/${t.card_key}`} style={{ fontSize: 13 }}>Abrir história</Link>
+                    <button type="button" style={btn} onClick={() => markSeen.mutate(t.id)}>Dispensar</button>
+                  </div>
+                </div>
+                {t.summary && <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.45 }}>{t.summary}</div>}
+                {t.error && <div style={{ fontSize: 13, color: 'var(--err)' }}>{t.error}</div>}
+              </div>
+            ))}
+          </div>
+        )}
+        <Outlet />
+      </main>
     </div>
   )
 }
@@ -105,6 +146,7 @@ export function App() {
         <Route path="/agentes" element={<Board />} />
         <Route path="/sprint" element={<Sprint />} />
         <Route path="/backlog" element={<Backlog />} />
+        <Route path="/chat" element={<ProductChat />} />
         <Route path="/card/:key" element={<CardPage />} />
         <Route path="/historia/:key" element={<Story />} />
         <Route path="/dispositivo" element={<Device />} />
