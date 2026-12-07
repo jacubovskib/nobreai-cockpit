@@ -16,6 +16,10 @@ import (
 )
 
 const (
+	// autoWherePrefix abre o "Onde parei" que a troca grava sozinha; autoWhereLast
+	// separa nele a última nota do card.
+	autoWherePrefix = "Troca de conta por limite"
+	autoWhereLast   = "Última nota: "
 	// switchIdle é quanto tempo sem eventos faz uma sessão contar como parada:
 	// a troca dela roda sem esperar o fim do turno.
 	switchIdle         = 60 * time.Second
@@ -128,7 +132,7 @@ func (s *server) offerSwitch(sess domain.Session, accountKey string, rd domain.P
 	platform := false
 	if s.deps.Terminals != nil && sess.PID > 0 {
 		for _, t := range s.deps.Terminals.List() {
-			if t.PID == sess.PID {
+			if t.PID == sess.PID && t.EndedAt == nil {
 				platform = true
 				break
 			}
@@ -150,11 +154,7 @@ func (s *server) switchAlerts() []Alert {
 		if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld {
 			continue
 		}
-		win := "5h"
-		if sw.Window == domain.PlanSevenDay {
-			win = "7d"
-		}
-		head := fmt.Sprintf("Conta %s em %.0f%% do limite de %s: ", sw.From, sw.Pct, win)
+		head := fmt.Sprintf("Conta %s em %.0f%% do limite %s: ", sw.From, sw.Pct, switchWindowText(sw.Window))
 		text := head + fmt.Sprintf("reabra %s na plataforma para seguir na conta %s.", sw.CardKey, sw.To)
 		if sw.Platform {
 			text = head + fmt.Sprintf("%s reabre na conta %s ao fim do turno.", sw.CardKey, sw.To)
@@ -162,6 +162,15 @@ func (s *server) switchAlerts() []Alert {
 		out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: "claude", Account: sw.From, Text: text})
 	}
 	return out
+}
+
+// switchWindowText é a janela da troca como a faixa e o pedido de handoff
+// dizem: "de 5h" ou "semanal".
+func switchWindowText(window string) string {
+	if window == domain.PlanSevenDay {
+		return "semanal"
+	}
+	return "de 5h"
 }
 
 // reopenSwitch: POST /api/account-switches/{session}/reopen faz a troca de uma
@@ -282,25 +291,19 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, applied *bool)
 		!(oldTerm != "" && code == http.StatusConflict && msg == pty.ErrTooMany.Error()) {
 		return "", code, msg
 	}
-	win := "5h"
-	if sw.Window == domain.PlanSevenDay {
-		win = "7d"
-	}
+	winText := switchWindowText(sw.Window)
+	win := strings.TrimPrefix(winText, "de ") // "5h" | "semanal"
 	pct := int(math.Round(sw.Pct))
 	now := s.now()
 	if s.needsAutoWhereStopped(sess, c) {
-		last := strings.TrimRight(strings.TrimSpace(c.WhereStopped), ".")
-		if last == "" {
-			last = "nenhuma"
-		}
-		text := fmt.Sprintf("Troca de conta por limite (%s → %s, %s em %d%%). Última nota: %s.", sw.From, to, win, pct, last)
+		text := fmt.Sprintf("%s (%s → %s, %s em %d%%). %s%s.", autoWherePrefix, sw.From, to, win, pct, autoWhereLast, lastNote(c.WhereStopped))
 		if err := s.st.SetWhereStopped(c.ID, text, now); err != nil {
 			log.Printf("troca de conta de %s: gravar onde parei: %v", c.Key, err)
 		}
 	}
 	// A nota vai antes de desligar: o evento acha o card pela sessão.
 	s.recordEvent(sess.ID, domain.EvNote, map[string]any{
-		"text": fmt.Sprintf("Conta trocada de %s para %s (limite de %s em %d%%).", sw.From, to, win, pct)})
+		"text": fmt.Sprintf("Conta trocada de %s para %s (limite %s em %d%%).", sw.From, to, winText, pct)})
 	if err := s.st.DetachSessionCard(sess.ID); err != nil {
 		s.publish("cards")
 		return "", http.StatusInternalServerError, "erro interno: " + err.Error()
@@ -318,6 +321,25 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, applied *bool)
 		return "", code, msg + restartLaunchFailed
 	}
 	return term, code, ""
+}
+
+// lastNote é a última nota do card para o "Onde parei" automático, sem ponto
+// final. Se o atual já é automático de outra troca, vale a nota que ele trazia
+// (sem aninhar); sem nota, "nenhuma".
+func lastNote(where string) string {
+	last := strings.TrimSpace(where)
+	if strings.HasPrefix(last, autoWherePrefix) {
+		_, after, ok := strings.Cut(last, autoWhereLast)
+		if !ok {
+			after = ""
+		}
+		last = strings.TrimSpace(after)
+	}
+	last = strings.TrimRight(last, ".")
+	if last == "" {
+		return "nenhuma"
+	}
+	return last
 }
 
 // needsAutoWhereStopped diz se a troca grava o "Onde parei" automático: o card

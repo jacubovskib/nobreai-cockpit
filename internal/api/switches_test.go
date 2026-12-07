@@ -172,6 +172,31 @@ func TestSwitchPlatformQuandoHaTerminalComOPIDDaSessao(t *testing.T) {
 
 func withPID(s domain.Session, pid int) domain.Session { s.PID = pid; return s }
 
+// Terminal da plataforma já encerrado com o mesmo PID (PID reaproveitado pelo
+// sistema) não faz a sessão contar como da plataforma.
+func TestSwitchTerminalEncerradoNaoContaComoPlataforma(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	mgr := pty.NewManager(pty.Options{})
+	t.Cleanup(mgr.Close)
+	term, err := mgr.Start(pty.StartSpec{Argv: []string{"true"}, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-term.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("o terminal não encerrou")
+	}
+	e.s.deps.Terminals = mgr
+	sess, _ := e.st.GetSession("s1")
+	e.s.offerSwitch(withPID(sess, term.Info().PID), e.brav, domain.PlanReading{Agent: "claude",
+		FiveHour: &domain.PlanWindow{UsedPct: 95}})
+	got := e.list(t)
+	if len(got) != 1 || got[0].Platform {
+		t.Fatalf("trocas: %+v", got)
+	}
+}
+
 func TestSwitchCancelar(t *testing.T) {
 	e := newSwitchEnv(t, false, true)
 	if rec := e.post(t, "/api/account-switches/s1/cancel", nil); rec.Code != http.StatusNotFound {
@@ -230,6 +255,17 @@ func TestSwitchAlertaNoOverview(t *testing.T) {
 		}
 	}
 	t.Fatalf("sem alerta account_switch: %+v", o.Alerts)
+}
+
+func TestSwitchAlertaJanelaSemanal(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+		Window: domain.PlanSevenDay, Pct: 92, Platform: true})
+	got := e.s.switchAlerts()
+	want := "Conta bravonix em 92% do limite semanal: NAC-1 reabre na conta nobretech ao fim do turno."
+	if len(got) != 1 || got[0].Text != want {
+		t.Fatalf("alertas: %+v", got)
+	}
 }
 
 // execEnv é o switchEnv com o que a execução da troca usa: o claude falso
@@ -441,6 +477,53 @@ func TestSwitchOndePareiAntigoComEdicaoDepois(t *testing.T) {
 	want := "Troca de conta por limite (bravonix → nobretech, 5h em 92%). Última nota: parei no handler."
 	if c, _ := e.st.GetCardByID(e.cardID); c.WhereStopped != want {
 		t.Fatalf("Onde parei = %q, quer %q", c.WhereStopped, want)
+	}
+}
+
+// Janela semanal: nota e "Onde parei" dizem "semanal", como a faixa.
+func TestSwitchJanelaSemanalNaNotaENoOndeParei(t *testing.T) {
+	e := newExecEnv(t, true)
+	e.reading(t, e.brav, 92, e.now.Add(time.Hour))
+	e.s.recheckRotation()
+	e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: e.cardKey, From: "bravonix", To: "nobretech",
+		Window: domain.PlanSevenDay, Pct: 92, Platform: true})
+	if got := e.run(t); got.State != accounts.SwitchDone {
+		t.Fatalf("troca: %+v", got)
+	}
+	if n := e.notes(t); len(n) != 1 || n[0] != "Conta trocada de bravonix para nobretech (limite semanal em 92%)." {
+		t.Fatalf("notas: %q", n)
+	}
+	want := "Troca de conta por limite (bravonix → nobretech, semanal em 92%). Última nota: nenhuma."
+	if c, _ := e.st.GetCardByID(e.cardID); c.WhereStopped != want {
+		t.Fatalf("Onde parei = %q, quer %q", c.WhereStopped, want)
+	}
+}
+
+// Um "Onde parei" automático de troca anterior não é aninhado: vale a última
+// nota dele.
+func TestSwitchOndePareiAutomaticoNaoAninha(t *testing.T) {
+	for prev, last := range map[string]string{
+		"Troca de conta por limite (nobretech → bravonix, 5h em 95%). Última nota: parei no handler.": "parei no handler",
+		"Troca de conta por limite (nobretech → bravonix, 5h em 95%). Última nota: nenhuma.":          "nenhuma",
+	} {
+		t.Run(last, func(t *testing.T) {
+			e := newExecEnv(t, true)
+			if err := e.st.SetWhereStopped(e.cardID, prev, e.now.Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.st.AddEvent(domain.Event{SessionID: "s1", Kind: domain.EvFileEdit,
+				Data: []byte(`{"path":"a.go"}`), At: e.now.Add(-time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+			e.offer(t)
+			if got := e.run(t); got.State != accounts.SwitchDone {
+				t.Fatalf("troca: %+v", got)
+			}
+			want := "Troca de conta por limite (bravonix → nobretech, 5h em 92%). Última nota: " + last + "."
+			if c, _ := e.st.GetCardByID(e.cardID); c.WhereStopped != want {
+				t.Fatalf("Onde parei = %q, quer %q", c.WhereStopped, want)
+			}
+		})
 	}
 }
 
