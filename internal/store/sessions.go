@@ -210,6 +210,17 @@ func (s *Store) TurnStart(sessionID string, at time.Time) error {
 	return requireAffected(res)
 }
 
+// TurnOpen diz se a sessão está com um turno do agente aberto (o prompt saiu
+// e o fim de turno ainda não chegou). ErrNotFound se a sessão não existe.
+func (s *Store) TurnOpen(sessionID string) (bool, error) {
+	var open bool
+	err := s.DB.QueryRow(`SELECT turn_started_at IS NOT NULL FROM sessions WHERE id=?`, sessionID).Scan(&open)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return open, err
+}
+
 // CloseOpenTurn fecha o turno aberto da sessão em at: soma ao active_s os
 // segundos desde o início do turno (nunca negativos) e limpa o início. Sem
 // turno aberto, não faz nada. A conta fica em Go; a escrita só vale se o

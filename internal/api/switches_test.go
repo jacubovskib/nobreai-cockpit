@@ -562,6 +562,62 @@ func TestSweepSwitches(t *testing.T) {
 	}
 }
 
+// Com o turno aberto, a varredura só troca sem segurar quando o uso ATUAL da
+// conta de origem chegou a 100% (o agente parou por limite) ou a troca foi
+// forçada; o Pct da oferta não conta. Sem turno aberto, 60 s parada basta.
+func TestSweepSwitchesTurnoAberto(t *testing.T) {
+	cases := []struct {
+		name     string
+		turn     bool
+		idle     time.Duration
+		usage    float64 // leitura atual da bravonix
+		offerPct float64
+		forced   bool
+		want     accounts.SwitchState
+	}{
+		{"turno aberto, 92% há 61 s fica pendente", true, 61 * time.Second, 92, 92, false, accounts.SwitchPending},
+		{"turno aberto, 100% há 61 s troca", true, 61 * time.Second, 100, 92, false, accounts.SwitchRunning},
+		{"turno aberto, oferta em 100% mas uso atual 92% fica pendente", true, 61 * time.Second, 92, 100, false, accounts.SwitchPending},
+		{"turno aberto, 100% ativa há 30 s fica pendente", true, 30 * time.Second, 100, 92, false, accounts.SwitchPending},
+		{"turno aberto, forçada troca", true, 61 * time.Second, 92, 92, true, accounts.SwitchRunning},
+		{"turno fechado, 92% há 61 s troca", false, 61 * time.Second, 92, 92, false, accounts.SwitchRunning},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			ran := make(chan accounts.Switch, 1)
+			e.s.deps.Switches.SetExecutor(func(sw accounts.Switch) { ran <- sw })
+			e.reading(t, e.brav, tc.usage, e.now.Add(time.Hour))
+			if tc.turn {
+				if err := e.st.TurnStart("s1", e.now.Add(-time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+				Window: "five_hour", Pct: tc.offerPct, Platform: true})
+			if tc.forced {
+				e.s.deps.Switches.Cancel("s1")
+				e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", Pct: 100})
+				if sw, _ := e.s.deps.Switches.Get("s1"); !sw.Forced || sw.State != accounts.SwitchPending {
+					t.Fatalf("não forçou: %+v", sw)
+				}
+			}
+			e.s.sweepSwitches(e.now.Add(tc.idle))
+			sw, _ := e.s.deps.Switches.Get("s1")
+			if sw.State != tc.want {
+				t.Fatalf("estado %s, quer %s", sw.State, tc.want)
+			}
+			if tc.want == accounts.SwitchRunning {
+				select {
+				case <-ran:
+				case <-time.After(2 * time.Second):
+					t.Fatal("executor não rodou")
+				}
+			}
+		})
+	}
+}
+
 // Fim da sessão antiga pelos dois caminhos (gancho sessionEnd e reconciliação
 // com o processo morto) com a troca em andamento: o livro mantém a troca e o
 // card segue retomável na conta nova.

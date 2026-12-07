@@ -343,9 +343,11 @@ func (s *server) switchTarget(projectID int64, from string) (to, msg string) {
 	return to, ""
 }
 
-// sweepSwitches dispara as trocas da plataforma pendentes ou seguradas cuja
-// sessão está parada (sem eventos há switchIdle): sem turno, o fim de turno
-// nunca chegaria. Troca de terminal do sistema espera o usuário reabrir.
+// sweepSwitches dispara, sem segurar o turno, as trocas da plataforma
+// pendentes ou seguradas cuja sessão está parada (sem eventos há switchIdle)
+// e: sem turno aberto (o fim de turno nunca chegaria); ou com o turno aberto,
+// mas a conta de origem em 100% agora (o agente parou por limite e o Stop não
+// vem) ou a troca forçada. Troca de terminal do sistema espera o usuário reabrir.
 // Também limpa as trocas ainda não iniciadas de sessões encerradas: o fim pela
 // reconciliação (processo morto, sem gancho) não passa pelo livro.
 func (s *server) sweepSwitches(now time.Time) {
@@ -366,9 +368,17 @@ func (s *server) sweepSwitches(now time.Time) {
 		if err != nil || !sess.Live() || !sw.Platform || sw.State == accounts.SwitchCancelled {
 			continue
 		}
-		if now.Sub(sess.LastEventAt) >= switchIdle {
-			s.deps.Switches.Start(sw.SessionID)
+		if now.Sub(sess.LastEventAt) < switchIdle {
+			continue
 		}
+		open, err := s.st.TurnOpen(sess.ID)
+		if err != nil {
+			continue
+		}
+		if open && !sw.Forced && s.companyUsage([]string{sw.From})[sw.From].UsedPct(now) < 100 {
+			continue // o turno segue: a troca espera o fim dele
+		}
+		s.deps.Switches.Start(sw.SessionID)
 	}
 	if dropped {
 		s.publish("switches")

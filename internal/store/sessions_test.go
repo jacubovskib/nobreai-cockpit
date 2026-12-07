@@ -560,3 +560,38 @@ func TestLiveSessionByProvider(t *testing.T) {
 		t.Fatalf("encerrada = %+v, %v", got, err)
 	}
 }
+
+func TestTurnOpen(t *testing.T) {
+	s := newTestStore(t)
+	h10 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	x := newSession("claude:aberto", 10)
+	if err := s.StartSession(x); err != nil {
+		t.Fatal(err)
+	}
+	open := func() bool {
+		t.Helper()
+		got, err := s.TurnOpen(x.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if open() {
+		t.Fatal("sessão nova com turno aberto")
+	}
+	if err := s.TurnStart(x.ID, h10); err != nil {
+		t.Fatal(err)
+	}
+	if !open() {
+		t.Fatal("turno iniciado deveria estar aberto")
+	}
+	if err := s.CloseOpenTurn(x.ID, h10.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if open() {
+		t.Fatal("turno fechado continua aberto")
+	}
+	if _, err := s.TurnOpen("claude:nao-existe"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("sessão inexistente: %v", err)
+	}
+}
