@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 )
 
 // windowsTaskName identifica a tarefa agendada do nobred no Task Scheduler do Windows.
@@ -19,22 +23,27 @@ func (d *setupDeps) windowsTaskXMLPath() string {
 
 // windowsTaskXML monta a definição XML do Task Scheduler (v1.2) para rodar o
 // nobred.exe na sessão interativa do usuário atual, sem exigir UAC/Admin, com
-// reinício em falha e log em arquivo.
-func windowsTaskXML(nobred, logFile string) string {
+// reinício em falha e log em arquivo. userID restringe o gatilho de logon ao
+// próprio usuário: sem ele o gatilho vale para qualquer um e exige Admin.
+func windowsTaskXML(nobred, logFile, userID string) string {
 	args := `--background --log-file "` + logFile + `"`
 	workDir := dirOfAny(nobred)
-	return `<?xml version="1.0" encoding="UTF-8"?>
+	user := ""
+	if userID != "" {
+		user = "\n      <UserId>" + xmlEscape(userID) + "</UserId>"
+	}
+	return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>NobreAI Cockpit (nobred)</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
-      <Enabled>true</Enabled>
+      <Enabled>true</Enabled>` + user + `
     </LogonTrigger>
   </Triggers>
   <Principals>
-    <Principal id="Author">
+    <Principal id="Author">` + user + `
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
@@ -66,6 +75,25 @@ func windowsTaskXML(nobred, logFile string) string {
 `
 }
 
+// utf16File codifica s como o schtasks exige o XML: UTF-16 LE com BOM.
+func utf16File(s string) []byte {
+	units := utf16.Encode([]rune("\ufeff" + s))
+	out := make([]byte, 0, 2*len(units))
+	for _, u := range units {
+		out = binary.LittleEndian.AppendUint16(out, u)
+	}
+	return out
+}
+
+// currentUserID é "DOMINIO\usuario" no Windows; vazio se não der para saber.
+func currentUserID() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.Username
+}
+
 func dirOfAny(p string) string {
 	p = strings.TrimRight(p, `/\`)
 	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
@@ -84,9 +112,9 @@ func (d *setupDeps) windowsTaskExists() bool {
 func (c *cli) setupWindowsService(d *setupDeps, dry bool, l *checklist) {
 	xmlPath := d.windowsTaskXMLPath()
 	logFile := filepath.Join(d.LogDir, "nobred.log")
-	want := windowsTaskXML(d.NobredBin, logFile)
+	want := utf16File(windowsTaskXML(d.NobredBin, logFile, currentUserID()))
 	cur, _ := os.ReadFile(xmlPath)
-	changed := string(cur) != want
+	changed := !bytes.Equal(cur, want)
 	exists := d.windowsTaskExists()
 
 	if dry {
@@ -107,7 +135,7 @@ func (c *cli) setupWindowsService(d *setupDeps, dry bool, l *checklist) {
 				return
 			}
 		}
-		if err := os.WriteFile(xmlPath, []byte(want), 0o600); err != nil {
+		if err := os.WriteFile(xmlPath, want, 0o600); err != nil {
 			l.bad("Serviço do nobred (Task Scheduler): %v", err)
 			return
 		}

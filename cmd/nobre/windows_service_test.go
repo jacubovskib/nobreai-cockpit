@@ -12,9 +12,11 @@ import (
 
 func TestWindowsTaskXMLContainsRequiredSettings(t *testing.T) {
 	xml := windowsTaskXML(`C:\Users\Joao Silva\AppData\Local\nobreai-cockpit\bin\nobred.exe`,
-		`C:\Users\Joao Silva\AppData\Local\nobreai-cockpit\logs\nobred.log`)
+		`C:\Users\Joao Silva\AppData\Local\nobreai-cockpit\logs\nobred.log`, `PC\Joao Silva`)
 	for _, want := range []string{
-		`<LogonTrigger>`,
+		`<?xml version="1.0" encoding="UTF-16"?>`,
+		"<LogonTrigger>\n      <Enabled>true</Enabled>\n      <UserId>PC\\Joao Silva</UserId>",
+		"<Principal id=\"Author\">\n      <UserId>PC\\Joao Silva</UserId>",
 		`<LogonType>InteractiveToken</LogonType>`,
 		`<RunLevel>LeastPrivilege</RunLevel>`,
 		`<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>`,
@@ -132,5 +134,13 @@ func TestSetupWindowsServiceInstallIdempotentAndRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(d.windowsTaskXMLPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("XML ainda existe: %v", err)
+	}
+}
+
+func TestUTF16FileHasBOMAndLittleEndian(t *testing.T) {
+	got := utf16File("<é")
+	want := []byte{0xff, 0xfe, '<', 0, 0xe9, 0}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("utf16File = % x, quer % x", got, want)
 	}
 }

@@ -105,6 +105,7 @@ jobs:
           & (Join-Path $bin "nobre.exe") setup --remover
           schtasks /Query /TN "\NobreAICockpit\nobred" 2>$null
           if ($LASTEXITCODE -eq 0) { throw "tarefa agendada ainda existe" }
+          exit 0 # o /Query sem a tarefa deixa $LASTEXITCODE=1
 
       - name: install.ps1 com pacotes locais (instalar, atualizar, idempotência e remover)
         if: success() || failure()
