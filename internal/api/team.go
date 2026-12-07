@@ -6,12 +6,14 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 	"github.com/nobretech/nobreai-cockpit/internal/team/repourl"
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
@@ -155,7 +157,7 @@ func (s *server) teamShareCost(w http.ResponseWriter, r *http.Request) {
 // teamRepo acha o projeto-repositório de path: o projeto mais fundo que contém
 // o caminho e, num app de monorepo, o projeto principal. Grupo não liga.
 func (s *server) teamRepo(path string) (domain.Project, int, string) {
-	p, err := s.st.ProjectForPath(strings.TrimRight(path, "/"))
+	p, err := s.st.ProjectForPath(pathx.Trim(filepath.FromSlash(path)))
 	if err != nil {
 		return domain.Project{}, http.StatusInternalServerError, err.Error()
 	}

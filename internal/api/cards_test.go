@@ -11,6 +11,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 var testNow = time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
@@ -68,7 +69,7 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 
 func (a *testAPI) project(t *testing.T) domain.Project {
 	t.Helper()
-	p, err := a.st.CreateProject("api", "/w/api")
+	p, err := a.st.CreateProject("api", testpath.Abs("/w/api"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,8 +439,8 @@ func TestPatchColumnChangeClearsPauseMarks(t *testing.T) {
 
 func TestPatchCardProjectWithinFamily(t *testing.T) {
 	a := newTestAPI(t)
-	pai, _ := a.st.CreateProject("loja", "/r/loja")
-	filho, _, _ := a.st.CreateChild("web", "/r/loja/web", pai.ID)
+	pai, _ := a.st.CreateProject("loja", testpath.Abs("/r/loja"))
+	filho, _, _ := a.st.CreateChild("web", testpath.Abs("/r/loja/web"), pai.ID)
 	outro, _ := a.st.CreateProject("outro", "/o")
 	c, err := a.st.CreateCard(domain.Card{Title: "x", ProjectID: pai.ID})
 	if err != nil {
@@ -467,7 +468,7 @@ func TestCardsRefuseAGroupAsProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repo, _, err := a.st.CreateChild("api", "/r/loja/api", g.ID)
+	repo, _, err := a.st.CreateChild("api", testpath.Abs("/r/loja/api"), g.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

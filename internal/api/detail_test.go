@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 type detailSessionsResp struct {
@@ -134,13 +135,13 @@ func TestPatchInProgressNeedsLiveSession(t *testing.T) {
 // O projeto efetivo de cada sessão do detalhe segue o card atual dela.
 func TestCardDetailEffectiveProject(t *testing.T) {
 	a := newTestAPI(t)
-	p1, _ := a.st.CreateProject("api", "/w/api")
-	p2, _ := a.st.CreateProject("web", "/w/web")
+	p1, _ := a.st.CreateProject("api", testpath.Abs("/w/api"))
+	p2, _ := a.st.CreateProject("web", testpath.Abs("/w/web"))
 	c, err := a.st.CreateCard(domain.Card{Title: "x", ProjectID: p2.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := a.st.StartSession(domain.Session{ID: "claude:x", Agent: "claude", PID: 1, Cwd: "/w/api", ProjectID: &p1.ID, StartedAt: testNow}); err != nil {
+	if err := a.st.StartSession(domain.Session{ID: "claude:x", Agent: "claude", PID: 1, Cwd: testpath.Abs("/w/api"), ProjectID: &p1.ID, StartedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.st.AttachSession("claude:x", c.Key, false); err != nil {

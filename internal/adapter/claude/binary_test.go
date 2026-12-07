@@ -21,7 +21,7 @@ func TestResolveCommandKeepsSymlinkAndFallsBack(t *testing.T) {
 	if err := os.WriteFile(real, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(local, "claude")
+	link := filepath.Join(local, adapter.ExeName("claude"))
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestResolveCommandKeepsSymlinkAndFallsBack(t *testing.T) {
 	}
 	// Relativo vira absoluto.
 	rel := func(string) (string, error) { return "bin/claude", nil }
-	if got := resolveCommand("claude", rel, ""); !filepath.IsAbs(got) || !strings.HasSuffix(got, "/bin/claude") {
+	if got := resolveCommand("claude", rel, ""); !filepath.IsAbs(got) || !strings.HasSuffix(filepath.ToSlash(got), "/bin/claude") {
 		t.Fatalf("relativo = %q", got)
 	}
 	// Em nenhum lugar.

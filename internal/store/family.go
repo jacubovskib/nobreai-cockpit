@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,8 +63,7 @@ func childrenTx(q querier, id int64) ([]domain.Project, error) {
 
 // inside diz se path fica estritamente abaixo de root (limite de diretório).
 func inside(root, path string) bool {
-	root = strings.TrimRight(root, "/")
-	return strings.HasPrefix(path, root+"/")
+	return pathx.Inside(root, path)
 }
 
 // checkInside vale para pai com pasta (monorepo ou grupo com pasta); grupo sem
@@ -100,8 +100,8 @@ func checkNameFree(q querier, p domain.Project, name string) error {
 // numerado (x/api-2, x/api-3...).
 func freeChildName(q querier, parent domain.Project, name, path string) (string, error) {
 	stem := name
-	if parent.Path != "" && inside(parent.Path, path) {
-		stem = filepath.ToSlash(strings.TrimPrefix(path, strings.TrimRight(parent.Path, "/")+"/"))
+	if r, ok := pathx.Rel(parent.Path, path); ok {
+		stem = r
 	}
 	probe := domain.Project{ParentID: &parent.ID}
 	cands := []string{name}
@@ -145,7 +145,7 @@ func resolveExisting(path string) (string, error) {
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			return filepath.Join(r, rest), nil
 		}
-		if p == "/" || p == "." {
+		if filepath.Dir(p) == p {
 			return "", fmt.Errorf("resolver %s", path)
 		}
 		rest = filepath.Join(filepath.Base(p), rest)
@@ -172,7 +172,7 @@ func checkGroupFolder(q querier, path string, selfID int64) (string, error) {
 	if err != nil {
 		return "", familyErr("não foi possível resolver a pasta do grupo")
 	}
-	if real == home || real == "/" || inside(real, home) {
+	if real == home || filepath.Dir(real) == real || inside(real, home) {
 		return "", familyErr("a pasta do grupo não pode ser a home nem uma pasta que a contém")
 	}
 	rows, err := q.Query(`SELECT name, path FROM projects
@@ -299,8 +299,11 @@ func moveHistory(tx querier, parent, child domain.Project) (Moved, error) {
 	if parent.Path == "" {
 		return m, nil // grupo sem pasta: não tem de onde puxar histórico
 	}
-	rel := strings.TrimPrefix(strings.TrimRight(child.Path, "/"), strings.TrimRight(parent.Path, "/")+"/")
-	root := strings.TrimRight(child.Path, "/")
+	rel, ok := pathx.Rel(parent.Path, child.Path)
+	if !ok {
+		rel = filepath.ToSlash(pathx.Trim(child.Path))
+	}
+	root := pathx.Trim(child.Path)
 
 	rows, err := tx.Query(`SELECT id, cwd, worktree, worktree_linked FROM sessions WHERE project_id=?`, parent.ID)
 	if err != nil {
@@ -314,11 +317,9 @@ func moveHistory(tx querier, parent, child domain.Project) (Moved, error) {
 			rows.Close()
 			return m, err
 		}
-		ok := cwd == root || strings.HasPrefix(cwd, root+"/")
+		ok := pathx.Within(root, cwd)
 		if !ok && linked && wt != "" {
-			base := strings.TrimRight(wt, "/")
-			if strings.HasPrefix(cwd, base+"/") {
-				r := strings.TrimPrefix(cwd, base+"/")
+			if r, under := pathx.Rel(wt, cwd); under {
 				ok = r == rel || strings.HasPrefix(r, rel+"/")
 			}
 		}
@@ -564,8 +565,7 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 // UnassignedSessionsUnder lista as sessões sem projeto (vivas e encerradas)
 // cujo cwd é root ou fica dentro dele.
 func (s *Store) UnassignedSessionsUnder(root string) ([]domain.Session, error) {
-	root = strings.TrimRight(root, "/")
-	prefix := root + "/"
+	root, prefix := pathx.Trim(root), pathx.Prefix(root)
 	return querySessions(s.DB, `SELECT `+sessionCols+` FROM sessions
 		WHERE project_id IS NULL AND (cwd=? OR substr(cwd, 1, ?)=?) ORDER BY julianday(started_at), id`,
 		root, utf8.RuneCountInString(prefix), prefix)

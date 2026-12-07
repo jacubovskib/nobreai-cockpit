@@ -1,7 +1,6 @@
 package api
 
 import (
-	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,7 +10,9 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // agentsAPI monta a API com o adaptador do Claude apontando para pastas
@@ -40,7 +41,7 @@ func agentsAPIWith(t *testing.T, src IntegrationSource) (*testAPI, string, strin
 	if err := os.WriteFile(nobre, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ad.SetPaths(claude.Paths{SettingsPath: settings, SkillsDir: skills, NobreBin: nobre, ClaudeBin: "/nao/existe"})
+	ad.SetPaths(claude.Paths{SettingsPath: settings, SkillsDir: skills, NobreBin: nobre, ClaudeBin: testpath.Abs("/nao/existe")})
 	hub := NewHub()
 	t.Cleanup(hub.Close)
 	h := New(st, Deps{Now: func() time.Time { return testNow }, Hub: hub, Agents: agents.New(ad), Integration: srcOrNil(src)})
@@ -73,7 +74,9 @@ func TestAgentsListAndInstall(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	b, err := os.ReadFile(settings)
-	if err != nil || !strings.Contains(string(b), "/opt/bin/nobre hook claude Stop") {
+	// O caminho pode vir entre aspas, e no JSON o "\" do Windows vem escapado.
+	hook := testpath.Esc(filepath.Join("opt", "bin", "nobre")) + " hook claude Stop"
+	if err != nil || !strings.Contains(strings.ReplaceAll(string(b), `\"`, ""), hook) {
 		t.Fatalf("settings: %v %s", err, b)
 	}
 	if _, err := os.Stat(filepath.Join(skills, "nobre-cockpit", "SKILL.md")); err != nil {

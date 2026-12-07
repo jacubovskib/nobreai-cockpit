@@ -28,7 +28,7 @@ const (
 // homeOrAncestor diz se path (limpo) é a raiz, a pasta pessoal ou uma pasta
 // que a contém: cadastrá-la engoliria todas as sessões do usuário.
 func homeOrAncestor(path string) bool {
-	if path == string(filepath.Separator) {
+	if filepath.Dir(path) == path { // "/" ou a raiz de uma unidade (`D:\`)
 		return true
 	}
 	home, err := os.UserHomeDir()
@@ -36,7 +36,7 @@ func homeOrAncestor(path string) bool {
 		return false
 	}
 	home = filepath.Clean(home)
-	return home == path || strings.HasPrefix(home, path+string(filepath.Separator))
+	return within(home, path) // no Windows, sem diferenciar maiúsculas
 }
 
 func (s *server) configRoutes(mux *http.ServeMux) {

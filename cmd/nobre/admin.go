@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -505,7 +506,12 @@ func (c *cli) projectPath(arg string) (string, gitinfo.Location, error) {
 		if err != nil {
 			return "", gitinfo.Location{}, err
 		}
-		path = filepath.Join(wd, path)
+		// No Windows, `\repos\api` não é absoluto: é a raiz da unidade do cwd.
+		if os.IsPathSeparator(path[0]) {
+			path = filepath.VolumeName(wd) + path
+		} else {
+			path = filepath.Join(wd, path)
+		}
 	}
 	path = filepath.Clean(path)
 	if c.git == nil {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,11 +41,67 @@ func (s *server) homeDir() (string, error) {
 }
 
 func within(path, dir string) bool {
-	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+	return withinOn(runtime.GOOS, path, dir)
+}
+
+func withinOn(goos, path, dir string) bool {
+	sep := "/"
+	if goos == "windows" {
+		sep = `\`
+		if strings.EqualFold(path, dir) {
+			return true
+		}
+		prefix := dir
+		if !strings.HasSuffix(prefix, sep) {
+			prefix += sep
+		}
+		return len(path) >= len(prefix) && strings.EqualFold(path[:len(prefix)], prefix)
+	}
+	return path == dir || strings.HasPrefix(path, dir+sep)
+}
+
+// isUNC identifica caminhos de rede Windows (\\servidor\compartilhamento).
+func isUNC(p string) bool {
+	return strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//")
+}
+
+// isLocalWindowsDrive diz se p começa com uma letra de unidade local (ex.: C:\).
+func isLocalWindowsDrive(p string) bool {
+	return len(p) >= 2 && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
+}
+
+// allowedDir decide se real pode ser aberto pelo seletor de pastas:
+// no Unix (ou quando Deps.Home foi injetado em testes), exige que esteja dentro
+// de home; no Windows nativo, aceita qualquer unidade local (C:\, D:\...) e
+// bloqueia caminhos de rede UNC (\\...).
+func allowedDir(goos string, customHome bool, real, home string) bool {
+	if isUNC(real) {
+		return false
+	}
+	if goos == "windows" && !customHome {
+		return isLocalWindowsDrive(real)
+	}
+	return withinOn(goos, real, home)
+}
+
+// listLocalDrives devolve as letras de unidades locais existentes no Windows (ex.: C:\, D:\).
+func listLocalDrives() []string {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	var out []string
+	for d := 'A'; d <= 'Z'; d++ {
+		root := string(d) + `:\`
+		if fi, err := os.Stat(root); err == nil && fi.IsDir() {
+			out = append(out, root)
+		}
+	}
+	return out
 }
 
 // resolveDir valida ?path= (vazio = home): absoluto, existente, diretório e
-// dentro da home depois de Clean e EvalSymlinks. Em erro já respondeu.
+// permitido (dentro da home no Unix; qualquer drive local não-UNC no Windows)
+// depois de Clean e EvalSymlinks. Em erro já respondeu.
 func (s *server) resolveDir(w http.ResponseWriter, r *http.Request) (real, home string, ok bool) {
 	home, err := s.homeDir()
 	if err != nil {
@@ -55,6 +112,10 @@ func (s *server) resolveDir(w http.ResponseWriter, r *http.Request) (real, home 
 	if p == "" {
 		p = home
 	}
+	if isUNC(p) {
+		writeError(w, http.StatusBadRequest, msgOutsideHome)
+		return "", "", false
+	}
 	if !filepath.IsAbs(p) {
 		writeError(w, http.StatusBadRequest, msgNotDir)
 		return "", "", false
@@ -64,7 +125,7 @@ func (s *server) resolveDir(w http.ResponseWriter, r *http.Request) (real, home 
 		writeError(w, http.StatusBadRequest, msgNotDir)
 		return "", "", false
 	}
-	if !within(real, home) {
+	if !allowedDir(runtime.GOOS, s.deps.Home != "", real, home) {
 		writeError(w, http.StatusBadRequest, msgOutsideHome)
 		return "", "", false
 	}
@@ -125,10 +186,18 @@ func (s *server) fsDirs(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(dirs, func(i, j int) bool { return dirs[i].Name < dirs[j].Name })
 	parent := ""
-	if real != home {
+	if runtime.GOOS == "windows" && s.deps.Home == "" {
+		if up := filepath.Dir(real); up != real {
+			parent = up
+		}
+	} else if !within(home, real) {
 		parent = filepath.Dir(real)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": real, "parent": parent, "dirs": dirs})
+	resp := map[string]any{"path": real, "parent": parent, "dirs": dirs}
+	if drives := listLocalDrives(); len(drives) > 0 {
+		resp["drives"] = drives
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 type scanSuggestion struct {

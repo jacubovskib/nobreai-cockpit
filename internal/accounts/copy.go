@@ -143,14 +143,15 @@ func contains(list []string, s string) bool {
 // copyItem copia o arquivo ou a pasta rel de src para dst, sem sobrescrever.
 func copyItem(src, dst, rel string, rep *CopyReport) error {
 	to := filepath.Join(dst, rel)
+	label := filepath.ToSlash(rel) // o relatório vai para a tela, sempre com "/"
 	if _, err := os.Lstat(to); err == nil {
-		rep.Skipped = append(rep.Skipped, rel)
+		rep.Skipped = append(rep.Skipped, label)
 		return nil
 	}
 	if err := copyTree(filepath.Join(src, rel), to); err != nil {
 		return err
 	}
-	rep.Copied = append(rep.Copied, rel)
+	rep.Copied = append(rep.Copied, label)
 	return nil
 }
 

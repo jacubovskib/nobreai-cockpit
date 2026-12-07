@@ -3,11 +3,12 @@ package knowledge
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
 func TestDir(t *testing.T) {
-	if got := Dir("/x/y/cockpit.db"); got != "/x/y/conhecimento" {
+	if got := Dir("/x/y/cockpit.db"); got != filepath.FromSlash("/x/y/conhecimento") {
 		t.Fatalf("Dir = %q, quer /x/y/conhecimento", got)
 	}
 }
@@ -29,7 +30,7 @@ func TestEnsureDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+	if !fi.IsDir() || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700) {
 		t.Fatalf("pasta com modo %v, quer diretório 0700", fi.Mode())
 	}
 	// A segunda chamada encontra a pasta pronta.

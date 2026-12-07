@@ -7,12 +7,24 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
+
+// natJSON troca os caminhos "/w..." de um JSON de fixture pelos do sistema.
+func natJSON(s string) string {
+	return fixturePath.ReplaceAllStringFunc(s, func(q string) string {
+		return `"` + testpath.Esc(testpath.Abs(q[1:len(q)-1])) + `"`
+	})
+}
+
+var fixturePath = regexp.MustCompile(`"/w/[^"]*"`)
 
 // fakeWT é um git que sempre acha o mesmo repositório principal.
 type fakeWT struct{ main string }
@@ -38,12 +50,12 @@ func TestCLIProjectAddFromLinkedWorktree(t *testing.T) {
 			}
 			return ""
 		},
-		cwd: func() (string, error) { return "/w/api-feat", nil },
-		git: fakeWT{main: "/w/api"}}
+		cwd: func() (string, error) { return testpath.Abs("/w/api-feat"), nil },
+		git: fakeWT{main: testpath.Abs("/w/api")}}
 	if code := c.run([]string{"project", "add"}); code != 0 {
 		t.Fatalf("code %d: %s", code, errb.String())
 	}
-	if body != `{"name":"","path":"/w/api"}` {
+	if body != natJSON(`{"name":"","path":"/w/api"}`) {
 		t.Fatalf("body = %s", body)
 	}
 	if want := "Projeto api cadastrado: /w/api (base develop, 2 sessões religadas)\n"; out.String() != want {
@@ -59,10 +71,10 @@ func TestProjectAddResolvesCwd(t *testing.T) {
 		w.WriteHeader(201)
 		w.Write([]byte(`{"name":"api","path":"/w/api"}`))
 	})
-	if r := runCLI(t, addr, "", nil, "project", "add", "--name", "api"); r.code != 0 || !strings.Contains(r.stdout, "/w/api") {
+	if r := runProjectCLI(t, addr, testpath.Abs("/w/api"), nil, "project", "add", "--name", "api"); r.code != 0 || !strings.Contains(r.stdout, "/w/api") {
 		t.Fatalf("%+v", r)
 	}
-	if body != `{"name":"api","path":"/w/api"}` {
+	if body != natJSON(`{"name":"api","path":"/w/api"}`) {
 		t.Fatalf("body = %s", body)
 	}
 }
@@ -139,7 +151,7 @@ type mapWT map[string]string
 func (g mapWT) Locate(dir string) gitinfo.Location {
 	best := ""
 	for root := range g {
-		if (dir == root || strings.HasPrefix(dir, root+"/")) && len(root) > len(best) {
+		if pathx.Within(root, dir) && len(root) > len(best) {
 			best = root
 		}
 	}
@@ -151,9 +163,9 @@ func (g mapWT) Locate(dir string) gitinfo.Location {
 func (g mapWT) Worktrees(string) ([]gitinfo.Worktree, error) { return nil, nil }
 
 var testRepos = mapWT{
-	"/w/api":                     "/w/api",
-	"/w/api/.claude/worktrees/x": "/w/api",
-	"/w/api-feat":                "/w/api",
+	testpath.Abs("/w/api"):                     testpath.Abs("/w/api"),
+	testpath.Abs("/w/api/.claude/worktrees/x"): testpath.Abs("/w/api"),
+	testpath.Abs("/w/api-feat"):                testpath.Abs("/w/api"),
 }
 
 // projectServer é o daemon falso com o projeto 3 em /w/api: grava o corpo do
@@ -168,7 +180,7 @@ func projectServer(t *testing.T, reply string, body, paths *[]string) string {
 			w.WriteHeader(201)
 			w.Write([]byte(reply))
 		case r.URL.Path == "/api/projects":
-			w.Write([]byte(`[{"id":3,"name":"api","path":"/w/api"},{"id":4,"name":"outro","path":"/w/api-outro"}]`))
+			w.Write([]byte(natJSON(`[{"id":3,"name":"api","path":"/w/api"},{"id":4,"name":"outro","path":"/w/api-outro"}]`)))
 		case r.URL.Path == "/api/projects/3/scan":
 			w.Write([]byte(`{"repo":"/w/api","base":"main","branches":[],"plans":[],"sessions":[],"cards":[]}`))
 		case r.URL.Path == "/api/projects/3":
@@ -218,19 +230,19 @@ func groupServer(t *testing.T, registered bool, batch *string) string {
 	return fake(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/fs/scan":
-			if r.URL.Query().Get("path") != "/w/grupo" {
+			if r.URL.Query().Get("path") != testpath.Abs("/w/grupo") {
 				t.Errorf("path = %q", r.URL.Query().Get("path"))
 			}
 			self, c := "null", ""
 			if registered {
-				self = `{"id":1,"name":"grupo","path":"/w/grupo","kind":"group"}`
-				c = `{"path":"/w/grupo/c","rel":"c","name":"c","source":"git","registered":{"id":9,"name":"c","parent_id":1},"blocked":""},`
+				self = natJSON(`{"id":1,"name":"grupo","path":"/w/grupo","kind":"group"}`)
+				c = natJSON(`{"path":"/w/grupo/c","rel":"c","name":"c","source":"git","registered":{"id":9,"name":"c","parent_id":1},"blocked":""},`)
 			}
-			w.Write([]byte(`{"path":"/w/grupo","git":false,"kind":"group","name":"grupo","registered":` + self + `,"suggestions":[
+			w.Write([]byte(natJSON(`{"path":"/w/grupo","git":false,"kind":"group","name":"grupo","registered":`) + self + natJSON(`,"suggestions":[
 				{"path":"/w/grupo/a","rel":"a","name":"a","source":"git","registered":null,"blocked":""},
 				{"path":"/w/grupo/b","rel":"b","name":"b","source":"git","registered":{"id":8,"name":"b"},"blocked":""},
-				` + c + `
-				{"path":"/w/grupo/d","rel":"d","name":"d","source":"git","registered":{"id":7,"name":"d","parent_id":5},"blocked":"pertence a outro"}]}`))
+				`) + c + natJSON(`
+				{"path":"/w/grupo/d","rel":"d","name":"d","source":"git","registered":{"id":7,"name":"d","parent_id":5},"blocked":"pertence a outro"}]}`)))
 		case r.URL.Path == "/api/projects/batch" && r.Method == "POST":
 			b, _ := io.ReadAll(r.Body)
 			*batch = string(b)
@@ -249,7 +261,7 @@ func groupServer(t *testing.T, registered bool, batch *string) string {
 			} else {
 				w.WriteHeader(201)
 			}
-			w.Write([]byte(`{"project":{"id":1,"name":"grupo","path":"/w/grupo","kind":"group"},"children":` + string(kids) + `,"moved":{"sessions":0,"cards":0}}`))
+			w.Write([]byte(natJSON(`{"project":{"id":1,"name":"grupo","path":"/w/grupo","kind":"group"},"children":`) + string(kids) + `,"moved":{"sessions":0,"cards":0}}`))
 		default:
 			t.Errorf("path = %s", r.URL.Path)
 		}
@@ -261,8 +273,8 @@ func groupServer(t *testing.T, registered bool, batch *string) string {
 // outro projeto fica de fora).
 func TestProjectAddGroupFolderRegistersRepos(t *testing.T) {
 	var batch string
-	r := runProjectCLI(t, groupServer(t, false, &batch), "/w/grupo", testRepos, "project", "add")
-	want := "Grupo grupo cadastrado: /w/grupo\n" +
+	r := runProjectCLI(t, groupServer(t, false, &batch), testpath.Abs("/w/grupo"), testRepos, "project", "add")
+	want := "Grupo grupo cadastrado: " + testpath.Abs("/w/grupo") + "\n" +
 		"Repositórios ligados ao grupo: a, b\n" +
 		"Fora do grupo: d (pertence a outro)\n"
 	if r.code != 0 || r.stdout != want {
@@ -270,7 +282,7 @@ func TestProjectAddGroupFolderRegistersRepos(t *testing.T) {
 	}
 	// Sem nome e com auto_name: é o daemon que escolhe (o da pasta ou, se já
 	// existe no grupo, outro).
-	if !strings.Contains(batch, `"children":[{"name":"","path":"/w/grupo/a","auto_name":true},{"name":"","path":"/w/grupo/b","auto_name":true}]`) {
+	if !strings.Contains(batch, natJSON(`"children":[{"name":"","path":"/w/grupo/a","auto_name":true},{"name":"","path":"/w/grupo/b","auto_name":true}]`)) {
 		t.Fatalf("batch = %s", batch)
 	}
 }
@@ -280,14 +292,14 @@ func TestProjectAddGroupFolderRegistersRepos(t *testing.T) {
 // religado nem tem a captura trocada: é só citado.
 func TestProjectAddGroupFolderAgainAddsOnlyNewRepos(t *testing.T) {
 	var batch string
-	r := runProjectCLI(t, groupServer(t, true, &batch), "/w/grupo", testRepos, "project", "add")
-	want := "Grupo grupo já cadastrado: /w/grupo\n" +
+	r := runProjectCLI(t, groupServer(t, true, &batch), testpath.Abs("/w/grupo"), testRepos, "project", "add")
+	want := "Grupo grupo já cadastrado: " + testpath.Abs("/w/grupo") + "\n" +
 		"Repositórios ligados ao grupo: a\n" +
 		"Fora do grupo: b (projeto solto: ligue com nobre project pai), d (pertence a outro)\n"
 	if r.code != 0 || r.stdout != want {
 		t.Fatalf("%+v\nquer %q", r, want)
 	}
-	if strings.Contains(batch, "/w/grupo/b") {
+	if strings.Contains(batch, testpath.Esc(testpath.Abs("/w/grupo/b"))) {
 		t.Fatalf("religou o projeto solto: %s", batch)
 	}
 }
@@ -295,8 +307,8 @@ func TestProjectAddGroupFolderAgainAddsOnlyNewRepos(t *testing.T) {
 // --sem-filhos cadastra só o grupo e lista os repositórios como sugestão.
 func TestProjectAddGroupFolderSemFilhos(t *testing.T) {
 	var batch string
-	r := runProjectCLI(t, groupServer(t, false, &batch), "/w/grupo", testRepos, "project", "add", "--sem-filhos")
-	want := "Grupo grupo cadastrado: /w/grupo\n" +
+	r := runProjectCLI(t, groupServer(t, false, &batch), testpath.Abs("/w/grupo"), testRepos, "project", "add", "--sem-filhos")
+	want := "Grupo grupo cadastrado: " + testpath.Abs("/w/grupo") + "\n" +
 		"Sub-projetos sugeridos (liste ao usuário, não cadastre sem ele pedir):\n" +
 		"  a  (git)\n"
 	if r.code != 0 || r.stdout != want {
@@ -340,7 +352,7 @@ func TestProjectAddGroupFolderSaysRenamedAndSkipped(t *testing.T) {
 func TestCLIProjectAddInsideGroupSaysNotAttached(t *testing.T) {
 	var body, paths []string
 	addr := projectServer(t, `{"id":8,"name":"api","path":"/w/api","not_attached":"Bravonix","reassigned":0}`, &body, &paths)
-	r := runProjectCLI(t, addr, "/w/api", testRepos, "project", "add", "--name", "api")
+	r := runProjectCLI(t, addr, testpath.Abs("/w/api"), testRepos, "project", "add", "--name", "api")
 	if r.code != 0 || !strings.Contains(r.stdout, "Não ligado ao grupo Bravonix: já existe um projeto com esse nome nele.\n") {
 		t.Fatalf("%+v", r)
 	}
@@ -351,7 +363,7 @@ func TestCLIProjectAddInsideGroupSaysNotAttached(t *testing.T) {
 func TestCLIProjectAddInsideGroupSaysAttached(t *testing.T) {
 	var body, paths []string
 	addr := projectServer(t, `{"id":8,"name":"api","path":"/w/api","parent_id":7,"attached_to":"Bravonix","reassigned":0}`, &body, &paths)
-	r := runProjectCLI(t, addr, "/w/api", testRepos, "project", "add")
+	r := runProjectCLI(t, addr, testpath.Abs("/w/api"), testRepos, "project", "add")
 	if r.code != 0 || !strings.Contains(r.stdout, "Projeto api cadastrado: /w/api") || !strings.Contains(r.stdout, "Ligado ao grupo Bravonix.\n") {
 		t.Fatalf("%+v", r)
 	}
@@ -366,13 +378,14 @@ func TestCLIProjectAddResolvesLikeTheHook(t *testing.T) {
 		{"/w/api/.claude/worktrees/x", "", "/w/api"},            // worktree aninhado
 	} {
 		var body, paths []string
+		want := natJSON(`{"name":"","path":"` + c.want + `"}`)
 		addr := projectServer(t, `{"name":"api","path":"`+c.want+`"}`, &body, &paths)
 		args := []string{"project", "add"}
 		if c.arg != "" {
 			args = append(args, c.arg)
 		}
-		r := runProjectCLI(t, addr, c.cwd, testRepos, args...)
-		if r.code != 0 || len(body) != 1 || body[0] != `{"name":"","path":"`+c.want+`"}` {
+		r := runProjectCLI(t, addr, testpath.Abs(c.cwd), testRepos, args...)
+		if r.code != 0 || len(body) != 1 || body[0] != want {
 			t.Fatalf("cwd %s arg %q: %+v body=%v", c.cwd, c.arg, r, body)
 		}
 	}
@@ -386,7 +399,7 @@ func TestCLIProjectAddOutput(t *testing.T) {
 	} {
 		var body, paths []string
 		addr := projectServer(t, c.reply, &body, &paths)
-		if r := runProjectCLI(t, addr, "/w/api", testRepos, "project", "add"); r.code != 0 || r.stdout != c.want {
+		if r := runProjectCLI(t, addr, testpath.Abs("/w/api"), testRepos, "project", "add"); r.code != 0 || r.stdout != c.want {
 			t.Fatalf("%+v, quer %q", r, c.want)
 		}
 	}
@@ -397,10 +410,10 @@ func TestCLIProjectScanAndBaseFindProjectFromSubdirAndWorktree(t *testing.T) {
 	for _, cwd := range []string{"/w/api/internal/api", "/w/api-feat", "/w/api-feat/internal", "/w/api/.claude/worktrees/x"} {
 		var body, paths []string
 		addr := projectServer(t, `{}`, &body, &paths)
-		if r := runProjectCLI(t, addr, cwd, testRepos, "project", "scan"); r.code != 0 || !strings.Contains(r.stdout, "Projeto: api") {
+		if r := runProjectCLI(t, addr, testpath.Abs(cwd), testRepos, "project", "scan"); r.code != 0 || !strings.Contains(r.stdout, "Projeto: api") {
 			t.Fatalf("scan em %s: %+v", cwd, r)
 		}
-		if r := runProjectCLI(t, addr, cwd, testRepos, "project", "base", "develop"); r.code != 0 || r.stdout != "Base do projeto api: develop\n" {
+		if r := runProjectCLI(t, addr, testpath.Abs(cwd), testRepos, "project", "base", "develop"); r.code != 0 || r.stdout != "Base do projeto api: develop\n" {
 			t.Fatalf("base em %s: %+v", cwd, r)
 		}
 		if !slices.Contains(paths, "PATCH /api/projects/3") {
@@ -506,7 +519,7 @@ func TestCLIProjectGrupoAndAddPai(t *testing.T) {
 	if r := runProjectCLI(t, addr, "/r", testRepos, "project", "grupo", "loja"); r.code != 0 || !strings.Contains(r.stdout, "Grupo loja cadastrado (id 7)") {
 		t.Fatalf("grupo: %+v", r)
 	}
-	r := runProjectCLI(t, addr, "/w/api", testRepos, "project", "add", "--pai", "loja")
+	r := runProjectCLI(t, addr, testpath.Abs("/w/api"), testRepos, "project", "add", "--pai", "loja")
 	if r.code != 0 || !strings.Contains(r.stdout, "2 sessões e 0 cards passaram para") {
 		t.Fatalf("add --pai: %+v", r)
 	}
@@ -563,7 +576,7 @@ func TestCLIProjectAddPaiByNameFindsGroupWithFolder(t *testing.T) {
 			t.Errorf("%s %s", r.Method, r.URL.Path)
 		}
 	})
-	r := runProjectCLI(t, addr, "/w/api", testRepos, "project", "add", "--pai", "bravonix")
+	r := runProjectCLI(t, addr, testpath.Abs("/w/api"), testRepos, "project", "add", "--pai", "bravonix")
 	if r.code != 0 || len(bodies) != 1 || !strings.Contains(bodies[0], `"parent_id":7`) {
 		t.Fatalf("add --pai: %+v corpos=%v", r, bodies)
 	}

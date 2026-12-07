@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -611,7 +610,7 @@ func runsNobrePlanOrTask(cmd string) bool {
 		for i < len(f) && (f[i] == "rtk" || strings.Contains(f[i], "=")) {
 			i++
 		}
-		if i+1 < len(f) && path.Base(f[i]) == "nobre" && (f[i+1] == "plan" || f[i+1] == "task") {
+		if i+1 < len(f) && programName(f[i]) == "nobre" && (f[i+1] == "plan" || f[i+1] == "task") {
 			return true
 		}
 	}
@@ -989,4 +988,14 @@ func (s *Store) DetachSessionCard(sessionID string) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// programName é o nome do programa de um token de comando, sem pasta nem ".exe"
+// (o store não importa o pacote adapter).
+func programName(tok string) string {
+	tok = strings.Trim(tok, `"'`)
+	if i := strings.LastIndexAny(tok, `/\`); i >= 0 {
+		tok = tok[i+1:]
+	}
+	return strings.TrimSuffix(tok, ".exe")
 }

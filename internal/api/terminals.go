@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -253,9 +254,7 @@ func (s *server) startTerminal(spec pty.StartSpec) (*pty.Terminal, error) {
 func (s *server) terminalEnv(path string) []string {
 	env := make([]string, 0, 64)
 	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		switch k {
-		case "PATH", "TERM", "COLORTERM", "NOBRE_RESUME", "NOBRE_AGENT_PID":
+		if envIs(kv, "PATH", "TERM", "COLORTERM", "NOBRE_RESUME", "NOBRE_AGENT_PID") {
 			continue
 		}
 		env = append(env, kv)
@@ -263,12 +262,27 @@ func (s *server) terminalEnv(path string) []string {
 	return append(env, "PATH="+path, "TERM=xterm-256color", "COLORTERM=truecolor")
 }
 
+// envIs diz se kv ("NOME=valor") é uma das variáveis names. No Windows o nome
+// não diferencia maiúsculas (o PATH costuma vir como "Path").
+func envIs(kv string, names ...string) bool {
+	k, _, ok := strings.Cut(kv, "=")
+	if !ok {
+		return false
+	}
+	for _, n := range names {
+		if k == n || (runtime.GOOS == "windows" && strings.EqualFold(k, n)) {
+			return true
+		}
+	}
+	return false
+}
+
 // setEnv define k=v substituindo ocorrências anteriores (o getenv da libc
 // devolve a primeira).
 func setEnv(env []string, k, v string) []string {
 	out := env[:0]
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, k+"=") {
+		if !envIs(kv, k) {
 			out = append(out, kv)
 		}
 	}

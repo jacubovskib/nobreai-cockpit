@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,7 +66,7 @@ func TestServiceLoginValidatesThenSaves(t *testing.T) {
 		t.Fatalf("conexão gravada = %+v", got)
 	}
 	info, err := os.Stat(e.credsPath)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("arquivo: %v %v", info, err)
 	}
 	cr, err := knowledge.LoadCreds(e.credsPath)
@@ -469,6 +470,9 @@ func TestSweepItemRemovedMidway(t *testing.T) {
 // Com o confluence.json aberto, o estado não mostra um ok velho: dá o erro
 // do arquivo, com o chmod.
 func TestServiceStatusLoosePerms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("o Windows não tem bits de permissão do Unix (a proteção é a ACL do perfil)")
+	}
 	e := newSweepEnv(t)
 	if err := e.st.PutKnowledgeConnection(domain.KnowledgeConnection{Site: e.f.URL(), State: "ok"}); err != nil {
 		t.Fatal(err)

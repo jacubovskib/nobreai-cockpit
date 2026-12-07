@@ -11,6 +11,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // dirGit é um Git falso que responde por pasta: branch, topo do worktree e
@@ -47,11 +48,11 @@ func dirGitAPI(t *testing.T, g *dirGit) *testAPI {
 // bravonix cadastra o grupo com pasta /w/bravonix e o filho turing-back.
 func (a *testAPI) bravonix(t *testing.T) (group, back domain.Project) {
 	t.Helper()
-	group, err := a.st.CreateGroupAt("Bravonix", "/w/bravonix")
+	group, err := a.st.CreateGroupAt("Bravonix", testpath.Abs("/w/bravonix"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	back, _, err = a.st.CreateChild("turing-back", "/w/bravonix/turing-back", group.ID)
+	back, _, err = a.st.CreateChild("turing-back", testpath.Abs("/w/bravonix/turing-back"), group.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,15 +85,15 @@ func (a *testAPI) createdCard(t *testing.T, path string, body map[string]string,
 // repositório filho cadastrado: o card nasce nele, com o branch de lá.
 func TestMeCommandFolderPicksRegisteredChildRepo(t *testing.T) {
 	a := dirGitAPI(t, &dirGit{
-		branches: map[string]string{"/w/mae/turing-back": "feat/tb"},
-		roots:    map[string]string{"/w/mae/turing-back": "/w/mae/turing-back"},
+		branches: map[string]string{testpath.Abs("/w/mae/turing-back"): "feat/tb"},
+		roots:    map[string]string{testpath.Abs("/w/mae/turing-back"): testpath.Abs("/w/mae/turing-back")},
 	})
-	p, err := a.st.CreateProject("turing-back", "/w/mae/turing-back")
+	p, err := a.st.CreateProject("turing-back", testpath.Abs("/w/mae/turing-back"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/mae"})
-	in := map[string]string{"title": "T", "cwd": "/w/mae/turing-back"}
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/mae")})
+	in := map[string]string{"title": "T", "cwd": testpath.Abs("/w/mae/turing-back")}
 	if c := a.createdCard(t, "/api/me/cards", in, 4242); c.ProjectID != p.ID {
 		t.Fatalf("card add: projeto = %d, quer %d", c.ProjectID, p.ID)
 	}
@@ -100,7 +101,7 @@ func TestMeCommandFolderPicksRegisteredChildRepo(t *testing.T) {
 		t.Fatalf("start: projeto = %d (quer %d), branch = %q", c.ProjectID, p.ID, c.Branch)
 	}
 	// A localização da sessão não muda: ela continua na pasta-mãe.
-	if s, _ := a.st.GetSession("claude:s"); s.Cwd != "/w/mae" || s.Branch != "" {
+	if s, _ := a.st.GetSession("claude:s"); s.Cwd != testpath.Abs("/w/mae") || s.Branch != "" {
 		t.Fatalf("sessão = %q %q", s.Cwd, s.Branch)
 	}
 }
@@ -108,12 +109,12 @@ func TestMeCommandFolderPicksRegisteredChildRepo(t *testing.T) {
 // A sessão está ligada ao grupo; o comando rodou dentro do filho: o filho vence.
 func TestMeCommandFolderBeatsSessionProject(t *testing.T) {
 	a := dirGitAPI(t, &dirGit{
-		branches: map[string]string{"/w/bravonix/turing-back/src": "feat/tb"},
-		roots:    map[string]string{"/w/bravonix/turing-back/src": "/w/bravonix/turing-back"},
+		branches: map[string]string{testpath.Abs("/w/bravonix/turing-back/src"): "feat/tb"},
+		roots:    map[string]string{testpath.Abs("/w/bravonix/turing-back/src"): testpath.Abs("/w/bravonix/turing-back")},
 	})
 	g, back := a.bravonix(t)
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/bravonix", ProjectID: &g.ID})
-	in := map[string]string{"title": "T", "cwd": "/w/bravonix/turing-back/src"}
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID})
+	in := map[string]string{"title": "T", "cwd": testpath.Abs("/w/bravonix/turing-back/src")}
 	if c := a.createdCard(t, "/api/me/cards", in, 4242); c.ProjectID != back.ID {
 		t.Fatalf("card add: projeto = %d, quer %d", c.ProjectID, back.ID)
 	}
@@ -127,8 +128,8 @@ func TestMeCommandFolderBeatsSessionProject(t *testing.T) {
 func TestMeCommandInGroupFolderCreatesGroupCard(t *testing.T) {
 	a := dirGitAPI(t, &dirGit{})
 	g, back := a.bravonix(t)
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/bravonix", ProjectID: &g.ID})
-	c := a.createdCard(t, "/api/me/start", map[string]string{"title": "T", "cwd": "/w/bravonix"}, 4242)
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID})
+	c := a.createdCard(t, "/api/me/start", map[string]string{"title": "T", "cwd": testpath.Abs("/w/bravonix")}, 4242)
 	if c.ProjectID != g.ID || c.Branch != "" {
 		t.Fatalf("card = projeto %d (quer %d), branch %q", c.ProjectID, g.ID, c.Branch)
 	}
@@ -145,7 +146,7 @@ func TestMeCommandInGroupFolderCreatesGroupCard(t *testing.T) {
 func TestMeWithoutCommandFolderKeepsSessionProject(t *testing.T) {
 	a := dirGitAPI(t, &dirGit{})
 	g, _ := a.bravonix(t)
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/bravonix", ProjectID: &g.ID})
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID})
 	for _, in := range []map[string]string{{"title": "T"}, {"title": "T", "cwd": ""}, {"title": "T", "cwd": "turing-back"}} {
 		if c := a.createdCard(t, "/api/me/cards", in, 4242); c.ProjectID != g.ID {
 			t.Fatalf("%v: projeto = %d, quer %d", in, c.ProjectID, g.ID)
@@ -156,10 +157,10 @@ func TestMeWithoutCommandFolderKeepsSessionProject(t *testing.T) {
 // A pasta do comando não tem projeto cadastrado: vale o projeto da sessão,
 // com o branch da sessão.
 func TestMeCommandFolderUnregisteredFallsBackToSession(t *testing.T) {
-	a := dirGitAPI(t, &dirGit{branches: map[string]string{"/w/api": "feat/a", "/w/outro": "feat/o"}})
+	a := dirGitAPI(t, &dirGit{branches: map[string]string{testpath.Abs("/w/api"): "feat/a", testpath.Abs("/w/outro"): "feat/o"}})
 	p := a.project(t)
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/api", Branch: "feat/a", ProjectID: &p.ID})
-	c := a.createdCard(t, "/api/me/start", map[string]string{"title": "T", "cwd": "/w/outro"}, 4242)
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/api"), Branch: "feat/a", ProjectID: &p.ID})
+	c := a.createdCard(t, "/api/me/start", map[string]string{"title": "T", "cwd": testpath.Abs("/w/outro")}, 4242)
 	if c.ProjectID != p.ID || c.Branch != "feat/a" {
 		t.Fatalf("card = projeto %d (quer %d), branch %q", c.ProjectID, p.ID, c.Branch)
 	}
@@ -168,14 +169,14 @@ func TestMeCommandFolderUnregisteredFallsBackToSession(t *testing.T) {
 // O projeto veio da pasta do comando e o git não leu branch lá: o card não
 // herda o branch da sessão, que é de outro repositório.
 func TestMeCommandFolderBranchNeverComesFromSessionRepo(t *testing.T) {
-	a := dirGitAPI(t, &dirGit{branches: map[string]string{"/w/api": "feat/a"}})
+	a := dirGitAPI(t, &dirGit{branches: map[string]string{testpath.Abs("/w/api"): "feat/a"}})
 	a.project(t)
-	b, err := a.st.CreateProject("b", "/w/b")
+	b, err := a.st.CreateProject("b", testpath.Abs("/w/b"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/api", Branch: "feat/a"})
-	c := a.createdCard(t, "/api/me/start", map[string]string{"title": "T", "cwd": "/w/b"}, 4242)
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/api"), Branch: "feat/a"})
+	c := a.createdCard(t, "/api/me/start", map[string]string{"title": "T", "cwd": testpath.Abs("/w/b")}, 4242)
 	if c.ProjectID != b.ID || c.Branch != "" {
 		t.Fatalf("card = projeto %d (quer %d), branch %q", c.ProjectID, b.ID, c.Branch)
 	}
@@ -185,18 +186,18 @@ func TestMeCommandFolderBranchNeverComesFromSessionRepo(t *testing.T) {
 // rodou em outro: o card fica com o branch da pasta do comando e a sessão relê
 // o dela, para o PostToolUse do próprio comando não levar esse branch ao card.
 func TestMeCommandFolderBranchRefreshesSessionBranch(t *testing.T) {
-	a := dirGitAPI(t, &dirGit{branches: map[string]string{"/w/api": "feat/live", "/w/b": "feat/b"}})
+	a := dirGitAPI(t, &dirGit{branches: map[string]string{testpath.Abs("/w/api"): "feat/live", testpath.Abs("/w/b"): "feat/b"}})
 	a.project(t)
-	b, err := a.st.CreateProject("b", "/w/b")
+	b, err := a.st.CreateProject("b", testpath.Abs("/w/b"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/api", Branch: "feat/old"})
-	c := a.createdCard(t, "/api/me/start", map[string]string{"title": "T", "cwd": "/w/b"}, 4242)
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/api"), Branch: "feat/old"})
+	c := a.createdCard(t, "/api/me/start", map[string]string{"title": "T", "cwd": testpath.Abs("/w/b")}, 4242)
 	if c.ProjectID != b.ID || c.Branch != "feat/b" {
 		t.Fatalf("card = projeto %d (quer %d), branch %q", c.ProjectID, b.ID, c.Branch)
 	}
-	if s, _ := a.st.GetSession("claude:s"); s.Cwd != "/w/api" || s.Branch != "feat/live" {
+	if s, _ := a.st.GetSession("claude:s"); s.Cwd != testpath.Abs("/w/api") || s.Branch != "feat/live" {
 		t.Fatalf("sessão = %q %q", s.Cwd, s.Branch)
 	}
 }
@@ -204,17 +205,17 @@ func TestMeCommandFolderBranchRefreshesSessionBranch(t *testing.T) {
 // Sessão num worktree ligado dentro do monorepo, ligada ao app: a pasta do
 // comando é traduzida para o checkout principal e o card continua no app.
 func TestMeCommandFolderInLinkedWorktreeKeepsApp(t *testing.T) {
-	const wt, cwd = "/w/loja/.worktrees/x", "/w/loja/.worktrees/x/apps/web"
+	var wt, cwd = testpath.Abs("/w/loja/.worktrees/x"), testpath.Abs("/w/loja/.worktrees/x/apps/web")
 	a := dirGitAPI(t, &dirGit{
 		branches: map[string]string{cwd: "feat/x"},
 		roots:    map[string]string{cwd: wt},
-		mains:    map[string]string{cwd: "/w/loja"},
+		mains:    map[string]string{cwd: testpath.Abs("/w/loja")},
 	})
-	root, err := a.st.CreateProject("loja", "/w/loja")
+	root, err := a.st.CreateProject("loja", testpath.Abs("/w/loja"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	web, _, err := a.st.CreateChild("web", "/w/loja/apps/web", root.ID)
+	web, _, err := a.st.CreateChild("web", testpath.Abs("/w/loja/apps/web"), root.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,14 +319,14 @@ func (a *testAPI) projectAt(t *testing.T, path string) *domain.Project {
 // captura do grupo) e o card nasce nele; a resposta diz isso. Da segunda vez
 // o projeto já existe.
 func TestMeCommandLinksUnregisteredRepoToGroup(t *testing.T) {
-	const front = "/w/bravonix/turing-front"
+	var front = testpath.Abs("/w/bravonix/turing-front")
 	a := dirGitAPI(t, &dirGit{
-		branches: map[string]string{front + "/src": "feat/f"},
-		roots:    map[string]string{front + "/src": front},
+		branches: map[string]string{filepath.FromSlash(front + "/src"): "feat/f"},
+		roots:    map[string]string{filepath.FromSlash(front + "/src"): front},
 	})
 	g, _ := a.bravonix(t)
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/bravonix", ProjectID: &g.ID})
-	in := map[string]string{"title": "T", "cwd": front + "/src"}
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID})
+	in := map[string]string{"title": "T", "cwd": filepath.FromSlash(front + "/src")}
 	c := a.create(t, "/api/me/cards", in, 4242)
 	p := a.projectAt(t, front)
 	if p == nil || p.ParentID == nil || *p.ParentID != g.ID || p.Name != "turing-front" || p.Capture != g.Capture || p.IsGroup() {
@@ -347,14 +348,14 @@ func TestMeCommandLinksUnregisteredRepoToGroup(t *testing.T) {
 // é o checkout principal, nunca a pasta do worktree.
 func TestMeCommandLinksMainCheckoutOfLinkedWorktree(t *testing.T) {
 	a := dirGitAPI(t, &dirGit{
-		roots: map[string]string{"/w/wt-novo/src": "/w/wt-novo"},
-		mains: map[string]string{"/w/wt-novo/src": "/w/bravonix/novo"},
+		roots: map[string]string{testpath.Abs("/w/wt-novo/src"): testpath.Abs("/w/wt-novo")},
+		mains: map[string]string{testpath.Abs("/w/wt-novo/src"): testpath.Abs("/w/bravonix/novo")},
 	})
 	g, _ := a.bravonix(t)
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/bravonix", ProjectID: &g.ID})
-	c := a.create(t, "/api/me/cards", map[string]string{"title": "T", "cwd": "/w/wt-novo/src"}, 4242)
-	p := a.projectAt(t, "/w/bravonix/novo")
-	if p == nil || c.ProjectID != p.ID || c.LinkedRepo != "novo" || a.projectAt(t, "/w/wt-novo") != nil {
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID})
+	c := a.create(t, "/api/me/cards", map[string]string{"title": "T", "cwd": testpath.Abs("/w/wt-novo/src")}, 4242)
+	p := a.projectAt(t, testpath.Abs("/w/bravonix/novo"))
+	if p == nil || c.ProjectID != p.ID || c.LinkedRepo != "novo" || a.projectAt(t, testpath.Abs("/w/wt-novo")) != nil {
 		t.Fatalf("filho = %+v resposta = %+v", p, c)
 	}
 }
@@ -365,7 +366,7 @@ func TestMeCommandLinksMainCheckoutOfLinkedWorktree(t *testing.T) {
 // usuário mandou não sugerir, nada é cadastrado.
 func TestMeCommandNeverLinksOutsideTheScanRules(t *testing.T) {
 	roots := map[string]string{}
-	for _, r := range []string{"/w/solto", "/w/bravonix/node_modules/x", "/w/bravonix/a/b/c", "/w/bravonix/recusado"} {
+	for _, r := range []string{testpath.Abs("/w/solto"), testpath.Abs("/w/bravonix/node_modules/x"), testpath.Abs("/w/bravonix/a/b/c"), testpath.Abs("/w/bravonix/recusado")} {
 		roots[r] = r
 	}
 	a := dirGitAPI(t, &dirGit{roots: roots})
@@ -373,8 +374,8 @@ func TestMeCommandNeverLinksOutsideTheScanRules(t *testing.T) {
 	if err := a.st.PutKV(dismissedKey, map[string][]string{strconv.FormatInt(g.ID, 10): {"recusado"}}); err != nil {
 		t.Fatal(err)
 	}
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/bravonix", ProjectID: &g.ID})
-	for _, cwd := range []string{"/w/solto", "/w/bravonix/node_modules/x", "/w/bravonix/a/b/c", "/w/bravonix/recusado", "/w/bravonix/docs"} {
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID})
+	for _, cwd := range []string{testpath.Abs("/w/solto"), testpath.Abs("/w/bravonix/node_modules/x"), testpath.Abs("/w/bravonix/a/b/c"), testpath.Abs("/w/bravonix/recusado"), testpath.Abs("/w/bravonix/docs")} {
 		c := a.create(t, "/api/me/cards", map[string]string{"title": "T", "cwd": cwd}, 4242)
 		if c.ProjectID != g.ID || c.LinkedRepo != "" {
 			t.Fatalf("%s: resposta = %+v", cwd, c)
@@ -391,7 +392,7 @@ func TestMeCommandNeverLinksOutsideTheScanRules(t *testing.T) {
 func TestMeStartAdoptsSessionWithoutProject(t *testing.T) {
 	a := dirGitAPI(t, &dirGit{})
 	g, back := a.bravonix(t)
-	off, err := a.st.CreateProject("off", "/w/off")
+	off, err := a.st.CreateProject("off", testpath.Abs("/w/off"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,13 +400,13 @@ func TestMeStartAdoptsSessionWithoutProject(t *testing.T) {
 	if err := a.st.UpdateProject(off); err != nil {
 		t.Fatal(err)
 	}
-	a.liveSess(t, domain.Session{ID: "claude:nova", PID: 1, Cwd: "/w/mae"})
-	a.liveSess(t, domain.Session{ID: "claude:off", PID: 2, Cwd: "/w/mae"})
-	a.liveSess(t, domain.Session{ID: "claude:grupo", PID: 3, Cwd: "/w/bravonix", ProjectID: &g.ID, FullCapture: true})
+	a.liveSess(t, domain.Session{ID: "claude:nova", PID: 1, Cwd: testpath.Abs("/w/mae")})
+	a.liveSess(t, domain.Session{ID: "claude:off", PID: 2, Cwd: testpath.Abs("/w/mae")})
+	a.liveSess(t, domain.Session{ID: "claude:grupo", PID: 3, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID, FullCapture: true})
 	a.create(t, "/api/me/start", map[string]string{"title": "T", "cwd": back.Path}, 1)
-	a.create(t, "/api/me/start", map[string]string{"title": "T", "cwd": "/w/off"}, 2)
+	a.create(t, "/api/me/start", map[string]string{"title": "T", "cwd": testpath.Abs("/w/off")}, 2)
 	a.create(t, "/api/me/start", map[string]string{"title": "T", "cwd": back.Path}, 3)
-	if s, _ := a.st.GetSession("claude:nova"); s.ProjectID == nil || *s.ProjectID != back.ID || !s.FullCapture || s.Cwd != "/w/mae" {
+	if s, _ := a.st.GetSession("claude:nova"); s.ProjectID == nil || *s.ProjectID != back.ID || !s.FullCapture || s.Cwd != testpath.Abs("/w/mae") {
 		t.Fatalf("sem projeto: %+v", s)
 	}
 	if s, _ := a.st.GetSession("claude:off"); s.ProjectID != nil || s.FullCapture {
@@ -415,7 +416,7 @@ func TestMeStartAdoptsSessionWithoutProject(t *testing.T) {
 		t.Fatalf("já tinha projeto: %+v", s)
 	}
 	// nobre card add não liga a sessão a nada: também não adota.
-	a.liveSess(t, domain.Session{ID: "claude:add", PID: 4, Cwd: "/w/mae"})
+	a.liveSess(t, domain.Session{ID: "claude:add", PID: 4, Cwd: testpath.Abs("/w/mae")})
 	a.create(t, "/api/me/cards", map[string]string{"title": "T", "cwd": back.Path}, 4)
 	if s, _ := a.st.GetSession("claude:add"); s.ProjectID != nil {
 		t.Fatalf("card add adotou: %+v", s)
@@ -426,8 +427,8 @@ func TestMeStartAdoptsSessionWithoutProject(t *testing.T) {
 func TestMeStartSaysProjectWhenNotTheSessions(t *testing.T) {
 	a := dirGitAPI(t, &dirGit{})
 	g, back := a.bravonix(t)
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/bravonix", ProjectID: &g.ID})
-	if c := a.create(t, "/api/me/start", map[string]string{"title": "T", "cwd": "/w/bravonix"}, 4242); c.ProjectLabel != "" {
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID})
+	if c := a.create(t, "/api/me/start", map[string]string{"title": "T", "cwd": testpath.Abs("/w/bravonix")}, 4242); c.ProjectLabel != "" {
 		t.Fatalf("mesmo projeto: %+v", c)
 	}
 	if c := a.create(t, "/api/me/cards", map[string]string{"title": "T"}, 4242); c.ProjectLabel != "" {
@@ -443,7 +444,7 @@ func TestMeStartSaysProjectWhenNotTheSessions(t *testing.T) {
 func TestCreateProjectInsideGroupFolderAttaches(t *testing.T) {
 	a := newTestAPI(t)
 	g, _ := a.bravonix(t)
-	rec := a.do(t, "POST", "/api/projects", map[string]any{"path": "/w/bravonix/turing-front"}, 0)
+	rec := a.do(t, "POST", "/api/projects", map[string]any{"path": testpath.Abs("/w/bravonix/turing-front")}, 0)
 	out := decode[struct {
 		domain.Project
 		AttachedTo string `json:"attached_to"`
@@ -451,7 +452,7 @@ func TestCreateProjectInsideGroupFolderAttaches(t *testing.T) {
 	if rec.Code != http.StatusCreated || out.ParentID == nil || *out.ParentID != g.ID || out.AttachedTo != "Bravonix" {
 		t.Fatalf("dentro do grupo = %d %s", rec.Code, rec.Body)
 	}
-	rec = a.do(t, "POST", "/api/projects", map[string]any{"path": "/w/solto"}, 0)
+	rec = a.do(t, "POST", "/api/projects", map[string]any{"path": testpath.Abs("/w/solto")}, 0)
 	if rec.Code != http.StatusCreated || strings.Contains(rec.Body.String(), `"attached_to":"B`) || decode[domain.Project](t, rec).ParentID != nil {
 		t.Fatalf("fora do grupo = %d %s", rec.Code, rec.Body)
 	}
@@ -462,10 +463,10 @@ func TestCreateProjectInsideGroupFolderAttaches(t *testing.T) {
 // ele serve, um sufixo numerado), o card nasce nele e a resposta diz o nome
 // usado e o da pasta.
 func TestMeCommandLinksRepoWithClashingName(t *testing.T) {
-	const same, deep = "/w/bravonix/bravonix", "/w/bravonix/x/turing-back"
+	var same, deep = testpath.Abs("/w/bravonix/bravonix"), testpath.Abs("/w/bravonix/x/turing-back")
 	a := dirGitAPI(t, &dirGit{roots: map[string]string{same: same, deep: deep}})
 	g, _ := a.bravonix(t)
-	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: "/w/bravonix", ProjectID: &g.ID})
+	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: testpath.Abs("/w/bravonix"), ProjectID: &g.ID})
 	for _, c := range []struct{ cwd, name, dir string }{
 		{same, "bravonix-2", "bravonix"},
 		{deep, "x/turing-back", "turing-back"},
@@ -509,12 +510,12 @@ func TestCreateProjectInsideGroupNameClash(t *testing.T) {
 		AttachedTo  string `json:"attached_to"`
 		NotAttached string `json:"not_attached"`
 	}
-	rec := a.do(t, "POST", "/api/projects", map[string]any{"path": "/w/bravonix/x/turing-back"}, 0)
+	rec := a.do(t, "POST", "/api/projects", map[string]any{"path": testpath.Abs("/w/bravonix/x/turing-back")}, 0)
 	out := decode[resp](t, rec)
 	if rec.Code != http.StatusCreated || out.ParentID == nil || *out.ParentID != g.ID || out.Name != "x/turing-back" || out.AttachedTo != "Bravonix" {
 		t.Fatalf("sem nome = %d %s", rec.Code, rec.Body)
 	}
-	rec = a.do(t, "POST", "/api/projects", map[string]any{"path": "/w/bravonix/y", "name": "Turing-Back"}, 0)
+	rec = a.do(t, "POST", "/api/projects", map[string]any{"path": testpath.Abs("/w/bravonix/y"), "name": "Turing-Back"}, 0)
 	out = decode[resp](t, rec)
 	if rec.Code != http.StatusCreated || out.ParentID != nil || out.Name != "Turing-Back" || out.AttachedTo != "" || out.NotAttached != "Bravonix" {
 		t.Fatalf("com nome = %d %s", rec.Code, rec.Body)
@@ -524,7 +525,7 @@ func TestCreateProjectInsideGroupNameClash(t *testing.T) {
 // Pedido inválido não cadastra nada: o repositório só é ligado ao grupo
 // depois de tudo o que o usuário informou ter sido validado.
 func TestMeCommandInvalidRequestLinksNothing(t *testing.T) {
-	const front = "/w/bravonix/turing-front"
+	var front = testpath.Abs("/w/bravonix/turing-front")
 	a := dirGitAPI(t, &dirGit{roots: map[string]string{front: front}})
 	g, _ := a.bravonix(t)
 	a.liveSess(t, domain.Session{ID: "claude:s", PID: 4242, Cwd: front})
@@ -560,7 +561,7 @@ func TestCreateProjectAutoAttachFollowsScanRules(t *testing.T) {
 	if err := a.st.PutKV(dismissedKey, map[string][]string{strconv.FormatInt(g.ID, 10): {"recusado"}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/w/bravonix/a/b/c", "/w/bravonix/node_modules/x", "/w/bravonix/recusado"} {
+	for _, path := range []string{testpath.Abs("/w/bravonix/a/b/c"), testpath.Abs("/w/bravonix/node_modules/x"), testpath.Abs("/w/bravonix/recusado")} {
 		rec := a.do(t, "POST", "/api/projects", map[string]any{"path": path}, 0)
 		if rec.Code != http.StatusCreated || strings.Contains(rec.Body.String(), "attached_to") || decode[domain.Project](t, rec).ParentID != nil {
 			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body)

@@ -40,8 +40,7 @@ func isOurs(cmd string) bool {
 	if i < 0 {
 		return false
 	}
-	prefix := cmd[:i]
-	return prefix == "nobre" || strings.HasSuffix(prefix, "/nobre")
+	return adapter.IsNobreBinary(cmd[:i])
 }
 
 // loadSettings lê settings.json. Arquivo ausente ou vazio vira {}.
@@ -79,7 +78,7 @@ func wantMatcher(event string) string {
 
 func desiredEntry(event, nobreBin string) map[string]any {
 	e := map[string]any{"hooks": []any{map[string]any{
-		"type": "command", "command": nobreBin + " hook claude " + event, "timeout": json.Number(fmt.Sprint(hookTimeout)),
+		"type": "command", "command": adapter.QuoteCommandBin(nobreBin) + " hook claude " + event, "timeout": json.Number(fmt.Sprint(hookTimeout)),
 	}}}
 	if m := wantMatcher(event); m != "" {
 		e["matcher"] = m
@@ -209,7 +208,7 @@ func installedHooks(settingsPath string) (missing, bins []string, err error) {
 			for _, h := range hs {
 				hm, _ := h.(map[string]any)
 				if c, _ := hm["command"].(string); isOurs(c) {
-					b := c[:strings.Index(c, " hook claude ")]
+					b := adapter.UnquoteCommandBin(c[:strings.Index(c, " hook claude ")])
 					if !seen[b] {
 						seen[b] = true
 						bins = append(bins, b)
@@ -411,7 +410,7 @@ func (a *Adapter) resolveNobre() string {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = real
 		}
-		sib := filepath.Join(filepath.Dir(exe), "nobre")
+		sib := filepath.Join(filepath.Dir(exe), adapter.ExeName("nobre"))
 		if st, err := os.Stat(sib); err == nil && !st.IsDir() {
 			found = resolveLinks(sib)
 		}

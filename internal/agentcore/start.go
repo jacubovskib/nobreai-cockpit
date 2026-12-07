@@ -3,6 +3,7 @@ package agentcore
 import (
 	"errors"
 	"fmt"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -315,7 +316,7 @@ func (c *Core) unregisteredRoot(cwd string) (string, bool) {
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		home = filepath.Clean(home)
-		if home == filepath.Clean(root) || (folder && strings.HasPrefix(home, strings.TrimRight(root, "/")+"/")) {
+		if home == filepath.Clean(root) || (folder && pathx.Inside(root, home)) {
 			return "", false
 		}
 	}
@@ -338,9 +339,8 @@ func (c *Core) containsProject(dir string) bool {
 	if err != nil {
 		return true
 	}
-	prefix := strings.TrimRight(dir, "/") + "/"
 	for _, p := range ps {
-		if strings.HasPrefix(filepath.Clean(p.Path), prefix) {
+		if p.Path != "" && pathx.Inside(dir, filepath.Clean(p.Path)) {
 			return true
 		}
 	}
@@ -434,7 +434,9 @@ func (c *Core) appsGuidance(sess domain.Session) (string, error) {
 		for i, k := range kids {
 			rel := k.Path
 			if repo.Path != "" {
-				rel = strings.TrimPrefix(rel, strings.TrimRight(repo.Path, "/")+"/")
+				if r, ok := pathx.Rel(repo.Path, rel); ok {
+					rel = r
+				}
 			}
 			items[i] = fmt.Sprintf("%s (%s)", k.Name, rel)
 		}

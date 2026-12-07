@@ -51,7 +51,7 @@ beforeEach(() => localStorage.clear())
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 
 describe('Seletor global de Empresa', () => {
-  it('filtra projetos em cascata, filtra o board, propaga ?empresa= nos links e persiste no localStorage', async () => {
+  it('filtra projetos em cascata, mantém o board global, propaga ?empresa= nos links e persiste no localStorage', async () => {
     mockApi()
     renderApp('/board')
 
@@ -66,7 +66,8 @@ describe('Seletor global de Empresa', () => {
     await waitFor(() => {
       expect(within(projSel).getAllByRole('option').map((o) => o.textContent)).toEqual(['Todos os projetos', 'turing'])
     })
-    expect(screen.queryByText('Card Pessoal')).not.toBeInTheDocument()
+    // O Board é global (como o Overview): o filtro da barra não o recorta.
+    expect(screen.getByText('Card Pessoal')).toBeInTheDocument()
     expect(screen.getByText('Card Bravonix')).toBeInTheDocument()
     expect(localStorage.getItem(COMPANY_STORAGE_KEY)).toBe('2')
 
@@ -81,7 +82,6 @@ describe('Seletor global de Empresa', () => {
 
     const empSel = await screen.findByRole('combobox', { name: 'Empresa' })
     await waitFor(() => expect(empSel).toHaveValue('2'))
-    expect(screen.queryByText('Card Pessoal')).not.toBeInTheDocument()
-    expect(screen.getByText('Card Bravonix')).toBeInTheDocument()
+    expect(await screen.findByText('Card Bravonix')).toBeInTheDocument()
   })
 })

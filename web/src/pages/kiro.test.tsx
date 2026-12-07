@@ -55,14 +55,16 @@ describe('créditos', () => {
   it('card com US$ e créditos mostra os dois, sem somar', async () => {
     mock({ ...base, '/api/cards/NAC-42': detail([mkSess('s1', 'claude', '2026-11-05T10:40:00Z'), mkSess('s2', 'kiro', '2026-11-05T10:50:00Z', { cost_usd: 0, credits: 12.5 })], tot({ cost_usd: 4.82, credits: 12.5 })) })
     wrap(<CardPage />)
-    const total = (await screen.findByText(/no total/)).closest('span')!
-    expect(total).toHaveTextContent('US$ 4,82 · 12,50 créditos no total')
+    const total = (await screen.findByText('Total do card')).parentElement!
+    expect(total).toHaveTextContent('US$ 4,82 · 12,50 créditos')
+    // A linha da sessão fica na aba de sessões.
+    fireEvent.click(screen.getByRole('tab', { name: /Sessões & Contexto/ }))
     expect(screen.getAllByText(/12,50 créditos/).length).toBeGreaterThan(1)
   })
   it('card sem créditos não menciona créditos', async () => {
     mock({ ...base, '/api/cards/NAC-42': detail([mkSess('s1', 'claude', '2026-11-05T10:40:00Z')], tot()) })
     wrap(<CardPage />)
-    await screen.findByText(/no total/)
+    await screen.findByText('Total do card')
     expect(screen.queryByText(/créditos/)).not.toBeInTheDocument()
   })
 })
@@ -149,6 +151,7 @@ describe('seletor do Continuar', () => {
   it('a página do card passa o agente da sessão mais recente', async () => {
     mock({ ...routes, '/api/cards/NAC-42': detail([mkSess('s1', 'claude', '2026-11-05T10:00:00Z'), mkSess('s2', 'kiro', '2026-11-06T10:00:00Z')], tot()) })
     wrap(<CardPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Continuar com Kiro/ }))
     expect(await screen.findByRole('button', { name: 'Iniciar Kiro neste card' })).toBeInTheDocument()
   })
 })

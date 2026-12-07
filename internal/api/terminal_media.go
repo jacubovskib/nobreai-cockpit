@@ -42,17 +42,17 @@ var skippedFileDirs = map[string]bool{
 }
 
 var mimeExtensions = map[string]string{
-	"image/png":       ".png",
-	"image/jpeg":      ".jpg",
-	"image/jpg":       ".jpg",
-	"image/webp":      ".webp",
-	"image/gif":       ".gif",
-	"image/svg+xml":   ".svg",
-	"application/pdf": ".pdf",
-	"text/plain":      ".txt",
-	"text/markdown":   ".md",
+	"image/png":        ".png",
+	"image/jpeg":       ".jpg",
+	"image/jpg":        ".jpg",
+	"image/webp":       ".webp",
+	"image/gif":        ".gif",
+	"image/svg+xml":    ".svg",
+	"application/pdf":  ".pdf",
+	"text/plain":       ".txt",
+	"text/markdown":    ".md",
 	"application/json": ".json",
-	"text/csv":        ".csv",
+	"text/csv":         ".csv",
 }
 
 func attachmentBaseDir() string {

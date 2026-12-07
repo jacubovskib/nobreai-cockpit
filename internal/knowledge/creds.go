@@ -7,6 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+
+	"github.com/nobretech/nobreai-cockpit/internal/paths"
 )
 
 // Creds é o conteúdo de confluence.json. O token mora só aqui, nunca no
@@ -26,18 +29,10 @@ var ErrNoCreds = errors.New("sem login no Confluence")
 // LoadCreds recusa em vez de apertar sozinho, e a mensagem diz o comando.
 var ErrLoosePerms = errors.New("confluence.json com permissão aberta")
 
-// DefaultCredsPath é $XDG_CONFIG_HOME/nobreai-cockpit/confluence.json
-// (padrão ~/.config).
+// DefaultCredsPath é o caminho padrão de confluence.json ($XDG_CONFIG_HOME,
+// %APPDATA% no Windows ou ~/.config nos demais).
 func DefaultCredsPath() string {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "."
-		}
-		base = filepath.Join(home, ".config")
-	}
-	return filepath.Join(base, "nobreai-cockpit", "confluence.json")
+	return paths.ConfigDir("confluence.json")
 }
 
 // LoadCreds lê o arquivo. Sem arquivo dá ErrNoCreds; com permissão além de
@@ -56,7 +51,7 @@ func LoadCreds(path string) (Creds, error) {
 	if err != nil {
 		return Creds{}, err
 	}
-	if info.Mode().Perm()&0o077 != 0 {
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		return Creds{}, fmt.Errorf("%w; rode chmod 600 %s", ErrLoosePerms, path)
 	}
 	var c Creds

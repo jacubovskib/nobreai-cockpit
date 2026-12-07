@@ -46,21 +46,14 @@ type hooksFile struct {
 	Hooks   []hookEntry `json:"hooks"`
 }
 
-// quoteBin devolve o caminho do nobre pronto para o shell: como está, ou entre
-// aspas simples quando tem caracteres especiais.
+// quoteBin devolve o caminho do nobre pronto para o shell.
 func quoteBin(b string) string {
-	if b != "" && strings.Trim(b, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/.+-:@,%=~") == "" {
-		return b
-	}
-	return "'" + strings.ReplaceAll(b, "'", `'\''`) + "'"
+	return adapter.QuoteCommandBin(b)
 }
 
 // unquoteBin desfaz quoteBin.
 func unquoteBin(s string) string {
-	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-		return strings.ReplaceAll(s[1:len(s)-1], `'\''`, "'")
-	}
-	return s
+	return adapter.UnquoteCommandBin(s)
 }
 
 // hooksContent é o conteúdo do arquivo de hooks para o nobre nobreBin.

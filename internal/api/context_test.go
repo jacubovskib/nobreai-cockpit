@@ -8,6 +8,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 	"github.com/nobretech/nobreai-cockpit/internal/usage"
 )
 
@@ -23,7 +24,7 @@ type ctxTop struct {
 func (a *testAPI) seedContext(t *testing.T, sid string, project int64, key string, tokens int64) {
 	t.Helper()
 	pid := project
-	err := a.st.StartSession(domain.Session{ID: sid, Agent: "claude", PID: 1, Cwd: "/w", ProjectID: &pid,
+	err := a.st.StartSession(domain.Session{ID: sid, Agent: "claude", PID: 1, Cwd: testpath.Abs("/w"), ProjectID: &pid,
 		TranscriptPath: "/main", StartedAt: testNow, LastEventAt: testNow})
 	if err != nil {
 		t.Fatal(err)
@@ -41,8 +42,8 @@ func (a *testAPI) seedContext(t *testing.T, sid string, project int64, key strin
 
 func TestContextTop(t *testing.T) {
 	a := newTestAPI(t)
-	pai, _ := a.st.CreateProject("loja", "/r/loja")
-	filho, _, _ := a.st.CreateChild("web", "/r/loja/web", pai.ID)
+	pai, _ := a.st.CreateProject("loja", testpath.Abs("/r/loja"))
+	filho, _, _ := a.st.CreateChild("web", testpath.Abs("/r/loja/web"), pai.ID)
 	outro, _ := a.st.CreateProject("outro", "/o")
 	a.seedContext(t, "s-pai", pai.ID, "a.go", 10)
 	a.seedContext(t, "s-filho", filho.ID, "b.go", 50)
@@ -120,9 +121,9 @@ func TestContextTop_Empty(t *testing.T) {
 
 func TestContextTop_KeepsHookKeysBelowCutoff(t *testing.T) {
 	a := newTestAPI(t)
-	p, _ := a.st.CreateProject("loja", "/r/loja")
+	p, _ := a.st.CreateProject("loja", testpath.Abs("/r/loja"))
 	pid := p.ID
-	if err := a.st.StartSession(domain.Session{ID: "s", Agent: "claude", PID: 1, Cwd: "/w", ProjectID: &pid,
+	if err := a.st.StartSession(domain.Session{ID: "s", Agent: "claude", PID: 1, Cwd: testpath.Abs("/w"), ProjectID: &pid,
 		TranscriptPath: "/main", StartedAt: testNow, LastEventAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +149,7 @@ func TestContextTop_PctOnlySessionShape(t *testing.T) {
 	a := newTestAPI(t)
 	p := a.project(t)
 	pid := p.ID
-	if err := a.st.StartSession(domain.Session{ID: "kiro:1", Agent: "kiro", PID: 1, Cwd: "/w", ProjectID: &pid,
+	if err := a.st.StartSession(domain.Session{ID: "kiro:1", Agent: "kiro", PID: 1, Cwd: testpath.Abs("/w"), ProjectID: &pid,
 		TranscriptPath: "/k", StartedAt: testNow, LastEventAt: testNow}); err != nil {
 		t.Fatal(err)
 	}

@@ -5,11 +5,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"github.com/nobretech/nobreai-cockpit/internal/resources"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
@@ -311,7 +311,7 @@ func worktreeOf(list []WorktreeView, x domain.Session) int {
 	}
 	best := -1
 	for i, v := range list {
-		if x.Cwd == v.Path || strings.HasPrefix(x.Cwd, strings.TrimRight(v.Path, "/")+"/") {
+		if pathx.Within(v.Path, x.Cwd) {
 			if best < 0 || len(v.Path) > len(list[best].Path) {
 				best = i
 			}
@@ -334,7 +334,7 @@ func (s *server) attachResources(list []WorktreeView) {
 	cores := runtime.NumCPU()
 	for i := range list {
 		v := &list[i]
-		u := usage[strings.TrimRight(v.Path, "/")]
+		u := usage[pathx.Trim(v.Path)]
 		if u.Top == nil {
 			u.Top = []resources.Proc{}
 		}
@@ -350,9 +350,8 @@ func (s *server) attachResources(list []WorktreeView) {
 // nestedPaths são os caminhos de paths dentro de root (worktrees aninhados).
 func nestedPaths(root string, paths []string) []string {
 	var out []string
-	prefix := strings.TrimRight(root, "/") + "/"
 	for _, p := range paths {
-		if strings.HasPrefix(p, prefix) {
+		if pathx.Inside(root, p) {
 			out = append(out, p)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // cardSession cria o card com "Onde parei" em t0 e liga a sessão a ele pelo
@@ -34,7 +35,7 @@ func TestTurnEndHoldsWhenEditedAfterWhereStopped(t *testing.T) {
 	if r := lastReply(t, d); r.HoldTurn != nil {
 		t.Fatalf("sem edição segurou o turno: %+v", r.HoldTurn)
 	}
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/auth/oauth.go"}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/auth/oauth.go")}})
 	e.c.Deps().Now = func() time.Time { return t0.Add(2 * time.Minute) }
 	e.handle(t, d, Event{Kind: TurnEnd})
 	r := lastReply(t, d)
@@ -67,7 +68,7 @@ func TestTurnEndRemindsOnceWithoutCard(t *testing.T) {
 	e.project(t)
 	e.handle(t, d, Event{Kind: Started})
 	for _, f := range []string{"a.go", "b.go", "c.go"} {
-		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + f}})
+		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + f}})
 	}
 	e.handle(t, d, Event{Kind: TurnEnd})
 	want := `NobreAI Cockpit: esta sessão já editou 3 arquivos sem card. Se é um trabalho que precisa de histórico, rode nobre start "<título>"; se não, só continue.`
@@ -111,7 +112,7 @@ func (e *env) settings(t *testing.T, f func(*domain.Settings)) {
 func (e *env) editPlanNoted(t *testing.T, d *fakeDriver, c domain.Card) {
 	t.Helper()
 	e.at(time.Minute)
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + planRel}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + planRel}})
 	if err := e.st.SetWhereStopped(c.ID, "plano escrito", t0.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +156,7 @@ func TestTurnEndPlanReminderWithMark(t *testing.T) {
 	c := e.cardSession(t, d)
 	e.settings(t, func(s *domain.Settings) { s.IncompleteAction = "mark" })
 	e.at(time.Minute)
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + planRel}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + planRel}})
 	e.at(2 * time.Minute)
 	e.handle(t, d, Event{Kind: TurnEnd})
 	if got := holdReason(t, d); got != planText(c.Key) {
@@ -167,7 +168,7 @@ func TestTurnEndJoinsHandoffAndPlan(t *testing.T) {
 	e, d := newFake(t)
 	c := e.cardSession(t, d)
 	e.at(time.Minute)
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + planRel}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + planRel}})
 	e.at(2 * time.Minute)
 	e.handle(t, d, Event{Kind: TurnEnd})
 	got := holdReason(t, d)
@@ -237,7 +238,7 @@ func TestTurnEndNoCardPlanBypassesThreshold(t *testing.T) {
 	e, d := newFake(t)
 	e.project(t)
 	e.handle(t, d, Event{Kind: Started})
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/docs/plan-x.md"}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/docs/plan-x.md")}})
 	e.handle(t, d, Event{Kind: TurnEnd})
 	want := `NobreAI Cockpit: esta sessão já editou 1 arquivo sem card. Se é um trabalho que precisa de histórico, rode nobre start "<título>"; se não, só continue.` +
 		"\n" + `Inclui um plano (docs/plan-x.md): crie o card com nobre start "<título>" e registre as tarefas com nobre plan.`
@@ -255,14 +256,14 @@ func TestTurnEndNoCardPlanAfterReminder(t *testing.T) {
 	e.project(t)
 	e.handle(t, d, Event{Kind: Started})
 	for _, f := range []string{"a.go", "b.go", "c.go"} {
-		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + f}})
+		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + f}})
 	}
 	e.handle(t, d, Event{Kind: TurnEnd})
 	want := `NobreAI Cockpit: esta sessão já editou 3 arquivos sem card. Se é um trabalho que precisa de histórico, rode nobre start "<título>"; se não, só continue.`
 	if got := holdReason(t, d); got != want {
 		t.Fatalf("lembrete = %q", got)
 	}
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/docs/plan-x.md"}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/docs/plan-x.md")}})
 	e.handle(t, d, Event{Kind: TurnEnd})
 	want = `NobreAI Cockpit: esta sessão escreveu um plano (docs/plan-x.md) sem card. Crie o card com nobre start "<título>" e registre as tarefas com nobre plan.`
 	if got := holdReason(t, d); got != want {
@@ -283,13 +284,13 @@ func TestTurnEndPlanPatternsEmpty(t *testing.T) {
 	}
 	e.handle(t, d, Event{Kind: Started})
 	for _, f := range []string{"docs/plan-x.md", "a.go"} {
-		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + f}})
+		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + f}})
 	}
 	e.handle(t, d, Event{Kind: TurnEnd})
 	if got := holdReason(t, d); got != "" {
 		t.Fatalf("plano com padrões vazios segurou: %q", got)
 	}
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/b.go"}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/b.go")}})
 	e.handle(t, d, Event{Kind: TurnEnd})
 	want := `NobreAI Cockpit: esta sessão já editou 3 arquivos sem card. Se é um trabalho que precisa de histórico, rode nobre start "<título>"; se não, só continue.`
 	if got := holdReason(t, d); got != want {
@@ -313,7 +314,7 @@ func TestTurnEndPlanReminderInWorktree(t *testing.T) {
 	e, d := newFake(t)
 	c := e.cardSession(t, d)
 	e.at(time.Minute)
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/.worktrees/x/docs/superpowers/plans/p.md"}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/.worktrees/x/docs/superpowers/plans/p.md")}})
 	if err := e.st.SetWhereStopped(c.ID, "plano escrito", t0.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +370,7 @@ func (e *env) handoffWith(t *testing.T, d *fakeDriver, lines ...string) string {
 		t.Fatal(err)
 	}
 	e.at(time.Minute)
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/auth/oauth.go"}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/auth/oauth.go")}})
 	e.at(2 * time.Minute)
 	e.handle(t, d, Event{Kind: TurnEnd})
 	return holdReason(t, d)

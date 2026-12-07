@@ -13,6 +13,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 type batchResp struct {
@@ -47,7 +48,7 @@ func TestBatchCreatesGroupFolderWithChildren(t *testing.T) {
 	dir := repoDirs(t, "a", "b")
 	rec := a.do(t, "POST", "/api/projects/batch", map[string]any{
 		"path": dir, "name": "turing",
-		"children": []map[string]string{{"path": dir + "/a"}, {"path": dir + "/b", "name": "bee"}},
+		"children": []map[string]string{{"path": filepath.FromSlash(dir + "/a")}, {"path": filepath.FromSlash(dir + "/b"), "name": "bee"}},
 	}, 0)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("batch = %d %s", rec.Code, rec.Body)
@@ -72,7 +73,7 @@ func TestBatchRepoFolderAddsChildrenToExisting(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rec := a.do(t, "POST", "/api/projects/batch", map[string]any{"path": dir, "children": []map[string]string{{"path": dir + "/apps"}}}, 0)
+	rec := a.do(t, "POST", "/api/projects/batch", map[string]any{"path": dir, "children": []map[string]string{{"path": filepath.FromSlash(dir + "/apps")}}}, 0)
 	got := decode[batchResp](t, rec)
 	if rec.Code != http.StatusCreated || got.Project.Kind != "repo" || len(got.Children) != 1 {
 		t.Fatalf("batch = %d %s", rec.Code, rec.Body)
@@ -81,7 +82,7 @@ func TestBatchRepoFolderAddsChildrenToExisting(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "web"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rec = a.do(t, "POST", "/api/projects/batch", map[string]any{"path": dir, "children": []map[string]string{{"path": dir + "/web"}}}, 0)
+	rec = a.do(t, "POST", "/api/projects/batch", map[string]any{"path": dir, "children": []map[string]string{{"path": filepath.FromSlash(dir + "/web")}}}, 0)
 	if rec.Code != http.StatusOK || decode[batchResp](t, rec).Project.ID != got.Project.ID {
 		t.Fatalf("batch 2 = %d %s", rec.Code, rec.Body)
 	}
@@ -93,13 +94,13 @@ func TestBatchRepoFolderAddsChildrenToExisting(t *testing.T) {
 func TestBatchLinksExistingStandalone(t *testing.T) {
 	a := newTestAPI(t)
 	dir := repoDirs(t, "turing-back")
-	back, err := a.st.CreateProject("turing-back", dir+"/turing-back")
+	back, err := a.st.CreateProject("turing-back", filepath.FromSlash(dir+"/turing-back"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.startSess(t, "claude:s1", dir+"/turing-back/src", &back.ID, true)
+	a.startSess(t, "claude:s1", filepath.FromSlash(dir+"/turing-back/src"), &back.ID, true)
 	rec := a.do(t, "POST", "/api/projects/batch", map[string]any{
-		"path": dir, "name": "turing", "children": []map[string]string{{"path": dir + "/turing-back"}},
+		"path": dir, "name": "turing", "children": []map[string]string{{"path": filepath.FromSlash(dir + "/turing-back")}},
 	}, 0)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("batch = %d %s", rec.Code, rec.Body)
@@ -121,12 +122,12 @@ func TestBatchAtomicOnBlockedChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := a.st.CreateChild("a", dir+"/a", other.ID); err != nil {
+	if _, _, err := a.st.CreateChild("a", filepath.FromSlash(dir+"/a"), other.ID); err != nil {
 		t.Fatal(err)
 	}
 	before := projectCount(t, a)
 	rec := a.do(t, "POST", "/api/projects/batch", map[string]any{
-		"path": dir, "children": []map[string]string{{"path": dir + "/b"}, {"path": dir + "/a"}},
+		"path": dir, "children": []map[string]string{{"path": filepath.FromSlash(dir + "/b")}, {"path": filepath.FromSlash(dir + "/a")}},
 	}, 0)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "pertence a outro") {
 		t.Fatalf("batch = %d %s", rec.Code, rec.Body)
@@ -141,8 +142,8 @@ func TestBatchRefusesChildOutsideFolderAndDuplicateName(t *testing.T) {
 	dir := repoDirs(t, "a", "b")
 	other := repoDirs(t, "z")
 	for name, body := range map[string]map[string]any{
-		"fora": {"path": dir, "children": []map[string]string{{"path": other + "/z"}}},
-		"nome": {"path": dir, "children": []map[string]string{{"path": dir + "/a", "name": "x"}, {"path": dir + "/b", "name": "X"}}},
+		"fora": {"path": dir, "children": []map[string]string{{"path": filepath.FromSlash(other + "/z")}}},
+		"nome": {"path": dir, "children": []map[string]string{{"path": filepath.FromSlash(dir + "/a"), "name": "x"}, {"path": filepath.FromSlash(dir + "/b"), "name": "X"}}},
 	} {
 		if rec := a.do(t, "POST", "/api/projects/batch", body, 0); rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s = %d %s", name, rec.Code, rec.Body)
@@ -156,11 +157,11 @@ func TestBatchRefusesChildOutsideFolderAndDuplicateName(t *testing.T) {
 func TestBatchAdoptsRootSessions(t *testing.T) {
 	a := newTestAPI(t)
 	dir := repoDirs(t, "a")
-	a.startSess(t, "claude:docs", dir+"/docs", nil, true)
-	a.startSess(t, "claude:src", dir+"/a/src", nil, true)
+	a.startSess(t, "claude:docs", filepath.FromSlash(dir+"/docs"), nil, true)
+	a.startSess(t, "claude:src", filepath.FromSlash(dir+"/a/src"), nil, true)
 	a.startSess(t, "claude:far", t.TempDir(), nil, true)
 	rec := a.do(t, "POST", "/api/projects/batch", map[string]any{
-		"path": dir, "children": []map[string]string{{"path": dir + "/a"}},
+		"path": dir, "children": []map[string]string{{"path": filepath.FromSlash(dir + "/a")}},
 	}, 0)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("batch = %d %s", rec.Code, rec.Body)
@@ -190,7 +191,7 @@ func TestPatchGroupGainsFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.startSess(t, "claude:docs", dir+"/docs", nil, true)
+	a.startSess(t, "claude:docs", filepath.FromSlash(dir+"/docs"), nil, true)
 	rec := a.do(t, "PATCH", "/api/projects/"+strconv.FormatInt(g.ID, 10), map[string]any{"name": "turing", "path": dir}, 0)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("patch = %d %s", rec.Code, rec.Body)
@@ -323,7 +324,7 @@ func TestBatchSkipsAdoptionWhenCaptureOff(t *testing.T) {
 	}
 	g := decode[batchResp](t, rec).Project
 	a.patchCapture(t, g, false)
-	a.startSess(t, "claude:docs", dir+"/docs", nil, false)
+	a.startSess(t, "claude:docs", filepath.FromSlash(dir+"/docs"), nil, false)
 	rec = a.do(t, "POST", "/api/projects/batch", map[string]any{"path": dir}, 0)
 	if rec.Code != http.StatusOK || decode[batchResp](t, rec).Moved.Sessions != 0 {
 		t.Fatalf("batch 2 = %d %s", rec.Code, rec.Body)
@@ -343,12 +344,12 @@ func TestBatchAdoptsLinkedWorktreeSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	wt, other := t.TempDir(), t.TempDir()
-	g := &locGit{fakeGit: &fakeGit{branch: "feat/x"}, mains: map[string]string{wt: dir, other: "/r/outro"}}
+	g := &locGit{fakeGit: &fakeGit{branch: "feat/x"}, mains: map[string]string{wt: dir, other: testpath.Abs("/r/outro")}}
 	a.h = New(a.st, Deps{Now: func() time.Time { return testNow }, Hub: a.hub, Git: g})
 	a.startLinkedSess(t, "claude:raiz", wt, wt)
-	a.startLinkedSess(t, "claude:web", wt+"/apps/web/src", wt)
+	a.startLinkedSess(t, "claude:web", filepath.FromSlash(wt+"/apps/web/src"), wt)
 	a.startLinkedSess(t, "claude:outro", other, other)
-	rec := a.do(t, "POST", "/api/projects/batch", map[string]any{"path": dir, "children": []map[string]string{{"path": dir + "/apps/web"}}}, 0)
+	rec := a.do(t, "POST", "/api/projects/batch", map[string]any{"path": dir, "children": []map[string]string{{"path": filepath.FromSlash(dir + "/apps/web")}}}, 0)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("batch = %d %s", rec.Code, rec.Body)
 	}
@@ -371,7 +372,7 @@ func TestBatchAdoptsLinkedWorktreeSessions(t *testing.T) {
 func TestPatchCardIntoGroupClearsBranch(t *testing.T) {
 	a := newTestAPI(t)
 	g := groupWithFolder(t, a)
-	kid, _, err := a.st.CreateChild("a", g.Path+"/a", g.ID)
+	kid, _, err := a.st.CreateChild("a", filepath.FromSlash(g.Path+"/a"), g.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -398,13 +399,13 @@ func TestPatchCardIntoGroupClearsBranch(t *testing.T) {
 func TestBatchGroupNameClashNeverBlocks(t *testing.T) {
 	a := newTestAPI(t)
 	dir := repoDirs(t, "a/api", "b/api", "turing", "solto")
-	if _, err := a.st.CreateProject("API", dir+"/solto"); err != nil {
+	if _, err := a.st.CreateProject("API", filepath.FromSlash(dir+"/solto")); err != nil {
 		t.Fatal(err)
 	}
 	kids := func(auto bool) []map[string]any {
 		var out []map[string]any
 		for _, rel := range []string{"a/api", "b/api", "solto", "turing"} {
-			out = append(out, map[string]any{"path": dir + "/" + rel, "auto_name": auto})
+			out = append(out, map[string]any{"path": filepath.FromSlash(dir + "/" + rel), "auto_name": auto})
 		}
 		return out
 	}
@@ -425,7 +426,7 @@ func TestBatchGroupNameClashNeverBlocks(t *testing.T) {
 	if strings.Join(names, ",") != "api,b/api,turing-2" {
 		t.Fatalf("filhos = %v", names)
 	}
-	if p := a.projectAt(t, dir+"/solto"); p == nil || p.ParentID != nil || p.Name != "API" {
+	if p := a.projectAt(t, filepath.FromSlash(dir+"/solto")); p == nil || p.ParentID != nil || p.Name != "API" {
 		t.Fatalf("solto = %+v", p)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // hierCard é o card como as respostas da API o devolvem, só com os campos da
@@ -138,7 +139,7 @@ func TestEpicOnGroupWithoutFolder(t *testing.T) {
 	a.wantErr(t, "PATCH", "/api/cards/"+epic.Key, map[string]any{"type": "tarefa"},
 		http.StatusBadRequest, msgGroupNoCards)
 	// Épico de um repositório do grupo pode ir para o grupo sem pasta.
-	repo, _, err := a.st.CreateChild("api", "/r/loja/api", g.ID)
+	repo, _, err := a.st.CreateChild("api", testpath.Abs("/r/loja/api"), g.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +255,7 @@ func TestEpicManualMoveAPI(t *testing.T) {
 func TestEpicSummary(t *testing.T) {
 	a := newTestAPI(t)
 	p1 := a.project(t)
-	p2, err := a.st.CreateProject("web", "/w/web")
+	p2, err := a.st.CreateProject("web", testpath.Abs("/w/web"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +349,7 @@ func TestWaitingOnYouAPI(t *testing.T) {
 func TestBecomeEpicNoPartialWrite(t *testing.T) {
 	a := newTestAPI(t)
 	p := a.project(t)
-	other, err := a.st.CreateProject("outro", "/w/outro")
+	other, err := a.st.CreateProject("outro", testpath.Abs("/w/outro"))
 	if err != nil {
 		t.Fatal(err)
 	}

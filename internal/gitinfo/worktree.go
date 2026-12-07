@@ -55,7 +55,8 @@ func (Exec) Locate(dir string) Location {
 	if len(lines) != 2 {
 		return Location{}
 	}
-	root, common := lines[0], filepath.Clean(lines[1])
+	// O git do Windows responde com "/"; o resto do Cockpit usa o formato nativo.
+	root, common := filepath.FromSlash(lines[0]), filepath.Clean(lines[1])
 	main := common
 	if filepath.Base(common) == ".git" {
 		main = filepath.Dir(common)
@@ -83,7 +84,7 @@ func parseWorktrees(out string) []Worktree {
 			key, val, _ := strings.Cut(line, " ")
 			switch key {
 			case "worktree":
-				w.Path = val
+				w.Path = filepath.FromSlash(val)
 			case "HEAD":
 				w.Head = val
 			case "branch":

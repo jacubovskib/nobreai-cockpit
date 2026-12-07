@@ -40,7 +40,7 @@ func DefaultPaths() Paths {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = real
 		}
-		sib := filepath.Join(filepath.Dir(exe), "nobre")
+		sib := filepath.Join(filepath.Dir(exe), adapter.ExeName("nobre"))
 		if st, err := os.Stat(sib); err == nil && !st.IsDir() {
 			p.NobreBin = resolveLinks(sib)
 		}
@@ -111,22 +111,17 @@ func resolveCommand(name string, lookPath func(string) (string, error), home str
 	if home == "" {
 		return ""
 	}
-	p := filepath.Join(home, ".local", "bin", name)
-	if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode().Perm()&0o111 != 0 {
+	p := filepath.Join(home, ".local", "bin", adapter.ExeName(name))
+	if adapter.IsExecutableFile(p) {
 		return p
 	}
 	return ""
 }
 
-// binaryExists diz se o comando de um hook existe: caminho com "/" é
+// binaryExists diz se o comando de um hook existe: caminho com separador é
 // conferido no disco; nome solto, no PATH.
 func binaryExists(b string) bool {
-	if !strings.Contains(b, "/") {
-		_, err := exec.LookPath(b)
-		return err == nil
-	}
-	st, err := os.Stat(b)
-	return err == nil && !st.IsDir()
+	return adapter.BinaryExists(b)
 }
 
 // Detect monta o checklist de saúde do Claude Code: CLI (com versão), hooks,

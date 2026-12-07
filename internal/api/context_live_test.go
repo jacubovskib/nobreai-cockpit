@@ -7,6 +7,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 	"github.com/nobretech/nobreai-cockpit/internal/usage"
 )
 
@@ -46,7 +47,7 @@ func TestContextLiveRoute(t *testing.T) {
 	if empty == nil || len(empty) != 0 {
 		t.Fatalf("vazio = %#v", empty)
 	}
-	p, err := a.st.CreateProject("api", "/w/api")
+	p, err := a.st.CreateProject("api", testpath.Abs("/w/api"))
 	if err != nil {
 		t.Fatal(err)
 	}

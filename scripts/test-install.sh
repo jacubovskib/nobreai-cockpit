@@ -399,6 +399,16 @@ roda T_SETUP_SEM_DAEMON=1 NOBRE_HEALTH_TRIES=2
 assert_exit nao0
 assert_contains "$OUT" "Veja o log" "saída"
 
+caso wsl2_resumo
+roda NOBRE_UNAME_S=Linux NOBRE_UNAME_M=x86_64 NOBRE_WSL=1
+assert_exit 0
+assert_contains "$OUT" "WSL2: abra http://" "dica WSL2 no resumo"
+
+caso wsl2_api_nao_sobe
+roda NOBRE_UNAME_S=Linux NOBRE_UNAME_M=x86_64 NOBRE_WSL=1 T_SETUP_SEM_DAEMON=1 NOBRE_HEALTH_TRIES=2
+assert_exit nao0
+assert_contains "$OUT" "/etc/wsl.conf" "dica WSL2 quando API não sobe"
+
 caso sem_kiro
 roda
 assert_exit 0

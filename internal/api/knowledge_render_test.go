@@ -10,6 +10,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/blocks"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // renderScene são três blocos globais: A Verificado, B de uma página Para
@@ -224,7 +225,7 @@ func TestSaveAsPromptSlugSuffix(t *testing.T) {
 func TestPromptRenderBlockVarCardScope(t *testing.T) {
 	a := newKnowledgeAPI(t)
 	card := a.card(t) // projeto api
-	other, err := a.st.CreateProject("outro", "/w/outro")
+	other, err := a.st.CreateProject("outro", testpath.Abs("/w/outro"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +338,7 @@ func TestPromptRenderSessionScope(t *testing.T) {
 		}
 	}
 	// Sessão sem projeto (e sem card): só os globais, como no nobre blocos.
-	if err := a.st.StartSession(domain.Session{ID: "claude:solta", Agent: "claude", PID: 5050, Cwd: "/tmp", StartedAt: testNow}); err != nil {
+	if err := a.st.StartSession(domain.Session{ID: "claude:solta", Agent: "claude", PID: 5050, Cwd: testpath.Abs("/tmp"), StartedAt: testNow}); err != nil {
 		t.Fatal(err)
 	}
 	rec := a.do(t, "POST", "/api/prompts/ctx/render", map[string]any{}, 5050)

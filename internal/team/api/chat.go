@@ -20,7 +20,7 @@ import (
 
 // ChatMessage é um turno da conversa no chat de produto.
 type ChatMessage struct {
-	Role    string `json:"role"`    // user | assistant
+	Role    string `json:"role"` // user | assistant
 	Content string `json:"content"`
 }
 

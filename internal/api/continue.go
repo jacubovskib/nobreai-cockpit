@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -24,11 +25,19 @@ const (
 	msgDirtyTree        = "O repositório tem mudanças não salvas; faça commit ou stash antes de continuar."
 	// slugNone é o "prompt" que só entrega o pacote de retomada (via
 	// NOBRE_RESUME e SessionStart), sem texto renderizado.
-	slugNone = "nenhum"
-	// maxArgBytes limita cada argumento do comando final (o prompt viaja nele).
-	maxArgBytes     = 128 << 10
+	slugNone        = "nenhum"
 	msgPromptTooBig = `prompt grande demais para abrir no terminal; use "Nenhum"`
 )
+
+// maxArgBytes limita cada argumento do comando final (o prompt viaja nele).
+var maxArgBytes = maxArgBytesOn(runtime.GOOS)
+
+func maxArgBytesOn(goos string) int {
+	if goos == "windows" {
+		return 30000 // a linha de comando inteira do CreateProcess vai até 32767
+	}
+	return 128 << 10 // MAX_ARG_STRLEN do Linux é 131072
+}
 
 // noAgentBinMsg é o erro de CLI do agente ad não encontrado, com o comando
 // dele (o primeiro nome de processo; sem nenhum, o nome do agente).
@@ -277,7 +286,7 @@ func (s *server) prepareContinue(w http.ResponseWriter, key string, in continueI
 		argv = launch.TerminalArgvWith(resolve, set.TerminalCmd, path, dir, env, cmd)
 	}
 	for _, a := range argv {
-		if len(a) >= maxArgBytes { // MAX_ARG_STRLEN do Linux é 131072
+		if len(a) >= maxArgBytes {
 			writeError(w, http.StatusUnprocessableEntity, msgPromptTooBig)
 			return none, false
 		}

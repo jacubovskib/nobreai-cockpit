@@ -54,17 +54,11 @@ type pluginManifest struct {
 }
 
 func quoteBin(b string) string {
-	if b != "" && strings.Trim(b, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/.+-:@,%=~") == "" {
-		return b
-	}
-	return "'" + strings.ReplaceAll(b, "'", `'\''`) + "'"
+	return adapter.QuoteCommandBin(b)
 }
 
 func unquoteBin(s string) string {
-	if len(s) >= 2 && s[0] == '\'' && s[len(s)-1] == '\'' {
-		return strings.ReplaceAll(s[1:len(s)-1], `'\''`, "'")
-	}
-	return s
+	return adapter.UnquoteCommandBin(s)
 }
 
 func manifestContent() []byte {

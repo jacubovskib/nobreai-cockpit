@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // Root é a raiz do /proc do sistema. Os chamadores passam Root para ler os
@@ -47,8 +48,25 @@ func Names(root string, pid int) []string {
 // HasName diz se o processo pid responde por algum dos nomes em names.
 func HasName(root string, pid int, names []string) bool {
 	for _, n := range Names(root, pid) {
-		if slices.Contains(names, n) {
+		if matchProcessName(n, names) {
 			return true
+		}
+	}
+	return false
+}
+
+// matchProcessName compara o nome de processo got com os nomes esperados.
+// Aceita também o sufixo .exe (case-insensitive) do Windows (claude.exe → claude).
+func matchProcessName(got string, names []string) bool {
+	if slices.Contains(names, got) {
+		return true
+	}
+	if len(got) > 4 && strings.EqualFold(got[len(got)-4:], ".exe") {
+		stem := got[:len(got)-4]
+		for _, want := range names {
+			if strings.EqualFold(stem, want) || strings.EqualFold(got, want) {
+				return true
+			}
 		}
 	}
 	return false
@@ -86,7 +104,7 @@ func baseNames(paths ...string) []string {
 		if p == "" {
 			continue
 		}
-		if b := filepath.Base(p); b != "." && b != "/" && !slices.Contains(out, b) {
+		if b := filepath.Base(p); b != "." && b != "/" && b != `\` && !slices.Contains(out, b) {
 			out = append(out, b)
 		}
 	}

@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -40,13 +41,19 @@ var ErrStatusLineShape = errors.New("o comando da status line é do nobre mas te
 // gerar shell inválido; nada foi alterado.
 var ErrStatusLineUnsafe = errors.New("não consigo integrar esta status line com segurança")
 
-// quoteBin devolve o caminho do nobre pronto para o shell: como está, ou entre
-// aspas simples quando tem caracteres especiais.
+// quoteBin devolve o caminho do nobre pronto para o shell.
 func quoteBin(b string) string {
-	if b != "" && strings.Trim(b, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/.+-:@,%=~") == "" {
-		return b
+	return adapter.QuoteCommandBin(b)
+}
+
+// hasPosixShell verifica se há bash no PATH (usado no Windows ao embrulhar
+// uma status line existente). Injetável em testes.
+var hasPosixShell = func() bool {
+	if runtime.GOOS != "windows" {
+		return true
 	}
-	return "'" + strings.ReplaceAll(b, "'", `'\''`) + "'"
+	_, err := exec.LookPath("bash")
+	return err == nil
 }
 
 // wrapCommand monta o comando com o wrapper em torno de orig. O grupo fecha
@@ -98,6 +105,12 @@ func parseStatusLine(cmd string) (sl slCmd, ours bool, err error) {
 		if strings.HasPrefix(rest, `\''`) { // aspas simples dentro do caminho: não geramos
 			return sl, false, nil
 		}
+	case strings.HasPrefix(cmd, `"`):
+		end := strings.Index(cmd[1:], `"`)
+		if end < 0 {
+			return sl, false, nil
+		}
+		bin, rest = cmd[1:1+end], cmd[2+end:]
 	default:
 		i := strings.Index(cmd, " ")
 		if i < 0 {
@@ -105,7 +118,7 @@ func parseStatusLine(cmd string) (sl slCmd, ours bool, err error) {
 		}
 		bin, rest = cmd[:i], cmd[i:]
 	}
-	if base := path.Base(bin); base != "nobre" || !strings.HasPrefix(rest, statusLineArg) {
+	if !adapter.IsNobreBinary(bin) || !strings.HasPrefix(rest, statusLineArg) {
 		return sl, false, nil
 	}
 	rest = rest[len(statusLineArg):]
@@ -200,6 +213,9 @@ func applyStatusLine(root map[string]any, nobreBin string) (slResult, error) {
 		want = summaryCommand(nobreBin)
 	case ours:
 		// Reinstalar/migrar também embrulha o original: mesma checagem.
+		if !hasPosixShell() {
+			return slResult{}, fmt.Errorf("%w: no Windows, embrulhar uma status line existente requer Git Bash (bash no PATH); instale o Git for Windows ou rode nobre setup --sem-statusline", ErrStatusLineUnsafe)
+		}
 		if why := unsafeOriginal(cp.orig); why != "" {
 			return slResult{}, fmt.Errorf("%w: %s", ErrStatusLineUnsafe, why)
 		}
@@ -207,6 +223,9 @@ func applyStatusLine(root map[string]any, nobreBin string) (slResult, error) {
 	case strings.TrimSpace(cur) == "":
 		want = summaryCommand(nobreBin)
 	default:
+		if !hasPosixShell() {
+			return slResult{}, fmt.Errorf("%w: no Windows, embrulhar uma status line existente requer Git Bash (bash no PATH); instale o Git for Windows ou rode nobre setup --sem-statusline", ErrStatusLineUnsafe)
+		}
 		if why := unsafeOriginal(cur); why != "" {
 			return slResult{}, fmt.Errorf("%w: %s", ErrStatusLineUnsafe, why)
 		}

@@ -4,17 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
@@ -201,7 +198,7 @@ func (s *server) claudeStatus(configDir string, fresh bool) *accountStatus {
 func withoutVar(env []string, k string) []string {
 	out := env[:0:0]
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, k+"=") {
+		if !envIs(kv, k) {
 			out = append(out, kv)
 		}
 	}
@@ -284,7 +281,7 @@ func (s *server) createAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a pasta precisa ser um caminho absoluto (ou começar com ~/)")
 		return
 	}
-	if dir == "/" || filepath.Clean(dir) == filepath.Clean(s.home()) {
+	if filepath.Dir(dir) == dir || filepath.Clean(dir) == filepath.Clean(s.home()) {
 		writeError(w, http.StatusBadRequest, "escolha uma pasta só para a conta, não a home nem a raiz")
 		return
 	}
@@ -534,18 +531,5 @@ func checkWritable(dir string) error {
 		os.Remove(name)
 		return nil
 	}
-	dono := ""
-	if fi, serr := os.Stat(dir); serr == nil {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			if u, uerr := user.LookupId(strconv.Itoa(int(st.Uid))); uerr == nil {
-				dono = " (dono: " + u.Username + ")"
-			}
-		}
-	}
-	eu := "$USER"
-	if u, uerr := user.Current(); uerr == nil {
-		eu = u.Username
-	}
-	return fmt.Errorf("sem permissão de escrita em %s%s; rode sudo chown -R %s: %s ou deixe a pasta em branco para usar ~/.nobre/contas",
-		dir, dono, eu, dir)
+	return unwritableDirErr(dir)
 }

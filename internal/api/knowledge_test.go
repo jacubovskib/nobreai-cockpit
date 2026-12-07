@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/confluence"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/confluencetest"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 const (
@@ -262,10 +264,10 @@ func TestLoginStoresFileNotDB(t *testing.T) {
 	a.login(t)
 
 	info, err := os.Stat(a.credsPath)
-	if err != nil || info.Mode().Perm() != 0o600 {
+	if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("confluence.json: %v %v", info, err)
 	}
-	if dir, err := os.Stat(filepath.Dir(a.credsPath)); err != nil || dir.Mode().Perm() != 0o700 {
+	if dir, err := os.Stat(filepath.Dir(a.credsPath)); err != nil || (runtime.GOOS != "windows" && dir.Mode().Perm() != 0o700) {
 		t.Fatalf("pasta: %v %v", dir, err)
 	}
 
@@ -458,7 +460,7 @@ func TestAddInterestStartsSweep(t *testing.T) {
 	if ds := decode[[]domain.KnowledgeDocument](t, a.req(t, "GET", "/api/knowledge/documents?project="+strconv.FormatInt(p.ID, 10), nil)); len(ds) != 2 {
 		t.Fatalf("no projeto: %d", len(ds))
 	}
-	other, _ := a.st.CreateProject("web", "/w/web")
+	other, _ := a.st.CreateProject("web", testpath.Abs("/w/web"))
 	if ds := decode[[]domain.KnowledgeDocument](t, a.req(t, "GET", "/api/knowledge/documents?project="+strconv.FormatInt(other.ID, 10), nil)); len(ds) != 0 {
 		t.Fatalf("em outro projeto: %d", len(ds))
 	}
@@ -481,17 +483,20 @@ func TestAddLinkOtherSite400(t *testing.T) {
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "o link precisa ser uma página de 127.0.0.1") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	// confluence.json aberto para o grupo: 412 com o comando que corrige.
-	if err := os.Chmod(a.credsPath, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range []string{"/api/knowledge/spaces", "/api/knowledge/status"} {
-		if rec := a.req(t, "GET", p, nil); rec.Code != 412 || !strings.Contains(rec.Body.String(), "rode chmod 600 "+a.credsPath) {
-			t.Fatalf("%s com o arquivo aberto: %d %s", p, rec.Code, rec.Body)
+	// O Windows não tem esses bits de permissão (knowledge.LoadCreds não os confere).
+	if runtime.GOOS != "windows" {
+		// confluence.json aberto para o grupo: 412 com o comando que corrige.
+		if err := os.Chmod(a.credsPath, 0o644); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if err := os.Chmod(a.credsPath, 0o600); err != nil {
-		t.Fatal(err)
+		for _, p := range []string{"/api/knowledge/spaces", "/api/knowledge/status"} {
+			if rec := a.req(t, "GET", p, nil); rec.Code != 412 || !strings.Contains(rec.Body.String(), "rode chmod 600 "+a.credsPath) {
+				t.Fatalf("%s com o arquivo aberto: %d %s", p, rec.Code, rec.Body)
+			}
+		}
+		if err := os.Chmod(a.credsPath, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Sem login: 412.
 	if rec := a.req(t, "POST", "/api/knowledge/logout", nil); rec.Code != 200 {
@@ -675,7 +680,7 @@ func TestBlocksRouteOnlyVerified(t *testing.T) {
 			t.Fatalf("bloco = %+v", b)
 		}
 	}
-	other, _ := a.st.CreateProject("web", "/w/web")
+	other, _ := a.st.CreateProject("web", testpath.Abs("/w/web"))
 	if l := decode[[]item](t, a.req(t, "GET", "/api/knowledge/blocks?q=pagamento&project="+strconv.FormatInt(other.ID, 10), nil)); len(l) != 1 || l[0].DocTitle != "Arquitetura" {
 		t.Fatalf("outro projeto (só os globais): %+v", l)
 	}

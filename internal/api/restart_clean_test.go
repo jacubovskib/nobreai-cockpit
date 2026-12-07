@@ -241,7 +241,7 @@ func TestRestartCleanBackgroundAtTerminalLimitChangesNothing(t *testing.T) {
 	proj := realTempDir(t)
 	mgr := pty.NewManager(pty.Options{MaxLive: 1})
 	t.Cleanup(mgr.Close)
-	if _, err := mgr.Start(pty.StartSpec{Argv: []string{"cat"}}); err != nil {
+	if _, err := mgr.Start(pty.StartSpec{Argv: []string{catBin(t)}}); err != nil {
 		t.Fatal(err)
 	}
 	a, l := continueAPIWith(t, &fakeGit{branch: "main", clean: true}, mgr, bgClaude(t))

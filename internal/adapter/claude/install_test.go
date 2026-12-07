@@ -10,6 +10,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 const bin = "/opt/nobre/bin/nobre"
@@ -317,14 +318,14 @@ func TestCLIPathUsesSearchPATH(t *testing.T) {
 	dirA, dirB := t.TempDir(), t.TempDir()
 	cur := dirA
 	e.a.SetPaths(Paths{SettingsPath: writeSettings(t, ""), SkillsDir: t.TempDir(), SearchPATH: func() string { return cur }})
-	if got := e.a.Binary(); got != "" && !strings.HasSuffix(got, "/.local/bin/claude") {
+	if got := e.a.Binary(); got != "" && !strings.HasSuffix(filepath.ToSlash(got), "/.local/bin/"+adapter.ExeName("claude")) {
 		t.Fatalf("sem claude no PATH: %q", got)
 	}
-	exe := filepath.Join(dirB, "claude")
+	exe := filepath.Join(dirB, adapter.ExeName("claude"))
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cur = "/nao/existe:" + dirB
+	cur = testpath.Abs("/nao/existe") + string(os.PathListSeparator) + dirB
 	if got := e.a.Binary(); got != exe {
 		t.Fatalf("Binary = %q, quer %q", got, exe)
 	}
@@ -335,7 +336,7 @@ func TestCLIPathUsesSearchPATH(t *testing.T) {
 
 func TestInstallReResolvesNobre(t *testing.T) {
 	dir := t.TempDir()
-	newBin := filepath.Join(dir, "bin", "nobre")
+	newBin := filepath.Join(dir, "bin", adapter.ExeName("nobre"))
 	if err := os.MkdirAll(filepath.Dir(newBin), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +353,7 @@ func TestInstallReResolvesNobre(t *testing.T) {
 	}
 	b, _ := os.ReadFile(settings)
 	want, _ := filepath.EvalSymlinks(newBin)
-	if !strings.Contains(string(b), want+" hook claude Stop") {
+	if !strings.Contains(string(b), testpath.Esc(adapter.QuoteCommandBin(want)+" hook claude Stop")) {
 		t.Fatalf("hook com o caminho antigo: %s", b)
 	}
 }

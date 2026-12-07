@@ -4,18 +4,20 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestDefaultCredsPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "/cfg")
-	if got := DefaultCredsPath(); got != "/cfg/nobreai-cockpit/confluence.json" {
+	if got := DefaultCredsPath(); got != filepath.FromSlash("/cfg/nobreai-cockpit/confluence.json") {
 		t.Fatalf("DefaultCredsPath = %q", got)
 	}
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "/casa")
-	if got := DefaultCredsPath(); got != "/casa/.config/nobreai-cockpit/confluence.json" {
+	t.Setenv("APPDATA", "/casa/.config") // no Windows a base vem daqui
+	if got := DefaultCredsPath(); got != filepath.FromSlash("/casa/.config/nobreai-cockpit/confluence.json") {
 		t.Fatalf("DefaultCredsPath sem XDG = %q", got)
 	}
 }
@@ -36,14 +38,14 @@ func TestCredsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("arquivo em %o, quer 600", fi.Mode().Perm())
 	}
 	di, err := os.Stat(filepath.Dir(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if di.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && di.Mode().Perm() != 0o700 {
 		t.Errorf("pasta em %o, quer 700", di.Mode().Perm())
 	}
 	out, err := LoadCreds(path)
@@ -78,6 +80,9 @@ func TestCredsRoundTrip(t *testing.T) {
 }
 
 func TestCredsLoosePerms(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("o Windows não tem bits de permissão do Unix (a proteção é a ACL do perfil)")
+	}
 	path := filepath.Join(t.TempDir(), "confluence.json")
 	if err := SaveCreds(path, Creds{Site: "https://exemplo.atlassian.net", Email: "pessoa@exemplo.com", Token: "tok-segredo"}); err != nil {
 		t.Fatal(err)
@@ -139,7 +144,7 @@ func TestCredsTightensExistingFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if di.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && di.Mode().Perm() != 0o700 {
 		t.Errorf("pasta em %o, quer 700", di.Mode().Perm())
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func TestSyncer_LogoutSemRedeFicaPendente(t *testing.T) {
 		len(got.PendingLogouts) != 1 || got.PendingLogouts[0] != (PendingLogout{URL: old.URL, Token: old.Token}) {
 		t.Fatalf("team.json = %+v %v", got, err)
 	}
-	if info, err := os.Stat(e.cfgPath); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(e.cfgPath); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
 		t.Fatalf("permissão = %v %v", info.Mode().Perm(), err)
 	}
 	if s := e.sy.Status(); !s.PendingLogout || s.Connected || s.Revoked || s.URL != "" || s.Member != nil {

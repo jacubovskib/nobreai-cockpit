@@ -14,7 +14,9 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 const sessID = "claude:5f1c2d9e-8b7a-4c3d-9e2f-1a2b3c4d5e6f"
@@ -97,7 +99,7 @@ func (e *env) published(kind string) bool {
 // project cadastra /w/api (captura ligada).
 func (e *env) project(t *testing.T) domain.Project {
 	t.Helper()
-	p, err := e.st.CreateProject("api", "/w/api")
+	p, err := e.st.CreateProject("api", testpath.Abs("/w/api"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,6 +142,7 @@ func (e *env) callCtx(t *testing.T, ctx context.Context, fixture string, opts ..
 	for _, o := range opts {
 		o(&h, p)
 	}
+	nativePaths(p)
 	if h.Payload, err = json.Marshal(p); err != nil {
 		t.Fatal(err)
 	}
@@ -151,6 +154,23 @@ func (e *env) callCtx(t *testing.T, ctx context.Context, fixture string, opts ..
 		t.Fatalf("%s: exit = %d", fixture, r.Exit)
 	}
 	return r
+}
+
+// nativePaths troca os caminhos Unix dos fixtures pelo formato do sistema.
+func nativePaths(m map[string]any) {
+	for k, v := range m {
+		switch x := v.(type) {
+		case map[string]any:
+			nativePaths(x)
+		case string:
+			switch k {
+			case "cwd", "file_path", "filePath", "notebook_path":
+				if strings.HasPrefix(x, "/") {
+					m[k] = testpath.Abs(x)
+				}
+			}
+		}
+	}
 }
 
 func additionalContext(t *testing.T, r adapter.HookReply) string {
@@ -239,7 +259,7 @@ func TestSessionStartInjectsPausedCards(t *testing.T) {
 		t.Fatal(err)
 	}
 	if x.PID != 4242 || x.Branch != "main" || x.GitHead != "abc123" || !x.FullCapture || x.ProjectID == nil || *x.ProjectID != p.ID ||
-		x.ProviderSessionID != "5f1c2d9e-8b7a-4c3d-9e2f-1a2b3c4d5e6f" || x.TranscriptPath != e.transcript || x.Cwd != "/w/api" {
+		x.ProviderSessionID != "5f1c2d9e-8b7a-4c3d-9e2f-1a2b3c4d5e6f" || x.TranscriptPath != e.transcript || x.Cwd != testpath.Abs("/w/api") {
 		t.Fatalf("sessão = %+v", x)
 	}
 	if len(e.events(t, domain.EvSessionStart)) != 1 || !e.published("sessions") {
@@ -314,20 +334,20 @@ func TestFilePathsOutsideProjectStayAbsolute(t *testing.T) {
 	e := newEnv(t)
 	e.project(t)
 	// cwd num subdiretório: a raiz continua sendo a do projeto.
-	sub := with("cwd", "/w/api/auth")
+	sub := with("cwd", testpath.Abs("/w/api/auth"))
 	e.call(t, "post_tool_use_edit", sub)
-	e.call(t, "post_tool_use_edit", sub, with("tool_input", map[string]any{"file_path": "/etc/hosts"}))
-	e.call(t, "post_tool_use_edit", sub, with("tool_input", map[string]any{"file_path": "/w/api-outro/x.go"}))
-	e.call(t, "post_tool_use_read", sub, with("tool_input", map[string]any{"file_path": "/home/u/notas.md"}))
+	e.call(t, "post_tool_use_edit", sub, with("tool_input", map[string]any{"file_path": testpath.Abs("/etc/hosts")}))
+	e.call(t, "post_tool_use_edit", sub, with("tool_input", map[string]any{"file_path": testpath.Abs("/w/api-outro/x.go")}))
+	e.call(t, "post_tool_use_read", sub, with("tool_input", map[string]any{"file_path": testpath.Abs("/home/u/notas.md")}))
 	var edits []string
 	for _, ev := range e.events(t, domain.EvFileEdit) {
 		edits = append(edits, eventPath(t, ev))
 	}
 	slices.Sort(edits)
-	if want := []string{"/etc/hosts", "/w/api-outro/x.go", "auth/oauth.go"}; !slices.Equal(edits, want) {
+	if want := []string{testpath.Abs("/etc/hosts"), testpath.Abs("/w/api-outro/x.go"), "auth/oauth.go"}; !slices.Equal(edits, want) {
 		t.Fatalf("file_edit = %v", edits)
 	}
-	if reads := e.events(t, domain.EvFileRead); len(reads) != 1 || eventPath(t, reads[0]) != "/home/u/notas.md" {
+	if reads := e.events(t, domain.EvFileRead); len(reads) != 1 || eventPath(t, reads[0]) != testpath.Abs("/home/u/notas.md") {
 		t.Fatalf("file_read = %+v", reads)
 	}
 }
@@ -793,7 +813,7 @@ type wtGit struct {
 func (g wtGit) Locate(dir string) gitinfo.Location {
 	best := ""
 	for root := range g.locs {
-		if (dir == root || strings.HasPrefix(dir, root+"/")) && len(root) > len(best) {
+		if pathx.Within(root, dir) && len(root) > len(best) {
 			best = root
 		}
 	}
@@ -814,9 +834,9 @@ func newWorktreeEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnv(t)
 	e.a.deps.Git = wtGit{fakeGit: fakeGit{branch: "feat/x"}, locs: map[string]string{
-		"/w/api":                     "/w/api",
-		"/w/api/.claude/worktrees/x": "/w/api",
-		"/w/api-feat":                "/w/api",
+		testpath.Abs("/w/api"):                     testpath.Abs("/w/api"),
+		testpath.Abs("/w/api/.claude/worktrees/x"): testpath.Abs("/w/api"),
+		testpath.Abs("/w/api-feat"):                testpath.Abs("/w/api"),
 	}}
 	return e
 }
@@ -824,7 +844,7 @@ func newWorktreeEnv(t *testing.T) *env {
 func TestSessionInExternalWorktreeJoinsProject(t *testing.T) {
 	e := newWorktreeEnv(t)
 	p := e.project(t)
-	wt := with("cwd", "/w/api-feat/auth")
+	wt := with("cwd", testpath.Abs("/w/api-feat/auth"))
 	e.call(t, "session_start", wt)
 	s, err := e.st.GetSession(sessID)
 	if err != nil {
@@ -833,18 +853,18 @@ func TestSessionInExternalWorktreeJoinsProject(t *testing.T) {
 	if s.ProjectID == nil || *s.ProjectID != p.ID || !s.FullCapture {
 		t.Fatalf("sessão em worktree fora do projeto não foi ligada: %+v", s)
 	}
-	if s.Worktree != "/w/api-feat" || !s.WorktreeLinked || s.Branch != "feat/x" {
+	if s.Worktree != testpath.Abs("/w/api-feat") || !s.WorktreeLinked || s.Branch != "feat/x" {
 		t.Fatalf("worktree = %q linked=%v branch=%q", s.Worktree, s.WorktreeLinked, s.Branch)
 	}
 	// Caminhos do worktree ficam relativos à raiz do projeto dentro dele.
-	e.call(t, "post_tool_use_edit", wt, with("tool_input", map[string]any{"file_path": "/w/api-feat/auth/oauth.go"}))
-	e.call(t, "post_tool_use_edit", wt, with("tool_input", map[string]any{"file_path": "/w/api/auth/main.go"}))
+	e.call(t, "post_tool_use_edit", wt, with("tool_input", map[string]any{"file_path": testpath.Abs("/w/api-feat/auth/oauth.go")}))
+	e.call(t, "post_tool_use_edit", wt, with("tool_input", map[string]any{"file_path": testpath.Abs("/w/api/auth/main.go")}))
 	var edits []string
 	for _, ev := range e.events(t, domain.EvFileEdit) {
 		edits = append(edits, eventPath(t, ev))
 	}
 	slices.Sort(edits)
-	if want := []string{"/w/api/auth/main.go", "auth/oauth.go"}; !slices.Equal(edits, want) {
+	if want := []string{testpath.Abs("/w/api/auth/main.go"), "auth/oauth.go"}; !slices.Equal(edits, want) {
 		t.Fatalf("file_edit = %v", edits)
 	}
 }
@@ -854,7 +874,7 @@ func TestSessionInMainCheckoutIsNotLinked(t *testing.T) {
 	e.project(t)
 	e.call(t, "session_start")
 	s, _ := e.st.GetSession(sessID)
-	if s.Worktree != "/w/api" || s.WorktreeLinked || s.ProjectID == nil {
+	if s.Worktree != testpath.Abs("/w/api") || s.WorktreeLinked || s.ProjectID == nil {
 		t.Fatalf("sessão no checkout principal = %+v", s)
 	}
 }
@@ -868,11 +888,11 @@ func TestSessionEnteringWorktreeUpdatesLocation(t *testing.T) {
 	e.mu.Unlock()
 	// O agente entrou num worktree (EnterWorktree): o cwd dos hooks muda e a
 	// sessão acompanha no próximo evento só do agente principal.
-	wt := with("cwd", "/w/api/.claude/worktrees/x")
+	wt := with("cwd", testpath.Abs("/w/api/.claude/worktrees/x"))
 	e.call(t, "user_prompt_submit", wt)
-	e.call(t, "post_tool_use_edit", wt, with("tool_input", map[string]any{"file_path": "/w/api/.claude/worktrees/x/auth/oauth.go"}))
+	e.call(t, "post_tool_use_edit", wt, with("tool_input", map[string]any{"file_path": testpath.Abs("/w/api/.claude/worktrees/x/auth/oauth.go")}))
 	s, _ := e.st.GetSession(sessID)
-	if s.Cwd != "/w/api/.claude/worktrees/x" || s.Worktree != "/w/api/.claude/worktrees/x" || !s.WorktreeLinked {
+	if s.Cwd != testpath.Abs("/w/api/.claude/worktrees/x") || s.Worktree != testpath.Abs("/w/api/.claude/worktrees/x") || !s.WorktreeLinked {
 		t.Fatalf("local não atualizado: %+v", s)
 	}
 	if s.ProjectID == nil || *s.ProjectID != p.ID {
@@ -892,11 +912,11 @@ func TestSubagentWorktreeDoesNotMoveSession(t *testing.T) {
 	e.call(t, "session_start")
 	// Subagente com isolation: worktree manda hooks com o session_id do pai e
 	// o cwd do worktree dele, intercalados com os do agente principal.
-	sub := with("cwd", "/w/api/.claude/worktrees/x")
+	sub := with("cwd", testpath.Abs("/w/api/.claude/worktrees/x"))
 	for range 3 {
 		e.call(t, "post_tool_use_edit", sub, with("agent_id", "a1"), with("agent_type", "general-purpose"))
 		e.call(t, "pre_tool_use_edit", sub)
-		if s, _ := e.st.GetSession(sessID); s.Cwd != "/w/api" || s.Worktree != "/w/api" || s.WorktreeLinked {
+		if s, _ := e.st.GetSession(sessID); s.Cwd != testpath.Abs("/w/api") || s.Worktree != testpath.Abs("/w/api") || s.WorktreeLinked {
 			t.Fatalf("sessão principal mudou de local por causa do subagente: %+v", s)
 		}
 		e.call(t, "post_tool_use_edit")
@@ -927,7 +947,7 @@ func TestMoveSessionSyncsCardBranch(t *testing.T) {
 	}
 	// O agente entra num worktree em feat/x: o card acompanha.
 	e.a.deps.Git = wtGit{fakeGit: fakeGit{branch: "feat/x"}, locs: e.a.deps.Git.(wtGit).locs}
-	e.call(t, "user_prompt_submit", with("cwd", "/w/api/.claude/worktrees/x"))
+	e.call(t, "user_prompt_submit", with("cwd", testpath.Abs("/w/api/.claude/worktrees/x")))
 	if got, _ := e.st.GetCardByID(c.ID); got.Branch != "feat/x" {
 		t.Fatalf("branch = %q", got.Branch)
 	}
@@ -958,7 +978,7 @@ func TestPostToolUseBashFollowsBranchSwitch(t *testing.T) {
 	}
 	e.a.deps.Git = fakeGit{branch: "feat/new"}
 	e.call(t, "post_tool_use_bash")
-	if s, _ := e.st.GetSession(sessID); s.Branch != "feat/new" || s.Cwd != "/w/api" {
+	if s, _ := e.st.GetSession(sessID); s.Branch != "feat/new" || s.Cwd != testpath.Abs("/w/api") {
 		t.Fatalf("sessão = %+v", s)
 	}
 	if got, _ := e.st.GetCardByID(c.ID); got.Branch != "feat/new" {
@@ -1205,7 +1225,7 @@ func TestSessionStartSkipsPausedCardWithLiveSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.st.StartSession(domain.Session{ID: "claude:dona", Agent: "claude", PID: 7777, Cwd: "/w/api", StartedAt: t0, LastEventAt: t0}); err != nil {
+	if err := e.st.StartSession(domain.Session{ID: "claude:dona", Agent: "claude", PID: 7777, Cwd: testpath.Abs("/w/api"), StartedAt: t0, LastEventAt: t0}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.st.AttachSession("claude:dona", c.Key, false); err != nil {
@@ -1235,7 +1255,7 @@ func TestPromptAndStopFollowExternalBranchSwitch(t *testing.T) {
 			}
 			e.a.deps.Git = fakeGit{branch: "feat/fora"}
 			e.call(t, fixture)
-			if s, _ := e.st.GetSession(sessID); s.Branch != "feat/fora" || s.Cwd != "/w/api" {
+			if s, _ := e.st.GetSession(sessID); s.Branch != "feat/fora" || s.Cwd != testpath.Abs("/w/api") {
 				t.Fatalf("sessão = %+v", s)
 			}
 		})
@@ -1352,7 +1372,7 @@ func TestPausedCardsIncludeFamily(t *testing.T) {
 	if err := e.st.SetProjectBase(p.ID, "main"); err != nil {
 		t.Fatal(err)
 	}
-	web, _, err := e.st.CreateChild("web", "/w/api/web", p.ID)
+	web, _, err := e.st.CreateChild("web", testpath.Abs("/w/api/web"), p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1369,14 +1389,14 @@ func newMonorepoWorktreeEnv(t *testing.T) (*env, domain.Project, domain.Project)
 	t.Helper()
 	e := newEnv(t)
 	e.a.deps.Git = wtGit{fakeGit: fakeGit{branch: "feat/x"}, locs: map[string]string{
-		"/r/loja":              "/r/loja",
-		"/r/loja/.worktrees/x": "/r/loja",
+		testpath.Abs("/r/loja"):              testpath.Abs("/r/loja"),
+		testpath.Abs("/r/loja/.worktrees/x"): testpath.Abs("/r/loja"),
 	}}
-	loja, err := e.st.CreateProject("loja", "/r/loja")
+	loja, err := e.st.CreateProject("loja", testpath.Abs("/r/loja"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	web, _, err := e.st.CreateChild("web", "/r/loja/apps/web", loja.ID)
+	web, _, err := e.st.CreateChild("web", testpath.Abs("/r/loja/apps/web"), loja.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1385,7 +1405,7 @@ func newMonorepoWorktreeEnv(t *testing.T) (*env, domain.Project, domain.Project)
 
 func TestWorktreeSessionLandsInApp(t *testing.T) {
 	e, _, web := newMonorepoWorktreeEnv(t)
-	e.call(t, "session_start", with("cwd", "/r/loja/.worktrees/x/apps/web/src"))
+	e.call(t, "session_start", with("cwd", testpath.Abs("/r/loja/.worktrees/x/apps/web/src")))
 	s, err := e.st.GetSession(sessID)
 	if err != nil {
 		t.Fatal(err)
@@ -1397,7 +1417,7 @@ func TestWorktreeSessionLandsInApp(t *testing.T) {
 
 func TestWorktreeRootSessionLandsInParent(t *testing.T) {
 	e, loja, _ := newMonorepoWorktreeEnv(t)
-	e.call(t, "session_start", with("cwd", "/r/loja/.worktrees/x"))
+	e.call(t, "session_start", with("cwd", testpath.Abs("/r/loja/.worktrees/x")))
 	s, err := e.st.GetSession(sessID)
 	if err != nil {
 		t.Fatal(err)
@@ -1420,10 +1440,10 @@ func (g countGit) Locate(dir string) gitinfo.Location {
 
 func TestMonorepoSessionLocatesOncePerHook(t *testing.T) {
 	cases := []struct{ name, cwd, root string }{
-		{"app no checkout principal", "/r/loja/apps/web/src", "web"},
-		{"raiz no checkout principal", "/r/loja", "loja"},
-		{"app no worktree", "/r/loja/.worktrees/x/apps/web", "web"},
-		{"raiz no worktree", "/r/loja/.worktrees/x", "loja"},
+		{"app no checkout principal", testpath.Abs("/r/loja/apps/web/src"), "web"},
+		{"raiz no checkout principal", testpath.Abs("/r/loja"), "loja"},
+		{"app no worktree", testpath.Abs("/r/loja/.worktrees/x/apps/web"), "web"},
+		{"raiz no worktree", testpath.Abs("/r/loja/.worktrees/x"), "loja"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1456,7 +1476,7 @@ func TestSessionStartListsApps(t *testing.T) {
 	if strings.Contains(ctx, "Apps deste projeto") {
 		t.Fatalf("projeto solto lista apps:\n%s", ctx)
 	}
-	if _, _, err := e.st.CreateChild("web", "/w/api/apps/web", p.ID); err != nil {
+	if _, _, err := e.st.CreateChild("web", testpath.Abs("/w/api/apps/web"), p.ID); err != nil {
 		t.Fatal(err)
 	}
 	ctx = additionalContext(t, e.call(t, "session_start"))
