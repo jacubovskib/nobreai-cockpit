@@ -272,6 +272,9 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, applied *bool)
 	}
 	if s.deps.Switches != nil {
 		s.deps.Switches.SetTarget(sw.SessionID, to, oldTerm)
+		// A grade precisa do terminal antigo antes de ele sair da lista: é a
+		// vaga que o novo vai ocupar.
+		s.publish("switches")
 	}
 	in := continueInput{Agent: "claude", Mode: "background", Force: true}
 	// O terminal antigo ainda ocupa uma vaga que fechá-lo libera.

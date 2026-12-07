@@ -32,7 +32,7 @@ const NO_SESSIONS: ActiveSession[] = []
 const NO_CTX: LiveContextSummary[] = []
 
 type Action =
-  | { type: 'reconcile'; newestFirst: string[] }
+  | { type: 'reconcile'; newestFirst: string[]; keep: string[] }
   | { type: 'reset'; newestFirst: string[] }
   | { type: 'replace'; from: string; to: string }
   | { type: 'cols'; cols: Cols }
@@ -52,7 +52,8 @@ function reducer(l: Layout, a: Action): Layout {
   switch (a.type) {
     case 'reconcile': {
       // Sem mudança devolve o mesmo objeto: a lista recarregada não regrava o layout.
-      const n = reconcile(l, a.newestFirst, a.newestFirst)
+      // keep: ids fora da lista que guardam a vaga (troca de conta em andamento).
+      const n = reconcile(l, [...a.newestFirst, ...a.keep], a.newestFirst)
       return sameList(n.order, l.order) && Object.keys(n.sizes).length === Object.keys(l.sizes).length ? l : n
     }
     case 'replace': return replaceId(l, a.from, a.to)
@@ -234,19 +235,24 @@ export function Terminals() {
     closeFailed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
   }), [])
 
-  // Troca de conta concluída: o terminal novo entra no lugar do antigo na grade.
-  // Só vale com o novo já na lista (antes dele o reconcile o descartaria); e o
-  // antigo, que segue na lista como encerrado, não volta como "novo".
+  // Troca de conta: o servidor tira o terminal antigo da lista ao fechá-lo, antes
+  // de abrir o novo. Enquanto a troca roda (ou terminou e o novo ainda não
+  // chegou na lista), o id antigo guarda a vaga na grade (held); com a troca
+  // concluída e o novo na lista, o novo entra no lugar do antigo (swapped).
   const switchesQ = useAccountSwitches()
-  const swapped = useMemo(() => {
+  const { swapped, held } = useMemo(() => {
     const ids = new Set((data ?? []).map((t) => t.id))
-    const out: { from: string; to: string }[] = []
-    if (!Array.isArray(switchesQ.data)) return out
+    const swapped: { from: string; to: string }[] = []
+    const held: string[] = []
+    if (!Array.isArray(switchesQ.data)) return { swapped, held }
     for (const s of switchesQ.data) {
-      if (s.state === 'done' && s.old_terminal_id && s.new_terminal_id && ids.has(s.new_terminal_id)) out.push({ from: s.old_terminal_id, to: s.new_terminal_id })
+      if (!s.old_terminal_id) continue
+      if (s.state === 'done' && s.new_terminal_id && ids.has(s.new_terminal_id)) swapped.push({ from: s.old_terminal_id, to: s.new_terminal_id })
+      else if (s.state === 'running' || (s.state === 'done' && s.new_terminal_id)) held.push(s.old_terminal_id)
     }
-    return out
+    return { swapped, held }
   }, [data, switchesQ.data])
+  // Resposta atrasada que ainda traga o antigo não o devolve à grade como novo.
   const oldIds = useMemo(() => new Set(swapped.map((w) => w.from)), [swapped])
   // Mais novo primeiro, como a tabela de antes; terminal novo entra no início.
   const list = useMemo(() => [...(data ?? [])].filter((t) => !oldIds.has(t.id)).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)), [data, oldIds])
@@ -308,9 +314,12 @@ export function Terminals() {
   useEffect(() => {
     for (const w of swapped) dispatch({ type: 'replace', from: w.from, to: w.to })
   }, [swapped])
+  // Espera as trocas chegarem: sem elas, a vaga do terminal antigo sairia da
+  // ordem antes de o novo ocupá-la.
+  const switchesPending = switchesQ.isPending
   useEffect(() => {
-    if (data) dispatch({ type: 'reconcile', newestFirst: list.map((t) => t.id) })
-  }, [data, list])
+    if (data && !switchesPending) dispatch({ type: 'reconcile', newestFirst: list.map((t) => t.id), keep: held })
+  }, [data, list, held, switchesPending])
   useEffect(() => { saveLayout(layout) }, [layout])
 
   // Abertura, uma vez: ?id= vence e abre "Todos"; sem id, o filtro global

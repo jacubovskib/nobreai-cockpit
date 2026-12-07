@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { TerminalInfo } from '../../api/terminals'
 import type { CardSummary, Project } from '../../api/types'
-import { chips, clampH, defaultLayout, move, place, reconcile, sizeOf, snapSpan, step, tabs, toggleFull, visible, type Layout } from './gridModel'
+import { chips, clampH, defaultLayout, move, place, reconcile, replaceId, sizeOf, snapSpan, step, tabs, toggleFull, visible, type Layout } from './gridModel'
 
 const proj = (o: Partial<Project> & Pick<Project, 'id' | 'name'>): Project =>
   ({ path: '', capture: false, base_branch: 'main', parent_id: null, kind: 'repo', ...o })
@@ -93,6 +93,23 @@ describe('reconcile', () => {
     const r = reconcile(l, ['a', 'n1', 'n2'], ['n2', 'n1', 'a'])
     expect(r.order).toEqual(['n2', 'n1', 'a'])
     expect(r.sizes).toEqual({ a: { span: 2, h: 300 } })
+  })
+})
+
+describe('replaceId', () => {
+  it('o novo ocupa o lugar e o tamanho do antigo', () => {
+    const l = layout({ order: ['a', 'old', 'b'], sizes: { old: { span: 2, h: 300 } } })
+    const r = replaceId(l, 'old', 'new')
+    expect(r.order).toEqual(['a', 'new', 'b'])
+    expect(r.sizes).toEqual({ new: { span: 2, h: 300 } })
+  })
+  it('novo que já entrou no início (troca ainda em andamento) vai para o lugar do antigo', () => {
+    const r = replaceId(layout({ order: ['new', 'a', 'old', 'b'] }), 'old', 'new')
+    expect(r.order).toEqual(['a', 'new', 'b'])
+  })
+  it('sem o antigo na ordem não muda nada', () => {
+    const l = layout({ order: ['a', 'new'] })
+    expect(replaceId(l, 'old', 'new')).toBe(l)
   })
 })
 

@@ -102,12 +102,13 @@ export function reconcile(l: Layout, ids: string[], newestFirst: string[]): Layo
   return { ...l, order: [...fresh, ...l.order.filter((id) => alive.has(id))], sizes }
 }
 
-// replaceId: o terminal novo ocupa o lugar (e o tamanho) do antigo. Sem o antigo
-// na ordem, não muda nada (devolve o mesmo objeto).
+// replaceId: o terminal novo ocupa o lugar (e o tamanho) do antigo, mesmo que
+// já tenha entrado em outra posição (o reconcile o pôs no início antes de a
+// troca terminar). Sem o antigo na ordem, não muda nada (devolve o mesmo objeto).
 export function replaceId(l: Layout, from: string, to: string): Layout {
   const i = l.order.indexOf(from)
   if (i < 0 || from === to) return l
-  const order = l.order.map((id) => (id === from ? to : id)).filter((id, j, a) => id !== to || a.indexOf(id) === j)
+  const order = l.order.filter((id) => id !== to).map((id) => (id === from ? to : id))
   const sizes = { ...l.sizes }
   if (sizes[from] && !sizes[to]) sizes[to] = sizes[from]
   delete sizes[from]
