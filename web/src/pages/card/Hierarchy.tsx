@@ -3,10 +3,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { patch } from '../../api/client'
 import { useCards } from '../../api/queries'
 import type { CardDetail, CardType, Priority } from '../../api/types'
-import { PRIORITY_LABEL, TYPE_LABEL } from '../boardModel'
-import { ErrorLine, btnPrimary, input, muted } from './shared'
+import { PRIORITY_COLOR, PRIORITY_LABEL, TYPE_LABEL } from '../boardModel'
+import { ErrorLine, btn, btnPrimary, input } from './shared'
 
-const field: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, ...muted }
+const labelStyle: React.CSSProperties = {
+  display: 'flex', flexDirection: 'column', gap: 5, fontSize: 11.5, fontWeight: 500, color: 'var(--text-2)',
+}
+const controlStyle: React.CSSProperties = {
+  ...input, width: '100%', minHeight: 34, fontSize: 13, background: '#0F1116', border: '1px solid #262B36', borderRadius: 7,
+}
 
 // splitLabels: texto livre separado por vírgula ou espaço vira a lista de labels.
 export const splitLabels = (s: string): string[] => s.split(/[,\s]+/).filter(Boolean)
@@ -29,6 +34,9 @@ export function Hierarchy({ card }: { card: CardDetail }) {
 
   const epics = (cards ?? []).filter((c) => c.type === 'epico' && c.column !== 'concluido' && c.key !== card.key)
   const hasParent = parent !== '' && epics.some((c) => c.key === parent)
+  const dirty = t !== type || p !== priority || (t !== 'epico' && epic !== parent)
+    || splitLabels(lab).join(' ') !== splitLabels(labels).join(' ') || pts.trim() !== points
+
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = {}
@@ -48,34 +56,51 @@ export function Hierarchy({ card }: { card: CardDetail }) {
       qc.invalidateQueries({ queryKey: ['cards'] })
     },
   })
+
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 10 }}>
-      <label style={field}>Tipo
-        <select style={{ ...input, minHeight: 36 }} value={t} onChange={(e) => setT(e.target.value as CardType)}>
-          {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
-        </select>
-      </label>
-      {t !== 'epico' && (
-        <label style={field}>Épico
-          <select style={{ ...input, minHeight: 36 }} value={epic} onChange={(e) => setEpic(e.target.value)}>
-            <option value="">sem épico</option>
-            {parent !== '' && !hasParent && <option value={parent}>{parent} · {card.parent_title}</option>}
-            {epics.map((c) => <option key={c.key} value={c.key}>{c.key} · {c.title}</option>)}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+        <label style={labelStyle}>
+          Tipo
+          <select style={controlStyle} value={t} onChange={(e) => setT(e.target.value as CardType)}>
+            {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k}>{TYPE_LABEL[k]}</option>)}
           </select>
         </label>
-      )}
-      <label style={field}>Prioridade
-        <select style={{ ...input, minHeight: 36 }} value={p} onChange={(e) => setP(e.target.value as Priority)}>
-          {(Object.keys(PRIORITY_LABEL) as Priority[]).map((k) => <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>)}
-        </select>
-      </label>
-      <label style={field}>Labels
-        <input style={{ ...input, minHeight: 36, width: 180 }} placeholder="api, urgente" value={lab} onChange={(e) => setLab(e.target.value)} />
-      </label>
-      <label style={field}>Pontos
-        <input style={{ ...input, minHeight: 36, width: 80 }} inputMode="decimal" value={pts} onChange={(e) => setPts(e.target.value)} />
-      </label>
-      <button type="button" style={btnPrimary} disabled={save.isPending} onClick={() => save.mutate()}>Salvar classificação</button>
+        <label style={labelStyle}>
+          Prioridade
+          <select style={{ ...controlStyle, color: PRIORITY_COLOR[p] }} value={p} onChange={(e) => setP(e.target.value as Priority)}>
+            {(Object.keys(PRIORITY_LABEL) as Priority[]).map((k) => <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>)}
+          </select>
+        </label>
+        {t !== 'epico' && (
+          <label style={{ ...labelStyle, gridColumn: '1 / -1' }}>
+            Épico
+            <select style={controlStyle} value={epic} onChange={(e) => setEpic(e.target.value)}>
+              <option value="">sem épico</option>
+              {parent !== '' && !hasParent && <option value={parent}>{parent} · {card.parent_title}</option>}
+              {epics.map((c) => <option key={c.key} value={c.key}>{c.key} · {c.title}</option>)}
+            </select>
+          </label>
+        )}
+        <label style={labelStyle}>
+          Labels
+          <input style={controlStyle} placeholder="api, urgente" value={lab} onChange={(e) => setLab(e.target.value)} />
+        </label>
+        <label style={labelStyle}>
+          Pontos
+          <input style={controlStyle} inputMode="decimal" placeholder="—" value={pts} onChange={(e) => setPts(e.target.value)} />
+        </label>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <button
+          type="button"
+          style={dirty ? { ...btnPrimary, minHeight: 32, padding: '0 12px', fontSize: 12.5 } : { ...btn, minHeight: 32, padding: '0 12px', fontSize: 12.5 }}
+          disabled={save.isPending}
+          onClick={() => save.mutate()}
+        >
+          {save.isPending ? 'Salvando…' : 'Salvar classificação'}
+        </button>
+      </div>
       <ErrorLine error={save.error} />
     </div>
   )

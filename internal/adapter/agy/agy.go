@@ -107,6 +107,15 @@ func (a *Adapter) LaunchCommand(bin, initialPrompt string) []string {
 	return []string{bin, "-i", initialPrompt}
 }
 
+// ResumeCommand retoma uma conversa existente do agy pelo id, ou abre uma
+// sessão interativa sem prompt quando sessionID é vazio.
+func (a *Adapter) ResumeCommand(bin, sessionID string) []string {
+	if sessionID == "" {
+		return []string{bin}
+	}
+	return []string{bin, "--resume", sessionID}
+}
+
 func (a *Adapter) markHeldTurn(sessionID string) {
 	if sessionID == "" {
 		return

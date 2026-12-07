@@ -57,8 +57,112 @@ export function cardMarks(card: Pick<Card, 'column' | 'pause_reason' | 'handoff_
 
 export const TYPE_LABEL: Record<CardType, string> = { epico: 'Épico', historia: 'História', tarefa: 'Tarefa', bug: 'Bug' }
 export const TYPE_ICON: Record<CardType, string> = { epico: '◆', historia: '■', tarefa: '●', bug: '▲' }
+export const TYPE_COLOR: Record<CardType, string> = { epico: '#A78BFA', historia: '#34D399', tarefa: '#60A5FA', bug: '#F87171' }
 export const PRIORITY_LABEL: Record<Priority, string> = {
   mais_alta: 'Mais alta', alta: 'Alta', media: 'Média', baixa: 'Baixa', mais_baixa: 'Mais baixa',
+}
+export const PRIORITY_COLOR: Record<Priority, string> = {
+  mais_alta: '#F87171', alta: '#FAB219', media: '#60A5FA', baixa: '#9CA3AF', mais_baixa: '#6B7280',
+}
+export const PRIORITY_ORDER: Priority[] = ['mais_alta', 'alta', 'media', 'baixa', 'mais_baixa']
+
+export type DueFilter = '' | 'atrasado' | 'hoje' | 'semana' | 'com_prazo' | 'sem_prazo'
+
+export function todayISO(now: Date = new Date()): string {
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+export function matchesDueFilter(card: Pick<CardSummary, 'due_at' | 'column'>, due: DueFilter, now: Date = new Date()): boolean {
+  if (!due) return true
+  const d = (card.due_at ?? '').trim()
+  if (due === 'sem_prazo') return d === ''
+  if (due === 'com_prazo') return d !== ''
+  if (!d) return false
+  const today = todayISO(now)
+  if (due === 'atrasado') return d < today && card.column !== 'concluido'
+  if (due === 'hoje') return d === today
+  if (due === 'semana') {
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7)
+    return d >= today && d <= todayISO(end)
+  }
+  return true
+}
+
+export function formatDueShort(iso: string): string {
+  if (!iso || iso.length < 10) return iso
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
+}
+
+export type SwimlaneMode = 'none' | 'epic' | 'priority' | 'project'
+
+export interface Swimlane {
+  id: string
+  label: string
+  key?: string
+  color?: string
+  progress?: { done: number; total: number }
+  cards: CardSummary[]
+}
+
+export function groupBySwimlane(cards: CardSummary[], mode: SwimlaneMode, projects: { id: number; name: string }[]): Swimlane[] {
+  if (mode === 'none') return [{ id: 'all', label: '', cards }]
+
+  if (mode === 'epic') {
+    const epics = new Map<string, CardSummary>()
+    for (const c of cards) if (c.type === 'epico') epics.set(c.key, c)
+    const buckets = new Map<string, { label: string; key?: string; progress?: { done: number; total: number }; cards: CardSummary[] }>()
+    const loose: CardSummary[] = []
+    for (const c of cards) {
+      if (c.type === 'epico') {
+        if (!buckets.has(c.key)) {
+          buckets.set(c.key, { label: `${c.key} · ${c.title}`, key: c.key, progress: c.children ?? undefined, cards: [] })
+        }
+        buckets.get(c.key)!.cards.push(c)
+      } else if (c.parent_key) {
+        const ep = epics.get(c.parent_key)
+        if (!buckets.has(c.parent_key)) {
+          const title = c.parent_title || ep?.title || ''
+          buckets.set(c.parent_key, {
+            label: title ? `${c.parent_key} · ${title}` : c.parent_key,
+            key: c.parent_key,
+            progress: ep?.children ?? undefined,
+            cards: [],
+          })
+        }
+        buckets.get(c.parent_key)!.cards.push(c)
+      } else {
+        loose.push(c)
+      }
+    }
+    const out: Swimlane[] = [...buckets.entries()].map(([id, b]) => ({ id, ...b, color: TYPE_COLOR.epico }))
+    if (loose.length > 0) out.push({ id: 'sem-epico', label: 'Sem épico', cards: loose })
+    return out
+  }
+
+  if (mode === 'priority') {
+    const out: Swimlane[] = []
+    for (const p of PRIORITY_ORDER) {
+      const list = cards.filter((c) => (c.priority || 'media') === p)
+      if (list.length > 0) out.push({ id: p, label: PRIORITY_LABEL[p], color: PRIORITY_COLOR[p], cards: list })
+    }
+    return out
+  }
+
+  // project
+  const byId = new Map(projects.map((p) => [p.id, p.name]))
+  const buckets = new Map<string, { label: string; cards: CardSummary[] }>()
+  for (const c of cards) {
+    const id = c.project_id != null ? String(c.project_id) : 'none'
+    const label = c.project_id != null ? (byId.get(c.project_id) ?? `Projeto #${c.project_id}`) : 'Sem projeto'
+    if (!buckets.has(id)) buckets.set(id, { label, cards: [] })
+    buckets.get(id)!.cards.push(c)
+  }
+  return [...buckets.entries()]
+    .sort((a, b) => a[1].label.localeCompare(b[1].label))
+    .map(([id, b]) => ({ id, label: b.label, cards: b.cards }))
 }
 
 // epic: chave do épico, 'none' (sem pai e não-épico) ou '' (todos).

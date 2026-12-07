@@ -541,4 +541,94 @@ describe('TileInput', () => {
       expect(screen.getByText(/^Prévia:/)).toBeInTheDocument()
     })
   })
+
+  describe('barra expandida: prompts, salvar prompt, imagens e arquivos', () => {
+    it('botão # Prompts abre seletor e carrega o prompt escolhido', async () => {
+      const listPrompts: Prompt[] = [
+        { id: 1, name: 'Revisar', slug: 'revisar', tag: '', description: 'Revisão rápida', body: 'Revisar tudo', agents: ['claude'], project_id: null, is_default_handoff: false, uses: 1, last_used_at: null },
+      ]
+      const fn = vi.fn((url: string, _init?: { method?: string; body?: string }) => {
+        if (url === '/api/prompts') return Promise.resolve(new Response(JSON.stringify(listPrompts), { status: 200 }))
+        if (url === '/api/prompts/revisar/render') return Promise.resolve(new Response(JSON.stringify({ text: 'Revisar tudo' }), { status: 200 }))
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      })
+      vi.stubGlobal('fetch', fn)
+      setup()
+      fireEvent.click(screen.getByRole('button', { name: '# Prompts' }))
+      const btnPrompt = await screen.findByRole('button', { name: /Revisar/ })
+      fireEvent.click(btnPrompt)
+      await waitFor(() => expect(box()).toHaveValue('Revisar tudo'))
+    })
+
+    it('botão Salvar prompt pré-preenche com o texto da barra e envia POST /api/prompts', async () => {
+      const calls: [string, unknown][] = []
+      const fn = vi.fn((url: string, init?: { method?: string; body?: string }) => {
+        if (url === '/api/prompts' && init?.method === 'POST') {
+          calls.push([url, JSON.parse(init.body ?? '{}')])
+          return Promise.resolve(new Response(JSON.stringify({ slug: 'checar-build' }), { status: 201 }))
+        }
+        return Promise.resolve(new Response('[]', { status: 200 }))
+      })
+      vi.stubGlobal('fetch', fn)
+      setup()
+      type('Rode os testes e confira o build')
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar prompt' }))
+      expect(screen.getByLabelText('Texto do prompt')).toHaveValue('Rode os testes e confira o build')
+      fireEvent.change(screen.getByLabelText('Nome do prompt'), { target: { value: 'Checar build' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+      await waitFor(() => expect(calls).toHaveLength(1))
+      expect(calls[0][1]).toMatchObject({ name: 'Checar build', slug: 'checar-build', body: 'Rode os testes e confira o build' })
+      expect(await screen.findByRole('status')).toHaveTextContent('Prompt salvo (#checar-build)')
+    })
+
+    it('selecionar arquivo do repositório anexa @caminho e envia junto com a mensagem', async () => {
+      const fn = vi.fn((url: string, _init?: { method?: string; body?: string }) => {
+        if (url.startsWith('/api/terminals/t1/files')) {
+          return Promise.resolve(new Response(JSON.stringify({
+            dir: '/repo',
+            files: [{ rel: 'src/app.ts', path: '/repo/src/app.ts', name: 'app.ts', size: 120 }],
+          }), { status: 200 }))
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      })
+      vi.stubGlobal('fetch', fn)
+      setup()
+      fireEvent.click(screen.getByRole('button', { name: 'Arquivos' }))
+      const fileBtn = await screen.findByRole('button', { name: 'src/app.ts' })
+      fireEvent.click(fileBtn)
+      expect(screen.getByTestId('anexo-chip')).toHaveTextContent('src/app.ts')
+      type('Explique este arquivo')
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+      await waitFor(() => expect(bodies(fn)).toEqual([{ text: '@src/app.ts\nExplique este arquivo', prompt: '' }]))
+      expect(screen.queryByTestId('anexo-chip')).toBeNull()
+    })
+
+    it('colar imagem envia para /attachments, exibe chip e manda caminho ao enviar', async () => {
+      const fn = vi.fn((url: string, init?: { method?: string; body?: string }) => {
+        if (url === '/api/terminals/t1/attachments' && init?.method === 'POST') {
+          return Promise.resolve(new Response(JSON.stringify({
+            path: '/tmp/nobre-att/print.png',
+            name: 'print.png',
+            size: 4,
+            mime: 'image/png',
+            kind: 'image',
+          }), { status: 201 }))
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }))
+      })
+      vi.stubGlobal('fetch', fn)
+      setup()
+      const file = new File([new Uint8Array([137, 80, 78, 71])], 'print.png', { type: 'image/png' })
+      fireEvent.paste(box(), {
+        clipboardData: {
+          items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }],
+          files: [file],
+        },
+      })
+      const chip = await screen.findByTestId('anexo-chip')
+      expect(chip).toHaveTextContent('print.png')
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar' }))
+      await waitFor(() => expect(bodies(fn)).toEqual([{ text: '/tmp/nobre-att/print.png', prompt: '' }]))
+    })
+  })
 })

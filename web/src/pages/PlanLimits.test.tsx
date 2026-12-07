@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { PlanLimits } from './PlanLimits'
 import { ControlRoom } from './ControlRoom'
+import { HeaderBar } from '../app/HeaderBar'
 import { Config } from './Config'
 import type { PlanLimits as PlanData, Overview } from '../api/types'
 
@@ -171,7 +172,7 @@ describe('PlanLimits', () => {
   })
 })
 
-describe('alerta plan_limit na Sala de controle', () => {
+describe('alerta plan_limit na navbar do header', () => {
   it('renderiza com link para o painel, sem card nem agente', async () => {
     const overview: Overview = {
       active: [], no_card: [], events: [],
@@ -179,9 +180,10 @@ describe('alerta plan_limit na Sala de controle', () => {
       alerts: [{ kind: 'plan_limit', card_key: '', agent: 'claude', text: 'Sessão de 5 h do plano em 85% (reinicia às 17:30).' }],
     }
     mock({ '/api/overview': overview, '/api/settings': {}, [URL]: data({}), '/api/terminals': [] })
-    wrap(<ControlRoom />)
+    wrap(<><HeaderBar /><ControlRoom /></>)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     expect(await screen.findByText(/Sessão de 5 h do plano em 85%/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Ver limites do plano' })).toHaveAttribute('href', '#plano-limites')
+    expect(screen.getByRole('link', { name: 'Ver limites do plano' })).toHaveAttribute('href', '/#plano-limites')
     expect(screen.queryByRole('link', { name: 'Abrir card' })).not.toBeInTheDocument()
     expect(await screen.findByRole('region', { name: 'Limites do plano' })).toBeInTheDocument()
   })
@@ -196,7 +198,8 @@ describe('alerta plan_limit na Sala de controle', () => {
       ],
     }
     mock({ '/api/overview': overview, '/api/settings': {}, [URL]: data({}), '/api/terminals': [] })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
     expect(await screen.findByText(/Limite semanal do plano em 90%/)).toBeInTheDocument()
     expect(screen.queryByText(/Sessão de 5 h do plano em 85%/)).not.toBeInTheDocument()
   })
@@ -208,7 +211,8 @@ describe('alerta plan_limit na Sala de controle', () => {
       alerts: [{ kind: 'plan_limit', card_key: '', agent: 'claude', text: 'Sessão de 5 h do plano em 85% (reinicia às 15:15).', resets_at: iso(-1) }],
     }
     mock({ '/api/overview': overview, '/api/settings': {}, [URL]: data({}), '/api/terminals': [] })
-    wrap(<ControlRoom />)
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Sem avisos' }))
     expect(await screen.findByText('Nada precisa de atenção agora.')).toBeInTheDocument()
   })
 })

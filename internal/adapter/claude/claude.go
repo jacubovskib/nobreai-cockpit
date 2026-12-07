@@ -74,6 +74,15 @@ func (a *Adapter) LaunchCommand(bin, initialPrompt string) []string {
 	return []string{bin, "--", initialPrompt}
 }
 
+// ResumeCommand retoma uma conversa existente do Claude Code pelo id, ou abre
+// uma sessão interativa sem prompt quando sessionID é vazio.
+func (a *Adapter) ResumeCommand(bin, sessionID string) []string {
+	if sessionID == "" {
+		return []string{bin}
+	}
+	return []string{bin, "--resume", sessionID}
+}
+
 // Wait espera as leituras de transcript em andamento (desligamento e testes).
 func (a *Adapter) Wait() { a.wg.Wait() }
 

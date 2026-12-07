@@ -601,4 +601,52 @@ describe('TerminalPanel', () => {
       expect(screen.getByRole('tab', { name: /NAC-7/ })).toHaveAccessibleName('Claude Code · NAC-7')
     })
   })
+
+  describe('novos recursos do painel aberto', () => {
+    it('painel de busca/peças começa recolhido e expande/recolhe pelo botão', () => {
+      setup()
+      expect(screen.queryByLabelText('Buscar peças')).toBeNull()
+      const toggle = screen.getByRole('button', { name: /Buscar \/ Peças/ })
+      expect(toggle).toHaveAttribute('aria-expanded', 'false')
+      fireEvent.click(toggle)
+      expect(screen.getByLabelText('Buscar peças')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /Recolher busca/ })).toHaveAttribute('aria-expanded', 'true')
+      fireEvent.click(screen.getByRole('button', { name: 'Recolher painel de busca' }))
+      expect(screen.queryByLabelText('Buscar peças')).toBeNull()
+    })
+
+    it('botão + Novo terminal chama onCreateNew', () => {
+      const onCreateNew = vi.fn()
+      setup({ onCreateNew })
+      fireEvent.click(screen.getByRole('button', { name: '+ Novo terminal' }))
+      expect(onCreateNew).toHaveBeenCalledWith(false)
+    })
+
+    it('modo lado a lado abre 2 terminais simultâneos, troca lados e fecha a divisão', () => {
+      const { props } = setup({ tabs: TWO(), active: 't1' })
+      expect(screen.getByTestId('single-pane')).toBeInTheDocument()
+      expect(life).toEqual(['mount t1'])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Lado a lado' }))
+      expect(screen.getByTestId('split-panes')).toBeInTheDocument()
+      expect(screen.getByTestId('pane-primary')).toBeInTheDocument()
+      expect(screen.getByTestId('pane-secondary')).toBeInTheDocument()
+      expect(life).toEqual(['mount t1', 'mount t2'])
+
+      fireEvent.click(screen.getByRole('button', { name: 'Trocar lados' }))
+      expect(props.onActivate).toHaveBeenCalledWith('t2')
+
+      fireEvent.click(screen.getByRole('button', { name: 'Fechar divisão' }))
+      expect(screen.getByTestId('single-pane')).toBeInTheDocument()
+    })
+
+    it('lado a lado com apenas 1 terminal oferece criar o segundo terminal', () => {
+      const onCreateNew = vi.fn()
+      setup({ onCreateNew })
+      fireEvent.click(screen.getByRole('button', { name: 'Lado a lado' }))
+      const createSecond = screen.getByRole('button', { name: '+ Criar segundo terminal' })
+      fireEvent.click(createSecond)
+      expect(onCreateNew).toHaveBeenCalledWith(true)
+    })
+  })
 })

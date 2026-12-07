@@ -4,8 +4,9 @@ import react from '@vitejs/plugin-react'
 
 declare const process: { env: Record<string, string | undefined> }
 
+// API_TARGET permite apontar para um nobred de dev (ex.: 127.0.0.1:7422).
 // TEAM=1 aponta o /api para o nobre-team (7430) em vez do nobred local.
-const API_TARGET = process.env.TEAM === '1' ? 'http://127.0.0.1:7430' : 'http://127.0.0.1:7420'
+const API_TARGET = process.env.API_TARGET || (process.env.TEAM === '1' ? 'http://127.0.0.1:7430' : 'http://127.0.0.1:7420')
 
 const DEV_ORIGINS = new Set(['http://localhost:5173', 'http://127.0.0.1:5173'])
 
@@ -47,7 +48,7 @@ export default defineConfig({
               proxyReq.destroy()
               return
             }
-            proxyReq.setHeader('Origin', 'http://127.0.0.1:7420')
+            proxyReq.setHeader('Origin', API_TARGET)
           })
         },
       },

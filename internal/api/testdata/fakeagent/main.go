@@ -17,7 +17,7 @@ import (
 )
 
 type spec struct {
-	Mode     string // cat, sh, echo, exit, claudeauth, writearg, rtk
+	Mode     string // args, cat, sh, echo, exit, claudeauth, writearg, rtk
 	Format   string // echo
 	Out      string // writearg
 	Fail     string // rtk: se o arquivo existir, init falha
@@ -36,6 +36,9 @@ func main() {
 	args := os.Args[1:]
 	switch s.Mode {
 	case "exit":
+	case "args":
+		fmt.Printf("ARGS=%s RESUME=%s\n", strings.Join(args, " "), os.Getenv("NOBRE_RESUME"))
+		time.Sleep(30 * time.Second)
 	case "cat":
 		cat(len(args) > 0 && args[0] == "-v")
 	case "sh":

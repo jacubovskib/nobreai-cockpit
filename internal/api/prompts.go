@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
@@ -50,11 +51,50 @@ func slugify(name string) string {
 
 func (s *server) promptRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/prompts", s.listPrompts)
+	mux.HandleFunc("GET /api/prompts/history", s.listPromptHistory)
 	mux.HandleFunc("POST /api/prompts", s.createPrompt)
 	mux.HandleFunc("PATCH /api/prompts/{slug}", s.patchPrompt)
 	mux.HandleFunc("DELETE /api/prompts/{slug}", s.deletePrompt)
 	mux.HandleFunc("POST /api/prompts/{slug}/render", s.renderPrompt)
 	mux.HandleFunc("POST /api/prompts/render", s.renderDraft)
+}
+
+func (s *server) listPromptHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit := 20
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			writeError(w, http.StatusBadRequest, "limit inválido")
+			return
+		}
+		limit = min(n, 200)
+	}
+	offset := 0
+	if v := q.Get("offset"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			writeError(w, http.StatusBadRequest, "offset inválido")
+			return
+		}
+		offset = n
+	}
+	items, total, err := s.st.PromptHistory(store.PromptHistoryFilter{
+		Limit:  limit,
+		Offset: offset,
+		Query:  strings.TrimSpace(q.Get("q")),
+		Agent:  strings.TrimSpace(q.Get("agent")),
+	})
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":  nonNil(items),
+		"total":  total,
+		"limit":  limit,
+		"offset": offset,
+	})
 }
 
 func (s *server) listPrompts(w http.ResponseWriter, r *http.Request) {

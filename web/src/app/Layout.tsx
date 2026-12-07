@@ -1,17 +1,19 @@
 import type { ReactNode } from 'react'
 import { NavLink, Outlet } from 'react-router-dom'
-import { useCompanies, useHealth, useProjects, useSettings } from '../api/queries'
+import { useCompanies, useHealth, useMarkTeamNotificationRead, useProjects, useSettings, useTeamNotifications } from '../api/queries'
 import type { Company, Project } from '../api/types'
 import { useProjectFilter, withProject } from './project'
 import { useStream } from '../api/useStream'
 import { CurrencyContext } from '../ui/currency'
+import { Markdown } from '../ui/Markdown'
+import { HeaderBar } from './HeaderBar'
 
 const svgProps = {
   width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
   strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true,
 }
 
-const NAV: { to: string; label: string; end?: boolean; icon: ReactNode }[] = [
+const GLOBAL_NAV: { to: string; label: string; end?: boolean; icon: ReactNode }[] = [
   {
     to: '/', label: 'Overview', end: true,
     icon: <svg {...svgProps}><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>,
@@ -20,6 +22,9 @@ const NAV: { to: string; label: string; end?: boolean; icon: ReactNode }[] = [
     to: '/board', label: 'Board',
     icon: <svg {...svgProps}><rect x="3" y="4" width="5" height="16" rx="1.5" /><rect x="10" y="4" width="5" height="10" rx="1.5" /><rect x="17" y="4" width="4" height="13" rx="1.5" /></svg>,
   },
+]
+
+const SCOPED_NAV: { to: string; label: string; end?: boolean; icon: ReactNode }[] = [
   {
     to: '/cards', label: 'Cards',
     icon: <svg {...svgProps}><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>,
@@ -95,6 +100,9 @@ const selectStyle = { width: '100%', minHeight: 44, padding: '0 10px', borderRad
 export function Layout() {
   useStream()
   const settings = useSettings()
+  const notificationsQ = useTeamNotifications()
+  const markNotifRead = useMarkTeamNotificationRead()
+  const unreadNotifications = Array.isArray(notificationsQ.data) ? notificationsQ.data.filter((n) => !n.read_at) : []
   // Toda tela abaixo mostra custo na moeda configurada (Money/useMoney).
   const projects = useProjects()
   const companiesQ = useCompanies()
@@ -120,7 +128,15 @@ export function Layout() {
             <span className="brand-sub">pessoal · local</span>
           </div>
         </div>
-        <div style={{ padding: '0 12px 12px' }}>
+        <div className="nav">
+          {GLOBAL_NAV.map((n) => (
+            <NavLink key={n.to} to={withProject(n.to, root ? root.id : null, app, companyId)} end={n.end} className={({ isActive }) => (isActive ? 'active' : '')}>
+              {n.icon}
+              {n.label}
+            </NavLink>
+          ))}
+        </div>
+        <div style={{ padding: '12px 12px 4px', borderTop: '1px solid var(--border)' }}>
           {companies.length > 0 && (
             <select
               aria-label="Empresa"
@@ -165,7 +181,7 @@ export function Layout() {
           )}
         </div>
         <div className="nav">
-          {NAV.map((n) => (
+          {SCOPED_NAV.map((n) => (
             <NavLink key={n.to} to={withProject(n.to, root ? root.id : null, app, companyId)} end={n.end} className={({ isActive }) => (isActive ? 'active' : '')}>
               {n.icon}
               {n.label}
@@ -183,7 +199,66 @@ export function Layout() {
             Dados de demonstração
           </div>
         )}
+        <HeaderBar />
         <main className="main">
+          {unreadNotifications.length > 0 && (
+            <div role="status" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {unreadNotifications.map((n) => (
+                <div
+                  key={n.id}
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 10,
+                    border: n.status === 'done' ? '1px solid var(--ok)' : n.status === 'error' ? '1px solid var(--err)' : '1px solid #2E333E',
+                    background: 'var(--surface)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong>
+                      {n.card_key} · {n.title}
+                      {n.project_name ? ` (${n.project_name})` : ''}
+                    </strong>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span style={{ fontSize: 12, color: n.status === 'done' ? 'var(--ok)' : n.status === 'error' ? 'var(--err)' : 'var(--text-2)' }}>
+                        {n.status === 'done'
+                          ? 'Resumo do agente pronto'
+                          : n.status === 'error'
+                            ? 'Erro ao gerar resumo'
+                            : 'Agente analisando repositório…'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => markNotifRead.mutate(n.id)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: 6,
+                          border: '1px solid #2E333E',
+                          background: 'transparent',
+                          color: 'var(--text)',
+                          cursor: 'pointer',
+                          fontSize: 12,
+                        }}
+                      >
+                        Dispensar
+                      </button>
+                    </div>
+                  </div>
+                  {n.requested_by && (
+                    <span style={{ fontSize: 12, color: 'var(--text-2)' }}>Enviado por {n.requested_by}</span>
+                  )}
+                  {n.summary && (
+                    <div style={{ marginTop: 4 }}><Markdown text={n.summary} /></div>
+                  )}
+                  {n.error && (
+                    <div style={{ fontSize: 13, color: 'var(--err)' }}>{n.error}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <Outlet />
         </main>
       </div>

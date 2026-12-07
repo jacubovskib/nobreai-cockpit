@@ -10,6 +10,7 @@ import { GridTile } from './terminals/GridTile'
 import { NewTerminal } from './terminals/NewTerminal'
 import { Palette } from './terminals/Palette'
 import { PlanStrip } from './terminals/PlanStrip'
+import { TerminalFocusLayout, type FocusItem } from './terminals/TerminalFocusLayout'
 import { TerminalPanel, type PanelTab } from './terminals/TerminalPanel'
 import { ctxLimit, tileMeter } from './terminals/contextLevel'
 import {
@@ -195,6 +196,9 @@ export function Terminals() {
   const [open, setOpen] = useState<string | null>(null)
   const [pendingOpen, setPendingOpen] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [creatingForSplit, setCreatingForSplit] = useState(false)
+  const [createPreset, setCreatePreset] = useState<'cheapest' | undefined>(undefined)
+  const [focusView, setFocusView] = useState(false)
   const qc = useQueryClient()
   const gridRef = useRef<HTMLDivElement>(null)
   const onScreen = useOnScreen(gridRef)
@@ -419,23 +423,41 @@ export function Terminals() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100%' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12 }}>
         <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em', marginRight: 'auto' }}>Terminais</h1>
-        <button type="button" style={seg(false)} onClick={() => setCreating(true)}>Novo terminal</button>
+        <button type="button" style={seg(false)} onClick={() => { setCreatePreset(undefined); setCreating(true) }}>Novo terminal</button>
         {list.length > 0 && (
           <>
-            <div role="group" aria-label="Modo" style={groupStyle}>
-              <button type="button" aria-pressed={layout.simple} style={seg(layout.simple)} onClick={() => dispatch({ type: 'simple', simple: true })}>Simples</button>
-              <button type="button" aria-pressed={!layout.simple} style={seg(!layout.simple)} onClick={() => dispatch({ type: 'simple', simple: false })}>Detalhado</button>
-            </div>
-            <div role="group" aria-label="Colunas" style={groupStyle}>
-              {COLS.map((n) => (
-                <button key={n} type="button" aria-label={n === 1 ? '1 coluna' : `${n} colunas`} aria-pressed={layout.cols === n} style={seg(layout.cols === n)} onClick={() => dispatch({ type: 'cols', cols: n })}>{n}</button>
-              ))}
-            </div>
+            <button
+              type="button"
+              aria-pressed={focusView}
+              style={{
+                ...seg(focusView),
+                borderColor: focusView ? '#4E6AA8' : '#2E333E',
+                background: focusView ? '#222836' : 'transparent',
+              }}
+              onClick={() => setFocusView((v) => !v)}
+            >
+              {focusView ? 'Voltar à grade' : 'Modo Foco / Chat'}
+            </button>
+            {!focusView && (
+              <>
+                <div role="group" aria-label="Modo" style={groupStyle}>
+                  <button type="button" aria-pressed={layout.simple} style={seg(layout.simple)} onClick={() => dispatch({ type: 'simple', simple: true })}>Simples</button>
+                  <button type="button" aria-pressed={!layout.simple} style={seg(!layout.simple)} onClick={() => dispatch({ type: 'simple', simple: false })}>Detalhado</button>
+                </div>
+                <div role="group" aria-label="Colunas" style={groupStyle}>
+                  {COLS.map((n) => (
+                    <button key={n} type="button" aria-label={n === 1 ? '1 coluna' : `${n} colunas`} aria-pressed={layout.cols === n} style={seg(layout.cols === n)} onClick={() => dispatch({ type: 'cols', cols: n })}>{n}</button>
+                  ))}
+                </div>
+              </>
+            )}
             <div role="group" aria-label="Estado" style={groupStyle}>
               <button type="button" aria-pressed={filter === 'all'} style={seg(filter === 'all')} onClick={() => setFilter('all')}>Todos</button>
               <button type="button" aria-pressed={filter === 'live'} style={seg(filter === 'live')} onClick={() => setFilter('live')}>Ao vivo</button>
             </div>
-            <button type="button" style={seg(false)} onClick={() => dispatch({ type: 'reset', newestFirst: list.map((t) => t.id) })}>Restaurar layout</button>
+            {!focusView && (
+              <button type="button" style={seg(false)} onClick={() => dispatch({ type: 'reset', newestFirst: list.map((t) => t.id) })}>Restaurar layout</button>
+            )}
             <button type="button" style={seg(false)} onClick={() => setPalette(true)}>Buscar <kbd>Ctrl K</kbd></button>
           </>
         )}
@@ -470,13 +492,42 @@ export function Terminals() {
       {list.length > 0 && ready && shown.length === 0 && (
         <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum terminal ao vivo nesta aba.</p>
       )}
+      {focusView && shown.length > 0 && (
+        <TerminalFocusLayout
+          items={shown.map<FocusItem>((t) => {
+            const x = placedById.get(t.id)
+            const pid = x ? x.subId ?? x.rootId : null
+            const m = meters.get(t.id)!
+            return {
+              t,
+              project: pid === null ? null : projectById.get(pid) ?? null,
+              cardKey: m.cardKey,
+              sessionId: m.sessionId,
+              ctxPct: m.ctxPct,
+              whereStopped: m.whereStopped,
+            }
+          })}
+          activeId={focused}
+          projects={projects}
+          ctxLimit={limit}
+          onSelect={actions.focus}
+          onCreateNew={() => { setCreatePreset(undefined); setCreating(true) }}
+          onCreateCheapest={() => { setCreatePreset('cheapest'); setCreating(true) }}
+          onOpenPanel={actions.open}
+        />
+      )}
       {/* A grade existe sempre: é a raiz que o useOnScreen observa. */}
       <div
         ref={gridRef}
         data-testid="grade"
-        style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`, gap: 12, alignItems: 'start' }}
+        style={{
+          display: focusView ? 'none' : 'grid',
+          gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+          gap: 12,
+          alignItems: 'start',
+        }}
       >
-        {shown.map((t) => {
+        {!focusView && shown.map((t) => {
           const x = placedById.get(t.id)
           const pid = x ? x.subId ?? x.rootId : null
           const s = sizeOf(layout, t.id)
@@ -519,6 +570,11 @@ export function Terminals() {
           onClosed={panelClosed}
           onCloseFailed={actions.closeFailed}
           onClose={closePanel}
+          onCreateNew={(forSplit) => {
+            setCreatePreset(undefined)
+            setCreatingForSplit(Boolean(forSplit))
+            setCreating(true)
+          }}
         />
       )}
       {creating && (
@@ -527,12 +583,21 @@ export function Terminals() {
           cards={cards}
           // Chip vale mais que a aba; em "Todos" não há projeto padrão.
           defaultProjectId={typeof sub === 'number' ? sub : typeof tab === 'number' ? tab : null}
+          initialPreset={createPreset}
           onCreated={(id) => {
+            const forSplit = creatingForSplit
             qc.invalidateQueries({ queryKey: ['terminals'] })
             setCreating(false)
-            setPendingOpen(id)
+            setCreatingForSplit(false)
+            setCreatePreset(undefined)
+            if (focusView) actions.focus(id)
+            else if (forSplit && open !== null) {
+              // Mantém o terminal da esquerda aberto; o novo entra na faixa e no painel direito.
+              dispatch({ type: 'tab', tab: 'all' })
+              setFilter('all')
+            } else setPendingOpen(id)
           }}
-          onClose={() => setCreating(false)}
+          onClose={() => { setCreating(false); setCreatingForSplit(false); setCreatePreset(undefined) }}
         />
       )}
       {palette && (

@@ -262,7 +262,7 @@ func run(dbPath string, seedDemo bool) error {
 			return err
 		}
 	}
-	handler := api.New(st, api.Deps{
+	deps := api.Deps{
 		Team:        apiTeam,
 		Integration: integ,
 		Now:         time.Now,
@@ -291,7 +291,8 @@ func run(dbPath string, seedDemo bool) error {
 		Terminals: terms,
 		RTK:       apiRTK,
 		Knowledge: kservice,
-	})
+	}
+	handler := api.New(st, deps)
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	// Streams SSE abertos impediriam o Shutdown de terminar.
 	srv.RegisterOnShutdown(hub.Close)
@@ -316,6 +317,19 @@ func run(dbPath string, seedDemo bool) error {
 	}
 	if err := st.FailRunningAsks(time.Now()); err != nil {
 		return err
+	}
+
+	// Reabre terminais da plataforma salvos no desligamento recente (make update / restart).
+	restorePath := api.RestoreFilePath(dbPath)
+	if !seedDemo {
+		restoreDone := make(chan struct{})
+		go func() {
+			defer close(restoreDone)
+			if n := api.RestoreTerminalsSnapshot(st, deps, restorePath, api.DefaultRestoreMaxAge, log.Printf); n > 0 {
+				log.Printf("nobred: %d terminal(is) reaberto(s) após reinício", n)
+			}
+		}()
+		defer func() { <-restoreDone }()
 	}
 
 	// Histórico: mede o contexto dos transcripts já existentes (para entre
@@ -395,8 +409,14 @@ func run(dbPath string, seedDemo bool) error {
 	log.Print("nobred encerrando…")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		return err
+	shutdownErr := srv.Shutdown(shutdownCtx)
+	if !seedDemo {
+		if err := api.SaveTerminalsSnapshot(st, terms, restorePath, time.Now()); err != nil {
+			log.Printf("nobred: salvar terminais para reinício: %v", err)
+		}
+	}
+	if shutdownErr != nil {
+		return shutdownErr
 	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {
 		return err

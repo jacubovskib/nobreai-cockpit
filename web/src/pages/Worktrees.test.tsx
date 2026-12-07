@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Worktrees } from './Worktrees'
@@ -133,5 +133,182 @@ describe('Worktrees · família', () => {
     wrap('/worktrees?projeto=21')
     expect(await screen.findByRole('heading', { name: 'mono' })).toBeInTheDocument()
     expect(screen.queryByText('Nenhum worktree neste projeto.')).toBeNull()
+  })
+
+  it('filtra prontos para limpar e cria novo worktree via POST /api/worktrees', async () => {
+    const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (url === '/api/worktrees' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ project_id: 1, path: '/w/api-feat-y', branch: 'feat/y' }), { status: 201 })
+      }
+      if (url === '/api/worktrees') return new Response(JSON.stringify(data), { status: 200 })
+      if (url === '/api/projects') return new Response(JSON.stringify(data.map((d) => d.project)), { status: 200 })
+      if (url === '/api/cards') return new Response(JSON.stringify([]), { status: 200 })
+      return new Response('{}', { status: 404 })
+    })
+    vi.stubGlobal('fetch', fn)
+    wrap('/worktrees')
+    await screen.findByRole('link', { name: /api-vazio/ })
+    fireEvent.click(screen.getByRole('button', { name: /Prontos para limpar/ }))
+    expect(screen.getByRole('link', { name: /api-vazio/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /api-oauth/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '+ Novo worktree' }))
+    fireEvent.change(screen.getByLabelText('Nome da branch'), { target: { value: 'feat/y' } })
+    fireEvent.click(screen.getByLabelText('Abrir terminal / agente ao criar'))
+    fireEvent.click(screen.getByRole('button', { name: 'Criar worktree' }))
+    await waitFor(() => expect(fn.mock.calls.some(([u, i]) => u === '/api/worktrees' && i?.method === 'POST')).toBe(true))
+  })
+
+  it('mostra sugestões de limpeza para duplicados e integrados e filtra por Iguais', async () => {
+    const withCleanup: ProjectWorktrees[] = [
+      {
+        ...data[0],
+        worktrees: [
+          data[0].worktrees[0],
+          {
+            ...wt,
+            path: '/w/api-copia',
+            branch: 'feat/copia',
+            main: false,
+            cards: [],
+            sessions: [],
+            git_summary: {
+              dirty: false,
+              changes: 0,
+              base: 'main',
+              ahead: 0,
+              behind: 0,
+              merged_in_base: true,
+              cleanup_reason: 'duplicate',
+              duplicate_of: 'api',
+            },
+          },
+          {
+            ...wt,
+            path: '/w/api-merged',
+            branch: 'feat/merged',
+            main: false,
+            cards: [],
+            sessions: [],
+            git_summary: {
+              dirty: false,
+              changes: 0,
+              base: 'main',
+              ahead: 0,
+              behind: 0,
+              merged_in_base: true,
+              cleanup_reason: 'merged',
+            },
+          },
+        ],
+      },
+    ]
+    mockApi({ '/api/worktrees': withCleanup, '/api/projects': [withCleanup[0].project] })
+    wrap('/worktrees')
+
+    expect(await screen.findByText(/Sugestões de limpeza/)).toBeInTheDocument()
+    expect(screen.getAllByText('igual a api').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('integrado em main').length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /Iguais/ }))
+    expect(screen.getByRole('link', { name: /api-copia/ })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /api-merged/ })).toBeNull()
+  })
+
+  it('remove todos os worktrees indicados nas sugestões de limpeza', async () => {
+    const deletes: Array<Record<string, unknown>> = []
+    const withCleanup: ProjectWorktrees[] = [
+      {
+        ...data[0],
+        worktrees: [
+          data[0].worktrees[0],
+          {
+            ...wt,
+            path: '/w/api-copia',
+            branch: 'feat/copia',
+            main: false,
+            cards: [],
+            sessions: [],
+            git_summary: { dirty: false, changes: 0, base: 'main', ahead: 0, behind: 0, merged_in_base: true, cleanup_reason: 'duplicate', duplicate_of: 'api' },
+          },
+          {
+            ...wt,
+            path: '/w/api-merged',
+            branch: 'feat/merged',
+            main: false,
+            cards: [],
+            sessions: [],
+            git_summary: { dirty: false, changes: 0, base: 'main', ahead: 0, behind: 0, merged_in_base: true, cleanup_reason: 'merged' },
+          },
+        ],
+      },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (url === '/api/worktrees' && init?.method === 'DELETE') {
+        deletes.push(JSON.parse(String(init.body)))
+        return new Response(JSON.stringify({ removed: true, branch_deleted: false, branch_kept_reason: '' }), { status: 200 })
+      }
+      if (url === '/api/worktrees') return new Response(JSON.stringify(withCleanup), { status: 200 })
+      if (url === '/api/projects') return new Response(JSON.stringify([withCleanup[0].project]), { status: 200 })
+      return new Response('{}', { status: 404 })
+    }))
+    wrap('/worktrees')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Remover todos indicados (2)' }))
+    expect(screen.getByText('2 worktrees selecionados')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar remoção (2)' }))
+
+    await waitFor(() => expect(deletes).toHaveLength(2))
+    expect(deletes).toEqual([
+      { project: 1, path: '/w/api-copia', force: false, delete_branch: false },
+      { project: 1, path: '/w/api-merged', force: false, delete_branch: false },
+    ])
+    expect(await screen.findByRole('status')).toHaveTextContent('2 worktrees removidos.')
+  })
+
+  it('modo Selecionar mostra checkboxes nos cards, permite Selecionar todos e forçar remoção em 409', async () => {
+    const deletes: Array<Record<string, unknown>> = []
+    const list: ProjectWorktrees[] = [
+      {
+        ...data[0],
+        worktrees: [
+          data[0].worktrees[0], // main -> não removível
+          { ...wt, path: '/w/api-a', branch: 'feat/a', main: false, cards: [], sessions: [] },
+          { ...wt, path: '/w/api-b', branch: 'feat/b', main: false, cards: [], sessions: [] },
+        ],
+      },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (url === '/api/worktrees' && init?.method === 'DELETE') {
+        const body = JSON.parse(String(init.body)) as { path: string; force: boolean }
+        deletes.push(body)
+        if (body.path === '/w/api-b' && !body.force) {
+          return new Response(JSON.stringify({ error: 'alterações pendentes', needs_confirm: true, files: [], total_files: 1, processes: [] }), { status: 409 })
+        }
+        return new Response(JSON.stringify({ removed: true, branch_deleted: true, branch_kept_reason: '' }), { status: 200 })
+      }
+      if (url === '/api/worktrees') return new Response(JSON.stringify(list), { status: 200 })
+      if (url === '/api/projects') return new Response(JSON.stringify([list[0].project]), { status: 200 })
+      return new Response('{}', { status: 404 })
+    }))
+    wrap('/worktrees')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Selecionar' }))
+    expect(screen.getByRole('checkbox', { name: 'Selecionar api' })).toBeDisabled()
+    expect(screen.getByRole('checkbox', { name: 'Selecionar api-a' })).not.toBeChecked()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Selecionar todos (2)' }))
+    expect(screen.getByRole('checkbox', { name: 'Selecionar api-a' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Selecionar api-b' })).toBeChecked()
+
+    fireEvent.click(screen.getByLabelText('Também apagar branches integrados'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remover selecionados (2)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar remoção (2)' }))
+
+    expect(await screen.findByRole('button', { name: 'Forçar remoção (1)' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Forçar remoção (1)' }))
+
+    await waitFor(() => expect(deletes).toHaveLength(3))
+    expect(deletes[2]).toEqual({ project: 1, path: '/w/api-b', force: true, delete_branch: true })
   })
 })

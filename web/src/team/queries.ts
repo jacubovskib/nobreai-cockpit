@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, teamApi, teamFetch } from './api'
-import type { CardDetail, Me, Member, Project, Sprint, SprintBoard, StoryView } from './types'
+import type { CardDetail, CardTriage, Me, Member, Project, Sprint, SprintBoard, StoryView } from './types'
 
 // noRedirect: na tela de login um 401 é esperado e não deve redirecionar.
 export const useMe = (noRedirect = false) =>
@@ -81,5 +81,22 @@ export function useStoryMutation<V = void>(key: string, fn: (v: V) => Promise<un
       qc.invalidateQueries({ queryKey: ['backlog'] }),
       qc.invalidateQueries({ queryKey: ['cards'] }),
     ]),
+  })
+}
+
+export const triagesKey = ['triages'] as const
+export const useTriages = () =>
+  useQuery({
+    queryKey: triagesKey,
+    queryFn: () => teamApi<CardTriage[]>('/api/triages'),
+    refetchInterval: 4_000,
+    retry: false,
+  })
+
+export function useMarkTriageSeen() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => teamApi<void>(`/api/triages/${id}/seen`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: triagesKey }),
   })
 }

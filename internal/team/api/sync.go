@@ -73,3 +73,33 @@ func (s *server) syncLogout(w http.ResponseWriter, r *http.Request, dev store.De
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
+
+// syncTriages devolve os cards atribuídos ao membro dono do dispositivo que
+// aguardam resumo técnico pelo agente local.
+func (s *server) syncTriages(w http.ResponseWriter, r *http.Request, dev store.Device, me store.Member) {
+	items, err := s.st.PendingTriagesForMember(me.ID)
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+// syncTriageUpdate grava o progresso ou resumo técnico enviado pelo nobred.
+func (s *server) syncTriageUpdate(w http.ResponseWriter, r *http.Request, dev store.Device, me store.Member) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	var in syncproto.TriageUpdate
+	if !decodeSync(w, r, &in) {
+		return
+	}
+	t, err := s.st.UpdateTriageStatus(id, me.ID, in.Status, in.Summary, in.Error, s.deps.Now())
+	if err != nil {
+		fail(w, err, conflito(err, "triagem pertence a outro membro"))
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}

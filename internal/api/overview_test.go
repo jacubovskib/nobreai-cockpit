@@ -38,6 +38,35 @@ type overviewResp struct {
 			Credits  float64 `json:"credits"`
 		} `json:"per_agent"`
 	} `json:"today"`
+	Yesterday struct {
+		Date        string `json:"date"`
+		Implemented []struct {
+			Key       string  `json:"key"`
+			Title     string  `json:"title"`
+			Column    string  `json:"column"`
+			CostUSD   float64 `json:"cost_usd"`
+			TasksDone int     `json:"tasks_done"`
+		} `json:"implemented"`
+		ToContinue []struct {
+			Key          string  `json:"key"`
+			Title        string  `json:"title"`
+			Column       string  `json:"column"`
+			WhereStopped string  `json:"where_stopped"`
+			TasksDone    int     `json:"tasks_done"`
+			TasksTotal   int     `json:"tasks_total"`
+			TodosOpen    int     `json:"todos_open"`
+			CostUSD      float64 `json:"cost_usd"`
+		} `json:"to_continue"`
+		ByModel []struct {
+			Model   string  `json:"model"`
+			Agent   string  `json:"agent"`
+			CostUSD float64 `json:"cost_usd"`
+			Credits float64 `json:"credits"`
+		} `json:"by_model"`
+		CostUSD      float64 `json:"cost_usd"`
+		Credits      float64 `json:"credits"`
+		CostUnpriced bool    `json:"cost_unpriced"`
+	} `json:"yesterday"`
 	Alerts []struct {
 		Kind    string `json:"kind"`
 		CardKey string `json:"card_key"`
@@ -361,5 +390,89 @@ func TestOverviewTodayCredits(t *testing.T) {
 		if al.Kind == "unpriced" {
 			t.Fatalf("alerta de modelo sem preço: %+v", al)
 		}
+	}
+}
+
+func TestOverviewYesterdaySummary(t *testing.T) {
+	a := newTestAPI(t) // testNow = 2026-11-07 12:00 UTC
+	p := a.project(t)
+	yesterday := testNow.AddDate(0, 0, -1)
+
+	// Card concluído ontem.
+	doneCard, err := a.st.CreateCard(domain.Card{Title: "Login OAuth", ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.MoveCard(doneCard.Key, domain.Concluido); err != nil {
+		t.Fatal(err)
+	}
+	// Card pausado ontem com plano e pendência.
+	pausedCard, err := a.st.CreateCard(domain.Card{Title: "Sync AWS", ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.MoveCard(pausedCard.Key, domain.Pausado); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.SetWhereStopped(pausedCard.ID, "Falta conectar gRPC", yesterday); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.st.SetPlan(pausedCard.ID, "docs/plan.md", []string{"Fase 1", "Fase 2"}, "medio", "", yesterday); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.st.SetTaskStatus(pausedCard.ID, 1, domain.TaskDone, "", yesterday); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.st.AddTodo(domain.Todo{CardID: pausedCard.ID, Text: "Testar reconexão"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Preços e uso de ontem em dois modelos.
+	if err := a.st.PutPrice(domain.Price{Model: "claude-opus-4-6", InputPerM: 10}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.PutPrice(domain.Price{Model: "gemini-4-neon", InputPerM: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.StartSession(domain.Session{ID: "claude:y1", Agent: "claude", PID: 10, CardID: &doneCard.ID, ProjectID: &p.ID, StartedAt: yesterday.Add(-time.Hour), LastEventAt: yesterday}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.EndSession("claude:y1", "exit", yesterday); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.StartSession(domain.Session{ID: "agy:y2", Agent: "agy", PID: 11, CardID: &pausedCard.ID, ProjectID: &p.ID, StartedAt: yesterday.Add(-30 * time.Minute), LastEventAt: yesterday}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.EndSession("agy:y2", "exit", yesterday); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.UpsertUsage([]domain.UsageRow{
+		{SessionID: "claude:y1", MessageID: "m1", Model: "claude-opus-4-6", Input: 500_000, At: yesterday}, // US$ 5.00
+		{SessionID: "agy:y2", MessageID: "m2", Model: "gemini-4-neon", Input: 500_000, At: yesterday},      // US$ 1.00
+		// Uso de hoje não entra no resumo de ontem.
+		{SessionID: "claude:y1", MessageID: "m3", Model: "claude-opus-4-6", Input: 1_000_000, At: testNow},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	o := decode[overviewResp](t, a.do(t, "GET", "/api/overview", nil, 0))
+	if o.Yesterday.Date != yesterday.In(time.Local).Format("2006-01-02") {
+		t.Fatalf("yesterday.date = %q, want %q", o.Yesterday.Date, yesterday.In(time.Local).Format("2006-01-02"))
+	}
+	if len(o.Yesterday.Implemented) != 1 || o.Yesterday.Implemented[0].Key != doneCard.Key || o.Yesterday.Implemented[0].CostUSD != 5 {
+		t.Fatalf("implemented = %+v", o.Yesterday.Implemented)
+	}
+	if len(o.Yesterday.ToContinue) != 1 || o.Yesterday.ToContinue[0].Key != pausedCard.Key {
+		t.Fatalf("to_continue = %+v", o.Yesterday.ToContinue)
+	}
+	tc := o.Yesterday.ToContinue[0]
+	if tc.WhereStopped != "Falta conectar gRPC" || tc.TasksDone != 1 || tc.TasksTotal != 2 || tc.TodosOpen != 1 || tc.CostUSD != 1 {
+		t.Fatalf("to_continue[0] = %+v", tc)
+	}
+	if len(o.Yesterday.ByModel) != 2 || o.Yesterday.ByModel[0].Model != "claude-opus-4-6" || o.Yesterday.ByModel[0].CostUSD != 5 || o.Yesterday.ByModel[1].Model != "gemini-4-neon" || o.Yesterday.ByModel[1].CostUSD != 1 {
+		t.Fatalf("by_model = %+v", o.Yesterday.ByModel)
+	}
+	if o.Yesterday.CostUSD != 6 {
+		t.Fatalf("yesterday.cost_usd = %v, want 6", o.Yesterday.CostUSD)
 	}
 }

@@ -89,6 +89,8 @@ type Info struct {
 	Cols      uint16     `json:"cols"`
 	Rows      uint16     `json:"rows"`
 	Clients   int        `json:"clients"`
+	// CustomTitle indica se o título foi informado explicitamente (não automático).
+	CustomTitle bool `json:"-"`
 	// EndReason: "agent", "killed" ou "daemon" depois do fim; vazio enquanto vivo.
 	EndReason string `json:"end_reason,omitempty"`
 }
@@ -159,6 +161,7 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 		return nil, err
 	}
 	title := spec.Title
+	customTitle := title != ""
 	if title == "" {
 		title = spec.CardKey
 	}
@@ -174,7 +177,7 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 		subs: map[*sub]struct{}{}, done: make(chan struct{}),
 		info: Info{
 			ID: newID(), CardKey: spec.CardKey, Agent: spec.Agent, Origin: spec.Origin, Dir: spec.Dir,
-			Title: title, PID: proc.PID(), StartedAt: m.opts.Now(),
+			Title: title, CustomTitle: customTitle, PID: proc.PID(), StartedAt: m.opts.Now(),
 			Cols: spec.Cols, Rows: spec.Rows,
 		},
 	}
@@ -362,6 +365,12 @@ type Terminal struct {
 	info   Info
 	reason string // motivo pedido por Kill/Close (sob mu)
 	subs   map[*sub]struct{}
+	// cliClients conta conexões de `nobre run` ligadas a este terminal (sob mu).
+	cliClients int
+	// resumeCard e resumeSession são preenchidos antes do Close do daemon para
+	// o cliente `nobre run` saber qual card e conversa retomar após o restart.
+	resumeCard    string
+	resumeSession string
 	// ptmxClosed (sob mu) evita Setsize concorrente com o Close do ptmx.
 	ptmxClosed bool
 	wmu        sync.Mutex // serializa Write (prazo por escrita)
@@ -573,4 +582,58 @@ func (t *Terminal) Info() Info {
 		i.ExitCode = &c
 	}
 	return i
+}
+
+// AttachCLI marca que um cliente `nobre run` está ligado a este terminal e
+// devolve a função para desligá-lo.
+func (t *Terminal) AttachCLI() func() {
+	t.mu.Lock()
+	t.cliClients++
+	t.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			t.mu.Lock()
+			if t.cliClients > 0 {
+				t.cliClients--
+			}
+			t.mu.Unlock()
+		})
+	}
+}
+
+// HasCLI diz se há algum cliente `nobre run` conectado no momento.
+func (t *Terminal) HasCLI() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.cliClients > 0
+}
+
+// SetResumeHint guarda o card e a conversa atuais do terminal para entrega no
+// fechamento do daemon (EndDaemon).
+func (t *Terminal) SetResumeHint(cardKey, sessionID string) {
+	t.mu.Lock()
+	t.resumeCard = cardKey
+	t.resumeSession = sessionID
+	t.mu.Unlock()
+}
+
+// ResumeHint devolve o card e a conversa salvos por SetResumeHint.
+func (t *Terminal) ResumeHint() (cardKey, sessionID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.resumeCard, t.resumeSession
+}
+
+// HasCLI diz se o terminal id tem algum cliente `nobre run` conectado.
+func (m *Manager) HasCLI(id string) bool {
+	t, ok := m.Get(id)
+	return ok && t.HasCLI()
+}
+
+// SetResumeHint registra o card e a conversa do terminal id para retomada.
+func (m *Manager) SetResumeHint(id, cardKey, sessionID string) {
+	if t, ok := m.Get(id); ok {
+		t.SetResumeHint(cardKey, sessionID)
+	}
 }

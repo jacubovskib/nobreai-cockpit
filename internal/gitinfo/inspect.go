@@ -28,21 +28,36 @@ type Commit struct {
 	At      time.Time `json:"at"`
 }
 
+// BranchFileStat é o resumo de linhas adicionadas/removidas de um arquivo na
+// comparação da branch com a base (git diff --numstat base...HEAD).
+type BranchFileStat struct {
+	Path    string `json:"path"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	Binary  bool   `json:"binary,omitempty"`
+}
+
 // Inspection é o estado git de um worktree: alterações na árvore, últimos
 // commits e, com Compared, quantos commits o branch está à frente e atrás da
 // base. Files traz no máximo 50 arquivos; TotalFiles conta todos.
 type Inspection struct {
-	Staged     int          `json:"staged"`
-	Modified   int          `json:"modified"`
-	Untracked  int          `json:"untracked"`
-	Conflicts  int          `json:"conflicts"`
-	TotalFiles int          `json:"total_files"`
-	Files      []FileChange `json:"files"`
-	Commits    []Commit     `json:"commits"`
-	Base       string       `json:"base"`
-	Compared   bool         `json:"compared"`
-	Ahead      int          `json:"ahead"`
-	Behind     int          `json:"behind"`
+	Staged        int              `json:"staged"`
+	Modified      int              `json:"modified"`
+	Untracked     int              `json:"untracked"`
+	Conflicts     int              `json:"conflicts"`
+	TotalFiles    int              `json:"total_files"`
+	Files         []FileChange     `json:"files"`
+	Commits       []Commit         `json:"commits"`
+	Base          string           `json:"base"`
+	Compared      bool             `json:"compared"`
+	Ahead         int              `json:"ahead"`
+	Behind        int              `json:"behind"`
+	MergedInBase  bool             `json:"merged_in_base,omitempty"`
+	MergeConflict bool             `json:"merge_conflict,omitempty"`
+	BranchFiles   []BranchFileStat `json:"branch_files,omitempty"`
+	BranchCommits []Commit         `json:"branch_commits,omitempty"`
+	AddedTotal    int              `json:"added_total,omitempty"`
+	RemovedTotal  int              `json:"removed_total,omitempty"`
 }
 
 // WorktreeInspector lê o estado git detalhado de um worktree. Fica fora de
@@ -124,6 +139,47 @@ func (Exec) Inspect(dir, base, head string, commits int) (Inspection, error) {
 			in.Behind, _ = strconv.Atoi(f[0])
 			in.Ahead, _ = strconv.Atoi(f[1])
 			in.Compared = true
+			in.MergedInBase = in.Ahead == 0
+		}
+		if in.Compared && commits > 0 {
+			if out, err := gitRO(dir, "log", "-n", strconv.Itoa(commits), "refs/heads/"+base+"..refs/heads/"+head, "--format=%H%x00%s%x00%an%x00%aI"); err == nil && strings.TrimSpace(out) != "" {
+				for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+					f := strings.Split(line, "\x00")
+					if len(f) != 4 {
+						continue
+					}
+					at, _ := time.Parse(time.RFC3339, f[3])
+					in.BranchCommits = append(in.BranchCommits, Commit{Hash: f[0], Subject: f[1], Author: f[2], At: at})
+				}
+			}
+			if out, err := gitRO(dir, "diff", "--numstat", "refs/heads/"+base+"...refs/heads/"+head, "--"); err == nil && strings.TrimSpace(out) != "" {
+				for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+					parts := strings.SplitN(line, "\t", 3)
+					if len(parts) != 3 {
+						continue
+					}
+					st := BranchFileStat{Path: parts[2]}
+					if parts[0] == "-" || parts[1] == "-" {
+						st.Binary = true
+					} else {
+						st.Added, _ = strconv.Atoi(parts[0])
+						st.Removed, _ = strconv.Atoi(parts[1])
+						in.AddedTotal += st.Added
+						in.RemovedTotal += st.Removed
+					}
+					if len(in.BranchFiles) < maxFiles {
+						in.BranchFiles = append(in.BranchFiles, st)
+					}
+				}
+			}
+			// Previsão de conflito somente-leitura via git merge-tree (Git 2.38+).
+			if in.Ahead > 0 && in.Behind > 0 {
+				cmd := exec.Command("git", "--no-optional-locks", "-C", dir, "merge-tree", "--write-tree", "refs/heads/"+base, "refs/heads/"+head)
+				cmd.Env = append(os.Environ(), "LC_ALL=C")
+				if mtOut, mtErr := cmd.CombinedOutput(); mtErr != nil && strings.Contains(string(mtOut), "CONFLICT") {
+					in.MergeConflict = true
+				}
+			}
 		}
 	}
 	return in, nil
