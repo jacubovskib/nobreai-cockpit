@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
 import { get, post } from './client'
 import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo, AccountSwitch } from './types'
 
@@ -260,14 +261,18 @@ export function useCancelAccountSwitch() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (session: string) => post<void>(`/api/account-switches/${encodeURIComponent(session)}/cancel`),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['account-switches'] }),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }) },
   })
 }
 
 export function useReopenAccountSwitch() {
   const qc = useQueryClient()
+  const navigate = useNavigate()
   return useMutation({
     mutationFn: (session: string) => post<{ terminal_id: string }>(`/api/account-switches/${encodeURIComponent(session)}/reopen`),
-    onSettled: () => qc.invalidateQueries({ queryKey: ['account-switches'] }),
+    // A navegação fica no hook (não no callback do mutate): o banner pode
+    // desmontar antes da resposta, quando a troca vira 'done' pelo stream.
+    onSuccess: (r) => { if (r?.terminal_id) navigate(`/terminals?id=${encodeURIComponent(r.terminal_id)}`) },
+    onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }) },
   })
 }

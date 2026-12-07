@@ -1,4 +1,4 @@
-import { Link, useNavigate } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { useAccountSwitches, useCancelAccountSwitch, useReopenAccountSwitch } from '../../api/queries'
 import type { AccountSwitch } from '../../api/types'
 import { useWithProject } from '../../app/project'
@@ -26,7 +26,6 @@ export function AccountSwitchBanner({ sessionId, cardKey }: { sessionId?: string
   const q = useAccountSwitches()
   const cancel = useCancelAccountSwitch()
   const reopen = useReopenAccountSwitch()
-  const navigate = useNavigate()
   const withP = useWithProject()
   const s = latestSwitch(q.data, sessionId, cardKey)
   if (!s || s.state === 'cancelled' || s.state === 'done') return null
@@ -47,7 +46,7 @@ export function AccountSwitchBanner({ sessionId, cardKey }: { sessionId?: string
         type="button"
         style={btn}
         disabled={reopen.isPending}
-        onClick={() => reopen.mutate(s.session_id, { onSuccess: (r) => { if (r?.terminal_id) navigate(`/terminals?id=${encodeURIComponent(r.terminal_id)}`) } })}
+        onClick={() => { cancel.reset(); reopen.mutate(s.session_id) }}
       >
         Reabrir na plataforma
       </button>
@@ -57,7 +56,7 @@ export function AccountSwitchBanner({ sessionId, cardKey }: { sessionId?: string
   } else {
     text = `${head} Ao fim do turno, ${key} reabre na conta ${s.to}.`
     action = (
-      <button type="button" style={btn} disabled={cancel.isPending} onClick={() => cancel.mutate(s.session_id)}>
+      <button type="button" style={btn} disabled={cancel.isPending} onClick={() => { reopen.reset(); cancel.mutate(s.session_id) }}>
         Cancelar troca
       </button>
     )

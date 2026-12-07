@@ -80,4 +80,19 @@ describe('AccountSwitchBanner', () => {
     await new Promise((r) => setTimeout(r, 20))
     expect(b.container.querySelector('[role=status]')).toBeNull()
   })
+
+  it('reabrir navega mesmo que a lista passe a done e o banner desmonte antes da resposta', async () => {
+    let done = false
+    const fn = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') { done = true; await new Promise((r) => setTimeout(r, 30)); return new Response(JSON.stringify({ terminal_id: 'tn' }), { status: 200 }) }
+      return new Response(JSON.stringify([sw({ platform: false, state: done ? 'done' : 'pending' })]), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fn)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter><AccountSwitchBanner sessionId="s1" /><Where /></MemoryRouter></QueryClientProvider>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reabrir na plataforma' }))
+    await qc.invalidateQueries({ queryKey: ['account-switches'] })
+    await waitFor(() => expect(screen.queryByLabelText('Troca de conta')).toBeNull())
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/terminals?id=tn'))
+  })
 })
