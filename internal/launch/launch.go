@@ -164,15 +164,25 @@ type Resolver func(name string) (string, error)
 
 // ResolveBinary acha name no PATH e segue os symlinks (x-terminal-emulator →
 // /usr/bin/terminator, por exemplo). No macOS, sem x-terminal-emulator (o
-// terminal padrão da Configuração), resolve o osascript: o Terminal.app.
+// terminal padrão da Configuração), resolve o osascript (Terminal.app); no
+// WSL2, resolve o wt.exe (Windows Terminal via interop).
 func ResolveBinary(name string) (string, error) {
-	return resolveBinaryOn(runtime.GOOS, name)
+	return resolveBinaryEnv(runtime.GOOS, IsWSL(), name)
 }
 
 func resolveBinaryOn(goos, name string) (string, error) {
+	return resolveBinaryEnv(goos, false, name)
+}
+
+func resolveBinaryEnv(goos string, wsl bool, name string) (string, error) {
 	p, err := exec.LookPath(name)
-	if err != nil && goos == "darwin" && name == "x-terminal-emulator" {
-		p, err = exec.LookPath("osascript")
+	if err != nil && name == "x-terminal-emulator" {
+		switch {
+		case goos == "darwin":
+			p, err = exec.LookPath("osascript")
+		case goos == "linux" && wsl:
+			p, err = exec.LookPath("wt.exe")
+		}
 	}
 	if err != nil {
 		return "", err
@@ -265,6 +275,18 @@ func TerminalArgvWith(resolve Resolver, terminalCmd []string, path, dir string, 
 				return []string{bin, "--", "/bin/sh", "-c", script}
 			case base == "konsole", base == "xterm", base == "alacritty", base == "kitty":
 				return []string{bin, "-e", "/bin/sh", "-c", script}
+			case strings.EqualFold(base, "wt.exe"):
+				// WSL2 via interop: abre nova aba no Windows Terminal rodando
+				// /bin/sh dentro da distro atual. O script vai num arquivo
+				// temporário para evitar problemas de escape do wt.exe/wsl.exe.
+				args := []string{bin, "-w", "0", "nt", "--", "wsl.exe"}
+				if distro := WSLDistro(); distro != "" {
+					args = append(args, "-d", distro)
+				}
+				if f, err := writeScript(script); err == nil {
+					return append(args, "--", "/bin/sh", f)
+				}
+				return append(args, "--", "/bin/sh", "-c", script)
 			case base == "osascript":
 				// macOS: o "do script" do Terminal.app DIGITA o texto no shell
 				// interativo da janela nova (zsh, bash ou fish). O script vai

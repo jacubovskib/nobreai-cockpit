@@ -28,7 +28,9 @@ type setupDeps struct {
 	UnitDir      string // ~/.config/systemd/user
 	// GOOS escolhe o gerenciador do serviço: "darwin" usa o launchd
 	// (AgentsDir, LogDir, UID); qualquer outro, o systemd (UnitDir).
+	// WSL indica Linux sob WSL2 (ajusta import-environment e diagnósticos).
 	GOOS      string
+	WSL       bool
 	AgentsDir string // ~/Library/LaunchAgents
 	LogDir    string // ~/Library/Logs
 	UID       int
@@ -61,6 +63,7 @@ func defaultSetupDeps() (*setupDeps, error) {
 		SkillsDir:    filepath.Join(home, ".claude", "skills"),
 		UnitDir:      filepath.Join(home, ".config", "systemd", "user"),
 		GOOS:         runtime.GOOS,
+		WSL:          launch.IsWSL(),
 		AgentsDir:    filepath.Join(home, "Library", "LaunchAgents"),
 		LogDir:       filepath.Join(home, "Library", "Logs"),
 		UID:          os.Getuid(),
@@ -439,12 +442,31 @@ func (c *cli) setupService(d *setupDeps, dry bool, l *checklist) {
 		l.ok("Unidade gravada em %s", unit)
 	}
 	// O daemon precisa do ambiente gráfico para abrir janelas de terminal.
-	if err := d.Run("systemctl", append([]string{"--user", "import-environment"}, strings.Fields(sessionEnvVars)...)...); err != nil {
-		l.bad("systemctl --user import-environment: %v", err)
+	// No WSL2, WSLg pode estar desligado (sem DISPLAY/WAYLAND_DISPLAY): só
+	// importamos as variáveis presentes e não tratamos falha como pendência.
+	if d.WSL {
+		var present []string
+		for _, v := range strings.Fields(sessionEnvVars) {
+			if c.getenv(v) != "" {
+				present = append(present, v)
+			}
+		}
+		if len(present) > 0 {
+			_ = d.Run("systemctl", append([]string{"--user", "import-environment"}, present...)...)
+		}
+	} else {
+		if err := d.Run("systemctl", append([]string{"--user", "import-environment"}, strings.Fields(sessionEnvVars)...)...); err != nil {
+			l.bad("systemctl --user import-environment: %v", err)
+		}
 	}
 	for _, args := range [][]string{{"--user", "daemon-reload"}, {"--user", "enable", "--now", "nobred"}} {
 		if err := d.Run("systemctl", args...); err != nil {
-			l.bad("systemctl %s: %v", strings.Join(args, " "), err)
+			if d.WSL {
+				l.bad("systemctl %s: %v\n  No WSL2, ative o systemd em /etc/wsl.conf:\n    [boot]\n    systemd=true\n  Depois rode \"wsl --shutdown\" no PowerShell do Windows e tente nobre setup de novo.",
+					strings.Join(args, " "), err)
+			} else {
+				l.bad("systemctl %s: %v", strings.Join(args, " "), err)
+			}
 			return
 		}
 	}
@@ -458,6 +480,9 @@ func (c *cli) setupService(d *setupDeps, dry bool, l *checklist) {
 		return
 	}
 	l.ok("Daemon nobred ativo (systemctl --user enable --now nobred)")
+	if d.WSL {
+		l.ok("WSL2: acesse http://%s direto no navegador do Windows (para manter ativo entre abas WSL: loginctl enable-linger)", c.addr())
+	}
 }
 
 // gitRoot sobe de dir até achar .git.

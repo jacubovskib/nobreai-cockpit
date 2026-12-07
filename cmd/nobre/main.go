@@ -15,6 +15,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/client"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/launch"
 )
 
 const defaultAddr = "127.0.0.1:7420"
@@ -307,11 +308,31 @@ func helpFor(cmd string) string {
 	return "Uso:\n" + b.String()
 }
 
-// openURL abre url no navegador padrão: open no macOS, xdg-open nos demais.
+// openURL abre url no navegador padrão: open no macOS, rundll32 no Windows,
+// navegador do Windows (wslview/cmd.exe/powershell.exe) no WSL2 e xdg-open nos demais.
 func openURL(url string) error {
-	name := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		name = "open"
+	argv := openURLCommand(runtime.GOOS, launch.IsWSL(), exec.LookPath, url)
+	return exec.Command(argv[0], argv[1:]...).Start()
+}
+
+func openURLCommand(goos string, wsl bool, lookPath func(string) (string, error), url string) []string {
+	switch goos {
+	case "darwin":
+		return []string{"open", url}
+	case "windows":
+		return []string{"rundll32", "url.dll,FileProtocolHandler", url}
+	case "linux":
+		if wsl && lookPath != nil {
+			if _, err := lookPath("wslview"); err == nil {
+				return []string{"wslview", url}
+			}
+			if _, err := lookPath("cmd.exe"); err == nil {
+				return []string{"cmd.exe", "/c", "start", "", url}
+			}
+			if _, err := lookPath("powershell.exe"); err == nil {
+				return []string{"powershell.exe", "-NoProfile", "-Command", "Start-Process", url}
+			}
+		}
 	}
-	return exec.Command(name, url).Start()
+	return []string{"xdg-open", url}
 }

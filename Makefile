@@ -59,6 +59,8 @@ check: ## confere as dependências (go, node, pnpm, systemd ou launchd, claude, 
 	elif [ -n "$$have" ]; then echo "✓ go $$have (go.mod pede $$want)"; fi; \
 	if [ "$(UNAME)" = Darwin ]; then echo "✓ launchd (macOS): o nobred roda como LaunchAgent"; \
 	elif systemctl --user show-environment >/dev/null 2>&1; then echo "✓ systemd do usuário disponível"; \
+	elif [ -n "$$WSL_DISTRO_NAME" ] || [ -n "$$WSL_INTEROP" ] || grep -qi microsoft /proc/version 2>/dev/null; then \
+	  echo "! systemctl --user não responde no WSL2 (adicione [boot] systemd=true em /etc/wsl.conf e rode 'wsl --shutdown' no PowerShell)"; ok=0; \
 	else echo "! systemctl --user não responde (o nobred roda como serviço de usuário do systemd)"; ok=0; fi; \
 	ag=; for a in claude kiro-cli agy; do \
 	  p=$$(command -v $$a 2>/dev/null); \

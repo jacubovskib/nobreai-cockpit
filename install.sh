@@ -16,6 +16,7 @@
 #                                 NOBRE_UNAME_M, o sysctl do Rosetta é pulado)
 #   NOBRE_HEALTH_TRIES            tentativas de 0,5 s no health; padrão: 20
 #   NOBRE_SKIP_SETUP=1            pula o nobre setup, o reinício e a espera
+#   NOBRE_WSL=1|0                 força ou desativa a detecção de WSL2
 #
 # Tudo fica dentro de main, chamada na última linha: um download interrompido
 # do script não roda pela metade.
@@ -47,12 +48,25 @@ espera_health() {
 	return 1
 }
 
+# Responde 0 se o ambiente é Linux rodando sob WSL2.
+is_wsl() {
+	[ "$OS" = linux ] || return 1
+	case "${NOBRE_WSL:-}" in
+	1) return 0 ;;
+	0) return 1 ;;
+	esac
+	[ -n "${WSL_DISTRO_NAME:-}" ] || [ -n "${WSL_INTEROP:-}" ] || grep -qi microsoft /proc/version 2>/dev/null
+}
+
 # Falha com a dica de onde ver o log do serviço.
 sem_api() {
 	if [ "$OS" = darwin ]; then
 		LOGCMD="tail -n 50 ~/Library/Logs/nobred.log"
 	else
 		LOGCMD="journalctl --user -u nobred -n 50"
+	fi
+	if is_wsl; then
+		die "A API não respondeu em http://$ADDR. Veja o log: $LOGCMD (no WSL2, confira se /etc/wsl.conf tem [boot] systemd=true)."
 	fi
 	die "A API não respondeu em http://$ADDR. Veja o log: $LOGCMD"
 }
@@ -228,6 +242,9 @@ main() {
 	say ""
 	"$BINDIR/nobre" version </dev/null || true
 	say "Interface: http://$ADDR (ou rode nobre ui)"
+	if is_wsl; then
+		say "WSL2: abra http://$ADDR direto no navegador do Windows."
+	fi
 	if command -v kiro-cli >/dev/null 2>&1 || [ -x "$HOME/.local/bin/kiro-cli" ]; then
 		say "Kiro: hooks instalados."
 	else

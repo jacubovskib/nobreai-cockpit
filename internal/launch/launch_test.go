@@ -134,6 +134,44 @@ func TestResolveBinaryDarwinFallsBackToOsascript(t *testing.T) {
 	}
 }
 
+func TestResolveBinaryWSLFallsBackToWindowsTerminal(t *testing.T) {
+	dir := t.TempDir()
+	wt := filepath.Join(dir, "wt.exe")
+	if err := os.WriteFile(wt, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	want, _ := filepath.EvalSymlinks(wt)
+	if got, err := resolveBinaryEnv("linux", true, "x-terminal-emulator"); err != nil || got != want {
+		t.Fatalf("wsl: %q, %v", got, err)
+	}
+	if _, err := resolveBinaryEnv("linux", false, "x-terminal-emulator"); err == nil {
+		t.Fatal("Linux fora do WSL não troca por wt.exe")
+	}
+}
+
+func TestTerminalArgvWSLWindowsTerminalUsesScriptFile(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("WSL_DISTRO_NAME", "Ubuntu-24.04")
+	res := fakeResolve(map[string]string{"x-terminal-emulator": "/mnt/c/Users/u/AppData/Local/Microsoft/WindowsApps/wt.exe"})
+	agent := []string{"claude", "--", "linha 1\nlinha 2"}
+	argv := TerminalArgvWith(res, []string{"x-terminal-emulator", "-e"}, "/usr/bin", "/w/api", map[string]string{"NOBRE_RESUME": "NAC-161"}, agent)
+	if len(argv) != 11 || argv[0] != "/mnt/c/Users/u/AppData/Local/Microsoft/WindowsApps/wt.exe" ||
+		argv[1] != "-w" || argv[2] != "0" || argv[3] != "nt" || argv[4] != "--" ||
+		argv[5] != "wsl.exe" || argv[6] != "-d" || argv[7] != "Ubuntu-24.04" ||
+		argv[8] != "--" || argv[9] != "/bin/sh" {
+		t.Fatalf("argv = %q", argv)
+	}
+	b, err := os.ReadFile(argv[10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "rm -f \"$0\"\n" + Script("/usr/bin", "/w/api", map[string]string{"NOBRE_RESUME": "NAC-161"}, agent) + "\n"
+	if string(b) != want {
+		t.Fatalf("script =\n%s\nwant\n%s", b, want)
+	}
+}
+
 // TestTerminalArgvOsascriptUsesScriptFile: o Terminal.app digita o texto do
 // "do script" no shell interativo; o pacote de retomada (várias linhas, tabs)
 // vai num arquivo 0600 que se apaga, e só "exec /bin/sh '<arquivo>'" é

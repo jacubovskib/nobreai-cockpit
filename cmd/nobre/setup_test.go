@@ -549,3 +549,30 @@ func TestRemoverTellsDaemonBeforeStoppingService(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupWSLSkipsMissingGraphicalEnvAndGuidesSystemd(t *testing.T) {
+	// Sem variáveis gráficas no WSL2: não chama import-environment e passa sem pendências.
+	e := newSetupEnv(t)
+	e.d.WSL = true
+	r := e.run(t, "127.0.0.1:7420", "", t.TempDir())
+	if r.code != 0 {
+		t.Fatalf("WSL sem DISPLAY falhou: %+v", r)
+	}
+	if len(e.ran) != 2 ||
+		strings.Join(e.ran[0], " ") != "systemctl --user daemon-reload" ||
+		strings.Join(e.ran[1], " ") != "systemctl --user enable --now nobred" {
+		t.Fatalf("ran = %v", e.ran)
+	}
+	if !strings.Contains(r.stdout, "WSL2: acesse http://127.0.0.1:7420 direto no navegador do Windows") {
+		t.Fatalf("faltou dica do WSL2: %s", r.stdout)
+	}
+
+	// Sem systemd no WSL2: orienta sobre /etc/wsl.conf e wsl --shutdown.
+	e = newSetupEnv(t)
+	e.d.WSL = true
+	e.runErr = errors.New("System has not been booted with systemd")
+	r = e.run(t, "127.0.0.1:7420", "", t.TempDir())
+	if r.code != 1 || !strings.Contains(r.stdout, "/etc/wsl.conf") || !strings.Contains(r.stdout, "systemd=true") || !strings.Contains(r.stdout, "wsl --shutdown") {
+		t.Fatalf("faltou diagnóstico WSL2 sem systemd: %+v", r)
+	}
+}
