@@ -181,7 +181,9 @@ export function Markdown({ text }: { text: string }) {
     }
 
     // Parágrafo (agrupa linhas contínuas de texto normal)
-    const para: string[] = []
+    // A linha atual sempre entra: sem isso, algo como "## " vazio não avançaria.
+    const para: string[] = [line]
+    i++
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
