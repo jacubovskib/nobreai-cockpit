@@ -63,7 +63,7 @@ func findNobre(searchPATH func() string) string {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = real
 		}
-		sib := filepath.Join(filepath.Dir(exe), "nobre")
+		sib := filepath.Join(filepath.Dir(exe), adapter.ExeName("nobre"))
 		if st, err := os.Stat(sib); err == nil && !st.IsDir() {
 			return resolveLinks(sib)
 		}
@@ -122,20 +122,15 @@ func (a *Adapter) Binary() string {
 	if home == "" {
 		return ""
 	}
-	lb := filepath.Join(home, ".local", "bin", "agy")
-	if st, err := os.Stat(lb); err == nil && !st.IsDir() && st.Mode().Perm()&0o111 != 0 {
+	lb := filepath.Join(home, ".local", "bin", adapter.ExeName("agy"))
+	if adapter.IsExecutableFile(lb) {
 		return lb
 	}
 	return ""
 }
 
 func binaryExists(b string) bool {
-	if !strings.Contains(b, "/") {
-		_, err := exec.LookPath(b)
-		return err == nil
-	}
-	st, err := os.Stat(b)
-	return err == nil && !st.IsDir()
+	return adapter.BinaryExists(b)
 }
 
 // Detect monta o checklist de saúde do Antigravity CLI.
