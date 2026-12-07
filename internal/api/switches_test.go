@@ -1235,7 +1235,7 @@ func TestSweepSwitchesLimpaRecusada(t *testing.T) {
 
 // A cancelada (pelo usuário ou recusada dispensada) vale só pela janela: com a
 // origem de volta abaixo do limite, a varredura a tira do livro e uma nova
-// leitura acima do limite volta a oferecer. Com a troca desligada, fica.
+// leitura acima do limite volta a oferecer.
 func TestSweepSwitchesLimpaCancelada(t *testing.T) {
 	for name, cancel := range map[string]func(e *switchEnv){
 		"cancelada pelo usuário": func(e *switchEnv) { e.s.deps.Switches.Cancel("s1") },
@@ -1272,20 +1272,44 @@ func TestSweepSwitchesLimpaCancelada(t *testing.T) {
 			}
 		})
 	}
-	t.Run("troca desligada", func(t *testing.T) {
-		e := newSwitchEnv(t, false, true)
-		e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
-			Window: "five_hour", Pct: 92, Platform: true})
-		e.s.deps.Switches.Cancel("s1")
+}
+
+// Com a troca desligada (limite 0) a recusada e a cancelada não têm o que
+// trocar: a varredura as tira do livro e publica; a running não é tocada.
+func TestSweepSwitchesTrocaDesligada(t *testing.T) {
+	off := func(t *testing.T, e *switchEnv) {
 		set, _ := e.st.GetSettings()
 		set.AccountSwitchPct = 0
 		if err := e.st.PutSettings(set); err != nil {
 			t.Fatal(err)
 		}
-		e.reading(t, e.brav, 10, e.now.Add(time.Hour))
+	}
+	for _, state := range []accounts.SwitchState{accounts.SwitchRefused, accounts.SwitchCancelled} {
+		t.Run(string(state)+" sai", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			refusedOrCancelled(e, state, domain.PlanFiveHour)
+			e.reading(t, e.brav, 95, e.now.Add(time.Hour))
+			off(t, e)
+			ch, cancel := e.s.hub.Subscribe()
+			defer cancel()
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("com a troca desligada a %s ficou: %+v", state, sw)
+			}
+			if !drain(ch)["switches"] {
+				t.Fatal("não publicou switches")
+			}
+		})
+	}
+	t.Run("running fica", func(t *testing.T) {
+		e := newSwitchEnv(t, false, true)
+		e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+			Window: domain.PlanFiveHour, Pct: 92, Platform: true})
+		e.s.deps.Switches.Claim("s1")
+		off(t, e)
 		e.s.sweepSwitches(e.now.Add(time.Minute))
-		if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchCancelled {
-			t.Fatalf("com a troca desligada a cancelada deveria ficar: %+v %v", sw, ok)
+		if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchRunning {
+			t.Fatalf("a running foi tocada: %+v %v", sw, ok)
 		}
 	})
 }

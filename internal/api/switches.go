@@ -575,13 +575,12 @@ func (s *server) sweepSwitches(now time.Time) {
 }
 
 // switchSettled diz se a troca recusada ou cancelada não tem mais o que fazer:
-// a conta de origem tem leitura e ela está abaixo do limite; ou a janela da
-// troca já reiniciou. Sem leitura da origem não é "abaixo do limite": a troca
-// fica até chegar leitura ou o reset. Com a troca desligada (0) nada fica
-// abaixo do limite: não sai.
+// a troca está desligada (limite 0); a conta de origem tem leitura e ela está
+// abaixo do limite; ou a janela da troca já reiniciou. Sem leitura da origem
+// não é "abaixo do limite": a troca fica até chegar leitura ou o reset.
 func (s *server) switchSettled(sw accounts.Switch, threshold int, now time.Time) bool {
 	if threshold == 0 {
-		return false
+		return true
 	}
 	u, ok := s.accountUsage(sw.From, now)
 	return (ok && u.UsedPct(now) < float64(threshold)) || u.WindowReset(sw.Window, now)

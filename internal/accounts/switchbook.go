@@ -245,9 +245,10 @@ func (b *SwitchBook) Dismiss(sessionID string) bool {
 }
 
 // DropBelowLimit tira do livro uma troca refused ou cancelled porque a conta de
-// origem voltou abaixo do limite: a recusada não tem mais o que fazer e a
-// cancelada (pelo usuário ou recusada dispensada) valia só pela janela; uma
-// nova oferta volta a valer. false nos outros estados ou sem troca.
+// origem voltou abaixo do limite, a janela reiniciou ou a troca foi desligada:
+// a recusada não tem mais o que fazer e a cancelada (pelo usuário ou recusada
+// dispensada) valia só pela janela; uma nova oferta volta a valer. false nos
+// outros estados ou sem troca.
 func (b *SwitchBook) DropBelowLimit(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
