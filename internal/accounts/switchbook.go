@@ -20,7 +20,8 @@ const (
 	SwitchFailed    SwitchState = "failed"
 	// SwitchRefused: a troca falhou antes de qualquer efeito (sem conta, card
 	// aberto em outra sessão, limite de terminais, Continuar recusado); fica
-	// visível com o motivo em Error até Tentar de novo ou Dispensar.
+	// visível com o motivo em Error até Tentar de novo (volta a pendente) ou
+	// Dispensar (vira cancelada).
 	SwitchRefused SwitchState = "refused"
 )
 
@@ -61,13 +62,14 @@ func (b *SwitchBook) SetExecutor(f func(Switch)) {
 
 // Offer cria a troca da sessão. Se já existe: pending/held/running/done/failed
 // → false; com sw.Pct >= 100, cancelled ou refused ainda não forçada → volta
-// a pending com Forced=true (e sem o motivo da recusa). Uma refused que já foi
-// forçada não volta: força só uma vez, sem repetir a cada leitura em 100%.
+// a pending com Forced=true (e sem o motivo da recusa). Uma cancelled ou
+// refused que já foi forçada não volta: força só uma vez, sem repetir a cada
+// leitura em 100% (nem depois de Dispensar a recusada forçada).
 func (b *SwitchBook) Offer(sw Switch) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur, ok := b.m[sw.SessionID]; ok {
-		if sw.Pct >= 100 && (cur.State == SwitchCancelled || (cur.State == SwitchRefused && !cur.Forced)) {
+		if sw.Pct >= 100 && !cur.Forced && (cur.State == SwitchCancelled || cur.State == SwitchRefused) {
 			cur.State = SwitchPending
 			cur.Forced = true
 			cur.Pct = sw.Pct
@@ -123,13 +125,13 @@ func (b *SwitchBook) List() []Switch {
 	return out
 }
 
-// SessionEnded remove a troca se estiver pending/held/cancelled.
+// SessionEnded remove a troca se estiver pending/held/cancelled/refused.
 func (b *SwitchBook) SessionEnded(sessionID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur, ok := b.m[sessionID]; ok {
 		switch cur.State {
-		case SwitchPending, SwitchHeld, SwitchCancelled:
+		case SwitchPending, SwitchHeld, SwitchCancelled, SwitchRefused:
 			delete(b.m, sessionID)
 		}
 	}
@@ -204,8 +206,10 @@ func (b *SwitchBook) Refuse(sessionID, reason string) {
 	}
 }
 
-// Retry devolve uma troca refused a pending, sem o motivo; da plataforma, já
-// a inicia (Start). false se não estava refused.
+// Retry devolve uma troca refused a pending, sem o motivo, e não a inicia:
+// quem chama decide (da plataforma, só sem turno aberto; com turno, o fim
+// dele volta a segurar uma vez, porque a retenção feita era o estado held).
+// false se não estava refused.
 func (b *SwitchBook) Retry(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -215,14 +219,12 @@ func (b *SwitchBook) Retry(sessionID string) bool {
 	}
 	cur.State = SwitchPending
 	cur.Error = ""
-	if cur.Platform {
-		b.startLocked(sessionID)
-	}
 	return true
 }
 
-// Dismiss tira do livro uma troca refused, cancelled, failed ou done; false
-// nos outros estados (pending/held/running) ou sem troca.
+// Dismiss esconde uma troca refused, que vira cancelled e segue no livro (sem
+// nova oferta abaixo de 100%), e tira do livro uma cancelled, failed ou done;
+// false nos outros estados (pending/held/running) ou sem troca.
 func (b *SwitchBook) Dismiss(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -231,7 +233,23 @@ func (b *SwitchBook) Dismiss(sessionID string) bool {
 		return false
 	}
 	switch cur.State {
-	case SwitchRefused, SwitchCancelled, SwitchFailed, SwitchDone:
+	case SwitchRefused:
+		cur.State = SwitchCancelled
+		return true
+	case SwitchCancelled, SwitchFailed, SwitchDone:
+		delete(b.m, sessionID)
+		return true
+	}
+	return false
+}
+
+// DropRefused tira do livro uma troca refused (a conta de origem voltou abaixo
+// do limite: nada a fazer, e uma nova oferta volta a valer). false nos outros
+// estados ou sem troca.
+func (b *SwitchBook) DropRefused(sessionID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRefused {
 		delete(b.m, sessionID)
 		return true
 	}

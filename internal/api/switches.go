@@ -85,9 +85,12 @@ func switchBusyMsg(st accounts.SwitchState) string {
 }
 
 // retrySwitch: POST /api/account-switches/{session}/retry tenta de novo uma
-// troca recusada. Da plataforma, a troca volta a rodar em segundo plano (204);
-// do sistema, é o mesmo recomeço do reopen e devolve {terminal_id}. Se falhar
-// de novo antes de qualquer efeito, volta a recusada com o motivo novo.
+// troca recusada. Da plataforma (204), ela volta a pendente e só roda já, em
+// segundo plano, se a sessão está sem turno aberto: com o turno aberto (ou sem
+// conseguir lê-lo), espera o fim dele, que volta a segurar uma vez, ou a
+// varredura; fechar o terminal no meio do turno perderia trabalho. Do
+// sistema, é o mesmo recomeço do reopen e devolve {terminal_id}. Se falhar de
+// novo antes de qualquer efeito, volta a recusada com o motivo novo.
 func (s *server) retrySwitch(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Switches == nil {
 		writeError(w, http.StatusNotFound, "troca não encontrada")
@@ -95,17 +98,21 @@ func (s *server) retrySwitch(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("session")
 	// Platform não muda; lido antes porque, da plataforma, a troca já pode ter
-	// terminado (e até saído do livro) quando Retry volta.
+	// terminado (e até saído do livro) depois do Start.
 	cur, _ := s.deps.Switches.Get(id)
 	if !s.deps.Switches.Retry(id) {
 		s.switchRefusedAction(w, id)
 		return
 	}
-	s.publish("switches")
 	if cur.Platform {
-		w.WriteHeader(http.StatusNoContent) // Retry já iniciou a troca
+		if open, err := s.st.TurnOpen(id); err == nil && !open {
+			s.deps.Switches.Start(id)
+		}
+		s.publish("switches")
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	s.publish("switches")
 	sw, ok := s.deps.Switches.Claim(id)
 	if !ok {
 		s.switchRefusedAction(w, id)
@@ -119,8 +126,9 @@ func (s *server) retrySwitch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"terminal_id": term})
 }
 
-// dismissSwitch: POST /api/account-switches/{session}/dismiss tira do livro uma
-// troca recusada, cancelada ou terminada (some a faixa).
+// dismissSwitch: POST /api/account-switches/{session}/dismiss esconde uma troca
+// recusada (vira cancelada: some a faixa e o alerta, sem nova oferta abaixo
+// de 100%) e tira do livro uma cancelada ou terminada.
 func (s *server) dismissSwitch(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Switches == nil {
 		writeError(w, http.StatusNotFound, "troca não encontrada")
@@ -517,9 +525,10 @@ func (s *server) switchTarget(projectID int64, from string) (to, msg string, moo
 // e: sem turno aberto (o fim de turno nunca chegaria); ou com o turno aberto,
 // mas a conta de origem em 100% agora (o agente parou por limite e o Stop não
 // vem) ou a troca forçada. Troca de terminal do sistema espera o usuário reabrir.
-// Também limpa as trocas ainda não iniciadas de sessões encerradas (o fim pela
-// reconciliação, processo morto sem gancho, não passa pelo livro) e as
-// recusadas cuja conta de origem voltou abaixo do limite (nada a fazer).
+// Também limpa as trocas ainda não iniciadas ou recusadas de sessões
+// encerradas (o fim pela reconciliação, processo morto sem gancho, não passa
+// pelo livro) e as recusadas cuja conta de origem voltou abaixo do limite
+// (nada a fazer).
 func (s *server) sweepSwitches(now time.Time) {
 	if s.deps.Switches == nil {
 		return
@@ -528,12 +537,11 @@ func (s *server) sweepSwitches(now time.Time) {
 	for _, sw := range s.deps.Switches.List() {
 		if sw.State == accounts.SwitchRefused {
 			if set, err := s.st.GetSettings(); err == nil &&
-				s.accountPct(sw.From, now) < float64(set.AccountSwitchPct) && s.deps.Switches.Dismiss(sw.SessionID) {
+				s.accountPct(sw.From, now) < float64(set.AccountSwitchPct) && s.deps.Switches.DropRefused(sw.SessionID) {
 				dropped = true
+				continue
 			}
-			continue
-		}
-		if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld && sw.State != accounts.SwitchCancelled {
+		} else if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld && sw.State != accounts.SwitchCancelled {
 			continue
 		}
 		sess, err := s.st.GetSession(sw.SessionID)
@@ -541,6 +549,9 @@ func (s *server) sweepSwitches(now time.Time) {
 			s.deps.Switches.SessionEnded(sw.SessionID)
 			dropped = true
 			continue
+		}
+		if sw.State == accounts.SwitchRefused {
+			continue // espera Tentar de novo ou Dispensar
 		}
 		if err != nil || !sess.Live() || !sw.Platform || sw.State == accounts.SwitchCancelled {
 			continue

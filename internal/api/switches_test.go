@@ -637,6 +637,18 @@ func TestSweepSwitches(t *testing.T) {
 			e.s.deps.Switches.Cancel("s1")
 			_ = e.st.EndSession("s1", "exit", e.now)
 		}, ""},
+		{"recusada de sessão encerrada sai do livro", 61 * time.Second, true, func(e *switchEnv) {
+			e.reading(t, e.brav, 92, e.now.Add(time.Hour)) // origem ainda no limite
+			e.s.deps.Switches.Claim("s1")
+			e.s.deps.Switches.Refuse("s1", msgNoSwitchAccount)
+			_ = e.st.EndSession("s1", "exit", e.now)
+		}, ""},
+		{"dispensada fica escondida", 61 * time.Second, true, func(e *switchEnv) {
+			e.reading(t, e.brav, 92, e.now.Add(time.Hour))
+			e.s.deps.Switches.Claim("s1")
+			e.s.deps.Switches.Refuse("s1", msgNoSwitchAccount)
+			e.s.deps.Switches.Dismiss("s1")
+		}, accounts.SwitchCancelled},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1034,6 +1046,10 @@ func TestSwitchTentarDeNovoExecuta(t *testing.T) {
 		if rec := e.post(t, "/api/account-switches/s1/retry", nil); rec.Code != http.StatusNoContent {
 			t.Fatalf("retry: %d %s", rec.Code, rec.Body)
 		}
+		// sem turno aberto, a troca inicia já no pedido
+		if sw, _ := e.s.deps.Switches.Get("s1"); sw.State == accounts.SwitchPending || sw.State == accounts.SwitchRefused {
+			t.Fatalf("retry sem turno aberto não iniciou: %+v", sw)
+		}
 		got := e.waitFinal(t)
 		if got.State != accounts.SwitchDone || got.Error != "" || got.NewTerminalID == "" || got.OldTerminalID != e.oldTerm {
 			t.Fatalf("troca: %+v", got)
@@ -1085,6 +1101,55 @@ func TestSwitchTentarDeNovoEstadoInvalido(t *testing.T) {
 	}
 }
 
+// Anti-objetivo 1: Tentar de novo na plataforma com o turno aberto não fecha o
+// terminal: a troca volta a pendente e espera o fim do turno (ou a varredura).
+func TestSwitchTentarDeNovoTurnoAberto(t *testing.T) {
+	e := newExecEnv(t, true)
+	e.refuseNoAccount(t)
+	e.freeReserve(t)
+	if err := e.st.TurnStart("s1", e.now); err != nil {
+		t.Fatal(err)
+	}
+	ran := make(chan accounts.Switch, 1)
+	e.s.deps.Switches.SetExecutor(func(sw accounts.Switch) { ran <- sw })
+	if rec := e.post(t, "/api/account-switches/s1/retry", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("retry: %d %s", rec.Code, rec.Body)
+	}
+	if sw, _ := e.s.deps.Switches.Get("s1"); sw.State != accounts.SwitchPending || sw.Error != "" {
+		t.Fatalf("troca: %+v", sw)
+	}
+	select {
+	case sw := <-ran:
+		t.Fatalf("a troca iniciou com o turno aberto: %+v", sw)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if tm, ok := e.mgr.Get(e.oldTerm); !ok || tm.Info().EndedAt != nil {
+		t.Fatal("fechou o terminal com o turno aberto")
+	}
+}
+
+// Sem conseguir ler o turno, Tentar de novo não arrisca: fica pendente.
+func TestSwitchTentarDeNovoTurnoIlegivel(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	ran := make(chan accounts.Switch, 1)
+	e.s.deps.Switches.SetExecutor(func(sw accounts.Switch) { ran <- sw })
+	e.s.deps.Switches.Offer(accounts.Switch{SessionID: "fantasma", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+		Window: "five_hour", Pct: 92, Platform: true})
+	e.s.deps.Switches.Claim("fantasma")
+	e.s.deps.Switches.Refuse("fantasma", msgNoSwitchAccount)
+	if rec := e.post(t, "/api/account-switches/fantasma/retry", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("retry: %d %s", rec.Code, rec.Body)
+	}
+	if sw, _ := e.s.deps.Switches.Get("fantasma"); sw.State != accounts.SwitchPending {
+		t.Fatalf("troca: %+v", sw)
+	}
+	select {
+	case sw := <-ran:
+		t.Fatalf("a troca iniciou sem ler o turno: %+v", sw)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestSwitchDispensar(t *testing.T) {
 	e := newSwitchEnv(t, false, true)
 	if rec := e.post(t, "/api/account-switches/s1/dismiss", nil); rec.Code != http.StatusNotFound {
@@ -1106,7 +1171,9 @@ func TestSwitchDispensar(t *testing.T) {
 	if rec := e.post(t, "/api/account-switches/s1/dismiss", nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("recusada: %d %s", rec.Code, rec.Body)
 	}
-	if got := e.list(t); len(got) != 0 {
+	// dispensada fica escondida no livro (cancelada): sem alerta e sem nova
+	// oferta abaixo de 100%
+	if got := e.list(t); len(got) != 1 || got[0].State != accounts.SwitchCancelled {
 		t.Fatalf("trocas: %+v", got)
 	}
 	if !drain(ch)["switches"] {
@@ -1114,6 +1181,20 @@ func TestSwitchDispensar(t *testing.T) {
 	}
 	if a := e.s.switchAlerts(); len(a) != 0 {
 		t.Fatalf("alertas: %+v", a)
+	}
+	e.send(t, e.brav, 95)
+	if got := e.list(t); len(got) != 1 || got[0].State != accounts.SwitchCancelled {
+		t.Fatalf("nova leitura abaixo de 100%% ofereceu de novo: %+v", got)
+	}
+	if a := e.s.switchAlerts(); len(a) != 0 {
+		t.Fatalf("alertas: %+v", a)
+	}
+	// cancelada sai do livro ao dispensar
+	if rec := e.post(t, "/api/account-switches/s1/dismiss", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("cancelada: %d %s", rec.Code, rec.Body)
+	}
+	if got := e.list(t); len(got) != 0 {
+		t.Fatalf("trocas: %+v", got)
 	}
 }
 

@@ -185,8 +185,14 @@ func TestSwitchBookSessionEnded(t *testing.T) {
 	b.Finish("d", "t", "")
 	b.Offer(newSw("c"))
 	b.Cancel("c")
-	for _, id := range []string{"p", "r", "d", "c"} {
+	b.Offer(newSw("x"))
+	b.Claim("x")
+	b.Refuse("x", "sem conta")
+	for _, id := range []string{"p", "r", "d", "c", "x"} {
 		b.SessionEnded(id)
+	}
+	if _, ok := b.Get("x"); ok {
+		t.Fatal("recusada deveria sumir")
 	}
 	if _, ok := b.Get("p"); ok {
 		t.Fatal("p deveria sumir")
@@ -340,6 +346,9 @@ func TestSwitchBookCancelRefused(t *testing.T) {
 	}
 }
 
+// Retry só devolve a recusada a pendente, sem o motivo: não inicia a troca
+// (da plataforma, quem chama decide pelo turno). Uma que foi segurada antes de
+// recusada volta a ser segurada uma vez no próximo fim de turno.
 func TestSwitchBookRetry(t *testing.T) {
 	b := NewSwitchBook()
 	ran := make(chan Switch, 2)
@@ -362,13 +371,34 @@ func TestSwitchBookRetry(t *testing.T) {
 		t.Fatalf("sistema: %+v", sw)
 	}
 	b.Offer(newSw("plat"))
-	b.Claim("plat")
+	if h, ok := b.TurnEnd("plat", false, true); h == "" || !ok {
+		t.Fatal("primeiro fim de turno deveria segurar")
+	}
+	if h, ok := b.TurnEnd("plat", false, true); h != "" || !ok {
+		t.Fatal("segundo fim de turno deveria iniciar")
+	}
+	<-ran
 	b.Refuse("plat", "sem conta")
 	if !b.Retry("plat") {
 		t.Fatal("retry de recusada da plataforma recusou")
 	}
-	if sw, _ := b.Get("plat"); sw.State != SwitchRunning || sw.Error != "" {
+	if sw, _ := b.Get("plat"); sw.State != SwitchPending || sw.Error != "" {
 		t.Fatalf("plataforma: %+v", sw)
+	}
+	select {
+	case sw := <-ran:
+		t.Fatalf("retry iniciou a troca: %+v", sw)
+	case <-time.After(50 * time.Millisecond):
+	}
+	// retenção de novo, uma vez: o fim de turno segura e só o seguinte inicia
+	if h, ok := b.TurnEnd("plat", false, true); h == "" || !ok {
+		t.Fatal("depois do retry, o fim de turno deveria segurar de novo")
+	}
+	if sw, _ := b.Get("plat"); sw.State != SwitchHeld {
+		t.Fatalf("plataforma: %+v", sw)
+	}
+	if h, ok := b.TurnEnd("plat", false, true); h != "" || !ok {
+		t.Fatal("o fim de turno seguinte deveria iniciar")
 	}
 	select {
 	case sw := <-ran:
@@ -377,11 +407,6 @@ func TestSwitchBookRetry(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("executor não rodou")
-	}
-	select {
-	case sw := <-ran:
-		t.Fatalf("executor rodou de novo: %+v", sw)
-	default:
 	}
 }
 
@@ -399,7 +424,6 @@ func TestSwitchBookDismiss(t *testing.T) {
 		t.Fatal("dismiss de running deveria ser false")
 	}
 	for name, end := range map[string]func(id string){
-		"recusada":  func(id string) { b.Claim(id); b.Refuse(id, "x") },
 		"cancelada": func(id string) { b.Cancel(id) },
 		"falhou":    func(id string) { b.Claim(id); b.Finish(id, "", "falhou") },
 		"concluída": func(id string) { b.Claim(id); b.Finish(id, "t9", "") },
@@ -412,5 +436,71 @@ func TestSwitchBookDismiss(t *testing.T) {
 		if _, ok := b.Get(name); ok {
 			t.Fatalf("%s ficou no livro", name)
 		}
+	}
+}
+
+// Dispensar uma recusada a esconde (cancelada) sem tirá-la do livro: nova
+// leitura abaixo de 100% não oferece de novo; em 100% vale a regra da
+// cancelada (pendente forçada), e a regra "força só uma vez" impede o ciclo.
+func TestSwitchBookDismissRefused(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	b.Claim("s1")
+	b.Refuse("s1", "sem conta")
+	if !b.Dismiss("s1") {
+		t.Fatal("dismiss de recusada recusou")
+	}
+	sw, ok := b.Get("s1")
+	if !ok || sw.State != SwitchCancelled {
+		t.Fatalf("esperava cancelada no livro: %+v %v", sw, ok)
+	}
+	if b.Offer(newSw("s1")) {
+		t.Fatal("oferta abaixo de 100% não deveria valer depois de dispensar")
+	}
+	re := newSw("s1")
+	re.Pct = 100
+	if !b.Offer(re) {
+		t.Fatal("100 deve forçar a dispensada")
+	}
+	if sw, _ := b.Get("s1"); sw.State != SwitchPending || !sw.Forced {
+		t.Fatalf("esperava pendente forçada: %+v", sw)
+	}
+	// forçada, recusada de novo e dispensada: não volta mais
+	b.Claim("s1")
+	b.Refuse("s1", "limite de terminais")
+	if !b.Dismiss("s1") {
+		t.Fatal("dismiss da recusada forçada recusou")
+	}
+	if b.Offer(re) {
+		t.Fatal("dispensada já forçada não deveria voltar a pendente")
+	}
+	if sw, _ := b.Get("s1"); sw.State != SwitchCancelled {
+		t.Fatalf("mudou: %+v", sw)
+	}
+}
+
+// DropRefused tira do livro só a recusada (a origem voltou abaixo do limite).
+func TestSwitchBookDropRefused(t *testing.T) {
+	b := NewSwitchBook()
+	if b.DropRefused("nada") {
+		t.Fatal("sem troca")
+	}
+	b.Offer(newSw("p"))
+	b.Offer(newSw("c"))
+	b.Cancel("c")
+	b.Offer(newSw("r"))
+	b.Claim("r")
+	b.Refuse("r", "x")
+	if b.DropRefused("p") || b.DropRefused("c") {
+		t.Fatal("só recusada sai")
+	}
+	if !b.DropRefused("r") {
+		t.Fatal("recusada deveria sair")
+	}
+	if _, ok := b.Get("r"); ok {
+		t.Fatal("r ficou no livro")
+	}
+	if len(b.List()) != 2 {
+		t.Fatal("list")
 	}
 }
