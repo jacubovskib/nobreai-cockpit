@@ -116,6 +116,11 @@ func (s *server) postPlanLimits(w http.ResponseWriter, r *http.Request) {
 					s.recheckRotation()
 				}
 			}
+			if agent == "claude" && in.SessionID != "" && s.deps.Switches != nil {
+				if sess, err := s.st.LiveSessionByProvider("claude", in.SessionID); err == nil && sess != nil {
+					s.offerSwitch(*sess, accountKey, rd)
+				}
+			}
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)

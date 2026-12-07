@@ -120,7 +120,7 @@ type TodayTotals struct {
 }
 
 // Alert é um item de "Precisa de atenção". Kind: stale, limit_warn,
-// incomplete, unpriced, plan_limit ou integration.
+// incomplete, unpriced, plan_limit, account_switch ou integration.
 type Alert struct {
 	Kind    string `json:"kind"`
 	CardKey string `json:"card_key"`
@@ -494,6 +494,7 @@ func (s *server) buildOverview(sc overviewScope) (Overview, error) {
 		return o, err
 	}
 	o.Alerts = append(o.Alerts, planAlerts...)
+	o.Alerts = append(o.Alerts, s.switchAlerts()...)
 	if s.deps.Integration != nil && (sc.Company == nil || sc.Company.AllowsProvider("claude")) {
 		for _, p := range s.deps.Integration.Problems() {
 			p := p

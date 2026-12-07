@@ -271,6 +271,7 @@ func run(dbPath string, seedDemo bool) error {
 		Launcher:     launch.Exec{},
 		Hub:          hub,
 		AccountMap:   accounts.DefaultMapPath(),
+		Switches:     accounts.NewSwitchBook(),
 		RotationTick: time.Minute,
 		RefreshPlan:  refreshPlan,
 		NobreBinary:  claudeAdapter.NobreBinary,

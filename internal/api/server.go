@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
@@ -64,6 +65,8 @@ type Deps struct {
 	InstallAccount func(configDir string) error
 	// NobreBinary é o caminho do nobre para o gancho do ~/.zshrc; nil = recusa.
 	NobreBinary func() string
+	// Switches guarda as trocas de conta pendentes (NAC-162); nil = recurso desligado.
+	Switches *accounts.SwitchBook
 	// AccountMap é o arquivo pasta do projeto → conta do Claude
 	// (accounts.DefaultMapPath no nobred); vazio = terminais sem troca de conta.
 	AccountMap string
@@ -124,6 +127,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.worktreeRoutes(mux)
 	s.terminalRoutes(mux)
 	s.planLimitsRoutes(mux)
+	s.switchRoutes(mux)
 	s.fsRoutes(mux)
 	s.teamRoutes(mux)
 	s.knowledgeRoutes(mux)
