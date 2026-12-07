@@ -123,8 +123,16 @@ func (c *cli) daemonStart(ops *daemonOps, addr string) error {
 			return fmt.Errorf("launchctl kickstart: %v: %s", err, out)
 		}
 	case "windows":
-		if out, err := ops.run("schtasks", "/Run", "/TN", windowsTaskName); err != nil {
-			return fmt.Errorf("schtasks /Run %s: %v: %s (rode nobre setup primeiro)", windowsTaskName, err, out)
+		// A API cai antes de o processo antigo sair, e o Task Scheduler ignora o
+		// /Run com a instância ainda viva (IgnoreNew): pede de novo até subir.
+		deadline := time.Now().Add(ops.waitTimeout)
+		for {
+			if out, err := ops.run("schtasks", "/Run", "/TN", windowsTaskName); err != nil {
+				return fmt.Errorf("schtasks /Run %s: %v: %s (rode nobre setup primeiro)", windowsTaskName, err, out)
+			}
+			if waitHealth(ops, addr, true, min(2*time.Second, ops.waitTimeout)) || !time.Now().Before(deadline) {
+				break
+			}
 		}
 	default:
 		if out, err := ops.run("systemctl", "--user", "start", "nobred"); err != nil {

@@ -9,11 +9,11 @@ import (
 )
 
 var (
-	kernel32DLL      = windows.NewLazySystemDLL("kernel32.dll")
-	user32DLL        = windows.NewLazySystemDLL("user32.dll")
-	procGetConsole   = kernel32DLL.NewProc("GetConsoleWindow")
-	procFreeConsole  = kernel32DLL.NewProc("FreeConsole")
-	procShowWindow   = user32DLL.NewProc("ShowWindow")
+	kernel32DLL     = windows.NewLazySystemDLL("kernel32.dll")
+	user32DLL       = windows.NewLazySystemDLL("user32.dll")
+	procGetConsole  = kernel32DLL.NewProc("GetConsoleWindow")
+	procFreeConsole = kernel32DLL.NewProc("FreeConsole")
+	procShowWindow  = user32DLL.NewProc("ShowWindow")
 )
 
 const swHide = 0
@@ -44,17 +44,28 @@ func startStopListener(addr string, stop func()) func() {
 	if err != nil || ev == 0 {
 		return func() {}
 	}
+	// O evento é de reinício manual e o nobred anterior pode ainda segurá-lo
+	// sinalizado: sem zerar, o novo desligaria assim que subisse.
+	_ = windows.ResetEvent(ev)
+	// quit é só deste processo: encerrar a escuta não pode sinalizar o evento
+	// compartilhado.
+	quit, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		_ = windows.CloseHandle(ev)
+		return func() {}
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r, _ := windows.WaitForSingleObject(ev, windows.INFINITE)
+		r, _ := windows.WaitForMultipleObjects([]windows.Handle{ev, quit}, false, windows.INFINITE)
 		if r == windows.WAIT_OBJECT_0 {
 			stop()
 		}
 	}()
 	return func() {
-		_ = windows.SetEvent(ev)
+		_ = windows.SetEvent(quit)
 		<-done
+		_ = windows.CloseHandle(quit)
 		_ = windows.CloseHandle(ev)
 	}
 }

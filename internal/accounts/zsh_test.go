@@ -95,7 +95,11 @@ func TestShellInitNaoMexeNoValorDoUsuario(t *testing.T) {
 }
 
 func TestShellInitAoAbrirOShell(t *testing.T) {
-	w := t.TempDir()
+	// No macOS o temp passa por um symlink (/var) e o zsh abre no caminho real.
+	w, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mkdirs(t, w+"/empresa")
 	// cd antes do source: o gancho roda uma vez ao carregar.
 	zsh, err := exec.LookPath("zsh")

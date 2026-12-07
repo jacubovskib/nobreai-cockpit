@@ -62,13 +62,16 @@ try {
   $agentPid = 0
   $ready = $false
   $deadline = (Get-Date).AddSeconds(30)
+  $lineTask = $null
   while ((Get-Date) -lt $deadline) {
-    $lineTask = $AgentProc.StandardOutput.ReadLineAsync()
+    # Só uma leitura pendente por vez no stream.
+    if ($null -eq $lineTask) { $lineTask = $AgentProc.StandardOutput.ReadLineAsync() }
     if (-not $lineTask.Wait(500)) {
       if ($AgentProc.HasExited) { break }
       continue
     }
     $line = $lineTask.Result
+    $lineTask = $null
     if ($null -eq $line) { break }
     Write-Host "  agente| $line"
     if ($line -match '^agent_pid=(\d+)$') { $agentPid = [int]$Matches[1] }

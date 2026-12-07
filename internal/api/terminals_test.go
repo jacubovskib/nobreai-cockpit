@@ -339,7 +339,7 @@ func TestCreateTerminalValidation(t *testing.T) {
 
 func TestCreateTerminalUnknownAgent(t *testing.T) {
 	e := newTermEnv(t, catBin(t))
-	b := `{"agent":"codex","dir":"` + t.TempDir() + `"}`
+	b := `{"agent":"codex","dir":"` + testpath.Esc(t.TempDir()) + `"}`
 	resp, err := http.Post(e.srv.URL+"/api/terminals", "application/json", strings.NewReader(b))
 	if err != nil {
 		t.Fatal(err)
@@ -535,7 +535,8 @@ func TestTerminalWSDaemonShutdownReason(t *testing.T) {
 	readUntil(t, c, func(string) bool { return true }) // conectado (info)
 	go e.mgr.Close()                                   // desligamento do nobred
 	exit, rerr := readExit(t, c)
-	if exit == nil || exit["reason"] != "daemon" || exit["code"] != float64(128+15) {
+	// No Windows o ConPTY fechado encerra com 0xC000013A, não com um sinal.
+	if exit == nil || exit["reason"] != "daemon" || (runtime.GOOS != "windows" && exit["code"] != float64(128+15)) {
 		t.Fatalf("exit = %v (%v)", exit, rerr)
 	}
 	if websocket.CloseStatus(rerr) != websocket.StatusNormalClosure {

@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -154,7 +156,7 @@ func (c *cli) setupWindowsService(d *setupDeps, dry bool, l *checklist) {
 		_ = c.stopWindowsDaemonIfUp()
 	}
 	if !c.daemonUp() {
-		if err := d.Run("schtasks", "/Run", "/TN", windowsTaskName); err != nil {
+		if err := c.runWindowsTask(d); err != nil {
 			l.bad("schtasks /Run %s: %v", windowsTaskName, err)
 			return
 		}
@@ -198,6 +200,27 @@ func (c *cli) removeWindowsService(d *setupDeps, dry bool, l *checklist) {
 		}
 	}
 	l.ok("Serviço do nobred parado e removido (%s)", windowsTaskName)
+}
+
+// runWindowsTask roda a tarefa e insiste até a API responder: o /Run é ignorado
+// enquanto o processo antigo ainda não saiu.
+func (c *cli) runWindowsTask(d *setupDeps) error {
+	ops := c.dm
+	if ops == nil {
+		ops = defaultDaemonOps()
+	}
+	deadline := time.Now().Add(ops.waitTimeout)
+	for {
+		if err := d.Run("schtasks", "/Run", "/TN", windowsTaskName); err != nil {
+			return err
+		}
+		if waitHealth(ops, c.addr(), true, min(2*time.Second, ops.waitTimeout)) {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("o nobred não respondeu em http://%s", c.addr())
+		}
+	}
 }
 
 func (c *cli) daemonUp() bool {

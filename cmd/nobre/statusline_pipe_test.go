@@ -91,6 +91,11 @@ func TestStatuslineRealBinaryInRealPipeUnderShells(t *testing.T) {
 		{"subshell com comentário", "(echo sub)#c", false, false},
 	}
 	for _, shell := range []string{"bash", "dash", "zsh"} {
+		// No Windows o Claude Code roda a status line pelo Git Bash; o dash que
+		// vem junto não é um caminho do produto.
+		if runtime.GOOS == "windows" && shell == "dash" {
+			continue
+		}
 		if _, err := exec.LookPath(shell); err != nil {
 			t.Logf("%s ausente: pulando", shell)
 			continue

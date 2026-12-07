@@ -826,6 +826,8 @@ func TestColAt_GatilhoGravaHoraDaMudanca(t *testing.T) {
 		t.Fatalf("col_at = %v, updated_at = %v, err = %v", got.ColumnAt, got.UpdatedAt, err)
 	}
 	antes := *got.ColumnAt
+	// O relógio do Windows anda em passos: sem a pausa, os dois updated_at empatam.
+	time.Sleep(20 * time.Millisecond)
 	// Atualização que não muda a coluna não mexe em col_at.
 	must(t, f.s.SetWhereStopped(c.ID, "parei", time.Now().Add(time.Minute)))
 	got, _ = f.s.GetCardByID(c.ID)
@@ -833,6 +835,7 @@ func TestColAt_GatilhoGravaHoraDaMudanca(t *testing.T) {
 		t.Fatalf("col_at = %v, quer %v (updated_at %v)", got.ColumnAt, antes, got.UpdatedAt)
 	}
 	// Mover de novo muda.
+	time.Sleep(20 * time.Millisecond)
 	must(t, f.s.MoveCard(c.Key, domain.EmAndamento))
 	got, _ = f.s.GetCardByID(c.ID)
 	if !got.ColumnAt.Equal(got.UpdatedAt) || got.ColumnAt.Equal(antes) {
