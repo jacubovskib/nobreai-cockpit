@@ -20,6 +20,7 @@ Como escrever:
 
 ### Novidades
 
+- **Troca de conta do Claude no limite.** Com mais de uma conta na empresa, o Cockpit avisa quando a principal chega no limite (padrão 90%, ajustável na Configuração; 0 desliga) e, ao fim do turno, reabre o card na conta reserva, com Cancelar troca. A grade de Terminais passa a mostrar o terminal novo no lugar do antigo; no terminal do sistema, o aviso traz Reabrir na plataforma. A escolha de terminal no Continuar fica lembrada no navegador. (NAC-162)
 - **Contas do Claude por projeto (versão mínima).** Você liga pastas de
   projeto a contas do Claude em `~/.config/nobreai-cockpit/contas.map`. O
   Novo terminal, o Continuar e o `nobre run` abrem o Claude com a conta do

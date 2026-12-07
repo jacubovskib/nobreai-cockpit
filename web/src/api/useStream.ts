@@ -25,6 +25,7 @@ const KIND_KEYS: Record<string, string[]> = {
   notifications: ['team-notifications'],
   knowledge: ['knowledge'],
   accounts: ['accounts', 'plan', 'overview'],
+  switches: ['account-switches', 'overview'],
   companies: ['companies', 'projects', 'overview', 'plan'],
 }
 

@@ -9,6 +9,7 @@ import { AgentIcon } from '../../ui/AgentIcon'
 import { LazyTerminalView } from '../../ui/LazyTerminalView'
 import type { Status } from '../../ui/TerminalView'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
+import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { PanelColumn } from './PanelColumn'
 import { CtxChip } from './TileContext'
 import { TileInput } from './TileInput'
@@ -602,6 +603,7 @@ function PanelBody({ tab, fallback, autoFocus, onState }: {
 
   return (
     <div style={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
+      {cardKey && <AccountSwitchBanner cardKey={cardKey} />}
       <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
         <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
           <LazyTerminalView

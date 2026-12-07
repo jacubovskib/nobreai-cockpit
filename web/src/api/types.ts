@@ -627,3 +627,21 @@ export interface MemoryPreview { block: string; tokens: number; chosen: number; 
 // merged: itens dos napkin.md unidos numa candidata global.
 export interface MemoryImport { created: number; skipped: number; merged: number; files: { project_id: number; path: string; items: number; error?: string }[] }
 export interface MemoryBatch { done: number[]; refused: { id: number; error: string }[] }
+
+// Troca de conta do Claude ao fim do turno, por limite da janela (NAC-162).
+export interface AccountSwitch {
+  session_id: string
+  card_key: string
+  from: string
+  to: string
+  window: 'five_hour' | 'seven_day'
+  pct: number
+  // platform: a sessão roda num terminal da plataforma (o Cockpit reabre sozinho).
+  platform: boolean
+  state: 'pending' | 'held' | 'cancelled' | 'running' | 'done' | 'failed'
+  forced: boolean
+  old_terminal_id: string
+  new_terminal_id: string
+  error: string
+  created_at: string
+}

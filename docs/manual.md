@@ -12,6 +12,7 @@ no [README](../README.md).
 - [Usando no dia a dia](#usando-no-dia-a-dia)
 - [Monorepo e sub-projetos](#monorepo-e-sub-projetos)
 - [Contas do Claude por projeto](#contas-do-claude-por-projeto)
+  - [Várias contas por empresa e troca no limite](#várias-contas-por-empresa-e-troca-no-limite)
 - [Second Brain (Confluence)](#second-brain-confluence)
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
 - [Atualizar](#atualizar)
@@ -422,6 +423,21 @@ eval "$(nobre shell-init zsh)"
 Em terminais abertos depois disso, entrar numa pasta do mapa troca a conta, e sair dela volta à padrão. Um `CLAUDE_CONFIG_DIR` que você exportou à mão não é apagado ao sair.
 
 **O que segue a conta do projeto:** o Novo terminal, o Continuar (no Cockpit ou no Terminal) e o `nobre run` usam o mapa. A conta do mapa vence um `CLAUDE_CONFIG_DIR` repassado pelo `nobre run`. Fora do mapa, nada muda. O mapa é lido a cada terminal aberto, então não é preciso reiniciar o `nobred` depois de editar.
+
+### Várias contas por empresa e troca no limite
+
+Quando a empresa tem mais de uma conta do Claude (por exemplo, a principal e uma reserva), o Cockpit pode trocar de conta sozinho quando a principal chega perto do limite.
+
+- **Lista ordenada na empresa.** Em Configuração › Contas do Claude, cada empresa tem a lista de contas em ordem: a primeira é a principal e as seguintes são as reservas.
+- **Limite de troca.** Em Configuração, "Trocar de conta do Claude ao chegar em N%". O padrão é 90%, e 0 desliga a troca. Vale para a janela de 5 h e para a semanal.
+- **Aviso com Cancelar.** Ao chegar no limite, o card e o terminal mostram uma faixa: "Conta X em N% do limite de 5h. Ao fim do turno, o card reabre na conta Y." Dá para apertar **Cancelar troca** enquanto o aviso estiver na tela. Se a conta esgotar de vez, a faixa avisa que está reabrindo e não há o que cancelar.
+- **Fim de turno.** A troca espera o agente terminar o turno e registrar o "Onde parei". Nada é cortado no meio.
+- **Reabertura no mesmo card.** O Cockpit reabre o mesmo card na conta reserva, com o pacote de retomada, e a grade de Terminais passa a mostrar o terminal novo no lugar do antigo.
+- **Volta à principal.** Quando a janela da conta principal zera, os próximos terminais voltam a abrir nela.
+- **Projeto com ligação própria fica fixo.** Um projeto ligado a uma conta específica (pela tela ou pelo `contas.map`) não troca: só segue a conta dele.
+- **Terminal do sistema.** Uma sessão aberta no terminal do sistema (fora da plataforma) só recebe o aviso, com o botão **Reabrir na plataforma**: ele abre o card na conta reserva num terminal da plataforma. O Cockpit não fecha nem reabre janelas do seu sistema.
+
+**Onde abrir o Continuar.** No card, o Continuar pergunta "Abrir em": **Terminal da plataforma** ou **Terminal do sistema**. A escolha fica lembrada no navegador e vale mais que o padrão da Configuração.
 
 ## Second Brain (Confluence)
 

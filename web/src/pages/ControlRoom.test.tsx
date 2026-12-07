@@ -59,6 +59,15 @@ describe('ControlRoom', () => {
     await waitFor(() => expect(calls(fn, 'PATCH', '/api/cards/NAC-38')).toEqual([{ column: 'pausado' }]))
   })
 
+  it('mostra o alerta account_switch com o texto do servidor e Abrir card', async () => {
+    const text = 'Conta bravonix em 91% do limite de 5h. Ao fim do turno, NAC-162 reabre na conta nobretech.'
+    mock({ '/api/overview': { ...overview, alerts: [{ kind: 'account_switch', card_key: 'NAC-162', agent: 'claude', account: 'bravonix', text }] }, '/api/settings': { currency: 'USD', brl_rate: 0 } })
+    wrap(<><HeaderBar /><ControlRoom /></>)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Abrir card' })).toHaveAttribute('href', '/cards/NAC-162')
+  })
+
   it('não exibe sessões sem card no Overview mesmo quando a API retorna no_card', async () => {
     const noCard = {
       id: 's1', agent: 'claude', project_id: 7, cwd: '/home/x/site', started_at: new Date().toISOString(),

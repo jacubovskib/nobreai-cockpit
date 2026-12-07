@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, post } from './client'
-import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo } from './types'
+import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo, AccountSwitch } from './types'
 
 export const useHealth = () =>
   useQuery({ queryKey: ['health'], queryFn: () => get<Health>('/api/health'), refetchInterval: 15000, retry: false })
@@ -246,5 +246,28 @@ export function useMarkTeamNotificationRead() {
   return useMutation({
     mutationFn: (id: number) => post<void>(`/api/team/notifications/${id}/read`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['team-notifications'] }),
+  })
+}
+
+export const useAccountSwitches = () =>
+  useQuery({
+    queryKey: ['account-switches'],
+    queryFn: () => get<AccountSwitch[]>('/api/account-switches'),
+    retry: false,
+  })
+
+export function useCancelAccountSwitch() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (session: string) => post<void>(`/api/account-switches/${encodeURIComponent(session)}/cancel`),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['account-switches'] }),
+  })
+}
+
+export function useReopenAccountSwitch() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (session: string) => post<{ terminal_id: string }>(`/api/account-switches/${encodeURIComponent(session)}/reopen`),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['account-switches'] }),
   })
 }

@@ -985,4 +985,19 @@ describe('Terminais em grade', () => {
     renderAt('/terminals?id=sumiu')
     expect(await screen.findByText('Este terminal não existe mais (encerrado e removido).')).toBeInTheDocument()
   })
+
+  it('troca de conta concluída: o terminal novo ocupa o lugar do antigo na grade', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ order: ['t2', 't1'], sizes: {}, cols: 2, simple: false, tab: 'all', sub: 'all' }))
+    const terms = [
+      info({ id: 't1', card_key: 'NAC-1', dir: '/w/solo', started_at: ago(5), ended_at: ago(1), exit_code: 0 }),
+      info({ id: 't2', card_key: 'NAC-2', dir: '/w/solo', started_at: ago(4) }),
+      info({ id: 'tn', card_key: 'NAC-1', dir: '/w/solo', started_at: ago(1) }),
+    ]
+    api(terms, PROJECTS, [], {
+      '/api/account-switches': [{ session_id: 's1', card_key: 'NAC-1', from: 'a', to: 'b', window: 'five_hour', pct: 91, platform: true, state: 'done', forced: false, old_terminal_id: 't1', new_terminal_id: 'tn', error: '', created_at: ago(1) }],
+    })
+    renderAt()
+    await waitFor(() => expect(tileIds()).toEqual(['t2', 'tn']))
+    await waitFor(() => expect(saved().order).toEqual(['t2', 'tn']))
+  })
 })

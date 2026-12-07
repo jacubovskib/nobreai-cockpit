@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } f
 import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isLive, useTerminals, type TerminalInfo } from '../api/terminals'
-import { useCards, useContextLive, useOverview, useProjects, useSettings } from '../api/queries'
+import { useAccountSwitches, useCards, useContextLive, useOverview, useProjects, useSettings } from '../api/queries'
 import type { ActiveSession, CardSummary, LiveContextSummary, Project } from '../api/types'
 import { useProjectFilter } from '../app/project'
 import { agentInfo } from '../ui/agents'
@@ -14,7 +14,7 @@ import { TerminalFocusLayout, type FocusItem } from './terminals/TerminalFocusLa
 import { TerminalPanel, type PanelTab } from './terminals/TerminalPanel'
 import { ctxLimit, tileMeter } from './terminals/contextLevel'
 import {
-  FULL_H, chips, move, place, reconcile, sizeOf, step, tabs, toggleFull, visible,
+  FULL_H, chips, move, place, reconcile, replaceId, sizeOf, step, tabs, toggleFull, visible,
   type Cols, type Layout, type Placed, type StateFilter, type TileSize,
 } from './terminals/gridModel'
 import { loadLayout, saveLayout } from './terminals/gridStore'
@@ -34,6 +34,7 @@ const NO_CTX: LiveContextSummary[] = []
 type Action =
   | { type: 'reconcile'; newestFirst: string[] }
   | { type: 'reset'; newestFirst: string[] }
+  | { type: 'replace'; from: string; to: string }
   | { type: 'cols'; cols: Cols }
   | { type: 'simple'; simple: boolean }
   | { type: 'tab'; tab: Layout['tab']; sub?: Layout['sub'] }
@@ -54,6 +55,7 @@ function reducer(l: Layout, a: Action): Layout {
       const n = reconcile(l, a.newestFirst, a.newestFirst)
       return sameList(n.order, l.order) && Object.keys(n.sizes).length === Object.keys(l.sizes).length ? l : n
     }
+    case 'replace': return replaceId(l, a.from, a.to)
     case 'reset': return { ...l, order: a.newestFirst, sizes: {} }
     case 'cols': return { ...l, cols: a.cols }
     case 'simple': return { ...l, simple: a.simple }
@@ -232,8 +234,22 @@ export function Terminals() {
     closeFailed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
   }), [])
 
+  // Troca de conta concluída: o terminal novo entra no lugar do antigo na grade.
+  // Só vale com o novo já na lista (antes dele o reconcile o descartaria); e o
+  // antigo, que segue na lista como encerrado, não volta como "novo".
+  const switchesQ = useAccountSwitches()
+  const swapped = useMemo(() => {
+    const ids = new Set((data ?? []).map((t) => t.id))
+    const out: { from: string; to: string }[] = []
+    if (!Array.isArray(switchesQ.data)) return out
+    for (const s of switchesQ.data) {
+      if (s.state === 'done' && s.old_terminal_id && s.new_terminal_id && ids.has(s.new_terminal_id)) out.push({ from: s.old_terminal_id, to: s.new_terminal_id })
+    }
+    return out
+  }, [data, switchesQ.data])
+  const oldIds = useMemo(() => new Set(swapped.map((w) => w.from)), [swapped])
   // Mais novo primeiro, como a tabela de antes; terminal novo entra no início.
-  const list = useMemo(() => [...(data ?? [])].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)), [data])
+  const list = useMemo(() => [...(data ?? [])].filter((t) => !oldIds.has(t.id)).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)), [data, oldIds])
   const hasKiro = useMemo(() => list.some((t) => t.agent === 'kiro'), [list])
   // Sessão casada por terminal (pelo pid) e o que o tile mostra dela. Os
   // objetos são novos a cada leitura; o tile recebe só os primitivos.
@@ -289,6 +305,9 @@ export function Terminals() {
     wasLive.current = live
   })
 
+  useEffect(() => {
+    for (const w of swapped) dispatch({ type: 'replace', from: w.from, to: w.to })
+  }, [swapped])
   useEffect(() => {
     if (data) dispatch({ type: 'reconcile', newestFirst: list.map((t) => t.id) })
   }, [data, list])

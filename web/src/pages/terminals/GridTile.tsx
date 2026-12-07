@@ -15,6 +15,7 @@ import { CtxChip, CtxStrip, CtxWarning } from './TileContext'
 import { RestartPanel, overlay } from './TileRestart'
 import { TileInput } from './TileInput'
 import { dropDraft } from './inputDrafts'
+import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
 
 export interface GridTileProps {
@@ -224,6 +225,7 @@ function GridTileView(p: GridTileProps) {
         <CtxStrip pct={pct} tokens={p.ctxTokens ?? 0} windowTokens={p.ctxWindow ?? 0} pctOnly={p.ctxPctOnly ?? false} limit={limit} onClear={canRestart && !restartBusy ? openRestart : undefined} />
       )}
       <CloseConfirm s={close} />
+      {!simple && card && <AccountSwitchBanner sessionId={p.sessionId} cardKey={card} />}
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', position: 'relative' }}>
         {live ? (
           <div data-interactive={ro ? undefined : '1'} style={{ flex: 1, minWidth: 0, padding: 4 }}>
