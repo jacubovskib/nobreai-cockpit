@@ -5,16 +5,22 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"time"
-
-	"golang.org/x/sys/unix"
-
-	cpty "github.com/creack/pty"
 )
+
+// ptyProc abstrai o processo rodando num PTY (creack/pty no Unix, ConPTY no Windows).
+type ptyProc interface {
+	PID() int
+	Read(p []byte) (int, error)
+	Write(p []byte, timeout time.Duration) error
+	Resize(cols, rows uint16) error
+	Terminate()
+	ForceKill()
+	Wait() int
+	Close() error
+}
 
 const (
 	defaultRingSize  = 2 << 20
@@ -145,22 +151,11 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 	if m.fullLocked() {
 		return nil, ErrTooMany
 	}
-	cmd := exec.Command(spec.Argv[0], spec.Argv[1:]...)
-	cmd.Dir = spec.Dir
-	if spec.Env != nil {
-		cmd.Env = spec.Env
-	} else {
-		cmd.Env = os.Environ()
+	if spec.Env == nil {
+		spec.Env = os.Environ()
 	}
-	// StartWithSize já define Setsid+Setctty.
-	ptmx, err := cpty.StartWithSize(cmd, &cpty.Winsize{Cols: spec.Cols, Rows: spec.Rows})
+	proc, err := startPTY(spec)
 	if err != nil {
-		return nil, err
-	}
-	ptmx, err = pollable(ptmx)
-	if err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
 		return nil, err
 	}
 	title := spec.Title
@@ -174,12 +169,12 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 		title = filepath.Base(spec.Argv[0])
 	}
 	t := &Terminal{
-		ptmx: ptmx, cmd: cmd, ring: NewRing(m.opts.RingSize), now: m.opts.Now,
+		proc: proc, ring: NewRing(m.opts.RingSize), now: m.opts.Now,
 		subLimit: m.opts.SubLimit, writeTimeout: m.opts.WriteTimeout, pasteSettle: m.opts.PasteSettle, sleep: time.Sleep,
 		subs: map[*sub]struct{}{}, done: make(chan struct{}),
 		info: Info{
 			ID: newID(), CardKey: spec.CardKey, Agent: spec.Agent, Origin: spec.Origin, Dir: spec.Dir,
-			Title: title, PID: cmd.Process.Pid, StartedAt: m.opts.Now(),
+			Title: title, PID: proc.PID(), StartedAt: m.opts.Now(),
 			Cols: spec.Cols, Rows: spec.Rows,
 		},
 	}
@@ -206,24 +201,6 @@ func (m *Manager) fullLocked() bool {
 		}
 	}
 	return live >= m.opts.MaxLive
-}
-
-// pollable recria o master em modo não bloqueante: assim Close interrompe o
-// leitor e Write aceita prazo. (As ioctls do creack/pty chamam Fd(), que deixa
-// o arquivo bloqueante; por isso o redimensionamento usa SyscallConn.)
-func pollable(f *os.File) (*os.File, error) {
-	nfd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 0)
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	name := f.Name()
-	_ = f.Close()
-	if err := syscall.SetNonblock(nfd, true); err != nil {
-		_ = syscall.Close(nfd)
-		return nil, err
-	}
-	return os.NewFile(uintptr(nfd), name), nil
 }
 
 func newID() string {
@@ -304,7 +281,7 @@ func (m *Manager) kill(t *Terminal, reason string) {
 		t.reason = reason
 	}
 	t.mu.Unlock()
-	_ = syscall.Kill(-t.info.PID, syscall.SIGTERM)
+	t.proc.Terminate()
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -313,7 +290,7 @@ func (m *Manager) kill(t *Terminal, reason string) {
 		select {
 		case <-t.done:
 		case <-timer.C:
-			_ = syscall.Kill(-t.info.PID, syscall.SIGKILL)
+			t.proc.ForceKill()
 		}
 	}()
 }
@@ -371,8 +348,7 @@ func (s *sub) signal() {
 
 // Terminal é um processo rodando num PTY.
 type Terminal struct {
-	ptmx *os.File
-	cmd  *exec.Cmd
+	proc ptyProc
 	ring *Ring
 	now  func() time.Time
 	done chan struct{}
@@ -414,7 +390,7 @@ func (t *Terminal) run() {
 		defer close(readDone)
 		buf := make([]byte, 32*1024)
 		for {
-			n, err := t.ptmx.Read(buf)
+			n, err := t.proc.Read(buf)
 			if n > 0 {
 				t.publish(buf[:n])
 			}
@@ -424,12 +400,7 @@ func (t *Terminal) run() {
 		}
 	}()
 
-	werr := t.cmd.Wait()
-	_ = werr
-	code := t.cmd.ProcessState.ExitCode()
-	if ws, ok := t.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		code = 128 + int(ws.Signal())
-	}
+	code := t.proc.Wait()
 
 	// Deixa o leitor esgotar o que sobrou; se um neto segurar o PTY, fecha à força.
 	select {
@@ -438,7 +409,7 @@ func (t *Terminal) run() {
 	}
 	t.mu.Lock()
 	t.ptmxClosed = true
-	_ = t.ptmx.Close()
+	_ = t.proc.Close()
 	t.mu.Unlock()
 	<-readDone
 
@@ -550,8 +521,7 @@ func (t *Terminal) Write(p []byte) error {
 	}
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
-	_ = t.ptmx.SetWriteDeadline(time.Now().Add(t.writeTimeout))
-	_, err := t.ptmx.Write(p)
+	err := t.proc.Write(p, t.writeTimeout)
 	if err != nil && t.closing() {
 		return ErrEnded
 	}
@@ -578,18 +548,8 @@ func (t *Terminal) Resize(cols, rows uint16) error {
 	if t.ptmxClosed {
 		return ErrEnded
 	}
-	rc, err := t.ptmx.SyscallConn()
-	if err != nil {
+	if err := t.proc.Resize(cols, rows); err != nil {
 		return err
-	}
-	var ierr error
-	if err := rc.Control(func(fd uintptr) {
-		ierr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, &unix.Winsize{Col: cols, Row: rows})
-	}); err != nil {
-		return err
-	}
-	if ierr != nil {
-		return ierr
 	}
 	t.info.Cols, t.info.Rows = cols, rows
 	return nil
