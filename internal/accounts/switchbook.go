@@ -60,13 +60,14 @@ func (b *SwitchBook) SetExecutor(f func(Switch)) {
 }
 
 // Offer cria a troca da sessão. Se já existe: pending/held/running/done/failed
-// → false; cancelled ou refused com sw.Pct >= 100 → volta a pending com
-// Forced=true (e sem o motivo da recusa).
+// → false; com sw.Pct >= 100, cancelled ou refused ainda não forçada → volta
+// a pending com Forced=true (e sem o motivo da recusa). Uma refused que já foi
+// forçada não volta: força só uma vez, sem repetir a cada leitura em 100%.
 func (b *SwitchBook) Offer(sw Switch) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur, ok := b.m[sw.SessionID]; ok {
-		if (cur.State == SwitchCancelled || cur.State == SwitchRefused) && sw.Pct >= 100 {
+		if sw.Pct >= 100 && (cur.State == SwitchCancelled || (cur.State == SwitchRefused && !cur.Forced)) {
 			cur.State = SwitchPending
 			cur.Forced = true
 			cur.Pct = sw.Pct

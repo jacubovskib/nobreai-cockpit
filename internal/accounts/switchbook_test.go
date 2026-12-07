@@ -316,6 +316,15 @@ func TestSwitchBookOfferRefused(t *testing.T) {
 	if sw, _ := b.Get("s1"); sw.State != SwitchPending || !sw.Forced || sw.Error != "" || sw.Pct != 100 {
 		t.Fatalf("esperava pendente forçada: %+v", sw)
 	}
+	// já forçada e recusada de novo: não força outra vez
+	b.Claim("s1")
+	b.Refuse("s1", "limite de terminais")
+	if b.Offer(re) {
+		t.Fatal("recusada já forçada não deveria voltar a pendente")
+	}
+	if sw, _ := b.Get("s1"); sw.State != SwitchRefused || sw.Error != "limite de terminais" {
+		t.Fatalf("mudou: %+v", sw)
+	}
 }
 
 func TestSwitchBookCancelRefused(t *testing.T) {
