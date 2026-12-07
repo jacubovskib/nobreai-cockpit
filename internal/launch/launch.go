@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -90,7 +89,7 @@ func (e Exec) Start(argv []string) error {
 	if runtime.GOOS == "linux" { // o ambiente gráfico do systemd só existe no Linux
 		cmd.Env = withGraphicalEnv(cmd.Env, e.ShowEnv)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachLaunchCmd(cmd)
 	if filepath.Base(argv[0]) == "osascript" {
 		return startOsascript(cmd)
 	}
@@ -154,6 +153,57 @@ func writeScript(script string) (string, error) {
 	return f.Name(), nil
 }
 
+// writeScriptPS1 grava um script PowerShell temporário (.ps1) que se apaga ao
+// rodar e devolve o caminho.
+func writeScriptPS1(script string) (string, error) {
+	f, err := os.CreateTemp("", "nobre-continuar-*.ps1")
+	if err != nil {
+		return "", err
+	}
+	body := "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n" + script + "\r\n"
+	_, werr := f.WriteString(body)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		os.Remove(f.Name())
+		return "", werr
+	}
+	return f.Name(), nil
+}
+
+// quotePS protege s para o PowerShell com aspas simples (duplicando '').
+func quotePS(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+// scriptPS1 monta o script PowerShell que atualiza o PATH, entra em dir,
+// define as variáveis e roda o agente, pausando se sair com código diferente de 0.
+func scriptPS1(path, dir string, env map[string]string, agentArgv []string) string {
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var lines []string
+	if path != "" {
+		lines = append(lines, "$env:PATH = "+quotePS(path))
+	}
+	lines = append(lines, "Set-Location -LiteralPath "+quotePS(dir))
+	for _, k := range keys {
+		lines = append(lines, "$env:"+k+" = "+quotePS(env[k]))
+	}
+	if len(agentArgv) > 0 {
+		parts := make([]string, 0, len(agentArgv))
+		for _, a := range agentArgv {
+			parts = append(parts, quotePS(a))
+		}
+		lines = append(lines, "& "+strings.Join(parts, " "))
+	}
+	lines = append(lines, `if ($LASTEXITCODE -ne 0) { Write-Host "NobreAI Cockpit: o agente saiu com código $LASTEXITCODE (Enter fecha)"; Read-Host | Out-Null }`)
+	return strings.Join(lines, "\r\n")
+}
+
 // quote protege s para o shell com aspas simples.
 func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
@@ -182,6 +232,12 @@ func resolveBinaryEnv(goos string, wsl bool, name string) (string, error) {
 			p, err = exec.LookPath("osascript")
 		case goos == "linux" && wsl:
 			p, err = exec.LookPath("wt.exe")
+		case goos == "windows":
+			for _, cand := range []string{"wt.exe", "pwsh.exe", "powershell.exe", "cmd.exe"} {
+				if p, err = exec.LookPath(cand); err == nil {
+					break
+				}
+			}
 		}
 	}
 	if err != nil {
@@ -193,21 +249,33 @@ func resolveBinaryEnv(goos string, wsl bool, name string) (string, error) {
 	return p, nil
 }
 
-// PathWithDir põe dir no começo de path (lista separada por ":"), se ainda
-// não estiver nela.
+// PathWithDir põe dir no começo de path (lista separada por ":" no Unix ou ";"
+// no Windows), se ainda não estiver nela.
 func PathWithDir(path, dir string) string {
+	return pathWithDirOn(runtime.GOOS, path, dir)
+}
+
+func pathWithDirOn(goos, path, dir string) string {
 	if dir == "" {
 		return path
 	}
 	if path == "" {
 		return dir
 	}
-	for _, d := range strings.Split(path, ":") {
-		if d == dir {
+	sep := ":"
+	if goos == "windows" {
+		sep = ";"
+	}
+	for _, d := range strings.Split(path, sep) {
+		if goos == "windows" {
+			if strings.EqualFold(strings.TrimRight(d, `\/`), strings.TrimRight(dir, `\/`)) {
+				return path
+			}
+		} else if d == dir {
 			return path
 		}
 	}
-	return dir + ":" + path
+	return dir + sep + path
 }
 
 // Script monta o comando de shell que roda o agente: exporta path (se não
@@ -255,10 +323,15 @@ func appleScriptString(s string) string {
 // gnome-terminal reaproveitam uma instância aberta via DBus e descartam o
 // cwd e o env de quem chamou.
 func TerminalArgvWith(resolve Resolver, terminalCmd []string, path, dir string, env map[string]string, agentArgv []string) []string {
+	return terminalArgvOn(runtime.GOOS, resolve, terminalCmd, path, dir, env, agentArgv)
+}
+
+func terminalArgvOn(goos string, resolve Resolver, terminalCmd []string, path, dir string, env map[string]string, agentArgv []string) []string {
 	script := Script(path, dir, env, agentArgv)
 	if len(terminalCmd) > 0 {
 		if bin, err := resolve(terminalCmd[0]); err == nil {
-			base := filepath.Base(bin)
+			base := baseNameAny(bin)
+			low := strings.ToLower(base)
 			switch {
 			case base == "terminator":
 				// O terminator roda a string com $SHELL -c; o sh -c explícito
@@ -275,7 +348,29 @@ func TerminalArgvWith(resolve Resolver, terminalCmd []string, path, dir string, 
 				return []string{bin, "--", "/bin/sh", "-c", script}
 			case base == "konsole", base == "xterm", base == "alacritty", base == "kitty":
 				return []string{bin, "-e", "/bin/sh", "-c", script}
-			case strings.EqualFold(base, "wt.exe"):
+			case low == "wt.exe" && goos == "windows":
+				ps := scriptPS1(path, dir, env, agentArgv)
+				shell := "powershell.exe"
+				if _, err := resolve("pwsh.exe"); err == nil {
+					shell = "pwsh.exe"
+				}
+				if f, err := writeScriptPS1(ps); err == nil {
+					return []string{bin, "-w", "0", "nt", "--", shell, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", f}
+				}
+				return []string{bin, "-w", "0", "nt", "--", shell, "-NoLogo", "-NoProfile", "-Command", ps}
+			case low == "pwsh.exe", low == "powershell.exe":
+				ps := scriptPS1(path, dir, env, agentArgv)
+				if f, err := writeScriptPS1(ps); err == nil {
+					return []string{bin, "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", f}
+				}
+				return []string{bin, "-NoLogo", "-NoProfile", "-Command", ps}
+			case low == "cmd.exe":
+				ps := scriptPS1(path, dir, env, agentArgv)
+				if f, err := writeScriptPS1(ps); err == nil {
+					return []string{bin, "/c", "powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", f}
+				}
+				return []string{bin, "/c", "powershell.exe", "-NoLogo", "-NoProfile", "-Command", ps}
+			case low == "wt.exe":
 				// WSL2 via interop: abre nova aba no Windows Terminal rodando
 				// /bin/sh dentro da distro atual. O script vai num arquivo
 				// temporário para evitar problemas de escape do wt.exe/wsl.exe.
@@ -306,4 +401,12 @@ func TerminalArgvWith(resolve Resolver, terminalCmd []string, path, dir string, 
 		}
 	}
 	return append(append([]string{}, terminalCmd...), script)
+}
+
+func baseNameAny(p string) string {
+	p = strings.TrimRight(p, `/\`)
+	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
+		return p[i+1:]
+	}
+	return p
 }
