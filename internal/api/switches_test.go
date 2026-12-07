@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -521,9 +522,13 @@ func TestSweepSwitches(t *testing.T) {
 		{"ativa há 30 s", 30 * time.Second, true, nil, accounts.SwitchPending},
 		{"cancelada", 61 * time.Second, true, func(e *switchEnv) { e.s.deps.Switches.Cancel("s1") }, accounts.SwitchCancelled},
 		{"terminal do sistema", 61 * time.Second, false, nil, accounts.SwitchPending},
-		{"sessão encerrada", 61 * time.Second, true, func(e *switchEnv) {
+		{"sessão encerrada sai do livro", 61 * time.Second, true, func(e *switchEnv) {
 			_ = e.st.EndSession("s1", "exit", e.now)
-		}, accounts.SwitchPending},
+		}, ""},
+		{"cancelada de sessão encerrada sai do livro", 61 * time.Second, false, func(e *switchEnv) {
+			e.s.deps.Switches.Cancel("s1")
+			_ = e.st.EndSession("s1", "exit", e.now)
+		}, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -536,7 +541,13 @@ func TestSweepSwitches(t *testing.T) {
 				tc.prep(e)
 			}
 			e.s.sweepSwitches(e.now.Add(tc.idle))
-			sw, _ := e.s.deps.Switches.Get("s1")
+			sw, ok := e.s.deps.Switches.Get("s1")
+			if tc.want == "" {
+				if ok {
+					t.Fatalf("troca de sessão encerrada ficou: %+v", sw)
+				}
+				return
+			}
 			if sw.State != tc.want {
 				t.Fatalf("estado %s, quer %s", sw.State, tc.want)
 			}
@@ -681,4 +692,100 @@ func TestSwitchReabrirSemContaDisponivel(t *testing.T) {
 	if sw, _ := e.s.deps.Switches.Get("s1"); sw.State != accounts.SwitchFailed {
 		t.Fatalf("troca: %+v", sw)
 	}
+}
+
+// A janela da conta de origem venceu entre a oferta e a execução: o mapa volta
+// a entregá-la, então a troca falha sem mexer em nada.
+func TestSwitchOrigemVoltouAoLimiteNaoTroca(t *testing.T) {
+	e := newExecEnv(t, false)
+	e.offer(t) // leitura de 92% da bravonix vence em 1 h
+	e.now = e.now.Add(2 * time.Hour)
+	rec := e.post(t, "/api/account-switches/s1/reopen", nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "A conta bravonix voltou a ficar abaixo do limite") {
+		t.Fatalf("reabrir: %d %s", rec.Code, rec.Body)
+	}
+	if s, _ := e.st.GetSession("s1"); s.CardID == nil {
+		t.Fatal("desligou o card")
+	}
+	if n := e.notes(t); len(n) != 0 {
+		t.Fatalf("gravou nota: %q", n)
+	}
+}
+
+// Ordem real: a troca termina, o card já tem a sessão nova e só então a
+// antiga encerra (gancho ou reconciliação). O card fica com a sessão nova.
+func TestSwitchFimDaSessaoAntigaDepoisDaTroca(t *testing.T) {
+	for _, path := range []string{"gancho", "reconcile"} {
+		t.Run(path, func(t *testing.T) {
+			e := newExecEnv(t, true)
+			e.offer(t)
+			if got := e.run(t); got.State != accounts.SwitchDone {
+				t.Fatalf("troca: %+v", got)
+			}
+			if err := e.st.StartSession(domain.Session{ID: "s3", Agent: "claude", PID: os.Getpid(),
+				StartedAt: e.now, LastEventAt: e.now}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.st.AttachSession("s3", e.cardKey, false); err != nil {
+				t.Fatal(err)
+			}
+			switch path {
+			case "gancho":
+				e.s.deps.Switches.SessionEnded("s1")
+				if err := board.FinishSession(e.st, "s1", "encerrada pelo agente", e.now); err != nil {
+					t.Fatal(err)
+				}
+			case "reconcile":
+				set, _ := e.st.GetSettings()
+				set.GraceMin = 0
+				// só o processo da sessão nova existe
+				live := board.Liveness{ProcRoot: fakeProcRoot(t, os.Getpid())}
+				for _, at := range []time.Time{e.now, e.now.Add(time.Second)} {
+					if _, err := board.Reconcile(e.st, live, at, set); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if s, _ := e.st.GetSession("s1"); s.Live() {
+				t.Fatal("a sessão antiga deveria ter terminado")
+			}
+			if c, _ := e.st.GetCardByID(e.cardID); c.Column != domain.EmAndamento {
+				t.Fatalf("coluna %s", c.Column)
+			}
+			e.s.sweepSwitches(e.now)
+			if cur, ok := e.s.deps.Switches.Get("s1"); !ok || cur.State != accounts.SwitchDone {
+				t.Fatalf("a troca sumiu: %+v %v", cur, ok)
+			}
+		})
+	}
+}
+
+func fakeProcRoot(t *testing.T, pids ...int) string {
+	t.Helper()
+	root := t.TempDir()
+	for _, pid := range pids {
+		if err := os.MkdirAll(filepath.Join(root, strconv.Itoa(pid)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// New registra o executor no livro e o verificador varre as trocas paradas.
+func TestSwitchNewLigaExecutorEVarredura(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	book := accounts.NewSwitchBook()
+	New(e.st, Deps{Now: func() time.Time { return e.now.Add(2 * time.Minute) }, Hub: e.s.hub, Home: e.s.deps.Home,
+		Switches: book, RotationTick: 10 * time.Millisecond})
+	book.Offer(accounts.Switch{SessionID: "s1", From: "bravonix", To: "nobretech", Window: "five_hour", Pct: 92, Platform: true})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		// sem terminal nem agente a troca falha, mas foi o executor de New que rodou
+		if sw, _ := book.Get("s1"); sw.State == accounts.SwitchFailed {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	sw, _ := book.Get("s1")
+	t.Fatalf("a varredura não executou a troca: %+v", sw)
 }

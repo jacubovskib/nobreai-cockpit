@@ -12,6 +12,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
 const (
@@ -237,9 +238,9 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool) (string, int, 
 	}
 	s.recheckRotation()
 	s.RefreshAccountMap()
-	to, ok := s.switchTarget(*sess.ProjectID, sw.From)
-	if !ok {
-		return "", http.StatusConflict, msgNoSwitchAccount
+	to, msg := s.switchTarget(*sess.ProjectID, sw.From)
+	if msg != "" {
+		return "", http.StatusConflict, msg
 	}
 	oldTerm := ""
 	if closeOld && s.deps.Terminals != nil && sess.PID > 0 {
@@ -311,15 +312,18 @@ func (s *server) needsAutoWhereStopped(sess domain.Session, c domain.Card) bool 
 }
 
 // switchTarget é a conta para onde a sessão do projeto sai de from, calculada
-// agora (a reserva pode ter chegado ao limite desde a oferta).
-func (s *server) switchTarget(projectID int64, from string) (string, bool) {
+// agora (a reserva pode ter chegado ao limite desde a oferta). Também confere
+// que o contas.map entrega essa conta: se from voltou a ser a ativa (a janela
+// dela venceu), o terminal novo abriria nela e a troca não faz mais sentido.
+// msg != "" explica por que não há destino.
+func (s *server) switchTarget(projectID int64, from string) (to, msg string) {
 	set, err := s.st.GetSettings()
 	if err != nil {
-		return "", false
+		return "", "erro interno: " + err.Error()
 	}
 	ps, err := s.st.ListProjects()
 	if err != nil {
-		return "", false
+		return "", "erro interno: " + err.Error()
 	}
 	byID := map[int64]accounts.ProjectRef{}
 	for _, r := range s.projectAccountRefs(ps) {
@@ -327,27 +331,46 @@ func (s *server) switchTarget(projectID int64, from string) (string, bool) {
 	}
 	list := accounts.CompanyAccountsOf(projectID, byID)
 	reg, _ := s.loadRegistry()
-	return accounts.Next(list, from, s.companyUsage(list), s.loginFunc(reg), set.AccountSwitchPct, s.now())
+	usage, loggedIn, now := s.companyUsage(list), s.loginFunc(reg), s.now()
+	if accounts.Active(list, usage, loggedIn, set.AccountSwitchPct, now) == from &&
+		loggedIn(from) && accounts.Available(usage[from], set.AccountSwitchPct, now) {
+		return "", fmt.Sprintf("A conta %s voltou a ficar abaixo do limite; a troca não é mais necessária.", from)
+	}
+	to, ok := accounts.Next(list, from, usage, loggedIn, set.AccountSwitchPct, now)
+	if !ok {
+		return "", msgNoSwitchAccount
+	}
+	return to, ""
 }
 
 // sweepSwitches dispara as trocas da plataforma pendentes ou seguradas cuja
 // sessão está parada (sem eventos há switchIdle): sem turno, o fim de turno
-// nunca chegaria. Sessão encerrada fica de fora (o fim dela limpa a troca);
-// troca de terminal do sistema espera o usuário reabrir.
+// nunca chegaria. Troca de terminal do sistema espera o usuário reabrir.
+// Também limpa as trocas ainda não iniciadas de sessões encerradas: o fim pela
+// reconciliação (processo morto, sem gancho) não passa pelo livro.
 func (s *server) sweepSwitches(now time.Time) {
 	if s.deps.Switches == nil {
 		return
 	}
+	dropped := false
 	for _, sw := range s.deps.Switches.List() {
-		if !sw.Platform || (sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld) {
+		if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld && sw.State != accounts.SwitchCancelled {
 			continue
 		}
 		sess, err := s.st.GetSession(sw.SessionID)
-		if err != nil || !sess.Live() {
+		if errors.Is(err, store.ErrNotFound) || (err == nil && sess.EndedAt != nil) {
+			s.deps.Switches.SessionEnded(sw.SessionID)
+			dropped = true
+			continue
+		}
+		if err != nil || !sess.Live() || !sw.Platform || sw.State == accounts.SwitchCancelled {
 			continue
 		}
 		if now.Sub(sess.LastEventAt) >= switchIdle {
 			s.deps.Switches.Start(sw.SessionID)
 		}
+	}
+	if dropped {
+		s.publish("switches")
 	}
 }
