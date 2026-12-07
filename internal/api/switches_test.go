@@ -1378,3 +1378,55 @@ func TestSwitchComLimiteDeTerminaisCheio(t *testing.T) {
 		t.Fatalf("lista: %+v", l)
 	}
 }
+
+// refusedOrCancelled põe s1 no livro recusada ou cancelada, na janela dada,
+// sem gravar leitura nenhuma.
+func refusedOrCancelled(e *switchEnv, state accounts.SwitchState, window string) {
+	e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+		Window: window, Pct: 92, Platform: true})
+	if state == accounts.SwitchCancelled {
+		e.s.deps.Switches.Cancel("s1")
+		return
+	}
+	e.s.deps.Switches.Claim("s1")
+	e.s.deps.Switches.Refuse("s1", msgNoSwitchAccount)
+}
+
+// Sem leitura da origem não é "abaixo do limite": a recusada e a cancelada só
+// saem com leitura abaixo do limite ou com o reset da janela da troca vencido.
+func TestSweepSwitchesSemLeituraNaoEAbaixoDoLimite(t *testing.T) {
+	for _, state := range []accounts.SwitchState{accounts.SwitchRefused, accounts.SwitchCancelled} {
+		t.Run(string(state)+" sem leitura fica", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			refusedOrCancelled(e, state, domain.PlanFiveHour)
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != state {
+				t.Fatalf("sem leitura da origem a troca saiu: %+v %v", sw, ok)
+			}
+		})
+		t.Run(string(state)+" com leitura abaixo sai", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			refusedOrCancelled(e, state, domain.PlanFiveHour)
+			e.reading(t, e.brav, 40, e.now.Add(time.Hour))
+			e.s.sweepSwitches(e.now.Add(time.Minute))
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("com a origem abaixo do limite a troca ficou: %+v", sw)
+			}
+		})
+		t.Run(string(state)+" reset vencido sai", func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			refusedOrCancelled(e, state, domain.PlanFiveHour)
+			e.reading(t, e.brav, 95, e.now.Add(time.Hour))
+			// A semanal segue vigente e acima do limite: só o reset da janela da troca conta.
+			week := e.now.Add(48 * time.Hour)
+			if _, err := e.st.RecordPlanLimits(domain.PlanReading{Agent: "claude", Account: e.brav, At: e.now,
+				SevenDay: &domain.PlanWindow{UsedPct: 95, ResetsAt: &week}}); err != nil {
+				t.Fatal(err)
+			}
+			e.s.sweepSwitches(e.now.Add(2 * time.Hour))
+			if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+				t.Fatalf("com o reset da janela da troca vencido a troca ficou: %+v", sw)
+			}
+		})
+	}
+}

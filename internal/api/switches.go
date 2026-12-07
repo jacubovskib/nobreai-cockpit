@@ -528,18 +528,17 @@ func (s *server) switchTarget(projectID int64, from string) (to, msg string, moo
 // vem) ou a troca forçada. Troca de terminal do sistema espera o usuário reabrir.
 // Também limpa as trocas ainda não iniciadas ou recusadas de sessões
 // encerradas (o fim pela reconciliação, processo morto sem gancho, não passa
-// pelo livro) e as recusadas e canceladas cuja conta de origem voltou abaixo
-// do limite (nada a fazer; a cancelada valia só pela janela).
+// pelo livro) e as recusadas e canceladas que não têm mais o que fazer (a
+// cancelada valia só pela janela): ver switchSettled.
 func (s *server) sweepSwitches(now time.Time) {
 	if s.deps.Switches == nil {
 		return
 	}
+	set, setErr := s.st.GetSettings()
 	dropped := false
 	for _, sw := range s.deps.Switches.List() {
 		if sw.State == accounts.SwitchRefused || sw.State == accounts.SwitchCancelled {
-			// Com a troca desligada (0) nada fica abaixo do limite: não sai.
-			if set, err := s.st.GetSettings(); err == nil &&
-				s.accountPct(sw.From, now) < float64(set.AccountSwitchPct) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
+			if setErr == nil && s.switchSettled(sw, set.AccountSwitchPct, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
 				dropped = true
 				continue
 			}
@@ -573,4 +572,17 @@ func (s *server) sweepSwitches(now time.Time) {
 	if dropped {
 		s.publish("switches")
 	}
+}
+
+// switchSettled diz se a troca recusada ou cancelada não tem mais o que fazer:
+// a conta de origem tem leitura e ela está abaixo do limite; ou a janela da
+// troca já reiniciou. Sem leitura da origem não é "abaixo do limite": a troca
+// fica até chegar leitura ou o reset. Com a troca desligada (0) nada fica
+// abaixo do limite: não sai.
+func (s *server) switchSettled(sw accounts.Switch, threshold int, now time.Time) bool {
+	if threshold == 0 {
+		return false
+	}
+	u, ok := s.accountUsage(sw.From, now)
+	return (ok && u.UsedPct(now) < float64(threshold)) || u.WindowReset(sw.Window, now)
 }

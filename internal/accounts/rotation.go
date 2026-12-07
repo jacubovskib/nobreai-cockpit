@@ -12,12 +12,17 @@ import (
 // Usage são as últimas leituras de uma conta: chave "five_hour"/"seven_day".
 type Usage map[string]domain.PlanWindowState
 
+// expired: a janela já reiniciou (ResetsAt <= now); sem ResetsAt não vence.
+func expired(w domain.PlanWindowState, now time.Time) bool {
+	return w.ResetsAt != nil && !w.ResetsAt.After(now)
+}
+
 // UsedPct é o maior uso entre as janelas não vencidas (vencida = ResetsAt <= now);
 // sem leitura = 0.
 func (u Usage) UsedPct(now time.Time) float64 {
 	var maior float64
 	for _, w := range u {
-		if w.ResetsAt != nil && !w.ResetsAt.After(now) {
+		if expired(w, now) {
 			continue
 		}
 		if w.UsedPct > maior {
@@ -25,6 +30,24 @@ func (u Usage) UsedPct(now time.Time) float64 {
 		}
 	}
 	return maior
+}
+
+// HasReading diz se há leitura: alguma janela não vencida. Sem leitura o
+// UsedPct é 0, mas não quer dizer que a conta está abaixo do limite.
+func (u Usage) HasReading(now time.Time) bool {
+	for _, w := range u {
+		if !expired(w, now) {
+			return true
+		}
+	}
+	return false
+}
+
+// WindowReset diz se a janela ("five_hour"/"seven_day") já reiniciou: tem
+// leitura com ResetsAt <= now. Sem leitura ou sem ResetsAt = false.
+func (u Usage) WindowReset(window string, now time.Time) bool {
+	w, ok := u[window]
+	return ok && expired(w, now)
 }
 
 // Available: uso < threshold.

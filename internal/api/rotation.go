@@ -27,7 +27,7 @@ func (s *server) loginFunc(reg accounts.Registry) func(name string) bool {
 }
 
 // companyUsage devolve as últimas leituras de cada conta da lista (conta fora
-// do cadastro ou sem leitura fica sem entrada).
+// do cadastro fica sem entrada; sem leitura, com o mapa vazio).
 func (s *server) companyUsage(list []string) map[string]accounts.Usage {
 	reg, _ := s.loadRegistry()
 	out := make(map[string]accounts.Usage, len(list))
@@ -45,10 +45,18 @@ func (s *server) companyUsage(list []string) map[string]accounts.Usage {
 	return out
 }
 
+// accountUsage é a última leitura da conta pelo nome e se há leitura (alguma
+// janela não vencida); fora do cadastro = sem leitura.
+func (s *server) accountUsage(name string, now time.Time) (accounts.Usage, bool) {
+	u := s.companyUsage([]string{name})[name]
+	return u, u.HasReading(now)
+}
+
 // accountPct é o uso atual da conta pelo nome (maior janela não vencida); sem
 // leitura ou fora do cadastro = 0.
 func (s *server) accountPct(name string, now time.Time) float64 {
-	return s.companyUsage([]string{name})[name].UsedPct(now)
+	u, _ := s.accountUsage(name, now)
+	return u.UsedPct(now)
 }
 
 // activeCompanyAccounts mapeia o id de cada empresa com contas do Claude para a

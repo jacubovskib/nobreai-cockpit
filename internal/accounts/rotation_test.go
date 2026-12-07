@@ -181,3 +181,42 @@ func TestLoggedIn(t *testing.T) {
 		t.Fatal("LoggedIn = true sem .credentials.json, quer false")
 	}
 }
+
+// Sem leitura (nenhuma janela vigente) não é o mesmo que 0%: a limpeza das
+// trocas precisa distinguir.
+func TestHasReading(t *testing.T) {
+	tests := []struct {
+		nome  string
+		usage Usage
+		want  bool
+	}{
+		{"sem leitura", nil, false},
+		{"mapa vazio", Usage{}, false},
+		{"só janela vencida", Usage{"five_hour": win(95, passado)}, false},
+		{"janela vigente", Usage{"five_hour": win(0, futuro)}, true},
+		{"sem reset conhecido conta", Usage{"seven_day": win(33, time.Time{})}, true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.nome, func(t *testing.T) {
+			if got := tc.usage.HasReading(rotNow); got != tc.want {
+				t.Fatalf("HasReading = %v, quer %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWindowReset(t *testing.T) {
+	u := Usage{"five_hour": win(95, passado), "seven_day": win(40, futuro)}
+	if !u.WindowReset("five_hour", rotNow) {
+		t.Fatal("five_hour com resets_at no passado deveria ter reiniciado")
+	}
+	if u.WindowReset("seven_day", rotNow) {
+		t.Fatal("seven_day com resets_at no futuro não reiniciou")
+	}
+	if (Usage{}).WindowReset("five_hour", rotNow) {
+		t.Fatal("sem leitura não há reset conhecido")
+	}
+	if (Usage{"five_hour": win(95, time.Time{})}).WindowReset("five_hour", rotNow) {
+		t.Fatal("sem resets_at não há reset conhecido")
+	}
+}
