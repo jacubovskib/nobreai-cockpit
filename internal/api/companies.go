@@ -27,7 +27,19 @@ func (s *server) listCompanies(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "")
 		return
 	}
-	writeJSON(w, http.StatusOK, nonNil(cs))
+	active := s.activeCompanyAccounts()
+	out := make([]companyView, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, companyView{Company: c, ActiveClaudeAccount: active[c.ID]})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// companyView é a empresa na listagem, com a conta do Claude ativa agora
+// (vazia/ausente quando a empresa não tem lista de contas).
+type companyView struct {
+	domain.Company
+	ActiveClaudeAccount string `json:"active_claude_account,omitempty"`
 }
 
 func validateAllowedProviders(ps []string) ([]string, string) {

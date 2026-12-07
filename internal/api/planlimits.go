@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -169,6 +170,8 @@ type accountPlanView struct {
 	FiveHour *domain.PlanWindowState       `json:"five_hour"`
 	SevenDay *domain.PlanWindowState       `json:"seven_day"`
 	History  map[string][]domain.PlanPoint `json:"history"`
+	// ActiveFor traz as empresas (ordem alfabética) para as quais esta conta é a ativa agora.
+	ActiveFor []string `json:"active_for,omitempty"`
 }
 
 type providerPlanView struct {
@@ -450,12 +453,14 @@ func (s *server) getPlanLimits(w http.ResponseWriter, r *http.Request) {
 	}
 	since := s.now().Add(-time.Duration(hours) * time.Hour)
 	entries := make([]accountPlanView, 0, len(specs))
+	activeFor := s.activeForByAccount()
 	for _, spec := range specs {
 		v, err := s.loadAccountPlan(spec, since)
 		if err != nil {
 			writeStoreError(w, err, "")
 			return
 		}
+		v.ActiveFor = activeFor[spec.Name]
 		entries = append(entries, v)
 	}
 	providers := []providerPlanView{}
@@ -564,4 +569,27 @@ func resetText(t *time.Time, weekday bool) string {
 		s = weekdaysPT[l.Weekday()] + " " + s
 	}
 	return " (reinicia " + s + ")"
+}
+
+// activeForByAccount inverte activeCompanyAccounts: conta -> nomes das empresas
+// (em ordem alfabética) para as quais ela é a ativa agora.
+func (s *server) activeForByAccount() map[string][]string {
+	out := map[string][]string{}
+	active := s.activeCompanyAccounts()
+	if len(active) == 0 {
+		return out
+	}
+	cs, err := s.st.ListCompanies()
+	if err != nil {
+		return out
+	}
+	for _, c := range cs {
+		if acc, ok := active[c.ID]; ok {
+			out[acc] = append(out[acc], c.Name)
+		}
+	}
+	for _, names := range out {
+		slices.Sort(names)
+	}
+	return out
 }

@@ -261,7 +261,8 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range reg.Accounts {
 		out = append(out, accountView{Name: a.Name, ConfigDir: a.ConfigDir, Projects: count[a.Name], Status: s.claudeStatus(a.ConfigDir, fresh)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": out, "projects": reg.Projects, "managed": reg.Managed()})
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": out, "projects": reg.Projects, "managed": reg.Managed(),
+		"active_by_company": s.activeCompanyAccounts()})
 }
 
 // expandDir resolve ~ e exige caminho absoluto.
