@@ -28,7 +28,7 @@ func TestTerminalAttachAndFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	env := newTermEnv(t, "/bin/sh")
+	env := newTermEnv(t, catBin(t))
 	resp, info := env.create(t, map[string]any{"dir": dir})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("create terminal status=%d", resp.StatusCode)

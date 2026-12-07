@@ -285,6 +285,9 @@ func TestCreateTerminalWithResumeSessionID(t *testing.T) {
 
 func writeFakeAgent(t *testing.T, script string) string {
 	t.Helper()
+	if fakeExes { // todos os usos imprimem os argumentos e o NOBRE_RESUME e esperam
+		return installFake(t, "", fakeSpec{Mode: "args"})
+	}
 	p := filepath.Join(t.TempDir(), "fake-agent")
 	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
