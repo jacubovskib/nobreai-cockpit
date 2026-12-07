@@ -13,9 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 )
 
 func main() {
@@ -46,12 +44,7 @@ func main() {
 // run roda cmd por /bin/sh -c (Unix) ou cmd.exe /c (Windows), como o agente
 // roda hooks e comandos.
 func run(cmd string, stdin []byte) {
-	var c *exec.Cmd
-	if runtime.GOOS == "windows" {
-		c = exec.Command("cmd.exe", "/c", cmd)
-	} else {
-		c = exec.Command("/bin/sh", "-c", cmd)
-	}
+	c := shellCommand(cmd)
 	if stdin != nil {
 		c.Stdin = bytes.NewReader(stdin)
 	}
