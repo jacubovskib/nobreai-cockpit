@@ -251,3 +251,11 @@ terminal da plataforma no mesmo card. Nada é fechado automaticamente
 - Layout da faixa de aviso e do alerta, dentro do padrão visual existente.
 - Como a grade troca o terminal antigo pelo novo (evento do servidor
   ligando os dois ids).
+
+## Adendo 1 (2026-12-07, aprovado pelo usuário: "pode seguir com tudo")
+
+1. **Troca recusada fica visível.** Falha antes de qualquer efeito (sem conta disponível, card aberto em outra sessão, limite de terminais, Continuar recusado) deixa a troca no estado `refused` com o motivo em `error`. A faixa continua, mostra o motivo e oferece **Tentar de novo** e **Dispensar**. Exceção: a conta de origem voltou abaixo do limite → a troca sai sem aviso (nada a fazer). Uma `refused` também some sozinha quando a origem volta abaixo do limite. Nova leitura acima do limite numa sessão com `refused` não duplica a troca.
+2. **Esc fecha o turno** nos terminais da plataforma: um Esc sozinho (byte `0x1b` isolado na escrita, não sequência de seta) num terminal com sessão do Claude e turno aberto marca o turno como interrompido (evento) e o fecha; a regra de "60 s parada sem turno aberto" passa a valer. Terminal do sistema não é observável (e não troca sozinho).
+3. **Sem corrida na grade.** Na troca, o terminal antigo é só encerrado (continua na lista como encerrado) até o novo existir; só então é removido da lista.
+4. **Conta visível.** Cada terminal da plataforma guarda e mostra a conta do Claude com que abriu ("Conta: nobretech") no cabeçalho do tile e do painel. Empresas, Contas do Claude e Limites marcam a conta **ativa agora** de cada empresa.
+5. **Cancelar no alerta do topo.** O alerta `account_switch` ganha **Cancelar troca** (plataforma) ou **Reabrir na plataforma** (sistema).
