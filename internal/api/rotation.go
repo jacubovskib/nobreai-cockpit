@@ -2,6 +2,7 @@ package api
 
 import (
 	"maps"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 )
@@ -42,6 +43,12 @@ func (s *server) companyUsage(list []string) map[string]accounts.Usage {
 		out[name] = accounts.Usage(m)
 	}
 	return out
+}
+
+// accountPct é o uso atual da conta pelo nome (maior janela não vencida); sem
+// leitura ou fora do cadastro = 0.
+func (s *server) accountPct(name string, now time.Time) float64 {
+	return s.companyUsage([]string{name})[name].UsedPct(now)
 }
 
 // activeCompanyAccounts mapeia o id de cada empresa com contas do Claude para a

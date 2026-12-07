@@ -18,6 +18,10 @@ const (
 	SwitchRunning   SwitchState = "running"
 	SwitchDone      SwitchState = "done"
 	SwitchFailed    SwitchState = "failed"
+	// SwitchRefused: a troca falhou antes de qualquer efeito (sem conta, card
+	// aberto em outra sessão, limite de terminais, Continuar recusado); fica
+	// visível com o motivo em Error até Tentar de novo ou Dispensar.
+	SwitchRefused SwitchState = "refused"
 )
 
 // Switch descreve a troca de conta de uma sessão.
@@ -55,16 +59,18 @@ func (b *SwitchBook) SetExecutor(f func(Switch)) {
 	b.mu.Unlock()
 }
 
-// Offer cria a troca da sessão. Se já existe: pending/held/running/done → false;
-// cancelled com sw.Pct >= 100 → volta a pending com Forced=true.
+// Offer cria a troca da sessão. Se já existe: pending/held/running/done/failed
+// → false; cancelled ou refused com sw.Pct >= 100 → volta a pending com
+// Forced=true (e sem o motivo da recusa).
 func (b *SwitchBook) Offer(sw Switch) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur, ok := b.m[sw.SessionID]; ok {
-		if cur.State == SwitchCancelled && sw.Pct >= 100 {
+		if (cur.State == SwitchCancelled || cur.State == SwitchRefused) && sw.Pct >= 100 {
 			cur.State = SwitchPending
 			cur.Forced = true
 			cur.Pct = sw.Pct
+			cur.Error = ""
 			return true
 		}
 		return false
@@ -77,12 +83,12 @@ func (b *SwitchBook) Offer(sw Switch) bool {
 	return true
 }
 
-// Cancel cancela uma troca pending/held.
+// Cancel cancela uma troca pending/held/refused.
 func (b *SwitchBook) Cancel(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cur, ok := b.m[sessionID]
-	if !ok || (cur.State != SwitchPending && cur.State != SwitchHeld) {
+	if !ok || (cur.State != SwitchPending && cur.State != SwitchHeld && cur.State != SwitchRefused) {
 		return false
 	}
 	cur.State = SwitchCancelled
@@ -172,15 +178,63 @@ func (b *SwitchBook) SetTarget(sessionID, to, oldTerminalID string) {
 	}
 }
 
-// Drop tira do livro uma troca running que falhou antes de qualquer efeito
-// (nada gravado, card ainda ligado, terminal vivo): a sessão segue como
-// estava e uma nova oferta volta a valer. Outros estados não mudam.
+// Drop tira do livro, sem aviso, uma troca running que deixou de fazer sentido
+// antes de qualquer efeito (a conta de origem voltou abaixo do limite): a
+// sessão segue como estava e uma nova oferta volta a valer. As outras falhas
+// sem efeito usam Refuse. Outros estados não mudam.
 func (b *SwitchBook) Drop(sessionID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRunning {
 		delete(b.m, sessionID)
 	}
+}
+
+// Refuse marca recusada, com o motivo, uma troca running que falhou antes de
+// qualquer efeito: a sessão segue como estava e o terminal antigo não foi
+// fechado (sai OldTerminalID). Outros estados não mudam.
+func (b *SwitchBook) Refuse(sessionID, reason string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRunning {
+		cur.State = SwitchRefused
+		cur.Error = reason
+		cur.OldTerminalID = ""
+	}
+}
+
+// Retry devolve uma troca refused a pending, sem o motivo; da plataforma, já
+// a inicia (Start). false se não estava refused.
+func (b *SwitchBook) Retry(sessionID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[sessionID]
+	if !ok || cur.State != SwitchRefused {
+		return false
+	}
+	cur.State = SwitchPending
+	cur.Error = ""
+	if cur.Platform {
+		b.startLocked(sessionID)
+	}
+	return true
+}
+
+// Dismiss tira do livro uma troca refused, cancelled, failed ou done; false
+// nos outros estados (pending/held/running) ou sem troca.
+func (b *SwitchBook) Dismiss(sessionID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[sessionID]
+	if !ok {
+		return false
+	}
+	switch cur.State {
+	case SwitchRefused, SwitchCancelled, SwitchFailed, SwitchDone:
+		delete(b.m, sessionID)
+		return true
+	}
+	return false
 }
 
 // Finish encerra a troca: failed se errMsg != "", senão done.

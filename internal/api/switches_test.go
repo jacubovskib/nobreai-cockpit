@@ -342,13 +342,13 @@ func (e *execEnv) run(t *testing.T) accounts.Switch {
 	return e.waitFinal(t)
 }
 
-// waitFinal espera a troca terminar: done, failed ou fora do livro.
+// waitFinal espera a troca terminar: done, failed, refused ou fora do livro.
 func (e *execEnv) waitFinal(t *testing.T) accounts.Switch {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		sw, ok := e.s.deps.Switches.Get("s1")
-		if !ok || sw.State == accounts.SwitchDone || sw.State == accounts.SwitchFailed {
+		if !ok || sw.State == accounts.SwitchDone || sw.State == accounts.SwitchFailed || sw.State == accounts.SwitchRefused {
 			return sw // !ok: falhou antes de mexer e saiu do livro (State "")
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -568,14 +568,19 @@ func TestSwitchSemContaDisponivelNaoFechaTerminal(t *testing.T) {
 	ch, cancel := e.s.hub.Subscribe()
 	defer cancel()
 	got := e.run(t)
-	if got.State != "" {
-		t.Fatalf("falha sem efeito deveria sair do livro: %+v", got)
+	if got.State != accounts.SwitchRefused || got.Error != msgNoSwitchAccount || got.OldTerminalID != "" {
+		t.Fatalf("falha sem efeito deveria ficar recusada com o motivo: %+v", got)
 	}
 	if !drain(ch)["switches"] {
 		t.Fatal("não publicou switches")
 	}
-	if !e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", From: "bravonix", To: "nobretech", Window: "five_hour", Pct: 92, Platform: true}) {
-		t.Fatal("a sessão não aceita nova troca depois da falha sem efeito")
+	if e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", From: "bravonix", To: "nobretech", Window: "five_hour", Pct: 92, Platform: true}) {
+		t.Fatal("nova oferta duplicou a troca recusada")
+	}
+	want := "Troca de conta de " + e.cardKey + " recusada: " + msgNoSwitchAccount
+	if a := e.s.switchAlerts(); len(a) != 1 || a[0].Text != want || a[0].Kind != "account_switch" ||
+		a[0].CardKey != e.cardKey || a[0].Account != "bravonix" {
+		t.Fatalf("alertas: %+v", a)
 	}
 	if _, ok := e.mgr.Get(e.oldTerm); !ok {
 		t.Fatal("fechou o terminal sem ter para onde ir")
@@ -846,8 +851,8 @@ func TestSwitchReabrirSemContaDisponivel(t *testing.T) {
 	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Nenhuma outra conta do Claude disponível para trocar.") {
 		t.Fatalf("reabrir: %d %s", rec.Code, rec.Body)
 	}
-	if sw, ok := e.s.deps.Switches.Get("s1"); ok {
-		t.Fatalf("falha sem efeito deveria sair do livro: %+v", sw)
+	if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchRefused || sw.Error != msgNoSwitchAccount {
+		t.Fatalf("falha sem efeito deveria ficar recusada com o motivo: %+v %v", sw, ok)
 	}
 }
 
@@ -952,4 +957,183 @@ func TestSwitchNewLigaExecutorEVarredura(t *testing.T) {
 	}
 	sw, _ := book.Get("s1")
 	t.Fatalf("a varredura não executou a troca: %+v", sw)
+}
+
+// refuseNoAccount deixa a troca de s1 recusada por falta de conta: a reserva
+// nobretech chega ao limite depois da oferta.
+func (e *execEnv) refuseNoAccount(t *testing.T) {
+	t.Helper()
+	e.offer(t)
+	e.reading(t, e.nobre, 95, e.now.Add(time.Hour))
+	e.s.deps.Switches.SetExecutor(e.s.executeSwitch)
+	if !e.s.deps.Switches.Start("s1") {
+		t.Fatal("Start recusou")
+	}
+	if got := e.waitFinal(t); got.State != accounts.SwitchRefused {
+		t.Fatalf("troca: %+v", got)
+	}
+}
+
+// freeReserve devolve a nobretech para baixo do limite (leitura mais nova).
+func (e *execEnv) freeReserve(t *testing.T) {
+	t.Helper()
+	e.reading(t, e.nobre, 10, e.now.Add(90*time.Minute))
+}
+
+// RF 1: Tentar de novo com a mesma falha volta a recusada (sem duplicar nem
+// travar); com outra falha, o motivo é o novo.
+func TestSwitchTentarDeNovoFalhaDeNovo(t *testing.T) {
+	for _, platform := range []bool{true, false} {
+		t.Run(map[bool]string{true: "plataforma", false: "sistema"}[platform], func(t *testing.T) {
+			e := newExecEnv(t, platform)
+			e.refuseNoAccount(t)
+			retry := func(wantMsg string) {
+				t.Helper()
+				rec := e.post(t, "/api/account-switches/s1/retry", nil)
+				if platform {
+					if rec.Code != http.StatusNoContent {
+						t.Fatalf("retry: %d %s", rec.Code, rec.Body)
+					}
+				} else if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), wantMsg) {
+					t.Fatalf("retry: %d %s", rec.Code, rec.Body)
+				}
+				got := e.waitFinal(t)
+				if got.State != accounts.SwitchRefused || got.Error != wantMsg {
+					t.Fatalf("troca: %+v", got)
+				}
+				if l := e.list(t); len(l) != 1 {
+					t.Fatalf("trocas: %+v", l)
+				}
+			}
+			retry(msgNoSwitchAccount)
+			e.freeReserve(t)
+			// nova leitura acima do limite (já com destino) não duplica a recusada
+			e.send(t, e.brav, 93)
+			if l := e.list(t); len(l) != 1 || l[0].State != accounts.SwitchRefused || l[0].Error != msgNoSwitchAccount {
+				t.Fatalf("trocas: %+v", l)
+			}
+			if err := e.st.DetachSessionCard("s1"); err != nil {
+				t.Fatal(err)
+			}
+			retry("a sessão não tem mais card")
+			if _, ok := e.mgr.Get(e.oldTerm); platform && !ok {
+				t.Fatal("fechou o terminal")
+			}
+		})
+	}
+}
+
+func TestSwitchTentarDeNovoExecuta(t *testing.T) {
+	t.Run("plataforma", func(t *testing.T) {
+		e := newExecEnv(t, true)
+		e.refuseNoAccount(t)
+		e.freeReserve(t)
+		if rec := e.post(t, "/api/account-switches/s1/retry", nil); rec.Code != http.StatusNoContent {
+			t.Fatalf("retry: %d %s", rec.Code, rec.Body)
+		}
+		got := e.waitFinal(t)
+		if got.State != accounts.SwitchDone || got.Error != "" || got.NewTerminalID == "" || got.OldTerminalID != e.oldTerm {
+			t.Fatalf("troca: %+v", got)
+		}
+		if _, ok := e.mgr.Get(e.oldTerm); ok {
+			t.Fatal("o terminal antigo não foi fechado")
+		}
+		if seen := e.envSeen(t); seen != e.nobre+"|"+e.cardKey {
+			t.Fatalf("o claude reaberto viu %q", seen)
+		}
+	})
+	t.Run("sistema", func(t *testing.T) {
+		e := newExecEnv(t, false)
+		e.refuseNoAccount(t)
+		e.freeReserve(t)
+		rec := e.post(t, "/api/account-switches/s1/retry", nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("retry: %d %s", rec.Code, rec.Body)
+		}
+		var out struct {
+			TerminalID string `json:"terminal_id"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		got, _ := e.s.deps.Switches.Get("s1")
+		if out.TerminalID == "" || got.State != accounts.SwitchDone || got.NewTerminalID != out.TerminalID {
+			t.Fatalf("resposta %s troca %+v", rec.Body, got)
+		}
+		if seen := e.envSeen(t); seen != e.nobre+"|"+e.cardKey {
+			t.Fatalf("o claude reaberto viu %q", seen)
+		}
+	})
+}
+
+func TestSwitchTentarDeNovoEstadoInvalido(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	if rec := e.post(t, "/api/account-switches/s1/retry", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("sem troca: %d %s", rec.Code, rec.Body)
+	}
+	e.send(t, e.brav, 91)
+	if rec := e.post(t, "/api/account-switches/s1/retry", nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), switchBusyMsg(accounts.SwitchPending)) {
+		t.Fatalf("pendente: %d %s", rec.Code, rec.Body)
+	}
+	e.s.deps.Switches.Claim("s1")
+	e.s.deps.Switches.Finish("s1", "t9", "")
+	if rec := e.post(t, "/api/account-switches/s1/retry", nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "a troca já terminou") {
+		t.Fatalf("concluída: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSwitchDispensar(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	if rec := e.post(t, "/api/account-switches/s1/dismiss", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("sem troca: %d %s", rec.Code, rec.Body)
+	}
+	e.send(t, e.brav, 91)
+	if rec := e.post(t, "/api/account-switches/s1/dismiss", nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), switchBusyMsg(accounts.SwitchPending)) {
+		t.Fatalf("pendente: %d %s", rec.Code, rec.Body)
+	}
+	e.s.deps.Switches.Claim("s1")
+	if rec := e.post(t, "/api/account-switches/s1/dismiss", nil); rec.Code != http.StatusConflict ||
+		!strings.Contains(rec.Body.String(), "a troca já começou") {
+		t.Fatalf("running: %d %s", rec.Code, rec.Body)
+	}
+	e.s.deps.Switches.Refuse("s1", msgNoSwitchAccount)
+	ch, cancel := e.s.hub.Subscribe()
+	defer cancel()
+	if rec := e.post(t, "/api/account-switches/s1/dismiss", nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("recusada: %d %s", rec.Code, rec.Body)
+	}
+	if got := e.list(t); len(got) != 0 {
+		t.Fatalf("trocas: %+v", got)
+	}
+	if !drain(ch)["switches"] {
+		t.Fatal("não publicou switches")
+	}
+	if a := e.s.switchAlerts(); len(a) != 0 {
+		t.Fatalf("alertas: %+v", a)
+	}
+}
+
+// A recusada some sozinha quando a conta de origem volta abaixo do limite.
+func TestSweepSwitchesLimpaRecusada(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	e.reading(t, e.brav, 92, e.now.Add(time.Hour))
+	e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+		Window: "five_hour", Pct: 92, Platform: true})
+	e.s.deps.Switches.Claim("s1")
+	e.s.deps.Switches.Refuse("s1", msgNoSwitchAccount)
+	e.s.sweepSwitches(e.now.Add(time.Minute))
+	if sw, ok := e.s.deps.Switches.Get("s1"); !ok || sw.State != accounts.SwitchRefused {
+		t.Fatalf("origem ainda no limite: %+v %v", sw, ok)
+	}
+	e.reading(t, e.brav, 50, e.now.Add(2*time.Hour))
+	ch, cancel := e.s.hub.Subscribe()
+	defer cancel()
+	e.s.sweepSwitches(e.now.Add(time.Minute))
+	if sw, ok := e.s.deps.Switches.Get("s1"); ok {
+		t.Fatalf("recusada com a origem abaixo do limite ficou: %+v", sw)
+	}
+	if !drain(ch)["switches"] {
+		t.Fatal("não publicou switches")
+	}
 }

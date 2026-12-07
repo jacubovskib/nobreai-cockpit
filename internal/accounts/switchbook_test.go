@@ -276,3 +276,132 @@ func TestSwitchBookDrop(t *testing.T) {
 		t.Fatalf("drop de concluída mexeu: %+v %v", sw, ok)
 	}
 }
+
+// Refuse só vale para running: a troca fica visível com o motivo, sem o
+// terminal antigo (nada foi fechado).
+func TestSwitchBookRefuse(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	b.Refuse("s1", "sem conta") // pending: fica
+	if sw, _ := b.Get("s1"); sw.State != SwitchPending || sw.Error != "" {
+		t.Fatalf("refuse de pendente mexeu: %+v", sw)
+	}
+	b.Claim("s1")
+	b.SetTarget("s1", "nobretech", "t1")
+	b.Refuse("s1", "sem conta")
+	sw, ok := b.Get("s1")
+	if !ok || sw.State != SwitchRefused || sw.Error != "sem conta" || sw.OldTerminalID != "" {
+		t.Fatalf("recusada: %+v %v", sw, ok)
+	}
+	b.Refuse("nada", "x") // sem troca: sem pânico
+}
+
+// Offer numa recusada não duplica; em 100% volta a pendente forçada, como a cancelada.
+func TestSwitchBookOfferRefused(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	b.Claim("s1")
+	b.Refuse("s1", "sem conta")
+	if b.Offer(newSw("s1")) {
+		t.Fatal("oferta repetida não deveria valer")
+	}
+	if sw, _ := b.Get("s1"); sw.State != SwitchRefused || sw.Error != "sem conta" {
+		t.Fatalf("mudou: %+v", sw)
+	}
+	re := newSw("s1")
+	re.Pct = 100
+	if !b.Offer(re) {
+		t.Fatal("100 deve reabrir")
+	}
+	if sw, _ := b.Get("s1"); sw.State != SwitchPending || !sw.Forced || sw.Error != "" || sw.Pct != 100 {
+		t.Fatalf("esperava pendente forçada: %+v", sw)
+	}
+}
+
+func TestSwitchBookCancelRefused(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	b.Claim("s1")
+	b.Refuse("s1", "sem conta")
+	if !b.Cancel("s1") {
+		t.Fatal("cancel de recusada deveria valer")
+	}
+	if sw, _ := b.Get("s1"); sw.State != SwitchCancelled {
+		t.Fatalf("estado %s", sw.State)
+	}
+}
+
+func TestSwitchBookRetry(t *testing.T) {
+	b := NewSwitchBook()
+	ran := make(chan Switch, 2)
+	b.SetExecutor(func(sw Switch) { ran <- sw })
+	if b.Retry("nada") {
+		t.Fatal("retry sem troca")
+	}
+	sys := newSw("sys")
+	sys.Platform = false
+	b.Offer(sys)
+	if b.Retry("sys") {
+		t.Fatal("retry de pendente deveria ser false")
+	}
+	b.Claim("sys")
+	b.Refuse("sys", "sem conta")
+	if !b.Retry("sys") {
+		t.Fatal("retry de recusada do sistema recusou")
+	}
+	if sw, _ := b.Get("sys"); sw.State != SwitchPending || sw.Error != "" {
+		t.Fatalf("sistema: %+v", sw)
+	}
+	b.Offer(newSw("plat"))
+	b.Claim("plat")
+	b.Refuse("plat", "sem conta")
+	if !b.Retry("plat") {
+		t.Fatal("retry de recusada da plataforma recusou")
+	}
+	if sw, _ := b.Get("plat"); sw.State != SwitchRunning || sw.Error != "" {
+		t.Fatalf("plataforma: %+v", sw)
+	}
+	select {
+	case sw := <-ran:
+		if sw.SessionID != "plat" {
+			t.Fatalf("executor rodou %s", sw.SessionID)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("executor não rodou")
+	}
+	select {
+	case sw := <-ran:
+		t.Fatalf("executor rodou de novo: %+v", sw)
+	default:
+	}
+}
+
+func TestSwitchBookDismiss(t *testing.T) {
+	b := NewSwitchBook()
+	if b.Dismiss("nada") {
+		t.Fatal("dismiss sem troca")
+	}
+	b.Offer(newSw("s1"))
+	if b.Dismiss("s1") {
+		t.Fatal("dismiss de pendente deveria ser false")
+	}
+	b.Claim("s1")
+	if b.Dismiss("s1") {
+		t.Fatal("dismiss de running deveria ser false")
+	}
+	for name, end := range map[string]func(id string){
+		"recusada":  func(id string) { b.Claim(id); b.Refuse(id, "x") },
+		"cancelada": func(id string) { b.Cancel(id) },
+		"falhou":    func(id string) { b.Claim(id); b.Finish(id, "", "falhou") },
+		"concluída": func(id string) { b.Claim(id); b.Finish(id, "t9", "") },
+	} {
+		b.Offer(newSw(name))
+		end(name)
+		if !b.Dismiss(name) {
+			t.Fatalf("dismiss de %s recusou", name)
+		}
+		if _, ok := b.Get(name); ok {
+			t.Fatalf("%s ficou no livro", name)
+		}
+	}
+}
