@@ -66,6 +66,7 @@ Administração:
   nobre conhecimento status                               mostra site, conta, estado, última atualização e páginas
   nobre conhecimento atualizar                            atualiza a curadoria agora
   nobre ui                                                abre o Cockpit no navegador
+  nobre daemon <status|start|stop|restart>                mostra, inicia, para ou reinicia o daemon nobred
   nobre version                                           mostra a versão do nobre e do nobred
   nobre setup [--dry-run] [--sem-statusline]              instala hooks, skill e status line do Claude Code e ativa o daemon
   nobre setup --remover-statusline [--dry-run]            só remove a integração da status line (devolve o comando original)
@@ -89,6 +90,8 @@ type cli struct {
 	opener func(url string) error
 	// sd são os caminhos e comandos do setup; nil = padrões do usuário.
 	sd *setupDeps
+	// dm são as operações do `nobre daemon`; nil = padrões do sistema.
+	dm *daemonOps
 	// rd são os pontos do terminal local do `nobre run`; nil = padrões.
 	rd *runDeps
 	// spawn entrega o payload dos limites a um processo destacado; nil = envia
@@ -187,6 +190,8 @@ func (c *cli) run(args []string) int {
 		err = c.conhecimento(rest)
 	case "ui":
 		err = c.ui()
+	case "daemon":
+		err = c.daemon(rest)
 	case "setup":
 		err = c.setup(rest)
 	case "version":

@@ -17,6 +17,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
+	"github.com/nobretech/nobreai-cockpit/internal/paths"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
@@ -65,7 +66,7 @@ func defaultSetupDeps() (*setupDeps, error) {
 		GOOS:         runtime.GOOS,
 		WSL:          launch.IsWSL(),
 		AgentsDir:    filepath.Join(home, "Library", "LaunchAgents"),
-		LogDir:       filepath.Join(home, "Library", "Logs"),
+		LogDir:       paths.LogDir(),
 		UID:          os.Getuid(),
 		Sleep:        time.Sleep,
 		NobreBin:     exe,
@@ -79,9 +80,10 @@ func defaultSetupDeps() (*setupDeps, error) {
 			return nil
 		},
 	}
-	if sib := filepath.Join(filepath.Dir(exe), "nobred"); isFile(sib) {
+	nobredName := adapter.ExeName("nobred")
+	if sib := filepath.Join(filepath.Dir(exe), nobredName); isFile(sib) {
 		d.NobredBin = sib
-	} else if lp, err := exec.LookPath("nobred"); err == nil {
+	} else if lp, err := exec.LookPath(nobredName); err == nil {
 		if abs, err := filepath.Abs(lp); err == nil {
 			d.NobredBin = abs
 		}
@@ -378,6 +380,10 @@ func (c *cli) removeService(d *setupDeps, dry bool, l *checklist) {
 		c.removeLaunchd(d, dry, l)
 		return
 	}
+	if d.GOOS == "windows" {
+		c.removeWindowsService(d, dry, l)
+		return
+	}
 	unit := filepath.Join(d.UnitDir, "nobred.service")
 	if !isFile(unit) {
 		l.ok("Serviço do nobred não instalado; nada a remover")
@@ -413,6 +419,10 @@ func (c *cli) setupService(d *setupDeps, dry bool, l *checklist) {
 	}
 	if d.GOOS == "darwin" {
 		c.setupLaunchd(d, dry, l)
+		return
+	}
+	if d.GOOS == "windows" {
+		c.setupWindowsService(d, dry, l)
 		return
 	}
 	unit := filepath.Join(d.UnitDir, "nobred.service")
