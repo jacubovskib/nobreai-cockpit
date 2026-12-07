@@ -9,12 +9,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
@@ -534,18 +532,5 @@ func checkWritable(dir string) error {
 		os.Remove(name)
 		return nil
 	}
-	dono := ""
-	if fi, serr := os.Stat(dir); serr == nil {
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			if u, uerr := user.LookupId(strconv.Itoa(int(st.Uid))); uerr == nil {
-				dono = " (dono: " + u.Username + ")"
-			}
-		}
-	}
-	eu := "$USER"
-	if u, uerr := user.Current(); uerr == nil {
-		eu = u.Username
-	}
-	return fmt.Errorf("sem permissão de escrita em %s%s; rode sudo chown -R %s: %s ou deixe a pasta em branco para usar ~/.nobre/contas",
-		dir, dono, eu, dir)
+	return unwritableDirErr(dir)
 }

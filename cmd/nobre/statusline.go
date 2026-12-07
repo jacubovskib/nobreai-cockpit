@@ -8,9 +8,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
@@ -48,7 +46,7 @@ func (c *cli) statusline(args []string) (code int) {
 			code = 0
 		}
 	}()
-	signal.Ignore(syscall.SIGPIPE)
+	ignoreSigpipe()
 	resumo, enviar := false, false
 	for _, a := range args {
 		switch a {
@@ -135,7 +133,7 @@ func spawnStatuslineSender(addr string) func([]byte) {
 		cmd := exec.Command(exe, "statusline", "--enviar")
 		cmd.Stdin = r
 		cmd.Env = append(os.Environ(), "NOBRE_ADDR="+addr)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		detachStatuslineCmd(cmd)
 		if cmd.Start() == nil {
 			cmd.Process.Release()
 		}
