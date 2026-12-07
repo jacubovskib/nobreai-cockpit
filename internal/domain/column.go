@@ -33,24 +33,25 @@ func ColumnLabel(c Column) string {
 
 // Tipos de evento.
 const (
-	EvSessionStart  = "session_start"
-	EvSessionEnd    = "session_end"
-	EvPrompt        = "prompt"
-	EvFileRead      = "file_read"
-	EvFileEdit      = "file_edit"
-	EvCommand       = "command"
-	EvNote          = "note"
-	EvDecision      = "decision"
-	EvEssentialFile = "essential_file"
-	EvTodo          = "todo"
-	EvQuestion      = "question"
-	EvAnswer        = "answer"
-	EvHeartbeat     = "heartbeat"
-	EvDone          = "done"        // nobre done: agente marcou o card como pronto para revisão
-	EvHowToTest     = "how_to_test" // nobre test: agente registrou "como testar"
-	EvLimitPause    = "limit_pause" // limite de custo pausou o card
-	EvPlan          = "plan"        // nobre plan: agente registrou as tarefas do plano
-	EvTask          = "task"        // nobre task: agente mudou o estado de uma tarefa do plano
+	EvSessionStart    = "session_start"
+	EvSessionEnd      = "session_end"
+	EvPrompt          = "prompt"
+	EvFileRead        = "file_read"
+	EvFileEdit        = "file_edit"
+	EvCommand         = "command"
+	EvNote            = "note"
+	EvDecision        = "decision"
+	EvEssentialFile   = "essential_file"
+	EvTodo            = "todo"
+	EvQuestion        = "question"
+	EvAnswer          = "answer"
+	EvHeartbeat       = "heartbeat"
+	EvDone            = "done"             // nobre done: agente marcou o card como pronto para revisão
+	EvHowToTest       = "how_to_test"      // nobre test: agente registrou "como testar"
+	EvLimitPause      = "limit_pause"      // limite de custo pausou o card
+	EvPlan            = "plan"             // nobre plan: agente registrou as tarefas do plano
+	EvTurnInterrupted = "turn_interrupted" // Esc sozinho num terminal da plataforma fechou o turno aberto
+	EvTask            = "task"             // nobre task: agente mudou o estado de uma tarefa do plano
 )
 
 // PauseReasonLimit é o motivo gravado quando o limite de custo pausa o card.

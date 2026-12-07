@@ -85,6 +85,8 @@ type server struct {
 	hub  *Hub
 
 	// rotMu protege lastActive: o último mapa empresa → conta ativa calculado.
+	// escWG conta os fechamentos de turno por Esc em andamento (testes esperam).
+	escWG      sync.WaitGroup
 	rotMu      sync.Mutex
 	lastActive map[int64]string
 }
@@ -103,6 +105,9 @@ func New(st *store.Store, deps Deps) http.Handler {
 		deps.Hub = NewHub()
 	}
 	s := &server{st: st, deps: deps, hub: deps.Hub}
+	if deps.Terminals != nil {
+		deps.Terminals.SetInputHook(s.terminalInputHook)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": version.Version})

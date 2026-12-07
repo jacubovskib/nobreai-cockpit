@@ -105,6 +105,27 @@ type Manager struct {
 	holds sync.WaitGroup
 	// closed é protegido por mu: depois de Close, Start devolve ErrEnded.
 	closed bool
+	// inputHook é chamado por Terminal.Write depois de escrever com sucesso.
+	hookMu    sync.RWMutex
+	inputHook func(id string, p []byte)
+}
+
+// SetInputHook define o gancho chamado em toda entrada escrita com sucesso num
+// terminal (WebSocket, POST input e POST key passam por Terminal.Write). O
+// gancho roda síncrono na escrita: precisa ser barato.
+func (m *Manager) SetInputHook(f func(id string, p []byte)) {
+	m.hookMu.Lock()
+	m.inputHook = f
+	m.hookMu.Unlock()
+}
+
+func (m *Manager) callInputHook(id string, p []byte) {
+	m.hookMu.RLock()
+	f := m.inputHook
+	m.hookMu.RUnlock()
+	if f != nil {
+		f(id, p)
+	}
 }
 
 // NewManager cria um Manager aplicando os padrões.
@@ -172,7 +193,7 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 		title = filepath.Base(spec.Argv[0])
 	}
 	t := &Terminal{
-		proc: proc, ring: NewRing(m.opts.RingSize), now: m.opts.Now,
+		mgr: m, proc: proc, ring: NewRing(m.opts.RingSize), now: m.opts.Now,
 		subLimit: m.opts.SubLimit, writeTimeout: m.opts.WriteTimeout, pasteSettle: m.opts.PasteSettle, sleep: time.Sleep,
 		subs: map[*sub]struct{}{}, done: make(chan struct{}),
 		info: Info{
@@ -351,6 +372,7 @@ func (s *sub) signal() {
 
 // Terminal é um processo rodando num PTY.
 type Terminal struct {
+	mgr  *Manager
 	proc ptyProc
 	ring *Ring
 	now  func() time.Time
@@ -533,6 +555,9 @@ func (t *Terminal) Write(p []byte) error {
 	err := t.proc.Write(p, t.writeTimeout)
 	if err != nil && t.closing() {
 		return ErrEnded
+	}
+	if err == nil && t.mgr != nil {
+		t.mgr.callInputHook(t.info.ID, p)
 	}
 	return err
 }
