@@ -78,6 +78,19 @@ const text = (b: Uint8Array) => new TextDecoder().decode(b)
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
+// O xterm real consulta matchMedia ao abrir e, no resize da janela, também
+// depois do dispose: o xterm 5.5 não tira o listener de resize que o monitor
+// de DPR põe na janela. Com o stub só durante os testes do xtermFactory, um
+// teste seguinte que dispara resize na janela (ordem embaralhada) caía em
+// "matchMedia is not a function" como erro não tratado. O jsdom não tem
+// matchMedia; aqui ele vale para o arquivo inteiro, fora do unstubAllGlobals.
+beforeAll(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }),
+  })
+})
+
 const snapshot = (w: FakeWs, t: FakeTerm, data = 'hist') => {
   act(() => w.msg(new TextEncoder().encode(data).buffer))
   act(() => t.flush())
@@ -869,8 +882,6 @@ describe('TerminalView: fonte acima da base com a medida atrasada', () => {
 describe('xtermFactory', () => {
   beforeEach(() => {
     webgl.mode = 'ok'; webgl.loseContext = null; webgl.disposed = 0
-    // o xterm real consulta matchMedia ao abrir; o jsdom não tem
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }))
   })
   const openReal = (o?: Parameters<typeof xtermFactory>[0]) => {
     const t = xtermFactory(o)
