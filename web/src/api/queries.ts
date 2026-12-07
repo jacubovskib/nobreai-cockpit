@@ -265,32 +265,44 @@ export function useCancelAccountSwitch() {
   })
 }
 
-export function useReopenAccountSwitch() {
+// onNavigate roda junto com a navegação para o terminal novo (o alerta do topo
+// fecha o popover); fica no hook pelo mesmo motivo da navegação.
+export function useReopenAccountSwitch(opts: { onNavigate?: () => void } = {}) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   return useMutation({
     mutationFn: (session: string) => post<{ terminal_id: string }>(`/api/account-switches/${encodeURIComponent(session)}/reopen`),
     // A navegação fica no hook (não no callback do mutate): o banner pode
     // desmontar antes da resposta, quando a troca vira 'done' pelo stream.
-    onSuccess: (r) => { if (r?.terminal_id) navigate(`/terminals?id=${encodeURIComponent(r.terminal_id)}`) },
+    onSuccess: (r) => {
+      if (!r?.terminal_id) return
+      navigate(`/terminals?id=${encodeURIComponent(r.terminal_id)}`)
+      opts.onNavigate?.()
+    },
     onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) },
   })
 }
 
 // useRetryAccountSwitch tenta de novo uma troca recusada. Da plataforma o
-// servidor responde 204 (a troca roda sozinha); do sistema, {terminal_id} do
-// terminal novo, e a navegação fica no hook pelo mesmo motivo do reabrir.
-export function useRetryAccountSwitch() {
+// servidor responde 204 (a troca volta a pendente e roda já sem turno aberto,
+// ou ao fim do turno); do sistema, {terminal_id} do terminal novo, e a
+// navegação (com onNavigate) fica no hook pelo mesmo motivo do reabrir.
+export function useRetryAccountSwitch(opts: { onNavigate?: () => void } = {}) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   return useMutation({
     mutationFn: (session: string) => post<{ terminal_id: string } | null>(`/api/account-switches/${encodeURIComponent(session)}/retry`),
-    onSuccess: (r) => { if (r?.terminal_id) navigate(`/terminals?id=${encodeURIComponent(r.terminal_id)}`) },
+    onSuccess: (r) => {
+      if (!r?.terminal_id) return
+      navigate(`/terminals?id=${encodeURIComponent(r.terminal_id)}`)
+      opts.onNavigate?.()
+    },
     onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) },
   })
 }
 
-// useDismissAccountSwitch tira do livro uma troca recusada (some a faixa e o alerta).
+// useDismissAccountSwitch dispensa uma troca recusada: o servidor a guarda como
+// cancelada (some a faixa e o alerta, sem nova oferta abaixo de 100%).
 export function useDismissAccountSwitch() {
   const qc = useQueryClient()
   return useMutation({

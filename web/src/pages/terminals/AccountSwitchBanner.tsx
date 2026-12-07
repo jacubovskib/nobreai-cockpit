@@ -26,11 +26,12 @@ type SwitchMutation = { mutate(session: string): void; reset(): void; isPending:
 // ação (o 409 do servidor) em texto ao lado. Serve à faixa e ao alerta do topo.
 // Recusada: Tentar de novo e Dispensar. Do sistema (pendente, segurada ou
 // cancelada): Reabrir na plataforma. Da plataforma, pendente ou segurada e não
-// forçada: Cancelar troca. Nos outros estados, nenhum botão.
-export function AccountSwitchActions({ s, btnStyle = btn }: { s: AccountSwitch; btnStyle?: React.CSSProperties }) {
+// forçada: Cancelar troca. Nos outros estados, nenhum botão. onNavigate roda
+// quando Reabrir ou Tentar de novo seguem para o terminal novo.
+export function AccountSwitchActions({ s, btnStyle = btn, onNavigate }: { s: AccountSwitch; btnStyle?: React.CSSProperties; onNavigate?: () => void }) {
   const cancel = useCancelAccountSwitch()
-  const reopen = useReopenAccountSwitch()
-  const retry = useRetryAccountSwitch()
+  const reopen = useReopenAccountSwitch({ onNavigate })
+  const retry = useRetryAccountSwitch({ onNavigate })
   const dismiss = useDismissAccountSwitch()
   const all: SwitchMutation[] = [cancel, reopen, retry, dismiss]
   const busy = all.some((m) => m.isPending)
@@ -59,7 +60,8 @@ export function AccountSwitchActions({ s, btnStyle = btn }: { s: AccountSwitch; 
 }
 
 // Aviso da troca de conta por limite: pendente, em andamento, recusada (com o
-// motivo) ou com falha. Cancelada e concluída não mostram nada.
+// motivo) ou com falha. Cancelada (também a recusada dispensada) e concluída
+// não mostram nada.
 export function AccountSwitchBanner({ sessionId, cardKey }: { sessionId?: string; cardKey?: string }) {
   const q = useAccountSwitches()
   const withP = useWithProject()

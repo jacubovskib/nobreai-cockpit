@@ -106,6 +106,53 @@ describe('ControlRoom', () => {
       await waitFor(() => expect(calls(fn, 'POST', '/api/account-switches/s1/reopen')).toHaveLength(1))
       await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/terminals?id=tn'))
       expect(screen.queryByRole('button', { name: 'Cancelar troca' })).toBeNull()
+      // ao navegar, o popover do alerta fecha
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Reabrir na plataforma' })).toBeNull())
+      expect(screen.queryByRole('link', { name: 'Abrir card' })).toBeNull()
+    })
+
+    it('recusada do sistema: Tentar de novo segue para o terminal novo e fecha o popover', async () => {
+      const fn = mock({
+        '/api/overview': alert('Troca de conta de NAC-162 recusada: sem terminal livre'),
+        '/api/settings': { currency: 'USD', brl_rate: 0 },
+        '/api/account-switches': [sw({ platform: false, state: 'refused', error: 'sem terminal livre', old_terminal_id: '' })],
+        'POST /api/account-switches/s1/retry': { terminal_id: 'tn' },
+      })
+      await open()
+      fireEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }))
+      await waitFor(() => expect(calls(fn, 'POST', '/api/account-switches/s1/retry')).toHaveLength(1))
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/terminals?id=tn'))
+      await waitFor(() => expect(screen.queryByRole('link', { name: 'Abrir card' })).toBeNull())
+    })
+
+    it('recusada da plataforma: Tentar de novo (204) não navega e o popover segue aberto', async () => {
+      const fn = vi.fn(async (url: string, init?: { method?: string }) => {
+        const m = init?.method ?? 'GET'
+        if (url === '/api/overview') return new Response(JSON.stringify(alert('Troca de conta de NAC-162 recusada: sem terminal livre')), { status: 200 })
+        if (url === '/api/settings') return new Response(JSON.stringify({ currency: 'USD', brl_rate: 0 }), { status: 200 })
+        if (url === '/api/account-switches') return new Response(JSON.stringify([sw({ state: 'refused', error: 'sem terminal livre', old_terminal_id: '' })]), { status: 200 })
+        if (m === 'POST' && url === '/api/account-switches/s1/retry') return new Response(null, { status: 204 })
+        return new Response('{}', { status: 404 })
+      })
+      vi.stubGlobal('fetch', fn)
+      await open()
+      fireEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }))
+      await waitFor(() => expect(fn.mock.calls.filter(([u, i]) => u === '/api/account-switches/s1/retry' && i?.method === 'POST')).toHaveLength(1))
+      await new Promise((r) => setTimeout(r, 30))
+      expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/)
+      expect(screen.getByRole('link', { name: 'Abrir card' })).toBeInTheDocument()
+    })
+
+    it('cancelada da plataforma (dispensada): nenhum botão de troca no alerta', async () => {
+      mock({
+        '/api/overview': alert('Conta bravonix em 91% do limite de 5h: NAC-162 reabre na conta nobretech ao fim do turno.'),
+        '/api/settings': { currency: 'USD', brl_rate: 0 },
+        '/api/account-switches': [sw({ state: 'cancelled', error: 'sem terminal livre', old_terminal_id: '' })],
+      })
+      await open()
+      expect(await screen.findByRole('link', { name: 'Abrir card' })).toBeInTheDocument()
+      await new Promise((r) => setTimeout(r, 20))
+      for (const name of ['Cancelar troca', 'Reabrir na plataforma', 'Tentar de novo', 'Dispensar']) expect(screen.queryByRole('button', { name })).toBeNull()
     })
 
     it('recusada: Tentar de novo e Dispensar; o 409 aparece em texto', async () => {

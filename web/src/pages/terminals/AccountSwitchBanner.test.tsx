@@ -81,6 +81,14 @@ describe('AccountSwitchBanner', () => {
     expect(b.container.querySelector('[role=status]')).toBeNull()
   })
 
+  it('recusada dispensada (cancelada da plataforma, com o motivo antigo): nada', async () => {
+    api([sw({ state: 'cancelled', error: 'sem terminal livre', old_terminal_id: '' })])
+    const r = renderBanner({ sessionId: 's1' })
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
+    await new Promise((res) => setTimeout(res, 20))
+    expect(r.container.querySelector('[role=status]')).toBeNull()
+  })
+
   it('recusada (plataforma): motivo, Tentar de novo sem navegar e Dispensar', async () => {
     const fn = api([sw({ state: 'refused', error: 'nenhuma outra conta logada', old_terminal_id: '' })])
     renderBanner({ sessionId: 's1' })
