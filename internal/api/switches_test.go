@@ -559,6 +559,9 @@ func TestSwitchFalhaAoAbrirDeixaCardPausado(t *testing.T) {
 	if !drain(ch)["switches"] {
 		t.Fatal("não publicou switches")
 	}
+	if _, ok := e.mgr.Get(e.oldTerm); ok {
+		t.Fatal("falha depois de encerrar o terminal antigo deveria tirá-lo da lista")
+	}
 }
 
 func TestSwitchSemContaDisponivelNaoFechaTerminal(t *testing.T) {
@@ -582,7 +585,7 @@ func TestSwitchSemContaDisponivelNaoFechaTerminal(t *testing.T) {
 		a[0].CardKey != e.cardKey || a[0].Account != "bravonix" {
 		t.Fatalf("alertas: %+v", a)
 	}
-	if _, ok := e.mgr.Get(e.oldTerm); !ok {
+	if tm, ok := e.mgr.Get(e.oldTerm); !ok || tm.Info().EndedAt != nil {
 		t.Fatal("fechou o terminal sem ter para onde ir")
 	}
 	if s, _ := e.st.GetSession("s1"); s.CardID == nil {
@@ -1016,7 +1019,7 @@ func TestSwitchTentarDeNovoFalhaDeNovo(t *testing.T) {
 				t.Fatal(err)
 			}
 			retry("a sessão não tem mais card")
-			if _, ok := e.mgr.Get(e.oldTerm); platform && !ok {
+			if tm, ok := e.mgr.Get(e.oldTerm); platform && (!ok || tm.Info().EndedAt != nil) {
 				t.Fatal("fechou o terminal")
 			}
 		})
@@ -1135,5 +1138,94 @@ func TestSweepSwitchesLimpaRecusada(t *testing.T) {
 	}
 	if !drain(ch)["switches"] {
 		t.Fatal("não publicou switches")
+	}
+}
+
+// A grade nunca fica sem a vaga da sessão: durante a troca o terminal antigo
+// segue na lista (encerrado) até o novo existir; ao fim, só o novo.
+func TestSwitchMantemTerminalAntigoAteONovoExistir(t *testing.T) {
+	e := newExecEnv(t, true)
+	old, ok := e.mgr.Get(e.oldTerm)
+	if !ok {
+		t.Fatal("sem terminal antigo")
+	}
+	e.offer(t)
+	stop, done := make(chan struct{}), make(chan string, 1)
+	go func() {
+		var gap string
+		for {
+			select {
+			case <-stop:
+				done <- gap
+				return
+			default:
+			}
+			hasOld, hasNew := false, false
+			for _, i := range e.mgr.List() {
+				hasOld = hasOld || i.ID == e.oldTerm
+				hasNew = hasNew || (i.ID != e.oldTerm && i.CardKey == e.cardKey)
+			}
+			if !hasOld && !hasNew && gap == "" {
+				gap = "a lista ficou sem o terminal antigo e sem o novo"
+			}
+		}
+	}()
+	got := e.run(t)
+	close(stop)
+	if gap := <-done; gap != "" {
+		t.Fatal(gap)
+	}
+	if got.State != accounts.SwitchDone || got.NewTerminalID == "" {
+		t.Fatalf("troca: %+v", got)
+	}
+	nt, ok := e.mgr.Get(got.NewTerminalID)
+	if !ok {
+		t.Fatal("sem terminal novo")
+	}
+	if a := nt.Info().Account; a != "nobretech" {
+		t.Fatalf("conta do terminal novo = %q, quer a reserva nobretech", a)
+	}
+	oi := old.Info()
+	if oi.EndedAt == nil || oi.EndReason != pty.EndKilled || oi.EndedAt.After(nt.Info().StartedAt) {
+		t.Fatalf("o antigo deveria ter encerrado (killed) antes de o novo abrir: antigo %+v novo %+v", oi, nt.Info())
+	}
+	if l := e.mgr.List(); len(l) != 1 || l[0].ID != got.NewTerminalID {
+		t.Fatalf("ao fim só o novo deveria estar na lista: %+v", l)
+	}
+}
+
+// Com o gerenciador no limite, a vaga do terminal antigo vale para o novo: a
+// troca espera o antigo encerrar de fato (aqui ele ignora o SIGTERM e só cai
+// no SIGKILL) antes de abrir o novo.
+func TestSwitchComLimiteDeTerminaisCheio(t *testing.T) {
+	e := newExecEnv(t, false)
+	mgr := pty.NewManager(pty.Options{MaxLive: 1})
+	t.Cleanup(mgr.Close)
+	term, err := mgr.Start(pty.StartSpec{Argv: []string{"sh", "-c", "trap '' TERM; sleep 30"}, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.DB.Exec(`UPDATE sessions SET pid=? WHERE id='s1'`, term.Info().PID); err != nil {
+		t.Fatal(err)
+	}
+	e.mgr, e.oldTerm, e.s.deps.Terminals = mgr, term.Info().ID, mgr
+	if sw := e.offer(t); !sw.Platform {
+		t.Fatalf("troca deveria ser da plataforma: %+v", sw)
+	}
+	e.s.deps.Switches.SetExecutor(e.s.executeSwitch)
+	if !e.s.deps.Switches.Start("s1") {
+		t.Fatal("Start recusou")
+	}
+	var got accounts.Switch
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if got, _ = e.s.deps.Switches.Get("s1"); got.State == accounts.SwitchDone || got.State == accounts.SwitchFailed {
+			break
+		}
+	}
+	if got.State != accounts.SwitchDone || got.NewTerminalID == "" || got.OldTerminalID != e.oldTerm {
+		t.Fatalf("troca: %+v", got)
+	}
+	if l := mgr.List(); len(l) != 1 || l[0].ID != got.NewTerminalID {
+		t.Fatalf("lista: %+v", l)
 	}
 }

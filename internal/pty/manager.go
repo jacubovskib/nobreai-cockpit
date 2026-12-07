@@ -71,6 +71,8 @@ type StartSpec struct {
 	Cols, Rows             uint16
 	CardKey, Agent, Origin string
 	Title                  string // título dado; vazio cai no automático
+	// Account: conta do Claude com que o terminal abriu (vazio fora do claude).
+	Account string
 }
 
 // Info é a visão pública de um terminal.
@@ -93,6 +95,9 @@ type Info struct {
 	CustomTitle bool `json:"-"`
 	// EndReason: "agent", "killed" ou "daemon" depois do fim; vazio enquanto vivo.
 	EndReason string `json:"end_reason,omitempty"`
+	// Account: conta do Claude com que o terminal abriu; vazia (sem o campo)
+	// em outros agentes ou se não deu para saber.
+	Account string `json:"account,omitempty"`
 }
 
 // Manager mantém os terminais vivos e os recém-encerrados.
@@ -199,7 +204,7 @@ func (m *Manager) Start(spec StartSpec) (*Terminal, error) {
 		info: Info{
 			ID: newID(), CardKey: spec.CardKey, Agent: spec.Agent, Origin: spec.Origin, Dir: spec.Dir,
 			Title: title, CustomTitle: customTitle, PID: proc.PID(), StartedAt: m.opts.Now(),
-			Cols: spec.Cols, Rows: spec.Rows,
+			Cols: spec.Cols, Rows: spec.Rows, Account: spec.Account,
 		},
 	}
 	m.terms[t.info.ID] = t

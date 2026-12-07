@@ -4,6 +4,7 @@ package pty
 
 import (
 	"bytes"
+	"encoding/json"
 	"runtime"
 	"strings"
 	"sync"
@@ -394,6 +395,44 @@ func TestStartUsesGivenTitle(t *testing.T) {
 	}
 	if got := tm.Info().Title; got != "Revisar PR" {
 		t.Fatalf("título = %q", got)
+	}
+}
+
+func TestStartKeepsAccount(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	spec := sh("sleep 30")
+	spec.Account = "nobretech"
+	tm, err := m.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tm.Info().Account; got != "nobretech" {
+		t.Fatalf("conta = %q", got)
+	}
+	b, _ := json.Marshal(tm.Info())
+	if !strings.Contains(string(b), `"account":"nobretech"`) {
+		t.Fatalf("json sem a conta: %s", b)
+	}
+	m.Kill(tm.Info().ID)
+	waitDone(t, tm)
+	if got := tm.Info().Account; got != "nobretech" {
+		t.Fatalf("conta depois do fim = %q", got)
+	}
+}
+
+// Terminal sem conta (agente que não é o Claude, daemon antigo) não tem o
+// campo no json.
+func TestInfoWithoutAccountOmitsField(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	tm, err := m.Start(sh("exit 0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(tm.Info())
+	if strings.Contains(string(b), `"account"`) {
+		t.Fatalf("json com conta vazia: %s", b)
 	}
 }
 

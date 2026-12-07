@@ -8,6 +8,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
@@ -133,5 +134,62 @@ func TestRotationContaDeslogadaNaoEAtiva(t *testing.T) {
 	os.Remove(filepath.Join(e.brav, ".credentials.json"))
 	if got := e.s.activeCompanyAccounts()[e.company.ID]; got != "nobretech" {
 		t.Fatalf("principal deslogada: %q", got)
+	}
+}
+
+// A conta do terminal sai do CLAUDE_CONFIG_DIR do ambiente final: sem a
+// variável ou com a pasta padrão é a conta padrão; pasta fora do cadastro ou
+// cadastro não gerenciado, vazio; só o agente claude tem conta.
+func TestAccountForEnv(t *testing.T) {
+	e := newRotEnv(t)
+	other := t.TempDir()
+	cases := []struct {
+		name, agent string
+		env         []string
+		want        string
+	}{
+		{"sem a variável", "claude", []string{"PATH=/bin"}, "pessoal"},
+		{"pasta padrão", "claude", []string{accounts.EnvVar + "=" + e.s.defaultConfigDir()}, "pessoal"},
+		{"conta cadastrada", "claude", []string{"PATH=/bin", accounts.EnvVar + "=" + e.nobre}, "nobretech"},
+		{"primeira ocorrência vale", "claude", []string{accounts.EnvVar + "=" + e.brav, accounts.EnvVar + "=" + e.nobre}, "bravonix"},
+		{"pasta fora do cadastro", "claude", []string{accounts.EnvVar + "=" + other}, ""},
+		{"outro agente", "codex", []string{accounts.EnvVar + "=" + e.nobre}, ""},
+		{"sem agente", "", []string{accounts.EnvVar + "=" + e.nobre}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := e.s.accountForEnv(c.agent, c.env); got != c.want {
+				t.Fatalf("conta = %q, quer %q", got, c.want)
+			}
+		})
+	}
+	t.Run("cadastro não gerenciado", func(t *testing.T) {
+		reg := accounts.Registry{Accounts: []accounts.Account{{Name: "nobretech", ConfigDir: e.nobre}}}
+		if err := e.st.PutKV(accounts.RegistryKey, reg); err != nil {
+			t.Fatal(err)
+		}
+		for _, env := range [][]string{nil, {accounts.EnvVar + "=" + e.nobre}} {
+			if got := e.s.accountForEnv("claude", env); got != "" {
+				t.Fatalf("conta = %q com %v", got, env)
+			}
+		}
+	})
+}
+
+// startTerminal grava a conta no terminal do claude; outros agentes, sem conta.
+func TestStartTerminalGuardaConta(t *testing.T) {
+	e := newRotEnv(t)
+	mgr := pty.NewManager(pty.Options{})
+	t.Cleanup(mgr.Close)
+	e.s.deps.Terminals = mgr
+	for agent, want := range map[string]string{"claude": "bravonix", "codex": ""} {
+		tm, err := e.s.startTerminal(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: t.TempDir(),
+			Env: []string{"PATH=/bin:/usr/bin", accounts.EnvVar + "=" + e.brav}, Agent: agent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tm.Info().Account; got != want {
+			t.Fatalf("%s: conta = %q, quer %q", agent, got, want)
+		}
 	}
 }

@@ -22,7 +22,10 @@ const (
 	autoWhereLast   = "Última nota: "
 	// switchIdle é quanto tempo sem eventos faz uma sessão contar como parada:
 	// a troca dela roda sem esperar o fim do turno.
-	switchIdle         = 60 * time.Second
+	switchIdle = 60 * time.Second
+	// switchKillWait é quanto a troca espera o terminal antigo encerrar: o
+	// SIGKILL vem 3 s depois do SIGTERM e a saída final leva até 2 s.
+	switchKillWait     = 6 * time.Second
 	msgNoSwitchAccount = "Nenhuma outra conta do Claude disponível para trocar."
 )
 
@@ -331,8 +334,9 @@ func (s *server) runSwitch(sw accounts.Switch, closeOld bool) (term string, code
 
 // performSwitch recalcula a conta de destino, confere que o Continuar abriria
 // e só então mexe: grava a nota e (se falta) o "Onde parei" no card, desliga o
-// card da sessão antiga, fecha o terminal da plataforma dela (closeOld) e
-// reabre o card pelo Continuar em segundo plano. O contas.map já aponta o
+// card da sessão antiga, encerra o terminal da plataforma dela (closeOld; ele
+// segue na lista, encerrado, até o novo existir) e reabre o card pelo
+// Continuar em segundo plano. O contas.map já aponta o
 // projeto para a conta ativa, que o terminal novo recebe. run.applied vira
 // true depois de desligar o card: daí em diante a falha deixa efeito;
 // run.moot marca a origem de volta abaixo do limite.
@@ -403,16 +407,43 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun
 	run.applied = true
 	s.publish("sessions", "cards")
 	if oldTerm != "" {
-		if err := s.deps.Terminals.Remove(oldTerm); err != nil && !errors.Is(err, pty.ErrNotFound) {
-			log.Printf("troca de conta de %s: fechar o terminal %s: %v", c.Key, oldTerm, err)
-		}
-		s.publish("terminals")
+		// O antigo encerra mas segue na lista até o novo existir: a grade
+		// nunca perde a vaga da sessão. Sai da lista no fim, com sucesso,
+		// falha ou pânico do Continuar.
+		defer func() {
+			if err := s.deps.Terminals.Remove(oldTerm); err != nil && !errors.Is(err, pty.ErrNotFound) {
+				log.Printf("troca de conta de %s: tirar o terminal %s da lista: %v", c.Key, oldTerm, err)
+			}
+			s.publish("terminals")
+		}()
+		s.endOldTerminal(c.Key, oldTerm)
 	}
 	term, code, msg := s.continueStart(c.Key, in)
 	if msg != "" {
 		return "", code, msg + restartLaunchFailed
 	}
 	return term, code, ""
+}
+
+// endOldTerminal encerra o terminal antigo da troca sem tirá-lo da lista e
+// espera o fim (até switchKillWait): só encerrado ele deixa de contar no
+// limite de terminais, e o novo precisa da vaga. Se não encerrar a tempo, sai
+// da lista já, o que libera a vaga do mesmo jeito.
+func (s *server) endOldTerminal(cardKey, id string) {
+	tm, ok := s.deps.Terminals.Get(id)
+	if !ok {
+		return
+	}
+	if err := s.deps.Terminals.Kill(id); err != nil {
+		log.Printf("troca de conta de %s: encerrar o terminal %s: %v", cardKey, id, err)
+		return
+	}
+	select {
+	case <-tm.Done():
+	case <-time.After(switchKillWait):
+		log.Printf("troca de conta de %s: o terminal %s não encerrou em %s; tirando da lista", cardKey, id, switchKillWait)
+		_ = s.deps.Terminals.Remove(id)
+	}
 }
 
 // lastNote é a última nota do card para o "Onde parei" automático, sem ponto
