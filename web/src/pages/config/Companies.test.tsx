@@ -156,4 +156,28 @@ describe('Companies', () => {
     show()
     expect(screen.queryByText('ativa')).toBeNull()
   })
+
+  describe('troca automática desligada', () => {
+    const off = 'Troca automática desligada (limite 0 em Configuração)'
+    it('junto da lista da empresa com mais de uma conta, com o limite 0', async () => {
+      mock({ '/api/accounts': managedAccounts, '/api/settings': { account_switch_pct: 0 } })
+      show([{ ...companies[1], claude_accounts: ['nobretech', 'bravonix'] }, companies[0]])
+      const cell = screen.getByText('nobretech, bravonix').closest('td') as HTMLElement
+      expect(await within(cell).findByText(off)).toBeInTheDocument()
+      expect(screen.getAllByText(off)).toHaveLength(1)
+    })
+    it('não aparece com o limite acima de 0 nem com uma conta só', async () => {
+      const fn = mock({ '/api/accounts': managedAccounts, '/api/settings': { account_switch_pct: 90 } })
+      const a = show([{ ...companies[1], claude_accounts: ['nobretech', 'bravonix'] }])
+      await waitFor(() => expect(fn.mock.calls.some(([u]) => u === '/api/settings')).toBe(true))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(screen.queryByText(off)).toBeNull()
+      a.unmount()
+      mock({ '/api/accounts': managedAccounts, '/api/settings': { account_switch_pct: 0 } })
+      show()
+      expect(await screen.findByText('empresa')).toBeInTheDocument()
+      await new Promise((r) => setTimeout(r, 20))
+      expect(screen.queryByText(off)).toBeNull()
+    })
+  })
 })

@@ -1,12 +1,17 @@
 import { useState, type CSSProperties } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { del, get, patch, post } from '../../api/client'
+import { useSettings } from '../../api/queries'
 import type { Company, Project } from '../../api/types'
 import { AGENTS, agentInfo } from '../../ui/agents'
 import { ErrorLine, btn, btnPrimary, input, muted, panel, td, th, thead } from '../card/shared'
 import type { AccountsResp } from './Accounts'
 
 const PROVIDER_IDS = Object.keys(AGENTS)
+
+// Com o limite de troca em 0 a conta ativa é sempre a primeira: avisado junto
+// das empresas com mais de uma conta (aqui e em Limites do plano).
+export const SWITCH_OFF_TEXT = 'Troca automática desligada (limite 0 em Configuração)'
 const field: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: 'var(--text-2)' }
 
 interface Draft {
@@ -146,6 +151,7 @@ function CompanyForm({
 export function Companies({ companies, projects }: { companies: Company[]; projects: Project[] }) {
   const qc = useQueryClient()
   const accountsQ = useQuery({ queryKey: ['accounts', false], queryFn: () => get<AccountsResp>('/api/accounts') })
+  const switchOff = useSettings().data?.account_switch_pct === 0
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<number | null>(null)
   const [err, setErr] = useState<unknown>(null)
@@ -232,6 +238,7 @@ export function Companies({ companies, projects }: { companies: Company[]; proje
                 </td>
                 <td style={td}>
                   {c.claude_accounts?.length ? <span className="mono">{c.claude_accounts.join(', ')}</span> : <span style={muted}>padrão</span>}
+                  {switchOff && (c.claude_accounts?.length ?? 0) > 1 && <div style={{ marginTop: 4, fontSize: 12.5, color: 'var(--warn)' }}>{SWITCH_OFF_TEXT}</div>}
                   {c.active_claude_account && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
                       <span className="mono">{c.active_claude_account}</span>
