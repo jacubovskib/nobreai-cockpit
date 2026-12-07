@@ -5,11 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
+	"github.com/nobretech/nobreai-cockpit/internal/board"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 )
@@ -215,4 +221,464 @@ func TestSwitchAlertaNoOverview(t *testing.T) {
 		}
 	}
 	t.Fatalf("sem alerta account_switch: %+v", o.Alerts)
+}
+
+// execEnv é o switchEnv com o que a execução da troca usa: o claude falso
+// (grava o CLAUDE_CONFIG_DIR que recebeu), o gerenciador de terminais e o
+// terminal da plataforma onde a sessão s1 roda.
+type execEnv struct {
+	*switchEnv
+	mgr     *pty.Manager
+	envOut  string
+	oldTerm string
+	cardKey string
+	cardID  int64
+}
+
+func newExecEnv(t *testing.T, platform bool) *execEnv {
+	t.Helper()
+	e := &execEnv{switchEnv: newSwitchEnv(t, false, true)}
+	if err := os.MkdirAll(e.projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.envOut = filepath.Join(t.TempDir(), "env.out")
+	bin := filepath.Join(t.TempDir(), "claude")
+	script := "#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR|$NOBRE_RESUME\" > " + e.envOut + "\nsleep 30\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ad := claude.New(e.st, adapter.Deps{Now: func() time.Time { return e.now }})
+	ad.SetPaths(claude.Paths{ClaudeBin: bin})
+	e.s.deps.Agents = agents.New(ad)
+	e.mgr = pty.NewManager(pty.Options{})
+	t.Cleanup(e.mgr.Close)
+	e.s.deps.Terminals = e.mgr
+	if platform {
+		term, err := e.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.oldTerm = term.Info().ID
+		if _, err := e.st.DB.Exec(`UPDATE sessions SET pid=? WHERE id='s1'`, term.Info().PID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sess, _ := e.st.GetSession("s1")
+	c, err := e.st.GetCardByID(*sess.CardID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.cardKey, e.cardID = c.Key, c.ID
+	if err := e.st.MoveCard(c.Key, domain.EmAndamento); err != nil { // a sessão viva trabalha nele
+		t.Fatal(err)
+	}
+	return e
+}
+
+// offer cria a troca bravonix → nobretech com a leitura de 92% (o mapa já
+// aponta o projeto para a nobretech).
+func (e *execEnv) offer(t *testing.T) accounts.Switch {
+	t.Helper()
+	e.send(t, e.brav, 92)
+	got := e.list(t)
+	if len(got) != 1 {
+		t.Fatalf("trocas: %+v", got)
+	}
+	return got[0]
+}
+
+// run executa a troca pelo livro (Start → executor) e espera terminar.
+func (e *execEnv) run(t *testing.T) accounts.Switch {
+	t.Helper()
+	e.s.deps.Switches.SetExecutor(e.s.executeSwitch)
+	if !e.s.deps.Switches.Start("s1") {
+		t.Fatal("Start recusou")
+	}
+	return e.waitFinal(t)
+}
+
+func (e *execEnv) waitFinal(t *testing.T) accounts.Switch {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		sw, _ := e.s.deps.Switches.Get("s1")
+		if sw.State == accounts.SwitchDone || sw.State == accounts.SwitchFailed {
+			return sw
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("a troca não terminou")
+	return accounts.Switch{}
+}
+
+func (e *execEnv) envSeen(t *testing.T) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(e.envOut); err == nil && len(b) > 0 {
+			return strings.TrimSpace(string(b))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("o claude falso não abriu")
+	return ""
+}
+
+func (e *execEnv) notes(t *testing.T) []string {
+	t.Helper()
+	evs, err := e.st.SessionEvents([]string{"s1"}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, ev := range evs {
+		if ev.Kind != domain.EvNote || ev.CardID == nil || *ev.CardID != e.cardID {
+			continue
+		}
+		var d struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(ev.Data, &d)
+		out = append(out, d.Text)
+	}
+	return out
+}
+
+func drain(ch <-chan string) map[string]bool {
+	got := map[string]bool{}
+	for {
+		select {
+		case k := <-ch:
+			got[k] = true
+		default:
+			return got
+		}
+	}
+}
+
+func TestSwitchExecutaNaPlataforma(t *testing.T) {
+	e := newExecEnv(t, true)
+	sw := e.offer(t)
+	if !sw.Platform {
+		t.Fatalf("troca deveria ser da plataforma: %+v", sw)
+	}
+	ch, cancel := e.s.hub.Subscribe()
+	defer cancel()
+	got := e.run(t)
+	if got.State != accounts.SwitchDone || got.Error != "" || got.NewTerminalID == "" ||
+		got.OldTerminalID != e.oldTerm || got.To != "nobretech" {
+		t.Fatalf("troca: %+v", got)
+	}
+	if _, ok := e.mgr.Get(e.oldTerm); ok {
+		t.Fatal("o terminal antigo não foi fechado")
+	}
+	nt, ok := e.mgr.Get(got.NewTerminalID)
+	if !ok || nt.Info().Agent != "claude" || nt.Info().CardKey != e.cardKey {
+		t.Fatalf("terminal novo: %v %+v", ok, nt)
+	}
+	if seen := e.envSeen(t); seen != e.nobre+"|"+e.cardKey {
+		t.Fatalf("o claude reaberto viu %q, quer %q", seen, e.nobre+"|"+e.cardKey)
+	}
+	c, _ := e.st.GetCardByID(e.cardID)
+	want := "Troca de conta por limite (bravonix → nobretech, 5h em 92%). Última nota: nenhuma."
+	if c.WhereStopped != want {
+		t.Fatalf("Onde parei = %q, quer %q", c.WhereStopped, want)
+	}
+	if c.Column != domain.Pausado {
+		t.Fatalf("coluna %s", c.Column)
+	}
+	if n := e.notes(t); len(n) != 1 || n[0] != "Conta trocada de bravonix para nobretech (limite de 5h em 92%)." {
+		t.Fatalf("notas: %q", n)
+	}
+	if s, _ := e.st.GetSession("s1"); s.CardID != nil {
+		t.Fatal("a sessão antiga continua com o card")
+	}
+	pub := drain(ch)
+	for _, k := range []string{"switches", "cards", "terminals"} {
+		if !pub[k] {
+			t.Fatalf("não publicou %s: %v", k, pub)
+		}
+	}
+}
+
+func TestSwitchOndePareiRecenteNaoESobrescrito(t *testing.T) {
+	e := newExecEnv(t, true)
+	if err := e.st.SetWhereStopped(e.cardID, "parei no handler.", e.now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	e.offer(t)
+	if got := e.run(t); got.State != accounts.SwitchDone {
+		t.Fatalf("troca: %+v", got)
+	}
+	if c, _ := e.st.GetCardByID(e.cardID); c.WhereStopped != "parei no handler." {
+		t.Fatalf("sobrescreveu: %q", c.WhereStopped)
+	}
+}
+
+func TestSwitchOndePareiAntigoComEdicaoDepois(t *testing.T) {
+	e := newExecEnv(t, true)
+	if err := e.st.SetWhereStopped(e.cardID, "parei no handler.", e.now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.AddEvent(domain.Event{SessionID: "s1", Kind: domain.EvFileEdit,
+		Data: []byte(`{"path":"a.go"}`), At: e.now.Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	e.offer(t)
+	if got := e.run(t); got.State != accounts.SwitchDone {
+		t.Fatalf("troca: %+v", got)
+	}
+	want := "Troca de conta por limite (bravonix → nobretech, 5h em 92%). Última nota: parei no handler."
+	if c, _ := e.st.GetCardByID(e.cardID); c.WhereStopped != want {
+		t.Fatalf("Onde parei = %q, quer %q", c.WhereStopped, want)
+	}
+}
+
+// A sessão antiga ainda pode estar viva com o card: a reabertura usa forçar.
+func TestSwitchAbreComForce(t *testing.T) {
+	e := newExecEnv(t, true)
+	if err := e.st.StartSession(domain.Session{ID: "s2", Agent: "claude", PID: os.Getpid(), CardID: &e.cardID,
+		StartedAt: e.now, LastEventAt: e.now}); err != nil {
+		t.Fatal(err)
+	}
+	e.offer(t)
+	if got := e.run(t); got.State != accounts.SwitchDone || got.NewTerminalID == "" {
+		t.Fatalf("troca: %+v", got)
+	}
+}
+
+func TestSwitchFalhaAoAbrirDeixaCardPausado(t *testing.T) {
+	e := newExecEnv(t, true)
+	if err := os.RemoveAll(e.projDir); err != nil { // o terminal novo não consegue entrar na pasta
+		t.Fatal(err)
+	}
+	e.offer(t)
+	ch, cancel := e.s.hub.Subscribe()
+	defer cancel()
+	got := e.run(t)
+	if got.State != accounts.SwitchFailed || !strings.HasSuffix(got.Error, restartLaunchFailed) ||
+		!strings.Contains(got.Error, "não consegui iniciar o terminal") {
+		t.Fatalf("troca: %+v", got)
+	}
+	if c, _ := e.st.GetCardByID(e.cardID); c.Column != domain.Pausado {
+		t.Fatalf("coluna %s", c.Column)
+	}
+	if !drain(ch)["switches"] {
+		t.Fatal("não publicou switches")
+	}
+}
+
+func TestSwitchSemContaDisponivelNaoFechaTerminal(t *testing.T) {
+	e := newExecEnv(t, true)
+	e.offer(t)
+	e.reading(t, e.nobre, 95, e.now.Add(time.Hour)) // a reserva chegou ao limite depois da oferta
+	got := e.run(t)
+	if got.State != accounts.SwitchFailed || got.Error != "Nenhuma outra conta do Claude disponível para trocar." {
+		t.Fatalf("troca: %+v", got)
+	}
+	if _, ok := e.mgr.Get(e.oldTerm); !ok {
+		t.Fatal("fechou o terminal sem ter para onde ir")
+	}
+	if s, _ := e.st.GetSession("s1"); s.CardID == nil {
+		t.Fatal("desligou o card sem ter para onde ir")
+	}
+	if n := e.notes(t); len(n) != 0 {
+		t.Fatalf("gravou nota: %q", n)
+	}
+}
+
+func TestSwitchPanicNoExecutorViraFalha(t *testing.T) {
+	hub := NewHub()
+	t.Cleanup(hub.Close)
+	book := accounts.NewSwitchBook()
+	s := &server{hub: hub, deps: Deps{Switches: book, Hub: hub, Now: time.Now}} // sem store: pânico
+	book.Offer(accounts.Switch{SessionID: "s1", Platform: true})
+	book.SetExecutor(s.executeSwitch)
+	book.Start("s1")
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if sw, _ := book.Get("s1"); sw.State == accounts.SwitchFailed {
+			if sw.Error == "" {
+				t.Fatal("falha sem mensagem")
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("o pânico não virou falha")
+}
+
+func TestSweepSwitches(t *testing.T) {
+	cases := []struct {
+		name     string
+		idle     time.Duration
+		platform bool
+		prep     func(e *switchEnv)
+		want     accounts.SwitchState
+	}{
+		{"parada há 61 s", 61 * time.Second, true, nil, accounts.SwitchRunning},
+		{"parada há 60 s", 60 * time.Second, true, nil, accounts.SwitchRunning},
+		{"ativa há 30 s", 30 * time.Second, true, nil, accounts.SwitchPending},
+		{"cancelada", 61 * time.Second, true, func(e *switchEnv) { e.s.deps.Switches.Cancel("s1") }, accounts.SwitchCancelled},
+		{"terminal do sistema", 61 * time.Second, false, nil, accounts.SwitchPending},
+		{"sessão encerrada", 61 * time.Second, true, func(e *switchEnv) {
+			_ = e.st.EndSession("s1", "exit", e.now)
+		}, accounts.SwitchPending},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSwitchEnv(t, false, true)
+			ran := make(chan accounts.Switch, 1)
+			e.s.deps.Switches.SetExecutor(func(sw accounts.Switch) { ran <- sw })
+			e.s.deps.Switches.Offer(accounts.Switch{SessionID: "s1", CardKey: "NAC-1", From: "bravonix", To: "nobretech",
+				Window: "five_hour", Pct: 92, Platform: tc.platform})
+			if tc.prep != nil {
+				tc.prep(e)
+			}
+			e.s.sweepSwitches(e.now.Add(tc.idle))
+			sw, _ := e.s.deps.Switches.Get("s1")
+			if sw.State != tc.want {
+				t.Fatalf("estado %s, quer %s", sw.State, tc.want)
+			}
+			if tc.want == accounts.SwitchRunning {
+				select {
+				case <-ran:
+				case <-time.After(2 * time.Second):
+					t.Fatal("executor não rodou")
+				}
+			}
+		})
+	}
+}
+
+// Fim da sessão antiga pelos dois caminhos (gancho sessionEnd e reconciliação
+// com o processo morto) com a troca em andamento: o livro mantém a troca e o
+// card segue retomável na conta nova.
+func TestSwitchFimDaSessaoNaoApagaTrocaEmAndamento(t *testing.T) {
+	for _, path := range []string{"gancho", "reconcile"} {
+		t.Run(path, func(t *testing.T) {
+			e := newExecEnv(t, true)
+			e.offer(t)
+			sw, ok := e.s.deps.Switches.Claim("s1")
+			if !ok {
+				t.Fatal("claim recusou")
+			}
+			switch path {
+			case "gancho": // o que o agentcore faz no Ended
+				e.s.deps.Switches.SessionEnded("s1")
+				if err := board.FinishSession(e.st, "s1", "encerrada pelo agente", e.now); err != nil {
+					t.Fatal(err)
+				}
+			case "reconcile":
+				set, _ := e.st.GetSettings()
+				set.GraceMin = 0
+				live := board.Liveness{ProcRoot: t.TempDir()} // nenhum processo: morto
+				for _, at := range []time.Time{e.now, e.now.Add(time.Second)} {
+					if _, err := board.Reconcile(e.st, live, at, set); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if s, _ := e.st.GetSession("s1"); s.Live() {
+				t.Fatal("a sessão antiga deveria ter terminado")
+			}
+			if cur, ok := e.s.deps.Switches.Get("s1"); !ok || cur.State != accounts.SwitchRunning {
+				t.Fatalf("a troca em andamento sumiu: %+v %v", cur, ok)
+			}
+			e.s.executeSwitch(sw)
+			got, _ := e.s.deps.Switches.Get("s1")
+			if got.State != accounts.SwitchDone || got.NewTerminalID == "" {
+				t.Fatalf("troca: %+v", got)
+			}
+			if seen := e.envSeen(t); !strings.HasPrefix(seen, e.nobre+"|") {
+				t.Fatalf("o claude reaberto viu %q", seen)
+			}
+		})
+	}
+}
+
+// RF 5: depois de reiniciar o daemon o livro está vazio; a lista e o mapa seguem.
+func TestSwitchLivroVazioAposRestart(t *testing.T) {
+	e := newSwitchEnv(t, false, true)
+	e.s.deps.Switches = accounts.NewSwitchBook()
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, httptest.NewRequest("GET", "/api/account-switches", nil))
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Fatalf("lista: %d %s", rec.Code, rec.Body)
+	}
+	e.reading(t, e.brav, 92, e.now.Add(time.Hour))
+	e.s.recheckRotation()
+	e.s.sweepSwitches(e.now.Add(time.Hour))
+	if got := e.mapEntry(t, e.projDir); got != e.nobre {
+		t.Fatalf("mapa aponta %q", got)
+	}
+}
+
+func TestSwitchReabrirTerminalDoSistema(t *testing.T) {
+	e := newExecEnv(t, false)
+	other, err := e.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.post(t, "/api/account-switches/s1/reopen", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("sem troca: %d %s", rec.Code, rec.Body)
+	}
+	sw := e.offer(t)
+	if sw.Platform {
+		t.Fatalf("troca deveria ser de terminal do sistema: %+v", sw)
+	}
+	e.s.deps.Switches.Cancel("s1") // cancelada também reabre
+	rec := e.post(t, "/api/account-switches/s1/reopen", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reabrir: %d %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		TerminalID string `json:"terminal_id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	got, _ := e.s.deps.Switches.Get("s1")
+	if out.TerminalID == "" || got.State != accounts.SwitchDone || got.NewTerminalID != out.TerminalID || got.OldTerminalID != "" {
+		t.Fatalf("resposta %s troca %+v", rec.Body, got)
+	}
+	if _, ok := e.mgr.Get(other.Info().ID); !ok {
+		t.Fatal("fechou um terminal")
+	}
+	if seen := e.envSeen(t); seen != e.nobre+"|"+e.cardKey {
+		t.Fatalf("o claude reaberto viu %q", seen)
+	}
+	s, _ := e.st.GetSession("s1")
+	if s.CardID != nil || !s.Live() {
+		t.Fatalf("sessão antiga: card %v viva %v", s.CardID, s.Live())
+	}
+	want := "Troca de conta por limite (bravonix → nobretech, 5h em 92%). Última nota: nenhuma."
+	if c, _ := e.st.GetCardByID(e.cardID); c.WhereStopped != want {
+		t.Fatalf("Onde parei = %q", c.WhereStopped)
+	}
+	if rec := e.post(t, "/api/account-switches/s1/reopen", nil); rec.Code != http.StatusConflict {
+		t.Fatalf("já feita: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSwitchReabrirRecusaTrocaDaPlataforma(t *testing.T) {
+	e := newExecEnv(t, true)
+	e.offer(t)
+	if rec := e.post(t, "/api/account-switches/s1/reopen", nil); rec.Code != http.StatusConflict {
+		t.Fatalf("plataforma: %d %s", rec.Code, rec.Body)
+	}
+	if sw, _ := e.s.deps.Switches.Get("s1"); sw.State != accounts.SwitchPending {
+		t.Fatalf("mudou a troca: %+v", sw)
+	}
+}
+
+func TestSwitchReabrirSemContaDisponivel(t *testing.T) {
+	e := newExecEnv(t, false)
+	e.offer(t)
+	e.reading(t, e.nobre, 95, e.now.Add(time.Hour))
+	rec := e.post(t, "/api/account-switches/s1/reopen", nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "Nenhuma outra conta do Claude disponível para trocar.") {
+		t.Fatalf("reabrir: %d %s", rec.Code, rec.Body)
+	}
+	if sw, _ := e.s.deps.Switches.Get("s1"); sw.State != accounts.SwitchFailed {
+		t.Fatalf("troca: %+v", sw)
+	}
 }

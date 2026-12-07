@@ -134,12 +134,16 @@ func New(st *store.Store, deps Deps) http.Handler {
 	mux.Handle("/", spaHandler(distFS()))
 	s.RefreshAccountMap()
 	s.lastActive = s.activeCompanyAccounts()
+	if deps.Switches != nil {
+		deps.Switches.SetExecutor(s.executeSwitch)
+	}
 	if deps.RotationTick > 0 {
 		go func() {
 			t := time.NewTicker(deps.RotationTick)
 			defer t.Stop()
 			for range t.C {
 				s.recheckRotation()
+				s.sweepSwitches(s.now())
 			}
 		}()
 	}

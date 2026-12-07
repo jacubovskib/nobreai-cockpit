@@ -147,6 +147,31 @@ func (b *SwitchBook) startLocked(sessionID string) bool {
 	return true
 }
 
+// Claim marca running uma troca pending/held/cancelled sem rodar o executor:
+// é a reabertura pedida pelo usuário (sessão num terminal do sistema), feita
+// por quem chama. false se não havia troca nesses estados.
+func (b *SwitchBook) Claim(sessionID string) (Switch, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cur, ok := b.m[sessionID]
+	if !ok || (cur.State != SwitchPending && cur.State != SwitchHeld && cur.State != SwitchCancelled) {
+		return Switch{}, false
+	}
+	cur.State = SwitchRunning
+	return *cur, true
+}
+
+// SetTarget grava, numa troca running, a conta de destino calculada na hora e
+// o terminal da plataforma que será fechado ("" = nenhum).
+func (b *SwitchBook) SetTarget(sessionID, to, oldTerminalID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRunning {
+		cur.To = to
+		cur.OldTerminalID = oldTerminalID
+	}
+}
+
 // Finish encerra a troca: failed se errMsg != "", senão done.
 func (b *SwitchBook) Finish(sessionID, newTerminalID, errMsg string) {
 	b.mu.Lock()

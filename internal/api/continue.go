@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"log"
@@ -163,6 +165,73 @@ func (s *server) continueKey(w http.ResponseWriter, key string, in continueInput
 		return
 	}
 	s.runContinue(w, pl, "")
+}
+
+// continueStart abre o Continuar do card key sem requisição HTTP (troca de
+// conta): o mesmo núcleo de continueKey, com a resposta guardada em memória.
+// Devolve o terminal aberto (modo background) ou o status e a mensagem de erro.
+func (s *server) continueStart(key string, in continueInput) (terminalID string, code int, msg string) {
+	var r continueReply
+	s.continueKey(&r, key, in)
+	return r.result()
+}
+
+// continueCheck roda só as validações do Continuar (prepareContinue, sem
+// efeito colateral e sem checar sessão viva): status 200 e msg vazia = abriria.
+func (s *server) continueCheck(key string, in continueInput) (code int, msg string) {
+	var r continueReply
+	if _, ok := s.prepareContinue(&r, key, in, false); ok {
+		return http.StatusOK, ""
+	}
+	_, code, msg = r.result()
+	return code, msg
+}
+
+// continueReply guarda em memória a resposta JSON que o Continuar escreveria,
+// para quem o chama sem requisição HTTP. Não é um gravador de testes: só lê o
+// status, o terminal_id e o error do corpo.
+type continueReply struct {
+	hdr  http.Header
+	code int
+	body bytes.Buffer
+}
+
+func (r *continueReply) Header() http.Header {
+	if r.hdr == nil {
+		r.hdr = http.Header{}
+	}
+	return r.hdr
+}
+
+func (r *continueReply) WriteHeader(code int) {
+	if r.code == 0 {
+		r.code = code
+	}
+}
+
+func (r *continueReply) Write(b []byte) (int, error) {
+	r.WriteHeader(http.StatusOK)
+	return r.body.Write(b)
+}
+
+// result traduz a resposta: terminal_id no sucesso; status e mensagem no erro.
+func (r *continueReply) result() (terminalID string, code int, msg string) {
+	var out struct {
+		TerminalID string `json:"terminal_id"`
+		Error      string `json:"error"`
+	}
+	_ = json.Unmarshal(r.body.Bytes(), &out)
+	code = r.code
+	if code == 0 {
+		code = http.StatusOK
+	}
+	if code >= http.StatusBadRequest {
+		if out.Error == "" {
+			out.Error = http.StatusText(code)
+		}
+		return "", code, out.Error
+	}
+	return out.TerminalID, code, ""
 }
 
 // prepareContinue faz as validações do Continuar que não têm efeito colateral

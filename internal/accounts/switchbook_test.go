@@ -204,3 +204,48 @@ func TestSwitchBookSessionEnded(t *testing.T) {
 		t.Fatal("list")
 	}
 }
+
+func TestSwitchBookClaimSemExecutor(t *testing.T) {
+	b := NewSwitchBook()
+	ran := make(chan Switch, 1)
+	b.SetExecutor(func(sw Switch) { ran <- sw })
+	if _, ok := b.Claim("s1"); ok {
+		t.Fatal("claim sem troca deveria falhar")
+	}
+	for _, prep := range []func(){
+		func() {},                 // pending
+		func() { b.Cancel("s1") }, // cancelled
+	} {
+		b = NewSwitchBook()
+		b.SetExecutor(func(sw Switch) { ran <- sw })
+		b.Offer(newSw("s1"))
+		prep()
+		sw, ok := b.Claim("s1")
+		if !ok || sw.State != SwitchRunning {
+			t.Fatalf("claim: %+v %v", sw, ok)
+		}
+		if _, ok := b.Claim("s1"); ok {
+			t.Fatal("claim de running deveria falhar")
+		}
+	}
+	select {
+	case <-ran:
+		t.Fatal("claim não roda o executor")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestSwitchBookSetTarget(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	b.SetTarget("s1", "outra", "t-1") // pending: ignora
+	if sw, _ := b.Get("s1"); sw.To != "nobretech" || sw.OldTerminalID != "" {
+		t.Fatalf("mudou fora de running: %+v", sw)
+	}
+	b.Claim("s1")
+	b.SetTarget("s1", "outra", "t-1")
+	if sw, _ := b.Get("s1"); sw.To != "outra" || sw.OldTerminalID != "t-1" {
+		t.Fatalf("SetTarget: %+v", sw)
+	}
+	b.SetTarget("nada", "x", "y") // sem troca: sem pânico
+}

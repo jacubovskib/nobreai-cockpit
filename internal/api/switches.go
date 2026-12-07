@@ -1,16 +1,30 @@
 package api
 
 import (
+	"errors"
 	"fmt"
+	"log"
+	"math"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/pty"
+)
+
+const (
+	// switchIdle é quanto tempo sem eventos faz uma sessão contar como parada:
+	// a troca dela roda sem esperar o fim do turno.
+	switchIdle         = 60 * time.Second
+	msgNoSwitchAccount = "Nenhuma outra conta do Claude disponível para trocar."
 )
 
 func (s *server) switchRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/account-switches", s.listSwitches)
 	mux.HandleFunc("POST /api/account-switches/{session}/cancel", s.cancelSwitch)
+	mux.HandleFunc("POST /api/account-switches/{session}/reopen", s.reopenSwitch)
 }
 
 func (s *server) listSwitches(w http.ResponseWriter, r *http.Request) {
@@ -139,4 +153,201 @@ func (s *server) switchAlerts() []Alert {
 		out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: "claude", Account: sw.From, Text: text})
 	}
 	return out
+}
+
+// reopenSwitch: POST /api/account-switches/{session}/reopen faz a troca de uma
+// sessão num terminal do sistema (Platform=false) pendente, segurada ou
+// cancelada: o mesmo recomeço da troca da plataforma, sem fechar terminal
+// nenhum (a janela do sistema segue viva, sem card). Devolve {terminal_id}.
+func (s *server) reopenSwitch(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Switches == nil {
+		writeError(w, http.StatusNotFound, "troca não encontrada")
+		return
+	}
+	id := r.PathValue("session")
+	cur, ok := s.deps.Switches.Get(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "troca não encontrada")
+		return
+	}
+	if cur.Platform {
+		writeError(w, http.StatusConflict, "esta sessão está num terminal da plataforma: a troca acontece ao fim do turno")
+		return
+	}
+	sw, ok := s.deps.Switches.Claim(id)
+	if !ok {
+		writeError(w, http.StatusConflict, "a troca já começou")
+		return
+	}
+	term, code, msg := s.runSwitch(sw, false)
+	if msg != "" {
+		writeError(w, code, msg)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"terminal_id": term})
+}
+
+// executeSwitch é o executor do livro de trocas (SetExecutor em New): roda a
+// troca de uma sessão num terminal da plataforma, fechando esse terminal.
+func (s *server) executeSwitch(sw accounts.Switch) {
+	s.runSwitch(sw, true)
+}
+
+// runSwitch faz a troca já marcada running e a encerra no livro (done com o
+// terminal novo, ou failed com a mensagem). Um pânico vira falha: nunca
+// derruba o daemon nem deixa a troca presa em running.
+func (s *server) runSwitch(sw accounts.Switch, closeOld bool) (term string, code int, msg string) {
+	s.publish("switches")
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("troca de conta da sessão %s: pânico: %v", sw.SessionID, r)
+			term, code, msg = "", http.StatusInternalServerError, fmt.Sprintf("erro interno na troca de conta: %v", r)
+		}
+		if s.deps.Switches != nil {
+			s.deps.Switches.Finish(sw.SessionID, term, msg)
+		}
+		s.publish("switches")
+	}()
+	return s.performSwitch(sw, closeOld)
+}
+
+// performSwitch recalcula a conta de destino, confere que o Continuar abriria
+// e só então mexe: grava a nota e (se falta) o "Onde parei" no card, desliga o
+// card da sessão antiga, fecha o terminal da plataforma dela (closeOld) e
+// reabre o card pelo Continuar em segundo plano. O contas.map já aponta o
+// projeto para a conta ativa, que o terminal novo recebe.
+func (s *server) performSwitch(sw accounts.Switch, closeOld bool) (string, int, string) {
+	sess, err := s.st.GetSession(sw.SessionID)
+	if err != nil {
+		return "", http.StatusNotFound, "sessão não encontrada"
+	}
+	if sess.CardID == nil || sess.ProjectID == nil {
+		return "", http.StatusConflict, "a sessão não tem mais card"
+	}
+	c, err := s.st.GetCardByID(*sess.CardID)
+	if err != nil {
+		return "", http.StatusNotFound, msgCardNotFound
+	}
+	// Sessão que já terminou deixou o card pausado; se outra sessão já o
+	// pegou, reabrir duplicaria o agente.
+	if !sess.Live() {
+		if live, err := s.st.HasLiveSession(c.ID); err == nil && live {
+			return "", http.StatusConflict, c.Key + " já está aberto em outra sessão."
+		}
+	}
+	s.recheckRotation()
+	s.RefreshAccountMap()
+	to, ok := s.switchTarget(*sess.ProjectID, sw.From)
+	if !ok {
+		return "", http.StatusConflict, msgNoSwitchAccount
+	}
+	oldTerm := ""
+	if closeOld && s.deps.Terminals != nil && sess.PID > 0 {
+		for _, t := range s.deps.Terminals.List() {
+			if t.PID == sess.PID && t.EndedAt == nil {
+				oldTerm = t.ID
+				break
+			}
+		}
+	}
+	if s.deps.Switches != nil {
+		s.deps.Switches.SetTarget(sw.SessionID, to, oldTerm)
+	}
+	in := continueInput{Agent: "claude", Mode: "background", Force: true}
+	// O terminal antigo ainda ocupa uma vaga que fechá-lo libera.
+	if code, msg := s.continueCheck(c.Key, in); msg != "" &&
+		!(oldTerm != "" && code == http.StatusConflict && msg == pty.ErrTooMany.Error()) {
+		return "", code, msg
+	}
+	win := "5h"
+	if sw.Window == domain.PlanSevenDay {
+		win = "7d"
+	}
+	pct := int(math.Round(sw.Pct))
+	now := s.now()
+	if s.needsAutoWhereStopped(sess, c) {
+		last := strings.TrimRight(strings.TrimSpace(c.WhereStopped), ".")
+		if last == "" {
+			last = "nenhuma"
+		}
+		text := fmt.Sprintf("Troca de conta por limite (%s → %s, %s em %d%%). Última nota: %s.", sw.From, to, win, pct, last)
+		if err := s.st.SetWhereStopped(c.ID, text, now); err != nil {
+			log.Printf("troca de conta de %s: gravar onde parei: %v", c.Key, err)
+		}
+	}
+	// A nota vai antes de desligar: o evento acha o card pela sessão.
+	s.recordEvent(sess.ID, domain.EvNote, map[string]any{
+		"text": fmt.Sprintf("Conta trocada de %s para %s (limite de %s em %d%%).", sw.From, to, win, pct)})
+	if err := s.st.DetachSessionCard(sess.ID); err != nil {
+		s.publish("cards")
+		return "", http.StatusInternalServerError, "erro interno: " + err.Error()
+	}
+	s.publish("sessions", "cards")
+	if oldTerm != "" {
+		if err := s.deps.Terminals.Remove(oldTerm); err != nil && !errors.Is(err, pty.ErrNotFound) {
+			log.Printf("troca de conta de %s: fechar o terminal %s: %v", c.Key, oldTerm, err)
+		}
+		s.publish("terminals")
+	}
+	term, code, msg := s.continueStart(c.Key, in)
+	if msg != "" {
+		return "", code, msg + restartLaunchFailed
+	}
+	return term, code, ""
+}
+
+// needsAutoWhereStopped diz se a troca grava o "Onde parei" automático: o card
+// não tem um, ou a sessão editou arquivos depois dele.
+func (s *server) needsAutoWhereStopped(sess domain.Session, c domain.Card) bool {
+	if strings.TrimSpace(c.WhereStopped) == "" || c.WhereStoppedAt == nil {
+		return true
+	}
+	edited, err := s.st.SessionEditedAfter(sess.ID, c.ID, c.WhereStoppedAt)
+	if err != nil {
+		log.Printf("troca de conta de %s: edição depois do onde parei: %v", c.Key, err)
+		return false
+	}
+	return edited
+}
+
+// switchTarget é a conta para onde a sessão do projeto sai de from, calculada
+// agora (a reserva pode ter chegado ao limite desde a oferta).
+func (s *server) switchTarget(projectID int64, from string) (string, bool) {
+	set, err := s.st.GetSettings()
+	if err != nil {
+		return "", false
+	}
+	ps, err := s.st.ListProjects()
+	if err != nil {
+		return "", false
+	}
+	byID := map[int64]accounts.ProjectRef{}
+	for _, r := range s.projectAccountRefs(ps) {
+		byID[r.ID] = r
+	}
+	list := accounts.CompanyAccountsOf(projectID, byID)
+	reg, _ := s.loadRegistry()
+	return accounts.Next(list, from, s.companyUsage(list), s.loginFunc(reg), set.AccountSwitchPct, s.now())
+}
+
+// sweepSwitches dispara as trocas da plataforma pendentes ou seguradas cuja
+// sessão está parada (sem eventos há switchIdle): sem turno, o fim de turno
+// nunca chegaria. Sessão encerrada fica de fora (o fim dela limpa a troca);
+// troca de terminal do sistema espera o usuário reabrir.
+func (s *server) sweepSwitches(now time.Time) {
+	if s.deps.Switches == nil {
+		return
+	}
+	for _, sw := range s.deps.Switches.List() {
+		if !sw.Platform || (sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld) {
+			continue
+		}
+		sess, err := s.st.GetSession(sw.SessionID)
+		if err != nil || !sess.Live() {
+			continue
+		}
+		if now.Sub(sess.LastEventAt) >= switchIdle {
+			s.deps.Switches.Start(sw.SessionID)
+		}
+	}
 }
