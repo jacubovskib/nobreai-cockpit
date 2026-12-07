@@ -17,6 +17,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
+	"github.com/nobretech/nobreai-cockpit/internal/paths"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
@@ -28,7 +29,9 @@ type setupDeps struct {
 	UnitDir      string // ~/.config/systemd/user
 	// GOOS escolhe o gerenciador do serviço: "darwin" usa o launchd
 	// (AgentsDir, LogDir, UID); qualquer outro, o systemd (UnitDir).
+	// WSL indica Linux sob WSL2 (ajusta import-environment e diagnósticos).
 	GOOS      string
+	WSL       bool
 	AgentsDir string // ~/Library/LaunchAgents
 	LogDir    string // ~/Library/Logs
 	UID       int
@@ -61,8 +64,9 @@ func defaultSetupDeps() (*setupDeps, error) {
 		SkillsDir:    filepath.Join(home, ".claude", "skills"),
 		UnitDir:      filepath.Join(home, ".config", "systemd", "user"),
 		GOOS:         runtime.GOOS,
+		WSL:          launch.IsWSL(),
 		AgentsDir:    filepath.Join(home, "Library", "LaunchAgents"),
-		LogDir:       filepath.Join(home, "Library", "Logs"),
+		LogDir:       paths.LogDir(),
 		UID:          os.Getuid(),
 		Sleep:        time.Sleep,
 		NobreBin:     exe,
@@ -76,9 +80,10 @@ func defaultSetupDeps() (*setupDeps, error) {
 			return nil
 		},
 	}
-	if sib := filepath.Join(filepath.Dir(exe), "nobred"); isFile(sib) {
+	nobredName := adapter.ExeName("nobred")
+	if sib := filepath.Join(filepath.Dir(exe), nobredName); isFile(sib) {
 		d.NobredBin = sib
-	} else if lp, err := exec.LookPath("nobred"); err == nil {
+	} else if lp, err := exec.LookPath(nobredName); err == nil {
 		if abs, err := filepath.Abs(lp); err == nil {
 			d.NobredBin = abs
 		}
@@ -375,6 +380,10 @@ func (c *cli) removeService(d *setupDeps, dry bool, l *checklist) {
 		c.removeLaunchd(d, dry, l)
 		return
 	}
+	if d.GOOS == "windows" {
+		c.removeWindowsService(d, dry, l)
+		return
+	}
 	unit := filepath.Join(d.UnitDir, "nobred.service")
 	if !isFile(unit) {
 		l.ok("Serviço do nobred não instalado; nada a remover")
@@ -412,6 +421,10 @@ func (c *cli) setupService(d *setupDeps, dry bool, l *checklist) {
 		c.setupLaunchd(d, dry, l)
 		return
 	}
+	if d.GOOS == "windows" {
+		c.setupWindowsService(d, dry, l)
+		return
+	}
 	unit := filepath.Join(d.UnitDir, "nobred.service")
 	want := unitContent(d.NobredBin, unitPATH(c.getenv("PATH"), filepath.Dir(d.NobreBin)))
 	cur, _ := os.ReadFile(unit)
@@ -439,12 +452,31 @@ func (c *cli) setupService(d *setupDeps, dry bool, l *checklist) {
 		l.ok("Unidade gravada em %s", unit)
 	}
 	// O daemon precisa do ambiente gráfico para abrir janelas de terminal.
-	if err := d.Run("systemctl", append([]string{"--user", "import-environment"}, strings.Fields(sessionEnvVars)...)...); err != nil {
-		l.bad("systemctl --user import-environment: %v", err)
+	// No WSL2, WSLg pode estar desligado (sem DISPLAY/WAYLAND_DISPLAY): só
+	// importamos as variáveis presentes e não tratamos falha como pendência.
+	if d.WSL {
+		var present []string
+		for _, v := range strings.Fields(sessionEnvVars) {
+			if c.getenv(v) != "" {
+				present = append(present, v)
+			}
+		}
+		if len(present) > 0 {
+			_ = d.Run("systemctl", append([]string{"--user", "import-environment"}, present...)...)
+		}
+	} else {
+		if err := d.Run("systemctl", append([]string{"--user", "import-environment"}, strings.Fields(sessionEnvVars)...)...); err != nil {
+			l.bad("systemctl --user import-environment: %v", err)
+		}
 	}
 	for _, args := range [][]string{{"--user", "daemon-reload"}, {"--user", "enable", "--now", "nobred"}} {
 		if err := d.Run("systemctl", args...); err != nil {
-			l.bad("systemctl %s: %v", strings.Join(args, " "), err)
+			if d.WSL {
+				l.bad("systemctl %s: %v\n  No WSL2, ative o systemd em /etc/wsl.conf:\n    [boot]\n    systemd=true\n  Depois rode \"wsl --shutdown\" no PowerShell do Windows e tente nobre setup de novo.",
+					strings.Join(args, " "), err)
+			} else {
+				l.bad("systemctl %s: %v", strings.Join(args, " "), err)
+			}
 			return
 		}
 	}
@@ -458,6 +490,9 @@ func (c *cli) setupService(d *setupDeps, dry bool, l *checklist) {
 		return
 	}
 	l.ok("Daemon nobred ativo (systemctl --user enable --now nobred)")
+	if d.WSL {
+		l.ok("WSL2: acesse http://%s direto no navegador do Windows (para manter ativo entre abas WSL: loginctl enable-linger)", c.addr())
+	}
 }
 
 // gitRoot sobe de dir até achar .git.

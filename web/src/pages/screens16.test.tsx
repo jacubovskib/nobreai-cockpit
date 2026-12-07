@@ -55,7 +55,7 @@ describe('Config', () => {
 
   it('salva a regra de handoff com o mapa completo de regras', async () => {
     const fn = mock(routes)
-    wrap(<Config />)
+    wrap(<Config />, '/config#handoff')
     const box = await screen.findByLabelText('“Como testar” preenchido')
     fireEvent.click(box)
     const section = screen.getByRole('region', { name: /pronto para handoff/ })
@@ -68,7 +68,7 @@ describe('Config', () => {
 
   it('permite escolher e salvar o modo segundo plano', async () => {
     const fn = mock(routes)
-    wrap(<Config />)
+    wrap(<Config />, '/config#handoff')
     fireEvent.change(await screen.findByLabelText(/abrir o agente em/), { target: { value: 'background' } })
     const section = screen.getByRole('region', { name: /pronto para handoff/ })
     fireEvent.click(within(section).getByRole('button', { name: 'Salvar' }))
@@ -77,7 +77,7 @@ describe('Config', () => {
 
   it('limites enviam só pause|warn por agente', async () => {
     const fn = mock(routes)
-    wrap(<Config />)
+    wrap(<Config />, '/config#limites')
     fireEvent.change(await screen.findByLabelText('Limite diário de Codex'), { target: { value: '10,5' } })
     fireEvent.change(screen.getByLabelText('Ação em 100% para Codex'), { target: { value: 'pause' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar limites' }))
@@ -87,7 +87,7 @@ describe('Config', () => {
 
   it('destaca modelo visto no uso sem preço', async () => {
     mock({ ...routes, '/api/agents': agents })
-    wrap(<Config />)
+    wrap(<Config />, '/config#precos')
     expect(await screen.findByText(/visto no uso, sem preço/)).toBeInTheDocument()
   })
 
@@ -152,9 +152,20 @@ describe('Config', () => {
     expect(await screen.findByText(/não é um JSON válido/)).toBeInTheDocument()
   })
 
+  it('agrupa preços por agente e aplica o preço oficial do modelo base', async () => {
+    const fn = mock({ ...routes,
+      '/api/usage/totals?group=model': [tot({ key: 'gemini-4-neon-high', agent: 'agy', unpriced: true })],
+      'PUT /api/prices': {} })
+    wrap(<Config />, '/config#precos')
+    expect(await screen.findByText('Antigravity')).toBeInTheDocument()
+    expect(screen.getByText(/Oficial \(Google\)/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Usar preço oficial de gemini-4-neon-high' }))
+    await waitFor(() => expect(calls(fn, 'PUT', '/api/prices')).toEqual([{ model: 'gemini-4-neon-high', input_per_m: 3, output_per_m: 15, cache_write_per_m: 3.75, cache_read_per_m: 0.15 }]))
+  })
+
   it('preço vazio mostra erro e não envia; preço válido envia o PUT', async () => {
     const fn = mock({ ...routes, 'PUT /api/prices': {} })
-    wrap(<Config />)
+    wrap(<Config />, '/config#precos')
     fireEvent.click(await screen.findByRole('button', { name: 'Salvar preço de gpt-x' }))
     expect(await screen.findByText('Informe os preços de entrada e saída (maiores que zero)')).toBeInTheDocument()
     expect(calls(fn, 'PUT', '/api/prices')).toHaveLength(0)
@@ -166,7 +177,7 @@ describe('Config', () => {
 
   it('cache em branco = desconhecido (null); 0 explícito = grátis', async () => {
     const fn = mock({ ...routes, 'PUT /api/prices': {} })
-    wrap(<Config />)
+    wrap(<Config />, '/config#precos')
     expect(await screen.findByText(/em branco = desconhecido/)).toBeInTheDocument()
     fireEvent.change(await screen.findByLabelText('Preço de entrada de gpt-x'), { target: { value: '3' } })
     fireEvent.change(screen.getByLabelText('Preço de saída de gpt-x'), { target: { value: '15' } })
@@ -177,14 +188,14 @@ describe('Config', () => {
 
   it('preço salvo com cache nulo mostra o campo vazio', async () => {
     mock({ ...routes, '/api/prices': [{ model: 'gpt-x', input_per_m: 3, output_per_m: 15, cache_write_per_m: null, cache_read_per_m: 0.3 }] })
-    wrap(<Config />)
+    wrap(<Config />, '/config#precos')
     expect(await screen.findByLabelText('Preço de cache (escrita) de gpt-x')).toHaveValue('')
     expect(screen.getByLabelText('Preço de cache (leitura) de gpt-x')).toHaveValue('0,3')
   })
 
   it('adicionar projeto abre o seletor de pastas', async () => {
     mock({ ...routes, '/api/fs/dirs': { path: '/h', parent: '', dirs: [{ name: 'w', path: '/h/w', git: false, registered: false }] } })
-    wrap(<Config />)
+    wrap(<Config />, '/config#projetos')
     fireEvent.click(await screen.findByRole('button', { name: 'Adicionar projeto' }))
     expect(await screen.findByRole('button', { name: /^w\// })).toBeInTheDocument()
     expect(screen.getByLabelText('Colar caminho')).toBeInTheDocument()

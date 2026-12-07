@@ -13,6 +13,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/agentcore"
 	"github.com/nobretech/nobreai-cockpit/internal/agentcore/contracttest"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 const testSessionID = "2928eadd-171d-45cf-a482-f61ec5218bfc"
@@ -240,11 +241,11 @@ func TestIngestTranscript(t *testing.T) {
 	if _, err := st.CreateProject("api", "/w/api"); err != nil {
 		t.Fatal(err)
 	}
-	startPayload := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"SessionStart","transcriptPath":"` + trPath + `"}`
+	startPayload := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"SessionStart","transcriptPath":"` + testpath.Esc(trPath) + `"}`
 	if _, err := a.HandleHook(context.Background(), adapter.HookCall{Event: "SessionStart", Payload: json.RawMessage(startPayload), AgentPID: 4242}); err != nil {
 		t.Fatal(err)
 	}
-	stopPayload := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"Stop","transcriptPath":"` + trPath + `","terminationReason":"NO_TOOL_CALL"}`
+	stopPayload := `{"conversationId":"` + testSessionID + `","rootConversationId":"` + testSessionID + `","cwd":"/w/api","hookEventName":"Stop","transcriptPath":"` + testpath.Esc(trPath) + `","terminationReason":"NO_TOOL_CALL"}`
 	if _, err := a.HandleHook(context.Background(), adapter.HookCall{Event: "Stop", Payload: json.RawMessage(stopPayload), AgentPID: 4242}); err != nil {
 		t.Fatal(err)
 	}

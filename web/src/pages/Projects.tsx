@@ -1,10 +1,10 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { useCards, useProjects, useSessions, useTotals } from '../api/queries'
+import { useCards, useCompanies, useProjects, useSessions, useTotals } from '../api/queries'
 import { PlanBlocks } from '../ui/PlanBlocks'
 import { Credits, Money } from '../ui/Money'
 import { ProjectTag } from '../ui/ProjectTag'
-import { projectColor, useWithProject } from '../app/project'
+import { projectColor, useProjectFilter, useWithProject } from '../app/project'
 import { range } from './analytics/data'
 import { signalText } from './boardModel'
 import { btn, muted, panel } from './card/shared'
@@ -31,10 +31,10 @@ function Count({ n, since, signal }: { n: number; since: string | null; signal: 
   )
 }
 
-type RowProps = { r: ProjectRow; list: Project[]; max: number; withP: (to: string) => string }
+type RowProps = { r: ProjectRow; list: Project[]; max: number; withP: (to: string) => string; companyBadge?: string }
 
 // Uma linha da tabela. label: o que aparece na primeira coluna; sub: linha de app (indentada, sem link).
-function Line({ r, list, max, withP, label, sub, action }: RowProps & { label?: string; sub?: boolean; action?: ReactNode }) {
+function Line({ r, list, max, withP, companyBadge, label, sub, action }: RowProps & { label?: string; sub?: boolean; action?: ReactNode }) {
   return (
     <tr style={{ borderTop: '1px solid var(--border)', background: sub ? 'rgba(255,255,255,0.02)' : undefined }}>
       <td style={{ ...td, paddingLeft: sub ? 32 : 12 }}>
@@ -48,6 +48,7 @@ function Line({ r, list, max, withP, label, sub, action }: RowProps & { label?: 
           ) : (
             <ProjectTag project={null} projects={list} />
           )}
+          {!sub && companyBadge && <span className="badge">{companyBadge}</span>}
           {action}
         </div>
       </td>
@@ -102,26 +103,41 @@ function FamilyRows(props: RowProps) {
   )
 }
 
-// Compara todos os projetos: ignora o seletor da barra lateral.
+// Compara projetos (respeita o filtro de empresa da barra lateral).
 export function Projects() {
   const withP = useWithProject()
+  const { visibleProjects, companyId, company } = useProjectFilter()
+  const companies = useCompanies().data ?? []
   const [period, setPeriod] = useState(7)
   const { from, to } = useMemo(() => range(period), [period])
   const projects = useProjects()
   const cards = useCards()
   const sessions = useSessions(200)
-  const totals = useTotals('project', from, to)
+  const totals = useTotals('project', from, to, null, false, companyId)
   const failed = projects.isError || cards.isError || totals.isError
   const loading = projects.isPending || cards.isPending || totals.isPending
-  const list = projects.data ?? []
-  const rows = useMemo(() => buildRows(list, cards.data ?? [], totals.data ?? [], sessions.data ?? []), [list, cards.data, totals.data, sessions.data])
+  const list = companyId === null ? (projects.data ?? []) : visibleProjects
+  const visibleIds = useMemo(() => new Set(list.map((p) => p.id)), [list])
+  const scopedCards = useMemo(
+    () => (companyId === null ? (cards.data ?? []) : (cards.data ?? []).filter((c) => visibleIds.has(c.project_id))),
+    [cards.data, companyId, visibleIds],
+  )
+  const scopedSessions = useMemo(
+    () => (companyId === null ? (sessions.data ?? []) : (sessions.data ?? []).filter((s) => s.effective_project_id != null && visibleIds.has(s.effective_project_id))),
+    [sessions.data, companyId, visibleIds],
+  )
+  const rows = useMemo(() => {
+    const built = buildRows(list, scopedCards, totals.data ?? [], scopedSessions)
+    return companyId === null ? built : built.filter((r) => r.project !== null)
+  }, [list, scopedCards, totals.data, scopedSessions, companyId])
   const max = Math.max(0.0001, ...rows.map((r) => r.costUsd))
+  const companyName = (cid?: number | null) => (cid == null ? '' : companies.find((c) => c.id === cid)?.name ?? '')
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1180 }}>
       <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
         <div>
-          <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>Projetos</h1>
+          <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>Projetos{company ? ` · ${company.name}` : ''}</h1>
           <p style={{ ...muted, margin: '4px 0 0' }}>Custo, entrega atual e o que está esperando por você, projeto a projeto</p>
         </div>
         <div role="group" aria-label="Período" style={{ display: 'flex', gap: 8 }}>
@@ -157,7 +173,14 @@ export function Projects() {
             </thead>
             <tbody>
               {rows.map((r) => (
-                <FamilyRows key={r.project?.id ?? 'none'} r={r} list={list} max={max} withP={withP} />
+                <FamilyRows
+                  key={r.project?.id ?? 'none'}
+                  r={r}
+                  list={list}
+                  max={max}
+                  withP={withP}
+                  companyBadge={companyId === null && companies.length > 0 ? companyName(r.project?.company_id) : ''}
+                />
               ))}
             </tbody>
           </table>

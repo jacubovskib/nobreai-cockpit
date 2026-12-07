@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { useRtkSavings } from '../../api/queries'
 import type { RtkActivation } from '../../api/types'
-import { useWithProject } from '../../app/project'
+import { useWithProject, type CompanyScope } from '../../app/project'
 import { contextLabel, tokens, ymd } from './data'
 import { h2, muted, num, panel, td, th, thead } from '../card/shared'
 
@@ -31,8 +31,8 @@ function historyNote(from: string, oldest: string, now = new Date()): string | n
 
 const count: CSSProperties = { ...muted, fontSize: 12, marginLeft: 6 }
 
-export function RtkSavings({ from, to, projectId, exact }: { from: string; to: string; projectId: number | null; exact: boolean }) {
-  const q = useRtkSavings(from, to, projectId, exact)
+export function RtkSavings({ from, to, projectId, exact, companyId = null }: { from: string; to: string; projectId: number | null; exact: boolean; companyId?: CompanyScope }) {
+  const q = useRtkSavings(from, to, projectId, exact, companyId)
   const withP = useWithProject()
   const d = q.data
   const note = d?.gain.available ? historyNote(from, d.gain.oldest_day) : null

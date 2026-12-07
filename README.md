@@ -36,9 +36,9 @@ gerenciado por ele mesmo.</sub>
 
 ## Estado atual
 
-Funciona com o **Claude Code** e o **Kiro** (kiro-cli 3.1 ou mais novo), em
-**Linux com systemd** e **macOS**. Um daemon local (`nobred`) escuta só em
-`127.0.0.1`, guarda tudo num banco SQLite e serve a interface web.
+Funciona com o **Claude Code**, **Kiro** (kiro-cli 3.1+) e **Antigravity CLI (`agy`)**, em
+**Linux com systemd**, **macOS**, **WSL2** e **Windows 10/11 nativo**. Um daemon local
+(`nobred`) escuta só em `127.0.0.1`, guarda tudo num banco SQLite e serve a interface web.
 
 Para times, o **servidor do time** (`nobre-team`) roda à parte: o `nobred` de
 cada dev sobe os cards dos projetos ligados, e o time acompanha o board dos
@@ -48,19 +48,91 @@ Próximos passos: integração com o **Jira** (em construção), depois e-mail,
 Slack, Teams e Trello, e o resto do lado de produto (sprint ativo, roadmap e
 relatórios).
 
-## Começo rápido
+## Instalação
 
-Precisa de Go (versão do `go.mod`), Node.js, pnpm e git, além do Claude Code
-ou do kiro-cli instalado e autenticado.
+Escolha o seu sistema (precisa do **Claude Code**, **Kiro** ou **Antigravity CLI (`agy`)** instalado e autenticado):
+
+### Linux
+
+Requisitos: `systemd` do usuário ativo, `git` e `curl`.
 
 ```bash
-git clone https://github.com/jacubovskib/nobreai-cockpit.git
-cd nobreai-cockpit
-make setup     # compila, instala em ~/.local/bin e configura hooks, skill e serviço
+curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | sh
 nobre ui       # abre o Cockpit em http://127.0.0.1:7420
 ```
 
-Depois, cadastre os preços dos modelos em **Configuração → Preços e moeda**,
+O instalador baixa os binários da última release para `~/.local/bin`, configura os hooks/skills e ativa o serviço de usuário (`systemctl --user status nobred`).
+
+### macOS
+
+Requisitos: macOS (Apple Silicon ou Intel), `git` e `curl`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | sh
+nobre ui       # abre o Cockpit em http://127.0.0.1:7420
+```
+
+O instalador grava o `LaunchAgent` (`io.nobretech.nobred`) na sessão gráfica do usuário (logs em `~/Library/Logs/nobred.log`). Ao usar o botão **Continuar** pela primeira vez, autorize o `nobred` a controlar o Terminal em **Ajustes do Sistema → Privacidade e Segurança → Automação**.
+
+### Windows (nativo)
+
+Requisitos: Windows 10 (1809+) ou Windows 11, `git` e PowerShell (não precisa de permissão de Administrador).
+
+```powershell
+irm https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.ps1 | iex
+nobre ui       # abre o Cockpit em http://127.0.0.1:7420
+```
+
+O instalador coloca `nobre.exe` e `nobred.exe` em `%LOCALAPPDATA%\nobreai-cockpit\bin`, adiciona a pasta ao `Path` do usuário e registra a tarefa agendada `\NobreAICockpit\nobred` no Task Scheduler (logs em `%LOCALAPPDATA%\nobreai-cockpit\logs\nobred.log`). Para controlar o daemon:
+
+```powershell
+nobre daemon status | start | stop | restart
+```
+
+### Windows com WSL2
+
+Se seus repositórios e agentes rodam dentro do WSL2:
+
+1. Habilite o `systemd` em `/etc/wsl.conf`:
+   ```ini
+   [boot]
+   systemd=true
+   ```
+   Depois rode `wsl --shutdown` no PowerShell do Windows e reabra o terminal WSL.
+2. Dentro do WSL2, instale normalmente:
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | sh
+   nobre ui       # abre http://127.0.0.1:7420 direto no navegador do Windows
+   ```
+   *(Opcional: rode `loginctl enable-linger` para manter o daemon vivo entre sessões WSL. Se rodar no WSL2 e no Windows nativo ao mesmo tempo, defina `NOBRE_ADDR=127.0.0.1:7421` em um deles para evitar conflito na porta `7420`.)*
+
+### Compilar do código-fonte
+
+Precisa de Go (versão do `go.mod`), Node.js, pnpm e git.
+
+- **Linux, macOS e WSL2:**
+  ```bash
+  git clone https://github.com/jacubovskib/nobreai-cockpit.git
+  cd nobreai-cockpit
+  make setup     # compila, instala em ~/.local/bin e configura hooks, skill e serviço
+  nobre ui
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  git clone https://github.com/jacubovskib/nobreai-cockpit.git
+  cd nobreai-cockpit
+  pnpm -C web install; pnpm -C web build
+  $bin = "$env:LOCALAPPDATA\nobreai-cockpit\bin"
+  New-Item -ItemType Directory -Path $bin -Force | Out-Null
+  go build -o "$bin\nobre.exe" ./cmd/nobre
+  go build -o "$bin\nobred.exe" ./cmd/nobred
+  & "$bin\nobre.exe" setup
+  & "$bin\nobre.exe" ui
+  ```
+
+### Próximos passos
+
+Depois da instalação, cadastre os preços dos modelos em **Configuração → Preços e moeda**,
 rode `nobre project add` em cada repositório e trabalhe normalmente: o agente
 cria e mantém os cards.
 

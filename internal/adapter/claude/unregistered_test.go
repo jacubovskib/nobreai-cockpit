@@ -10,6 +10,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func gitRepo(t *testing.T) string {
@@ -26,6 +27,13 @@ func gitRepo(t *testing.T) string {
 		t.Fatalf("git init: %v\n%s", err, out)
 	}
 	return d
+}
+
+// setHome troca a home do usuário (no Windows, os.UserHomeDir lê USERPROFILE).
+func setHome(t *testing.T, dir string) {
+	t.Helper()
+	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
 }
 
 // realGit troca o git do env por um que lê worktrees de verdade.
@@ -66,7 +74,7 @@ func TestSessionStartHomeNoWarning(t *testing.T) {
 	e := newEnv(t)
 	e.realGit()
 	repo := gitRepo(t)
-	t.Setenv("HOME", repo)
+	setHome(t, repo)
 	if r := e.call(t, "session_start", with("cwd", repo)); r.Stdout != "" {
 		t.Fatalf("HOME não avisa: %q", r.Stdout)
 	}
@@ -153,7 +161,7 @@ func TestUnregisteredNonGitFolderWithRepos(t *testing.T) {
 	}
 
 	// A home nunca recebe aviso, mesmo com repositórios dentro.
-	t.Setenv("HOME", dir)
+	setHome(t, dir)
 	if r := e.call(t, "session_start", with("cwd", dir)); r.Stdout != "" {
 		t.Fatalf("HOME não avisa: %q", r.Stdout)
 	}
@@ -222,8 +230,8 @@ func (g groupGit) DetectBase(d string) string { g.guard("DetectBase", d); return
 func groupEnv(t *testing.T, locs map[string]string) (*env, domain.Project) {
 	t.Helper()
 	e := newEnv(t)
-	e.a.deps.Git = groupGit{wtGit: wtGit{fakeGit: fakeGit{branch: "feat/x"}, locs: locs}, t: t, group: "/w/grp"}
-	g, err := e.st.CreateGroupAt("grp", "/w/grp")
+	e.a.deps.Git = groupGit{wtGit: wtGit{fakeGit: fakeGit{branch: "feat/x"}, locs: locs}, t: t, group: testpath.Abs("/w/grp")}
+	g, err := e.st.CreateGroupAt("grp", testpath.Abs("/w/grp"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +249,7 @@ func TestPausedCardsSkipGroupBaseDetection(t *testing.T) {
 	if err := e.st.MoveCard(c.Key, domain.Pausado); err != nil {
 		t.Fatal(err)
 	}
-	ctx := additionalContext(t, e.call(t, "session_start", with("cwd", "/w/grp/.projects/x")))
+	ctx := additionalContext(t, e.call(t, "session_start", with("cwd", testpath.Abs("/w/grp/.projects/x"))))
 	if !strings.Contains(ctx, c.Key) {
 		t.Fatalf("card pausado do grupo sumiu: %q", ctx)
 	}
@@ -250,18 +258,18 @@ func TestPausedCardsSkipGroupBaseDetection(t *testing.T) {
 // Worktree ligado de um repositório não cadastrado dentro do grupo: a sessão é
 // do grupo e os caminhos editados não fazem o git rodar na pasta do grupo.
 func TestLinkedWorktreeOwnedByGroupNeverLocatesGroup(t *testing.T) {
-	e, g := groupEnv(t, map[string]string{"/w/grp/novo": "/w/grp/novo", "/w/wt-novo": "/w/grp/novo"})
-	wt := with("cwd", "/w/wt-novo/src")
+	e, g := groupEnv(t, map[string]string{testpath.Abs("/w/grp/novo"): testpath.Abs("/w/grp/novo"), testpath.Abs("/w/wt-novo"): testpath.Abs("/w/grp/novo")})
+	wt := with("cwd", testpath.Abs("/w/wt-novo/src"))
 	e.call(t, "session_start", wt)
 	s, err := e.st.GetSession(sessID)
 	if err != nil || s.ProjectID == nil || *s.ProjectID != g.ID || !s.WorktreeLinked {
 		t.Fatalf("sessão = %+v err=%v", s, err)
 	}
 	for i := 0; i < 2; i++ {
-		e.call(t, "post_tool_use_edit", wt, with("tool_input", map[string]any{"file_path": "/w/wt-novo/src/a.go"}))
+		e.call(t, "post_tool_use_edit", wt, with("tool_input", map[string]any{"file_path": testpath.Abs("/w/wt-novo/src/a.go")}))
 	}
 	for _, ev := range e.events(t, domain.EvFileEdit) {
-		if p := eventPath(t, ev); p != "/w/wt-novo/src/a.go" {
+		if p := eventPath(t, ev); p != testpath.Abs("/w/wt-novo/src/a.go") {
 			t.Fatalf("file_edit = %q", p)
 		}
 	}
@@ -271,7 +279,7 @@ func TestLinkedWorktreeOwnedByGroupNeverLocatesGroup(t *testing.T) {
 // nada em pastas ocultas, de dependências/build ou abaixo de 2 níveis.
 func TestUnregisteredInGroupFollowsScanRules(t *testing.T) {
 	locs := map[string]string{}
-	for _, r := range []string{"/w/grp/a/b", "/w/grp/.projects/x", "/w/grp/node_modules/y", "/w/grp/a/vendor/z", "/w/grp/a/b2/c"} {
+	for _, r := range []string{testpath.Abs("/w/grp/a/b"), testpath.Abs("/w/grp/.projects/x"), testpath.Abs("/w/grp/node_modules/y"), testpath.Abs("/w/grp/a/vendor/z"), testpath.Abs("/w/grp/a/b2/c")} {
 		locs[r] = r
 	}
 	e, _ := groupEnv(t, locs)
@@ -279,11 +287,11 @@ func TestUnregisteredInGroupFollowsScanRules(t *testing.T) {
 		cwd  string
 		warn bool
 	}{
-		{"/w/grp/a/b", true},
-		{"/w/grp/.projects/x", false},
-		{"/w/grp/node_modules/y", false},
-		{"/w/grp/a/vendor/z", false},
-		{"/w/grp/a/b2/c", false},
+		{testpath.Abs("/w/grp/a/b"), true},
+		{testpath.Abs("/w/grp/.projects/x"), false},
+		{testpath.Abs("/w/grp/node_modules/y"), false},
+		{testpath.Abs("/w/grp/a/vendor/z"), false},
+		{testpath.Abs("/w/grp/a/b2/c"), false},
 	} {
 		ctx := additionalContext(t, e.call(t, "session_start", with("cwd", c.cwd), with("session_id", "s"+strconv.Itoa(i))))
 		if strings.Contains(ctx, "ainda não está cadastrado") != c.warn {
@@ -294,11 +302,11 @@ func TestUnregisteredInGroupFollowsScanRules(t *testing.T) {
 
 // Os apps e o nobre app são só de monorepo: a sessão de um grupo não os recebe.
 func TestGroupSessionGetsNoAppsGuidance(t *testing.T) {
-	e, g := groupEnv(t, map[string]string{"/w/grp/api": "/w/grp/api"})
-	if _, _, err := e.st.CreateChild("api", "/w/grp/api", g.ID); err != nil {
+	e, g := groupEnv(t, map[string]string{testpath.Abs("/w/grp/api"): testpath.Abs("/w/grp/api")})
+	if _, _, err := e.st.CreateChild("api", testpath.Abs("/w/grp/api"), g.ID); err != nil {
 		t.Fatal(err)
 	}
-	ctx := additionalContext(t, e.call(t, "session_start", with("cwd", "/w/grp/docs")))
+	ctx := additionalContext(t, e.call(t, "session_start", with("cwd", testpath.Abs("/w/grp/docs"))))
 	// A sessão do grupo aprende a rodar o comando dentro do repositório.
 	if !strings.Contains(ctx, "dentro do repositório do trabalho") {
 		t.Fatalf("sem a orientação de grupo: %q", ctx)

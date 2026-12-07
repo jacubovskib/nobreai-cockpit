@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 type tenv struct {
@@ -94,7 +95,7 @@ func TestInstallWritesBothFiles(t *testing.T) {
 	for i, ev := range hookEvents {
 		h := f.Hooks[i]
 		if h.Trigger != ev || h.Name != "nobreai-cockpit-"+ev || h.Matcher != "" || h.Timeout != 10 ||
-			h.Action.Type != "command" || h.Action.Command != e.nobre+" hook kiro "+ev {
+			h.Action.Type != "command" || h.Action.Command != adapter.QuoteCommandBin(e.nobre)+" hook kiro "+ev {
 			t.Fatalf("hook %d = %+v", i, h)
 		}
 	}
@@ -146,7 +147,7 @@ func TestInstallQuotesNobrePathWithSpaces(t *testing.T) {
 	if _, err := e.a.Install(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(e.read(t, e.hooks), "'"+p+"' hook kiro SessionStart") {
+	if !strings.Contains(e.read(t, e.hooks), testpath.Esc(adapter.QuoteCommandBin(p)+" hook kiro SessionStart")) {
 		t.Fatalf("sem aspas: %s", e.read(t, e.hooks))
 	}
 	if c := check(t, e.a.Health(), "hooks"); !c.OK {
@@ -230,7 +231,7 @@ func TestHealthHooksProblems(t *testing.T) {
 	cases := []struct{ name, content, code string }{
 		{"quebrado", "{nao json", "unreadable"},
 		{"faltando", strings.Replace(orig, "SessionEnd", "Outro", -1), "missing"},
-		{"nobre antigo", strings.Replace(orig, e.nobre, e.home+"/velho/nobre", -1), "outdated"},
+		{"nobre antigo", strings.Replace(orig, testpath.Esc(e.nobre), testpath.Esc(e.home+"/velho/nobre"), -1), "outdated"},
 		{"entrada extra", strings.Replace(orig, `"hooks": [`, `"hooks": [{"name":"x","trigger":"Stop","action":{"type":"command","command":"/x/y"},"timeout":1},`, 1), "outdated"},
 	}
 	for _, c := range cases {
@@ -290,19 +291,20 @@ func TestDetectBinaryVersion(t *testing.T) {
 func TestBinaryPathThenLocalBin(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	a := New(nil, adapter.Deps{})
 	a.SetPaths(Paths{SearchPATH: func() string { return "" }})
 	if a.Binary() != "" {
 		t.Fatal("achou do nada")
 	}
-	lb := filepath.Join(home, ".local", "bin", "kiro-cli")
+	lb := filepath.Join(home, ".local", "bin", adapter.ExeName("kiro-cli"))
 	os.MkdirAll(filepath.Dir(lb), 0o755)
 	os.WriteFile(lb, []byte("x"), 0o755)
 	if a.Binary() != lb {
 		t.Fatalf("Binary = %q", a.Binary())
 	}
 	dir := t.TempDir()
-	pb := filepath.Join(dir, "kiro-cli")
+	pb := filepath.Join(dir, adapter.ExeName("kiro-cli"))
 	os.WriteFile(pb, []byte("x"), 0o755)
 	a.SetPaths(Paths{SearchPATH: func() string { return dir }})
 	if a.Binary() != pb {

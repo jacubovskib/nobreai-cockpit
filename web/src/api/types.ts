@@ -10,7 +10,16 @@ export type Priority = 'mais_alta' | 'alta' | 'media' | 'baixa' | 'mais_baixa'
 
 export interface Health { ok: boolean; version: string }
 
-export interface Project { id: number; name: string; path: string; capture: boolean; base_branch: string; parent_id: number | null; kind: 'repo' | 'group' }
+export interface Company {
+  id: number
+  name: string
+  color: string
+  allowed_providers: string[]
+  claude_account: string
+  created_at: string
+}
+
+export interface Project { id: number; name: string; path: string; capture: boolean; base_branch: string; parent_id: number | null; company_id?: number | null; kind: 'repo' | 'group' }
 
 export interface Card {
   id: number
@@ -330,6 +339,7 @@ export interface Alert {
   kind: 'stale' | 'limit_warn' | 'incomplete' | 'unpriced' | 'plan_limit' | 'integration' | string
   card_key: string
   agent: string
+  account?: string
   text: string
   // Só plan_limit: quando a janela reinicia (o alerta some depois disso).
   resets_at?: string | null
@@ -440,7 +450,7 @@ export interface WorktreeDetail {
   events: WorktreeEvent[]
 }
 
-// GET /api/plan-limits?hours=24 (janelas do plano do Claude Code, vindas da status line)
+// GET /api/plan-limits?hours=24 (janelas do plano: Claude Code via status line e Antigravity via `agy usage`)
 export interface PlanWindowState {
   used_pct: number
   resets_at: string | null
@@ -448,11 +458,29 @@ export interface PlanWindowState {
   expired: boolean
 }
 export interface PlanPoint { at: string; used_pct: number }
+export interface AccountPlanLimits {
+  name: string
+  default: boolean
+  five_hour: PlanWindowState | null
+  seven_day: PlanWindowState | null
+  history: { five_hour: PlanPoint[] | null; seven_day: PlanPoint[] | null }
+}
+export interface ProviderPlanLimits {
+  agent: string
+  group: string
+  five_hour: PlanWindowState | null
+  seven_day: PlanWindowState | null
+  history: { five_hour: PlanPoint[] | null; seven_day: PlanPoint[] | null }
+}
 export interface PlanLimits {
   five_hour: PlanWindowState | null
   seven_day: PlanWindowState | null
   history: { five_hour: PlanPoint[] | null; seven_day: PlanPoint[] | null }
   warn_pct: number
+  account?: string
+  accounts?: AccountPlanLimits[]
+  providers?: ProviderPlanLimits[]
+  refreshable?: boolean
 }
 
 // DELETE /api/worktrees: 200 em sucesso; 409 com needs_confirm pede confirmação.

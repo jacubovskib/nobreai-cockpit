@@ -6,6 +6,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -83,6 +84,7 @@ type Alert struct {
 	Kind    string `json:"kind"`
 	CardKey string `json:"card_key"`
 	Agent   string `json:"agent"`
+	Account string `json:"account,omitempty"`
 	Text    string `json:"text"`
 	// ResetsAt (só plan_limit): quando a janela reinicia; a UI esconde o
 	// alerta quando o relógio do cliente passa dele.
@@ -95,8 +97,54 @@ func (s *server) overviewRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/overview", s.overview)
 }
 
+type overviewScope struct {
+	ProjectID     *int64
+	Exact         bool
+	CompanyFilter string
+	Company       *domain.Company
+	ProjectIDs    []int64 // nil quando sem filtro; [-1] quando empresa sem projetos
+}
+
+func (s *server) parseOverviewScope(w http.ResponseWriter, r *http.Request) (overviewScope, bool) {
+	var sc overviewScope
+	q := r.URL.Query()
+	if v := q.Get("project"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "projeto inválido")
+			return sc, false
+		}
+		sc.ProjectID = &id
+		sc.Exact = q.Get("exact") == "1"
+	}
+	sc.CompanyFilter = strings.TrimSpace(q.Get("company"))
+	_, _, ids, ok := s.parseScope(w, r)
+	if !ok {
+		return sc, false
+	}
+	sc.ProjectIDs = ids
+	if sc.ProjectID != nil {
+		if p, err := s.projectByID(*sc.ProjectID); err == nil && p != nil && p.CompanyID != nil {
+			if c, err := s.st.GetCompany(*p.CompanyID); err == nil {
+				sc.Company = &c
+			}
+		}
+	} else if sc.CompanyFilter != "" && sc.CompanyFilter != "none" {
+		if cid, err := strconv.ParseInt(sc.CompanyFilter, 10, 64); err == nil {
+			if c, err := s.st.GetCompany(cid); err == nil {
+				sc.Company = &c
+			}
+		}
+	}
+	return sc, true
+}
+
 func (s *server) overview(w http.ResponseWriter, r *http.Request) {
-	o, err := s.buildOverview()
+	sc, ok := s.parseOverviewScope(w, r)
+	if !ok {
+		return
+	}
+	o, err := s.buildOverview(sc)
 	if err != nil {
 		writeStoreError(w, err, "")
 		return
@@ -163,20 +211,48 @@ func lastActivityText(e domain.Event) string {
 	return t
 }
 
-func (s *server) buildOverview() (Overview, error) {
+func (s *server) buildOverview(sc overviewScope) (Overview, error) {
 	now := s.now()
 	o := Overview{}
+	scoped := len(sc.ProjectIDs) > 0
+	allowed := map[int64]bool{}
+	for _, id := range sc.ProjectIDs {
+		if id > 0 {
+			allowed[id] = true
+		}
+	}
+	inScope := func(pid *int64) bool {
+		if !scoped {
+			return true
+		}
+		return pid != nil && allowed[*pid]
+	}
+
 	live, err := s.st.LiveSessions()
 	if err != nil {
 		return o, err
 	}
-	cards, err := s.st.ListCards(store.CardFilter{})
+	var cardFilter store.CardFilter
+	if scoped {
+		cardFilter.ProjectIDs = sc.ProjectIDs
+	}
+	cards, err := s.st.ListCards(cardFilter)
 	if err != nil {
 		return o, err
 	}
 	byID := make(map[int64]domain.Card, len(cards))
 	for _, c := range cards {
 		byID[c.ID] = c
+	}
+	// Para sessões vivas ligadas a um card fora do filtro, precisamos saber o projeto do card.
+	allCardsByID := byID
+	if scoped {
+		if allCards, err := s.st.ListCards(store.CardFilter{}); err == nil {
+			allCardsByID = make(map[int64]domain.Card, len(allCards))
+			for _, c := range allCards {
+				allCardsByID[c.ID] = c
+			}
+		}
 	}
 	bySession, err := s.totalsBy("session")
 	if err != nil {
@@ -192,14 +268,29 @@ func (s *server) buildOverview() (Overview, error) {
 	o.Active, o.NoCard = []ActiveSession{}, []SessionWithUsage{}
 	liveCards := map[int64]bool{}
 	agents := map[string]bool{}
+	scopedSessions := map[string]bool{}
 	for _, x := range live {
+		effPID := x.ProjectID
+		var cardPtr *domain.Card
+		if x.CardID != nil {
+			if c, ok := allCardsByID[*x.CardID]; ok {
+				cCopy := c
+				cardPtr = &cCopy
+				id := c.ProjectID
+				effPID = &id
+			}
+		}
+		if !inScope(effPID) {
+			continue
+		}
+		scopedSessions[x.ID] = true
 		if x.Live() {
 			agents[x.Agent] = true
 		}
 		if x.CardID == nil {
 			o.NoCard = append(o.NoCard, SessionWithUsage{Session: x, Usage: bySession[x.ID], Unpriced: bySession[x.ID].Unpriced, EffectiveProjectID: x.ProjectID})
 		}
-		a := ActiveSession{Session: x, SessionUsage: bySession[x.ID], EffectiveProjectID: x.ProjectID}
+		a := ActiveSession{Session: x, SessionUsage: bySession[x.ID], EffectiveProjectID: effPID}
 		if ev, err := s.st.LastSessionEvent(x.ID); err != nil {
 			return o, err
 		} else if ev != nil {
@@ -209,10 +300,9 @@ func (s *server) buildOverview() (Overview, error) {
 			if x.Live() {
 				liveCards[*x.CardID] = true
 			}
-			if c, ok := byID[*x.CardID]; ok {
+			if cardPtr != nil {
+				c := *cardPtr
 				a.Card = &c
-				id := c.ProjectID
-				a.EffectiveProjectID = &id
 				a.CardTotals = byCard[c.Key]
 				ct, err := s.st.CardContent(c.ID)
 				if err != nil {
@@ -231,7 +321,12 @@ func (s *server) buildOverview() (Overview, error) {
 	if err != nil {
 		return o, err
 	}
-	o.NoCard = append(o.NoCard, withUsage(ended, bySession, nil)...)
+	for _, x := range withUsage(ended, bySession, nil) {
+		if inScope(x.EffectiveProjectID) {
+			scopedSessions[x.ID] = true
+			o.NoCard = append(o.NoCard, x)
+		}
+	}
 
 	// Alertas, na ordem stale, limit_warn, incomplete, unpriced.
 	o.Alerts = []Alert{}
@@ -254,7 +349,7 @@ func (s *server) buildOverview() (Overview, error) {
 
 	// Hoje.
 	from, to := board.DayBounds(now)
-	todayAgents, err := s.st.Totals(store.TotalsFilter{From: from, To: to, GroupBy: "agent"})
+	todayAgents, err := s.st.Totals(store.TotalsFilter{From: from, To: to, GroupBy: "agent", ProjectIDs: sc.ProjectIDs})
 	if err != nil {
 		return o, err
 	}
@@ -278,17 +373,30 @@ func (s *server) buildOverview() (Overview, error) {
 	t.PerAgent = []AgentSpend{}
 	seen := map[string]bool{}
 	for _, l := range limits {
+		if sc.Company != nil && !sc.Company.AllowsProvider(l.Agent) && spent[l.Agent].CostUSD == 0 && spent[l.Agent].Credits == 0 {
+			continue
+		}
 		t.DailyLimitUSD += l.DailyUSD
 		seen[l.Agent] = true
-		ls, err := board.LimitStatus(s.st, l.Agent, nil, now)
-		if err != nil {
-			return o, err
-		}
-		t.PerAgent = append(t.PerAgent, AgentSpend{Agent: l.Agent, SpentUSD: ls.AgentSpentUSD, DailyUSD: l.DailyUSD,
-			Pct: ls.Pct, WarnPct: l.WarnPct, Action: l.Action, Unpriced: spent[l.Agent].Unpriced, Credits: spent[l.Agent].Credits})
-		if ls.Warn || ls.Over {
-			o.Alerts = append(o.Alerts, Alert{Kind: "limit_warn", Agent: l.Agent,
-				Text: fmt.Sprintf("%s usou %d%% do limite diário (%s de %s).", agentName(l.Agent), ls.Pct, usd(ls.AgentSpentUSD), usd(l.DailyUSD))})
+		if scoped {
+			sUSD := spent[l.Agent].CostUSD
+			pct := 0
+			if l.DailyUSD > 0 {
+				pct = int((sUSD / l.DailyUSD) * 100)
+			}
+			t.PerAgent = append(t.PerAgent, AgentSpend{Agent: l.Agent, SpentUSD: sUSD, DailyUSD: l.DailyUSD,
+				Pct: pct, WarnPct: l.WarnPct, Action: l.Action, Unpriced: spent[l.Agent].Unpriced, Credits: spent[l.Agent].Credits})
+		} else {
+			ls, err := board.LimitStatus(s.st, l.Agent, nil, now)
+			if err != nil {
+				return o, err
+			}
+			t.PerAgent = append(t.PerAgent, AgentSpend{Agent: l.Agent, SpentUSD: ls.AgentSpentUSD, DailyUSD: l.DailyUSD,
+				Pct: ls.Pct, WarnPct: l.WarnPct, Action: l.Action, Unpriced: spent[l.Agent].Unpriced, Credits: spent[l.Agent].Credits})
+			if ls.Warn || ls.Over {
+				o.Alerts = append(o.Alerts, Alert{Kind: "limit_warn", Agent: l.Agent,
+					Text: fmt.Sprintf("%s usou %d%% do limite diário (%s de %s).", agentName(l.Agent), ls.Pct, usd(ls.AgentSpentUSD), usd(l.DailyUSD))})
+			}
 		}
 	}
 	for _, ta := range todayAgents {
@@ -325,7 +433,7 @@ func (s *server) buildOverview() (Overview, error) {
 		}
 	}
 
-	models, err := s.st.Totals(store.TotalsFilter{GroupBy: "model"})
+	models, err := s.st.Totals(store.TotalsFilter{GroupBy: "model", ProjectIDs: sc.ProjectIDs})
 	if err != nil {
 		return o, err
 	}
@@ -340,21 +448,31 @@ func (s *server) buildOverview() (Overview, error) {
 			Text: "Há uso de modelos sem preço configurado: " + strings.Join(unpriced, ", ") + "."})
 	}
 
-	planAlerts, err := s.planAlerts(now)
+	planAlerts, err := s.planAlerts(now, sc.ProjectID, sc.Exact, sc.CompanyFilter)
 	if err != nil {
 		return o, err
 	}
 	o.Alerts = append(o.Alerts, planAlerts...)
-	if s.deps.Integration != nil {
+	if s.deps.Integration != nil && (sc.Company == nil || sc.Company.AllowsProvider("claude")) {
 		for _, p := range s.deps.Integration.Problems() {
 			p := p
 			o.Alerts = append(o.Alerts, Alert{Kind: "integration", Agent: "claude", Text: p.Text, Integration: &p})
 		}
 	}
 
-	if o.Events, err = s.st.RecentEvents(30); err != nil {
+	rawEvents, err := s.st.RecentEvents(30)
+	if err != nil {
 		return o, err
 	}
-	o.Events = nonNil(o.Events)
+	if scoped {
+		o.Events = []domain.Event{}
+		for _, ev := range rawEvents {
+			if (ev.CardID != nil && byID[*ev.CardID].ID != 0) || scopedSessions[ev.SessionID] {
+				o.Events = append(o.Events, ev)
+			}
+		}
+	} else {
+		o.Events = nonNil(rawEvents)
+	}
 	return o, nil
 }

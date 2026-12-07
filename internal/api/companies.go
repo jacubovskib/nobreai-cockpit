@@ -1,0 +1,222 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
+)
+
+func (s *server) companyRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/companies", s.listCompanies)
+	mux.HandleFunc("POST /api/companies", s.createCompany)
+	mux.HandleFunc("PATCH /api/companies/{id}", s.patchCompany)
+	mux.HandleFunc("DELETE /api/companies/{id}", s.deleteCompany)
+}
+
+func (s *server) listCompanies(w http.ResponseWriter, r *http.Request) {
+	cs, err := s.st.ListCompanies()
+	if err != nil {
+		writeStoreError(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, nonNil(cs))
+}
+
+func validateAllowedProviders(ps []string) ([]string, string) {
+	if len(ps) == 0 {
+		return []string{}, ""
+	}
+	out := make([]string, 0, len(ps))
+	seen := make(map[string]bool, len(ps))
+	for _, raw := range ps {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			continue
+		}
+		if !slices.Contains(agents.Known, p) {
+			return nil, "provider desconhecido: " + p
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out, ""
+}
+
+func (s *server) validateCompanyClaudeAccount(name string) (int, string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0, ""
+	}
+	accountsMu.Lock()
+	reg, err := s.loadRegistry()
+	accountsMu.Unlock()
+	if err != nil {
+		return http.StatusInternalServerError, err.Error()
+	}
+	if !reg.Managed() {
+		return http.StatusBadRequest, "cadastre a conta do Claude em Contas do Claude antes de vinculá-la à empresa"
+	}
+	if _, ok := reg.Find(name); !ok {
+		return http.StatusBadRequest, "conta do Claude não encontrada: " + name
+	}
+	return 0, ""
+}
+
+func writeCompanyError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, store.ErrCompanyName):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, store.ErrCompanyExists), errors.Is(err, store.ErrCompanyHasProjects):
+		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "empresa não encontrada")
+	default:
+		writeStoreError(w, err, "empresa não encontrada")
+	}
+}
+
+func (s *server) createCompany(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Name             string   `json:"name"`
+		Color            string   `json:"color"`
+		AllowedProviders []string `json:"allowed_providers"`
+		ClaudeAccount    string   `json:"claude_account"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	providers, msg := validateAllowedProviders(in.AllowedProviders)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+	if code, msg := s.validateCompanyClaudeAccount(in.ClaudeAccount); msg != "" {
+		writeError(w, code, msg)
+		return
+	}
+	c, err := s.st.CreateCompany(domain.Company{
+		Name:             in.Name,
+		Color:            in.Color,
+		AllowedProviders: providers,
+		ClaudeAccount:    strings.TrimSpace(in.ClaudeAccount),
+	})
+	if err != nil {
+		writeCompanyError(w, err)
+		return
+	}
+	s.publish("companies", "config")
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *server) patchCompany(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	cur, err := s.st.GetCompany(id)
+	if err != nil {
+		writeCompanyError(w, err)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "JSON inválido: "+err.Error())
+		return
+	}
+	fields := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(body)) > 0 {
+		if err := json.Unmarshal(body, &fields); err != nil {
+			writeError(w, http.StatusBadRequest, "JSON inválido: "+err.Error())
+			return
+		}
+	}
+	oldAccount := cur.ClaudeAccount
+	if raw, has := fields["name"]; has {
+		if err := json.Unmarshal(raw, &cur.Name); err != nil {
+			writeError(w, http.StatusBadRequest, "name inválido")
+			return
+		}
+	}
+	if raw, has := fields["color"]; has {
+		if err := json.Unmarshal(raw, &cur.Color); err != nil {
+			writeError(w, http.StatusBadRequest, "color inválido")
+			return
+		}
+	}
+	if raw, has := fields["allowed_providers"]; has {
+		var ps []string
+		if err := json.Unmarshal(raw, &ps); err != nil {
+			writeError(w, http.StatusBadRequest, "allowed_providers inválido")
+			return
+		}
+		clean, msg := validateAllowedProviders(ps)
+		if msg != "" {
+			writeError(w, http.StatusBadRequest, msg)
+			return
+		}
+		cur.AllowedProviders = clean
+	}
+	if raw, has := fields["claude_account"]; has {
+		var acc string
+		if err := json.Unmarshal(raw, &acc); err != nil {
+			writeError(w, http.StatusBadRequest, "claude_account inválido")
+			return
+		}
+		if code, msg := s.validateCompanyClaudeAccount(acc); msg != "" {
+			writeError(w, code, msg)
+			return
+		}
+		cur.ClaudeAccount = strings.TrimSpace(acc)
+	}
+	upd, err := s.st.UpdateCompany(cur)
+	if err != nil {
+		writeCompanyError(w, err)
+		return
+	}
+	if upd.ClaudeAccount != oldAccount {
+		s.RefreshAccountMap()
+		s.publish("companies", "config", "accounts")
+	} else {
+		s.publish("companies", "config")
+	}
+	writeJSON(w, http.StatusOK, upd)
+}
+
+func (s *server) deleteCompany(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := s.st.DeleteCompany(id); err != nil {
+		writeCompanyError(w, err)
+		return
+	}
+	s.publish("companies", "config")
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// checkProjectProvider devolve o motivo de recusa se a empresa do projeto p
+// não permite o provider agent, ou "" se permitido (ou se não há empresa).
+func (s *server) checkProjectProvider(p *domain.Project, agent string) (string, error) {
+	if p == nil || p.CompanyID == nil || agent == "" {
+		return "", nil
+	}
+	c, err := s.st.GetCompany(*p.CompanyID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return domain.CompanyPolicy{Company: &c, AllowedProviders: c.AllowedProviders, ClaudeAccount: c.ClaudeAccount}.ProviderBlockReason(agent), nil
+}

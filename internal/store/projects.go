@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -32,7 +33,7 @@ func (s *Store) insertProject(name, path, kind string) (domain.Project, error) {
 
 // ListProjects lista os projetos por id.
 func (s *Store) ListProjects() ([]domain.Project, error) {
-	rows, err := s.DB.Query(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, kind FROM projects ORDER BY id`)
+	rows, err := s.DB.Query(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, company_id, kind FROM projects ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +41,7 @@ func (s *Store) ListProjects() ([]domain.Project, error) {
 	var out []domain.Project
 	for rows.Next() {
 		var p domain.Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.Kind); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.CompanyID, &p.Kind); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -176,8 +177,7 @@ func (s *Store) ProjectForPath(cwd string) (*domain.Project, error) {
 		if p.Path == "" { // grupo sem pasta
 			continue
 		}
-		root := strings.TrimRight(p.Path, "/")
-		if cwd != root && !strings.HasPrefix(cwd, root+"/") {
+		if !pathx.Within(p.Path, cwd) {
 			continue
 		}
 		if best == nil || len(p.Path) > len(best.Path) {
@@ -230,8 +230,7 @@ func (s *Store) ProjectForLocation(cwd string, l SessionLocation) (*domain.Proje
 // fica abaixo dele (mesmo limite de diretório de ProjectForPath) e liga a
 // captura completa. Devolve quantas mudaram.
 func (s *Store) ReassignSessions(projectID int64, root string) (int, error) {
-	root = strings.TrimRight(root, "/")
-	prefix := root + "/"
+	root, prefix := pathx.Trim(root), pathx.Prefix(root)
 	res, err := s.DB.Exec(`UPDATE sessions SET project_id=?, full_capture=1
 		WHERE project_id IS NULL AND (cwd=? OR substr(cwd, 1, ?)=?)`,
 		projectID, root, utf8.RuneCountInString(prefix), prefix)
@@ -283,7 +282,7 @@ func (s *Store) AssignSessionsInWorktree(projectID int64, worktree string) (int,
 			apps = append(apps, target{r, k.ID})
 		}
 	}
-	base := strings.TrimRight(worktree, "/")
+	base := pathx.Trim(worktree)
 	rows, err := s.DB.Query(`SELECT id, cwd FROM sessions
 		WHERE project_id IS NULL AND worktree_linked=1 AND worktree=?`, worktree)
 	if err != nil {
@@ -329,9 +328,5 @@ func (s *Store) AssignSessionsInWorktree(projectID int64, worktree string) (int,
 
 // relUnder devolve path relativo a base, se path está dentro de base.
 func relUnder(base, path string) (string, bool) {
-	base, path = strings.TrimRight(base, "/"), strings.TrimRight(path, "/")
-	if base == "" || !strings.HasPrefix(path, base+"/") {
-		return "", false
-	}
-	return strings.TrimPrefix(path, base+"/"), true
+	return pathx.Rel(base, path)
 }

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nobretech/nobreai-cockpit/internal/paths"
 	_ "modernc.org/sqlite"
 )
 
@@ -24,25 +25,13 @@ type Store struct {
 	DB *sql.DB
 }
 
-// DefaultPath retorna $XDG_DATA_HOME/nobreai-cockpit/cockpit.db
-// (padrão ~/.local/share/nobreai-cockpit/cockpit.db).
-func DefaultPath() string { return dataDir("cockpit.db") }
+// DefaultPath retorna o caminho padrão do banco SQLite (XDG_DATA_HOME,
+// %LOCALAPPDATA%\nobreai-cockpit\cockpit.db no Windows ou
+// ~/.local/share/nobreai-cockpit/cockpit.db nos demais).
+func DefaultPath() string { return paths.DataDir("cockpit.db") }
 
-// DefaultDemoPath retorna $XDG_DATA_HOME/nobreai-cockpit/cockpit-demo.db: o
-// banco de demonstração, que nunca se mistura com o real.
-func DefaultDemoPath() string { return dataDir("cockpit-demo.db") }
-
-func dataDir(file string) string {
-	base := os.Getenv("XDG_DATA_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "."
-		}
-		base = filepath.Join(home, ".local", "share")
-	}
-	return filepath.Join(base, "nobreai-cockpit", file)
-}
+// DefaultDemoPath retorna o caminho do banco de demonstração, separado do real.
+func DefaultDemoPath() string { return paths.DataDir("cockpit-demo.db") }
 
 // Open cria o diretório, abre o banco e aplica as migrações pendentes.
 func Open(path string) (*Store, error) {
@@ -65,7 +54,7 @@ func openUpTo(path string, limit int) (*Store, error) {
 	// _txlock=immediate: toda transação pega o lock de escrita no BEGIN. Hooks
 	// concorrentes não esbarram em SQLITE_BUSY ao promover leitura a escrita
 	// (o que o busy_timeout não cobre).
-	dsn := "file:" + path + "?_txlock=immediate&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	dsn := sqliteDSN(path)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("abrir banco: %w", err)
@@ -80,6 +69,21 @@ func openUpTo(path string, limit int) (*Store, error) {
 
 // Close fecha a conexão.
 func (s *Store) Close() error { return s.DB.Close() }
+
+// sqliteDSN monta uma URI file: válida tanto para caminhos POSIX quanto para
+// caminhos Windows (C:\Users\... → file:/C:/Users/...), escapando ? e #.
+func sqliteDSN(path string) string {
+	const params = "?_txlock=immediate&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	if path == ":memory:" {
+		return "file::memory:" + params
+	}
+	p := strings.ReplaceAll(path, `\`, "/")
+	p = strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(p)
+	if len(p) >= 2 && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) {
+		p = "/" + p
+	}
+	return "file:" + p + params
+}
 
 type migration struct {
 	version int

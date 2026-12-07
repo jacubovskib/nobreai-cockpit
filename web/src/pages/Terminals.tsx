@@ -170,7 +170,7 @@ export function Terminals() {
   const ctxRows = Array.isArray(ctxQ.data) ? ctxQ.data : NO_CTX
   const settingsQ = useSettings()
   const limit = ctxLimit(settingsQ.data?.context_warn_pcts)
-  const { root, app } = useProjectFilter()
+  const { root, app, companyId, visibleProjects } = useProjectFilter()
   const [params] = useSearchParams()
   const selected = params.get('id') ?? ''
   const hasFilter = params.has('projeto')
@@ -239,7 +239,12 @@ export function Terminals() {
     () => new Map(list.map((t) => [t.id, tileMeter(t, matched.get(t.id), ctxById.get(matched.get(t.id)?.id ?? ''))])),
     [list, matched, ctxById],
   )
-  const placed = useMemo(() => place(list, projects, cards, meters), [list, projects, cards, meters])
+  const allPlaced = useMemo(() => place(list, projects, cards, meters), [list, projects, cards, meters])
+  const visibleIdSet = useMemo(() => new Set(visibleProjects.map((p) => p.id)), [visibleProjects])
+  const placed = useMemo(
+    () => (companyId === null ? allPlaced : allPlaced.filter((x) => { const pid = x.subId ?? x.rootId; return pid !== null && visibleIdSet.has(pid) })),
+    [allPlaced, companyId, visibleIdSet],
+  )
   const placedById = useMemo(() => new Map<string, Placed>(placed.map((x) => [x.t.id, x])), [placed])
   const projectById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects])
   const tabList = useMemo(() => tabs(placed, projects), [placed, projects])
@@ -288,6 +293,8 @@ export function Terminals() {
   // Abertura, uma vez: ?id= vence e abre "Todos"; sem id, o filtro global
   // escolhe a aba (depois que os projetos chegam); sem os dois, a última usada.
   const opened = useRef(false)
+  const rawFilter = `${params.get('projeto') ?? ''}:${params.get('app') ?? ''}`
+  const prevRawFilter = useRef(rawFilter)
   useEffect(() => {
     if (opened.current) return
     if (selected) { opened.current = true; dispatch({ type: 'tab', tab: 'all' }); return }
@@ -296,6 +303,16 @@ export function Terminals() {
     opened.current = true
     if (root) dispatch({ type: 'tab', tab: root.id, sub: app === null ? 'all' : app })
   }, [selected, hasFilter, projectsQ.isPending, root, app])
+  // Trocar o projeto ou o app na barra lateral enquanto a tela já está aberta
+  // acompanha na aba (e na faixa de plano) sem depender de recarregar a página.
+  useEffect(() => {
+    if (!opened.current) return
+    if (prevRawFilter.current === rawFilter) return
+    if (hasFilter && projectsQ.isPending) return
+    prevRawFilter.current = rawFilter
+    if (root) dispatch({ type: 'tab', tab: root.id, sub: app === null ? 'all' : app })
+    else dispatch({ type: 'tab', tab: 'all' })
+  }, [rawFilter, hasFilter, projectsQ.isPending, root, app])
 
   // ?id=X, uma vez por id: em foco, linha toda, rolado até ele. Só conta como
   // atendido quando X está na lista: um terminal recém-criado pode chegar
@@ -387,6 +404,16 @@ export function Terminals() {
   }, [qc])
 
   const current = list.find((t) => t.id === selected)
+  // Projeto ativo para os limites do plano: chip > aba > filtro global (quando
+  // a aba dele caiu em "Todos" por ainda não ter terminal).
+  const planProjectId =
+    typeof sub === 'number' ? sub
+    : typeof tab === 'number' ? tab
+    : hasFilter && root && layout.tab === root.id ? (typeof app === 'number' ? app : root.id)
+    : null
+  const planExact =
+    typeof sub === 'number' || sub === 'geral'
+    || (tab === 'all' && hasFilter && root != null && layout.tab === root.id && (app === 'geral' || typeof app === 'number'))
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, height: '100%' }}>
@@ -413,7 +440,7 @@ export function Terminals() {
           </>
         )}
       </div>
-      {list.length > 0 && <PlanStrip simple={layout.simple} hasKiro={hasKiro} />}
+      {list.length > 0 && <PlanStrip simple={layout.simple} hasKiro={hasKiro} projectId={planProjectId} exact={planExact} companyId={companyId} />}
       {isError && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>Não foi possível carregar os terminais.</p>}
       {isPending && <p className="placeholder">Carregando…</p>}
       {!isPending && !isError && list.length === 0 && (
@@ -496,7 +523,7 @@ export function Terminals() {
       )}
       {creating && (
         <NewTerminal
-          projects={projects}
+          projects={companyId === null ? projects : visibleProjects}
           cards={cards}
           // Chip vale mais que a aba; em "Todos" não há projeto padrão.
           defaultProjectId={typeof sub === 'number' ? sub : typeof tab === 'number' ? tab : null}

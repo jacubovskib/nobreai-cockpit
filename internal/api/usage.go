@@ -67,8 +67,8 @@ func parseDay(v string) (time.Time, error) {
 	return time.ParseInLocation("2006-01-02", v, time.Local)
 }
 
-// parseScope lê project/exact/from/to da query (mesmas regras e mensagens em
-// todos os endpoints de consumo). Em erro já respondeu e devolve ok=false.
+// parseScope lê project/exact/company/from/to da query (mesmas regras e
+// mensagens em todos os endpoints de consumo). Em erro já respondeu e devolve ok=false.
 func (s *server) parseScope(w http.ResponseWriter, r *http.Request) (from, to time.Time, ids []int64, ok bool) {
 	q := r.URL.Query()
 	if v := q.Get("project"); v != "" {
@@ -89,6 +89,25 @@ func (s *server) parseScope(w http.ResponseWriter, r *http.Request) (from, to ti
 			if len(fam) > 0 {
 				ids = fam
 			}
+		}
+	} else if c := q.Get("company"); c != "" {
+		var cerr error
+		if c == "none" {
+			ids, cerr = s.st.CompanyProjectIDs(nil)
+		} else {
+			cid, perr := strconv.ParseInt(c, 10, 64)
+			if perr != nil {
+				writeError(w, http.StatusBadRequest, "empresa inválida")
+				return
+			}
+			ids, cerr = s.st.CompanyProjectIDs(&cid)
+		}
+		if cerr != nil {
+			writeStoreError(w, cerr, "")
+			return
+		}
+		if len(ids) == 0 {
+			ids = []int64{-1} // empresa sem projetos: filtro vazio não deve virar "todos"
 		}
 	}
 	var err error

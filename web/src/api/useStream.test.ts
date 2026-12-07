@@ -51,6 +51,14 @@ describe('kind plan', () => {
     invalidateForKind(qc, 'plan')
     expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['plan', 'overview'])
   })
+
+  it('kind accounts também invalida plan e overview', async () => {
+    const { invalidateForKind } = await import('./useStream')
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    invalidateForKind(qc, 'accounts')
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['accounts', 'plan', 'overview'])
+  })
 })
 
 describe('prévia do Continuar', () => {

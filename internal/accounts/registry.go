@@ -33,11 +33,13 @@ type Registry struct {
 	Projects    map[string]string `json:"projects"`
 }
 
-// ProjectRef é o que o cadastro precisa de um projeto.
+// ProjectRef é o que o cadastro precisa de um projeto. CompanyAccount é a conta
+// padrão da empresa do projeto ("" = sem conta específica na empresa).
 type ProjectRef struct {
-	ID       int64
-	ParentID *int64
-	Path     string
+	ID             int64
+	ParentID       *int64
+	Path           string
+	CompanyAccount string
 }
 
 var nameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
@@ -62,6 +64,29 @@ func (r Registry) Find(name string) (Account, bool) {
 	}
 	for _, a := range r.Accounts {
 		if a.Name == name {
+			return a, true
+		}
+	}
+	return Account{}, false
+}
+
+// SameDir diz se a e b apontam para a mesma pasta, resolvendo links simbólicos
+// da parte do caminho que existe.
+func SameDir(a, b string) bool {
+	return resolveExisting(a) == resolveExisting(b)
+}
+
+// FindByDir devolve a conta cuja pasta corresponde a dir (vazio ou igual a
+// defaultDir = conta padrão, devolvida com ConfigDir vazio).
+func (r Registry) FindByDir(dir, defaultDir string) (Account, bool) {
+	if dir == "" || (defaultDir != "" && SameDir(dir, defaultDir)) {
+		if r.DefaultName == "" {
+			return Account{}, false
+		}
+		return Account{Name: r.DefaultName}, true
+	}
+	for _, a := range r.Accounts {
+		if a.ConfigDir != "" && SameDir(dir, a.ConfigDir) {
 			return a, true
 		}
 	}
@@ -175,9 +200,10 @@ func (r *Registry) Link(projectID int64, name string) error {
 }
 
 // Effective é o nome da conta que vale para o projeto: a dele, senão a do pai
-// mais próximo, senão a padrão.
+// mais próximo, senão a da empresa do projeto, senão a padrão.
 func (r Registry) Effective(id int64, byID map[int64]ProjectRef) string {
 	seen := map[int64]bool{}
+	companyAcc := ""
 	for cur := id; !seen[cur]; {
 		seen[cur] = true
 		if n, ok := r.Projects[strconv.FormatInt(cur, 10)]; ok {
@@ -186,10 +212,21 @@ func (r Registry) Effective(id int64, byID map[int64]ProjectRef) string {
 			}
 		}
 		p, ok := byID[cur]
-		if !ok || p.ParentID == nil {
+		if !ok {
+			break
+		}
+		if companyAcc == "" && p.CompanyAccount != "" {
+			companyAcc = p.CompanyAccount
+		}
+		if p.ParentID == nil {
 			break
 		}
 		cur = *p.ParentID
+	}
+	if companyAcc != "" {
+		if _, found := r.Find(companyAcc); found {
+			return companyAcc
+		}
 	}
 	return r.DefaultName
 }

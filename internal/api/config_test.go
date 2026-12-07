@@ -14,6 +14,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func TestSettingsPutMergesOverCurrent(t *testing.T) {
@@ -71,10 +72,10 @@ func TestLimitsPricesProjects(t *testing.T) {
 		t.Fatalf("prices = %+v", ps)
 	}
 
-	if rec := a.do(t, "POST", "/api/projects", map[string]any{"path": "/w/api"}, 0); rec.Code != http.StatusCreated {
+	if rec := a.do(t, "POST", "/api/projects", map[string]any{"path": testpath.Abs("/w/api")}, 0); rec.Code != http.StatusCreated {
 		t.Fatalf("projeto = %d %s", rec.Code, rec.Body)
 	}
-	if rec := a.do(t, "POST", "/api/projects", map[string]any{"path": "/w/api/"}, 0); rec.Code != http.StatusConflict {
+	if rec := a.do(t, "POST", "/api/projects", map[string]any{"path": testpath.Abs("/w/api/")}, 0); rec.Code != http.StatusConflict {
 		t.Fatalf("projeto duplicado = %d %s", rec.Code, rec.Body)
 	}
 	if rec := a.do(t, "PATCH", "/api/projects/1", map[string]any{"capture": false}, 0); rec.Code != http.StatusOK {
@@ -266,7 +267,8 @@ func TestCreateProjectRefusesHomeAndAncestors(t *testing.T) {
 	a := newTestAPI(t)
 	home := filepath.Join(t.TempDir(), "casa", "nobre")
 	t.Setenv("HOME", home)
-	for _, path := range []string{home, filepath.Dir(home), "/", home + "/"} {
+	t.Setenv("USERPROFILE", home) // o UserHomeDir do Windows
+	for _, path := range []string{home, filepath.Dir(home), testpath.Abs("/"), home + "/"} {
 		rec := a.do(t, "POST", "/api/projects", map[string]any{"path": path}, 0)
 		if rec.Code != http.StatusBadRequest || !strings.Contains(decode[map[string]string](t, rec)["error"], "pasta pessoal") {
 			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
@@ -327,12 +329,12 @@ func TestCreateGroupViaAPI(t *testing.T) {
 
 func TestCreateChildViaAPIReportsMoved(t *testing.T) {
 	a := newTestAPI(t)
-	pai := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "loja", "path": "/r/loja", "base_branch": "main"}, 0))
+	pai := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "loja", "path": testpath.Abs("/r/loja"), "base_branch": "main"}, 0))
 	now := testNow
-	if err := a.st.StartSession(domain.Session{ID: "claude:w", Agent: "claude", ProviderSessionID: "w", PID: 7, Cwd: "/r/loja/web", ProjectID: &pai.ID, FullCapture: true, StartedAt: now, LastEventAt: now}); err != nil {
+	if err := a.st.StartSession(domain.Session{ID: "claude:w", Agent: "claude", ProviderSessionID: "w", PID: 7, Cwd: testpath.Abs("/r/loja/web"), ProjectID: &pai.ID, FullCapture: true, StartedAt: now, LastEventAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	rec := a.do(t, "POST", "/api/projects", map[string]any{"name": "web", "path": "/r/loja/web", "parent_id": pai.ID}, 0)
+	rec := a.do(t, "POST", "/api/projects", map[string]any{"name": "web", "path": testpath.Abs("/r/loja/web"), "parent_id": pai.ID}, 0)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("filho = %d %s", rec.Code, rec.Body)
 	}
@@ -344,14 +346,14 @@ func TestCreateChildViaAPIReportsMoved(t *testing.T) {
 	if out["base_branch"] != "" {
 		t.Fatalf("app não tem base própria: %v", out["base_branch"])
 	}
-	if rec := a.do(t, "POST", "/api/projects", map[string]any{"name": "x", "path": "/fora/x", "parent_id": pai.ID}, 0); rec.Code != http.StatusBadRequest {
+	if rec := a.do(t, "POST", "/api/projects", map[string]any{"name": "x", "path": testpath.Abs("/fora/x"), "parent_id": pai.ID}, 0); rec.Code != http.StatusBadRequest {
 		t.Fatalf("pasta fora do pai = %d", rec.Code)
 	}
 }
 
 func TestPatchParentErrorsAre400(t *testing.T) {
 	a := newTestAPI(t)
-	pai, _ := a.st.CreateProject("loja", "/r/loja")
+	pai, _ := a.st.CreateProject("loja", testpath.Abs("/r/loja"))
 	fora, _ := a.st.CreateProject("fora", "/outro/fora")
 	rec := a.do(t, "PATCH", "/api/projects/"+strconv.FormatInt(fora.ID, 10), map[string]any{"parent_id": pai.ID}, 0)
 	if rec.Code != http.StatusBadRequest {
@@ -360,7 +362,7 @@ func TestPatchParentErrorsAre400(t *testing.T) {
 	if msg := decode[map[string]string](t, rec)["error"]; strings.Contains(msg, "regra de sub-projeto") || msg == "" {
 		t.Fatalf("mensagem = %q", msg)
 	}
-	filho, _, _ := a.st.CreateChild("web", "/r/loja/web", pai.ID)
+	filho, _, _ := a.st.CreateChild("web", testpath.Abs("/r/loja/web"), pai.ID)
 	// Liga, move e desliga pelo PATCH; ausente não mexe no pai.
 	if rec := a.do(t, "PATCH", "/api/projects/"+strconv.FormatInt(filho.ID, 10), map[string]any{"name": "web2"}, 0); rec.Code != 200 ||
 		decode[map[string]any](t, rec)["parent_id"] != float64(pai.ID) {
@@ -378,21 +380,21 @@ func TestPatchParentErrorsAre400(t *testing.T) {
 
 func TestPatchAppBaseBranchIsRefusedUnlessUnchanged(t *testing.T) {
 	a := newTestAPI(t)
-	pai := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "loja", "path": "/r/loja", "base_branch": "main"}, 0))
-	app, _, err := a.st.CreateChild("web", "/r/loja/web", pai.ID)
+	pai := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "loja", "path": testpath.Abs("/r/loja"), "base_branch": "main"}, 0))
+	app, _, err := a.st.CreateChild("web", testpath.Abs("/r/loja/web"), pai.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	url := "/api/projects/" + strconv.FormatInt(app.ID, 10)
-	rec := a.do(t, "PATCH", url, map[string]any{"name": "web", "path": "/r/loja/web", "capture": true, "base_branch": "develop"}, 0)
+	rec := a.do(t, "PATCH", url, map[string]any{"name": "web", "path": testpath.Abs("/r/loja/web"), "capture": true, "base_branch": "develop"}, 0)
 	if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec)["error"] != "a base de um app é a do projeto principal loja" {
 		t.Fatalf("base trocada = %d %s", rec.Code, rec.Body)
 	}
 	// Base omitida (ou igual à atual) segue funcionando.
-	if rec := a.do(t, "PATCH", url, map[string]any{"name": "web2", "path": "/r/loja/web", "capture": true}, 0); rec.Code != http.StatusOK {
+	if rec := a.do(t, "PATCH", url, map[string]any{"name": "web2", "path": testpath.Abs("/r/loja/web"), "capture": true}, 0); rec.Code != http.StatusOK {
 		t.Fatalf("base omitida = %d %s", rec.Code, rec.Body)
 	}
-	if rec := a.do(t, "PATCH", url, map[string]any{"name": "web2", "path": "/r/loja/web", "capture": true, "base_branch": app.BaseBranch}, 0); rec.Code != http.StatusOK {
+	if rec := a.do(t, "PATCH", url, map[string]any{"name": "web2", "path": testpath.Abs("/r/loja/web"), "capture": true, "base_branch": app.BaseBranch}, 0); rec.Code != http.StatusOK {
 		t.Fatalf("base igual = %d %s", rec.Code, rec.Body)
 	}
 }
@@ -558,7 +560,7 @@ func TestKnowledgeSettingsValidation(t *testing.T) {
 // cobriam): a web ouve o tópico knowledge além do config.
 func TestDeleteProjectPublishesKnowledge(t *testing.T) {
 	a := newTestAPI(t)
-	p, err := a.st.CreateProject("solo", "/w/solo")
+	p, err := a.st.CreateProject("solo", testpath.Abs("/w/solo"))
 	if err != nil {
 		t.Fatal(err)
 	}

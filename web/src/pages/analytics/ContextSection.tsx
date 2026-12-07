@@ -1,4 +1,5 @@
 import { useState, type CSSProperties } from 'react'
+import type { CompanyScope } from '../../app/project'
 import { useContextSession, useContextTop, useProjects } from '../../api/queries'
 import { h2, muted, num, panel, td, th, thead } from '../card/shared'
 import { ContextCurve } from './ContextCurve'
@@ -35,8 +36,8 @@ function SessionDetail({ id }: { id: string }) {
 }
 
 // ContextSection: o que enche o contexto do agente (peso = tamanho × releituras).
-export function ContextSection({ from, to, projectId, exact }: { from: string; to: string; projectId: number | null; exact: boolean }) {
-  const q = useContextTop(from, to, projectId, exact)
+export function ContextSection({ from, to, projectId, exact, companyId = null }: { from: string; to: string; projectId: number | null; exact: boolean; companyId?: CompanyScope }) {
+  const q = useContextTop(from, to, projectId, exact, companyId)
   const projects = useProjects().data
   const [open, setOpen] = useState<string | null>(null)
   const keys = q.data?.keys ?? []

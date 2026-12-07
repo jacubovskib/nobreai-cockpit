@@ -6,6 +6,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 type fakeBranches struct{ base string }
@@ -20,7 +21,7 @@ func TestSyncCardBranchIgnoresBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	p, _ := st.CreateProject("api", "/w/api")
+	p, _ := st.CreateProject("api", testpath.Abs("/w/api"))
 	if err := st.SetProjectBase(p.ID, "main"); err != nil {
 		t.Fatal(err)
 	}
@@ -62,12 +63,12 @@ func TestRepoBaseUsesParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	parent, _ := st.CreateProject("mono", "/w/mono")
+	parent, _ := st.CreateProject("mono", testpath.Abs("/w/mono"))
 	if err := st.SetProjectBase(parent.ID, "main"); err != nil {
 		t.Fatal(err)
 	}
 	parent.BaseBranch = "main"
-	app, _, err := st.CreateChild("web", "/w/mono/web", parent.ID)
+	app, _, err := st.CreateChild("web", testpath.Abs("/w/mono/web"), parent.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestRepoBaseUsesParent(t *testing.T) {
 	}
 	// Um filho de grupo tem repositório próprio: usa a própria base.
 	group, _ := st.CreateGroup("grupo")
-	kid, _, err := st.CreateChild("svc", "/w/svc", group.ID)
+	kid, _, err := st.CreateChild("svc", testpath.Abs("/w/svc"), group.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestRepoBaseReturnsParentLookupError(t *testing.T) {
 	}
 	defer st.Close()
 	gone := int64(999)
-	app := domain.Project{ID: 5, Name: "web", Path: "/w/x/web", BaseBranch: "x", ParentID: &gone}
+	app := domain.Project{ID: 5, Name: "web", Path: testpath.Abs("/w/x/web"), BaseBranch: "x", ParentID: &gone}
 	if b, err := RepoBase(st, fakeBranches{}, app); err == nil || b != "" {
 		t.Fatalf("RepoBase = %q, %v; quer erro", b, err)
 	}

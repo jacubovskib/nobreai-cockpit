@@ -13,6 +13,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 var t0 = time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
@@ -127,7 +128,7 @@ func (e *env) handle(t *testing.T, d *fakeDriver, ev Event) adapter.HookReply {
 		ev.ProviderSessionID = "s1"
 	}
 	if ev.Cwd == "" {
-		ev.Cwd = "/w/api"
+		ev.Cwd = testpath.Abs("/w/api")
 	}
 	pid := 4242
 	if ev.PID != 0 {
@@ -163,7 +164,7 @@ func (e *env) events(t *testing.T, kind string) []map[string]any {
 
 func (e *env) project(t *testing.T) domain.Project {
 	t.Helper()
-	p, err := e.st.CreateProject("api", "/w/api")
+	p, err := e.st.CreateProject("api", testpath.Abs("/w/api"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func TestStartedCreatesSessionWithLocationAndProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if x.Agent != "fake" || x.ProviderSessionID != "s1" || x.PID != 4242 || x.Cwd != "/w/api" || x.Branch != "main" ||
+	if x.Agent != "fake" || x.ProviderSessionID != "s1" || x.PID != 4242 || x.Cwd != testpath.Abs("/w/api") || x.Branch != "main" ||
 		x.GitHead != "abc123" || x.TranscriptPath != "/t/s1.jsonl" || !x.StartedAt.Equal(t0) {
 		t.Fatalf("sessão = %+v", x)
 	}
@@ -208,7 +209,7 @@ func TestPromptRecordedOnlyWithFullCapture(t *testing.T) {
 func TestToolAfterRecordsFilesAndCommands(t *testing.T) {
 	e, d := newFake(t)
 	e.project(t)
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/auth/oauth.go"}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/auth/oauth.go")}})
 	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolRead, Path: "/etc/hosts"}})
 	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit}}) // sem caminho: nada
 	code := 1
@@ -240,7 +241,7 @@ func TestToolAfterRecordsFilesAndCommands(t *testing.T) {
 
 func TestToolAfterWithoutCaptureRecordsNothing(t *testing.T) {
 	e, d := newFake(t)
-	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/a.go"}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/a.go")}})
 	if evs := e.events(t, domain.EvFileEdit); len(evs) != 0 {
 		t.Fatalf("edições = %v", evs)
 	}
@@ -341,7 +342,7 @@ func TestRecordOrderAroundResponses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e.handle(t, &d.fakeDriver, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/a.go", OutputBytes: 400_000}})
+	e.handle(t, &d.fakeDriver, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/a.go"), OutputBytes: 400_000}})
 	if got := lastReply(t, &d.fakeDriver).Context; !strings.Contains(strings.Join(got, "|"), "Essa saída teve ~100 mil tokens") {
 		t.Fatalf("sem aviso de saída grande: %q", got)
 	}
@@ -376,7 +377,7 @@ func (e *env) failOn(t *testing.T, col string) {
 }
 
 func (e *env) handleErr(d *fakeDriver, ev Event) error {
-	ev.ProviderSessionID, ev.Cwd = "s1", "/w/api"
+	ev.ProviderSessionID, ev.Cwd = "s1", testpath.Abs("/w/api")
 	d.next = ev
 	_, err := e.c.Handle(context.Background(), adapter.HookCall{AgentPID: 4242})
 	return err
@@ -388,7 +389,7 @@ func TestTurnEndIngestsEvenIfResponseFails(t *testing.T) {
 	e.project(t)
 	e.handle(t, &d.fakeDriver, Event{Kind: Started})
 	for _, f := range []string{"a.go", "b.go", "c.go"} {
-		e.handle(t, &d.fakeDriver, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + f}})
+		e.handle(t, &d.fakeDriver, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + f}})
 	}
 	e.failOn(t, "reminded") // o lembrete sem card não consegue se marcar
 	if err := e.handleErr(&d.fakeDriver, Event{Kind: TurnEnd, TranscriptPath: "/t/a.jsonl"}); err == nil {
@@ -414,7 +415,7 @@ func TestRenderErrorKeepsRuleError(t *testing.T) {
 	e.project(t)
 	_ = e.handleErr(&d.fakeDriver, Event{Kind: Started})
 	for _, f := range []string{"a.go", "b.go", "c.go"} {
-		_ = e.handleErr(&d.fakeDriver, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + f}})
+		_ = e.handleErr(&d.fakeDriver, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + f}})
 	}
 	e.failOn(t, "reminded")
 	err := e.handleErr(&d.fakeDriver, Event{Kind: TurnEnd})
@@ -549,7 +550,7 @@ func TestTurno_HoldTurnMantemAberto(t *testing.T) {
 	e.project(t)
 	e.handle(t, d, Event{Kind: Prompt, Prompt: "corrija", At: às(0)})
 	for i, f := range []string{"a.go", "b.go", "c.go"} {
-		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/" + f}, At: às(1).Add(time.Duration(i) * time.Second)})
+		e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/") + f}, At: às(1).Add(time.Duration(i) * time.Second)})
 	}
 	e.handle(t, d, Event{Kind: TurnEnd, At: às(3)})
 	if r := lastReply(t, d); r.HoldTurn == nil {

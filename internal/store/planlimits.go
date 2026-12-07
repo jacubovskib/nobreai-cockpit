@@ -10,25 +10,37 @@ import (
 // planRetention: por quanto tempo as leituras ficam.
 const planRetention = 30 * 24 * time.Hour
 
-// planVigenteOrder escolhe a leitura vigente de uma janela: a de resets_at mais
-// novo; com o mesmo resets_at, a de maior used_pct; resets_at nulo só vale se
-// nenhuma tiver resets_at, e aí vale a mais recente (received_at). Sessões
-// ociosas reenviam o rate_limits cacheado (refreshInterval): "a última
-// recebida" alternaria entre elas.
+// planVigenteOrder escolhe a leitura vigente de uma janela do Claude Code: a de
+// resets_at mais novo; com o mesmo resets_at, a de maior used_pct; resets_at
+// nulo só vale se nenhuma tiver resets_at, e aí vale a mais recente
+// (received_at). Sessões ociosas reenviam o rate_limits cacheado
+// (refreshInterval): "a última recebida" alternaria entre elas.
 const planVigenteOrder = `ORDER BY resets_at IS NULL, julianday(resets_at) DESC,
 	CASE WHEN resets_at IS NULL THEN NULL ELSE used_pct END DESC,
 	julianday(received_at) DESC, id DESC LIMIT 1`
 
+// planLatestOrder escolhe a leitura mais recente para providers cuja coleta é
+// autoritativa (ex.: polling de `agy usage --json`), inclusive quando a cota
+// reinicia para 0% com resets_at nulo.
+const planLatestOrder = `ORDER BY julianday(received_at) DESC, id DESC LIMIT 1`
+
+func normalizePlanAgent(agent string) string {
+	if agent == "" {
+		return "claude"
+	}
+	return agent
+}
+
 // RecordPlanLimits grava as janelas presentes em r e diz se a leitura vigente
 // de alguma janela mudou (used_pct ou resets_at). r.At é o "agora" de quem
-// grava. Por janela:
-//   - descarta (sem gravar) a leitura com resets_at mais antigo que o da
-//     vigente ainda não expirada, ou com o mesmo resets_at e used_pct menor que
-//     o máximo já visto para ele;
-//   - coalesce por minuto do relógio (UTC): no máximo uma linha por janela,
-//     minuto e resets_at, com o maior used_pct (nunca reduz) e o received_at
-//     mais recente.
+// grava.
+//   - Para agent == "claude" (padrão): descarta leituras com resets_at mais
+//     antigo que a vigente não expirada ou com o mesmo resets_at e used_pct
+//     menor que o máximo já visto, e coalesce por minuto UTC mantendo o maior.
+//   - Para outros providers (ex.: "agy"): aceita a leitura autoritativa mais
+//     recente e coalesce por minuto UTC + resets_at.
 func (s *Store) RecordPlanLimits(r domain.PlanReading) (changed bool, err error) {
+	agent := normalizePlanAgent(r.Agent)
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return false, err
@@ -51,39 +63,47 @@ func (s *Store) RecordPlanLimits(r domain.PlanReading) (changed bool, err error)
 		if w.v == nil {
 			continue
 		}
-		before, ok, err := vigentePlan(tx, w.name)
+		before, ok, err := vigentePlanFor(tx, agent, r.Account, r.Group, w.name)
 		if err != nil {
 			return false, err
 		}
 		var resets any
 		if w.v.ResetsAt != nil {
 			resets = fmtTime(*w.v.ResetsAt)
-			if ok && before.ResetsAt != nil && before.ResetsAt.After(r.At) && w.v.ResetsAt.Before(*before.ResetsAt) {
-				continue // sessão parada numa janela que já passou
-			}
-			var max sql.NullFloat64
-			if err := tx.QueryRow(`SELECT MAX(used_pct) FROM plan_limits WHERE window=? AND julianday(resets_at) = julianday(?)`,
-				w.name, resets).Scan(&max); err != nil {
-				return false, err
-			}
-			if max.Valid && w.v.UsedPct < max.Float64 {
-				continue // leitura cacheada de uma sessão ociosa
+			if agent == "claude" {
+				if ok && before.ResetsAt != nil && before.ResetsAt.After(r.At) && w.v.ResetsAt.Before(*before.ResetsAt) {
+					continue // sessão parada numa janela que já passou
+				}
+				var max sql.NullFloat64
+				if err := tx.QueryRow(`SELECT MAX(used_pct) FROM plan_limits WHERE agent=? AND account=? AND group_name=? AND window=? AND julianday(resets_at) = julianday(?)`,
+					agent, r.Account, r.Group, w.name, resets).Scan(&max); err != nil {
+					return false, err
+				}
+				if max.Valid && w.v.UsedPct < max.Float64 {
+					continue // leitura cacheada de uma sessão ociosa
+				}
 			}
 		}
-		res, err := tx.Exec(`UPDATE plan_limits SET used_pct=MAX(used_pct, ?), received_at=?, session_id=?
-			WHERE window=? AND julianday(received_at) >= julianday(?) AND resets_at IS ?
-			AND strftime('%Y-%m-%dT%H:%M', received_at) = ?`,
-			w.v.UsedPct, at, r.SessionID, w.name, minuteStart, resets, minute)
+		updateSQL := `UPDATE plan_limits SET used_pct=MAX(used_pct, ?), received_at=?, session_id=?
+			WHERE agent=? AND account=? AND group_name=? AND window=? AND julianday(received_at) >= julianday(?) AND resets_at IS ?
+			AND strftime('%Y-%m-%dT%H:%M', received_at) = ?`
+		if agent != "claude" {
+			updateSQL = `UPDATE plan_limits SET used_pct=?, received_at=?, session_id=?
+				WHERE agent=? AND account=? AND group_name=? AND window=? AND julianday(received_at) >= julianday(?) AND resets_at IS ?
+				AND strftime('%Y-%m-%dT%H:%M', received_at) = ?`
+		}
+		res, err := tx.Exec(updateSQL,
+			w.v.UsedPct, at, r.SessionID, agent, r.Account, r.Group, w.name, minuteStart, resets, minute)
 		if err != nil {
 			return false, err
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
-			if _, err := tx.Exec(`INSERT INTO plan_limits(window, used_pct, resets_at, received_at, session_id) VALUES (?,?,?,?,?)`,
-				w.name, w.v.UsedPct, resets, at, r.SessionID); err != nil {
+			if _, err := tx.Exec(`INSERT INTO plan_limits(agent, account, group_name, window, used_pct, resets_at, received_at, session_id) VALUES (?,?,?,?,?,?,?,?)`,
+				agent, r.Account, r.Group, w.name, w.v.UsedPct, resets, at, r.SessionID); err != nil {
 				return false, err
 			}
 		}
-		after, _, err := vigentePlan(tx, w.name)
+		after, _, err := vigentePlanFor(tx, agent, r.Account, r.Group, w.name)
 		if err != nil {
 			return false, err
 		}
@@ -106,13 +126,18 @@ type queryRower interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
 
-// vigentePlan lê a leitura vigente da janela (ver planVigenteOrder).
-func vigentePlan(q queryRower, window string) (domain.PlanWindowState, bool, error) {
+// vigentePlanFor lê a leitura vigente da janela para o agente, conta e grupo.
+func vigentePlanFor(q queryRower, agent, account, group, window string) (domain.PlanWindowState, bool, error) {
+	agent = normalizePlanAgent(agent)
+	order := planVigenteOrder
+	if agent != "claude" {
+		order = planLatestOrder
+	}
 	var st domain.PlanWindowState
 	var resets sql.NullString
 	var recv string
-	err := q.QueryRow(`SELECT used_pct, resets_at, received_at FROM plan_limits WHERE window=? `+planVigenteOrder,
-		window).Scan(&st.UsedPct, &resets, &recv)
+	err := q.QueryRow(`SELECT used_pct, resets_at, received_at FROM plan_limits WHERE agent=? AND account=? AND group_name=? AND window=? `+order,
+		agent, account, group, window).Scan(&st.UsedPct, &resets, &recv)
 	if err == sql.ErrNoRows {
 		return st, false, nil
 	}
@@ -132,12 +157,19 @@ func vigentePlan(q queryRower, window string) (domain.PlanWindowState, bool, err
 	return st, true, nil
 }
 
-// LatestPlanLimits devolve a leitura vigente de cada janela que já teve
-// leitura (ver planVigenteOrder). Expired fica a cargo da API (Deps.Now).
-func (s *Store) LatestPlanLimits() (map[string]domain.PlanWindowState, error) {
+// LatestPlanLimits devolve a leitura vigente de cada janela da conta do Claude
+// que já teve leitura (account "" = conta padrão do ~/.claude). Expired fica a
+// cargo da API (Deps.Now).
+func (s *Store) LatestPlanLimits(account string) (map[string]domain.PlanWindowState, error) {
+	return s.LatestPlanLimitsFor("claude", account, "")
+}
+
+// LatestPlanLimitsFor devolve a leitura vigente de cada janela de um agente,
+// conta e grupo.
+func (s *Store) LatestPlanLimitsFor(agent, account, group string) (map[string]domain.PlanWindowState, error) {
 	out := map[string]domain.PlanWindowState{}
 	for _, name := range []string{domain.PlanFiveHour, domain.PlanSevenDay} {
-		st, ok, err := vigentePlan(s.DB, name)
+		st, ok, err := vigentePlanFor(s.DB, agent, account, group, name)
 		if err != nil {
 			return nil, err
 		}
@@ -148,12 +180,57 @@ func (s *Store) LatestPlanLimits() (map[string]domain.PlanWindowState, error) {
 	return out, nil
 }
 
-// PlanLimitsHistory devolve os pontos da janela recebidos desde since, do mais
-// antigo ao mais novo.
-func (s *Store) PlanLimitsHistory(window string, since time.Time) ([]domain.PlanPoint, error) {
+// PlanLimitAccounts devolve as contas distintas do Claude que têm leituras gravadas.
+func (s *Store) PlanLimitAccounts() ([]string, error) {
+	rows, err := s.DB.Query(`SELECT DISTINCT account FROM plan_limits WHERE agent='claude' ORDER BY account`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var a string
+		if err := rows.Scan(&a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// PlanLimitGroups devolve os grupos distintos de um agente com leituras gravadas,
+// na ordem em que apareceram primeiro.
+func (s *Store) PlanLimitGroups(agent string) ([]string, error) {
+	agent = normalizePlanAgent(agent)
+	rows, err := s.DB.Query(`SELECT group_name FROM plan_limits WHERE agent=? GROUP BY group_name ORDER BY MIN(id)`, agent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var g string
+		if err := rows.Scan(&g); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// PlanLimitsHistory devolve os pontos da janela da conta do Claude recebidos
+// desde since, do mais antigo ao mais novo.
+func (s *Store) PlanLimitsHistory(account, window string, since time.Time) ([]domain.PlanPoint, error) {
+	return s.PlanLimitsHistoryFor("claude", account, "", window, since)
+}
+
+// PlanLimitsHistoryFor devolve os pontos da janela de um agente, conta e grupo
+// recebidos desde since, do mais antigo ao mais novo.
+func (s *Store) PlanLimitsHistoryFor(agent, account, group, window string, since time.Time) ([]domain.PlanPoint, error) {
+	agent = normalizePlanAgent(agent)
 	rows, err := s.DB.Query(`SELECT received_at, used_pct FROM plan_limits
-		WHERE window=? AND julianday(received_at) >= julianday(?)
-		ORDER BY julianday(received_at), id`, window, fmtTime(since))
+		WHERE agent=? AND account=? AND group_name=? AND window=? AND julianday(received_at) >= julianday(?)
+		ORDER BY julianday(received_at), id`, agent, account, group, window, fmtTime(since))
 	if err != nil {
 		return nil, err
 	}

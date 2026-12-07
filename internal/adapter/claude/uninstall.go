@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
@@ -140,7 +139,13 @@ func UninstallSkill(dir string) (removed bool, err error) {
 	} else if err != nil {
 		return false, err
 	}
-	if err := os.Remove(filepath.Dir(f)); err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTEMPTY) {
+	folder := filepath.Dir(f)
+	// Pasta com outros arquivos fica. Conferir antes vale em todo sistema: o
+	// erro de "não vazia" do Windows não é o ENOTEMPTY.
+	if left, err := os.ReadDir(folder); err == nil && len(left) > 0 {
+		return true, nil
+	}
+	if err := os.Remove(folder); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return true, err
 	}
 	return true, nil

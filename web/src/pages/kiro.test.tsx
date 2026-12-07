@@ -175,7 +175,7 @@ describe('limites em US$', () => {
         { agent: 'kiro', detection: det(true), installable: true, status_line: false, spends_credits: true },
       ],
     })
-    wrap(<Config />)
+    wrap(<Config />, '/cards/NAC-42#limites')
     expect(await screen.findByLabelText('Limite diário de Claude Code')).toBeInTheDocument()
     expect(screen.queryByLabelText('Limite diário de Kiro')).not.toBeInTheDocument()
   })

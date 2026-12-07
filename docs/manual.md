@@ -179,6 +179,37 @@ curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/in
 Para usar o Kiro, instale o kiro-cli antes. Se ele não estiver instalado, o
 script avisa: instale-o e rode `nobre setup` de novo.
 
+### Windows nativo
+
+No PowerShell (Windows 10 1809+ / Windows 11, sem permissão de Administrador):
+
+```powershell
+irm https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.ps1 | iex
+```
+
+O `install.ps1` baixa o pacote `.zip` da release (`windows/amd64` ou `windows/arm64`), confere o SHA-256, para o `nobred.exe` se estiver rodando, instala em `%LOCALAPPDATA%\nobreai-cockpit\bin`, adiciona a pasta ao `Path` do usuário e executa `nobre.exe setup`.
+
+- **Serviço de usuário:** o `nobre setup` registra a tarefa agendada `\NobreAICockpit\nobred` no Task Scheduler (sessão interativa do usuário, sem UAC), gravando logs em `%LOCALAPPDATA%\nobreai-cockpit\logs\nobred.log`.
+- **Gerenciar o daemon:** `nobre daemon status`, `nobre daemon start`, `nobre daemon stop` e `nobre daemon restart`.
+- **Banco e configurações:** banco em `%LOCALAPPDATA%\nobreai-cockpit\cockpit.db`; credenciais e mapa de contas em `%APPDATA%\nobreai-cockpit\`.
+- **Terminais:** terminais embutidos da interface usam ConPTY nativo; "Continuar" em terminal externo usa Windows Terminal (`wt.exe`), PowerShell (`pwsh.exe`/`powershell.exe`) ou `cmd.exe`.
+
+### WSL2 (Linux dentro do Windows)
+
+Se os seus repositórios e agentes moram no WSL2:
+
+1. Ative o systemd em `/etc/wsl.conf`:
+   ```ini
+   [boot]
+   systemd=true
+   ```
+   Depois rode `wsl --shutdown` no PowerShell do Windows e reabra o terminal WSL.
+2. Instale normalmente com o `install.sh` (ou `make setup`).
+3. Acesse `http://127.0.0.1:7420` direto no navegador do Windows (`nobre ui` já abre o navegador do host e o botão "Continuar" abre uma nova aba no Windows Terminal via `wt.exe`).
+4. Opcional: rode `loginctl enable-linger` se quiser manter o daemon ativo entre abas WSL.
+
+> **Uso misto (WSL2 + Windows nativo na mesma máquina):** cada ambiente tem kernel, PIDs e caminhos próprios (`/home/...` vs `C:\...`), então o daemon deve rodar onde os agentes rodam. Como o *localhost forwarding* do WSL2 compartilha a porta `127.0.0.1:7420`, quem quiser manter os dois daemons ativos ao mesmo tempo deve definir `NOBRE_ADDR=127.0.0.1:7421` em um deles.
+
 ### Compilar do código
 
 ```bash

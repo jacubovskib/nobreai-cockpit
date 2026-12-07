@@ -4,8 +4,8 @@
 package resources
 
 import (
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"sort"
-	"strings"
 )
 
 // MaxTop é quantos processos cada worktree lista como os que mais consomem.
@@ -100,8 +100,8 @@ func Attribute(procs []Proc, paths []string) map[string]Usage {
 func deepest(paths []string, dir string) string {
 	best := ""
 	for _, p := range paths {
-		root := strings.TrimRight(p, "/")
-		if (dir == root || strings.HasPrefix(dir, root+"/")) && len(root) > len(best) {
+		root := pathx.Trim(p)
+		if pathx.Within(root, dir) && len(root) > len(best) {
 			best = root
 		}
 	}

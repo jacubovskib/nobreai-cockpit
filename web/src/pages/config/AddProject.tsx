@@ -1,7 +1,7 @@
 import { useState, type CSSProperties } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, post } from '../../api/client'
-import type { BatchResult, FsScan, ScanSuggestion } from '../../api/types'
+import type { BatchResult, Company, FsScan, ScanSuggestion } from '../../api/types'
 import { ErrorLine, btn, btnPrimary, input, muted } from '../card/shared'
 import { FolderPicker } from './FolderPicker'
 
@@ -25,10 +25,13 @@ function toItem(s: ScanSuggestion): Item {
   return { path: s.path, rel: s.rel, name: s.name, registered: s.registered != null, blocked: s.blocked, manual: false }
 }
 
-function Result({ path, onClose }: { path: string; onClose: () => void }) {
+function Result({ path, companies = [], onClose }: { path: string; companies?: Company[]; onClose: () => void }) {
   const qc = useQueryClient()
   const scan = useQuery({ queryKey: ['fs-scan', path], queryFn: () => get<FsScan>(`/api/fs/scan?path=${encodeURIComponent(path)}`), retry: false, refetchOnWindowFocus: false })
   const [name, setName] = useState<string | null>(null)
+  const defaultCompany = companies.find((c) => c.name.toLowerCase() === 'pessoal') ?? companies[0]
+  const [companyId, setCompanyId] = useState<string | null>(null)
+  const effectiveCompany = companyId ?? (defaultCompany ? String(defaultCompany.id) : '')
   const [off, setOff] = useState<string[]>([])
   const [manual, setManual] = useState<Item[]>([])
   const [picking, setPicking] = useState(false)
@@ -43,7 +46,7 @@ function Result({ path, onClose }: { path: string; onClose: () => void }) {
       }
       return { ...r, dismissFailed }
     },
-    onSettled: () => Promise.all(['projects', 'cards', 'suggestions', 'fs-scan', 'fs-dirs'].map((k) => qc.invalidateQueries({ queryKey: [k] }))),
+    onSettled: () => Promise.all(['projects', 'companies', 'cards', 'suggestions', 'fs-scan', 'fs-dirs'].map((k) => qc.invalidateQueries({ queryKey: [k] }))),
   })
   const data = scan.data
   const self = data?.registered ?? null
@@ -82,6 +85,7 @@ function Result({ path, onClose }: { path: string; onClose: () => void }) {
     body: {
       path: data.path,
       ...(!self && shownName.trim() !== '' ? { name: shownName.trim() } : {}),
+      ...(!self && companies.length > 0 && effectiveCompany !== '' ? { company_id: Number(effectiveCompany) } : {}),
       children: chosen.map((i) => (i.registered ? { path: i.path } : { path: i.path, name: i.name })),
     },
   })
@@ -92,6 +96,14 @@ function Result({ path, onClose }: { path: string; onClose: () => void }) {
         <label style={field}>Nome
           <input style={input} value={shownName} disabled={self != null} onChange={(e) => setName(e.target.value)} />
         </label>
+        {!self && companies.length > 0 && (
+          <label style={field}>Empresa
+            <select aria-label="Empresa do projeto" style={input} value={effectiveCompany} onChange={(e) => setCompanyId(e.target.value)}>
+              <option value="">Sem empresa</option>
+              {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </label>
+        )}
       </div>
       {items.length === 0 && <p style={muted}>Nenhum sub-projeto novo.</p>}
       {items.map((i) => (
@@ -121,12 +133,12 @@ function Result({ path, onClose }: { path: string; onClose: () => void }) {
 
 // Adicionar projeto: escolhe a pasta, varre e cadastra tudo de uma vez. Com
 // initialPath (Varrer de novo) abre direto no resultado.
-export function AddProject({ initialPath, onClose }: { initialPath?: string; onClose: () => void }) {
+export function AddProject({ initialPath, companies = [], onClose }: { initialPath?: string; companies?: Company[]; onClose: () => void }) {
   const [path, setPath] = useState<string | null>(initialPath ?? null)
   return (
     <section aria-label="Adicionar projeto" style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 8, border: '1px solid var(--border)' }}>
       <strong>Adicionar projeto</strong>
-      {path === null ? <FolderPicker onUse={setPath} onCancel={onClose} /> : <Result path={path} onClose={onClose} />}
+      {path === null ? <FolderPicker onUse={setPath} onCancel={onClose} /> : <Result path={path} companies={companies} onClose={onClose} />}
     </section>
   )
 }

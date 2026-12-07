@@ -11,7 +11,7 @@ const KIND_KEYS: Record<string, string[]> = {
   // 'memories': o limite das memórias muda a prévia. O medidor de contexto
   // depende das janelas por modelo e das faixas de aviso. 'knowledge': o
   // agente que responde ao Second Brain sai da configuração.
-  config: ['settings', 'limits', 'prices', 'projects', 'overview', 'worktrees', 'rtk', 'rtk-savings', 'memories', 'context-live', 'session-context', 'knowledge'],
+  config: ['settings', 'limits', 'prices', 'projects', 'companies', 'overview', 'worktrees', 'rtk', 'rtk-savings', 'memories', 'context-live', 'session-context', 'knowledge'],
   // Só a economia do RTK: o estado ('rtk') roda rtk --version e a prévia não muda com o uso.
   usage: ['usage', 'context', 'overview', 'cards', 'card', 'rtk-savings', 'context-live', 'session-context'],
   prompts: ['prompts', 'continue-preview'],
@@ -23,7 +23,8 @@ const KIND_KEYS: Record<string, string[]> = {
   config_log: ['config-log'],
   team: ['team'],
   knowledge: ['knowledge'],
-  accounts: ['accounts'],
+  accounts: ['accounts', 'plan', 'overview'],
+  companies: ['companies', 'projects', 'overview', 'plan'],
 }
 
 export function invalidateForKind(qc: QueryClient, kind: string) {

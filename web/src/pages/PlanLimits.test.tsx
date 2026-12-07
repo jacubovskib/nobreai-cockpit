@@ -20,9 +20,9 @@ function mock(routes: Record<string, unknown>) {
   vi.stubGlobal('fetch', fn)
   return fn
 }
-function wrap(ui: React.ReactNode) {
+function wrap(ui: React.ReactNode, initialEntry = '/') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>)
+  return render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[initialEntry]}>{ui}</MemoryRouter></QueryClientProvider>)
 }
 beforeEach(() => vi.useFakeTimers({ toFake: ['Date'], now: NOW }))
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
@@ -96,6 +96,79 @@ describe('PlanLimits', () => {
     wrap(<PlanLimits />)
     expect(await screen.findByRole('alert')).toHaveTextContent('Não foi possível carregar os limites do plano')
   })
+
+  it('com projeto selecionado na URL filtra pela conta dele e mostra o nome da conta', async () => {
+    mock({
+      '/api/projects': [{ id: 5, name: 'bravonix', path: '/w/bravonix', kind: 'repo', parent_id: null, capture: true, created_at: '' }],
+      '/api/plan-limits?hours=24&project=5': data({
+        five_hour: { used_pct: 12, resets_at: iso(60), received_at: iso(-1), expired: false },
+        seven_day: { used_pct: 5, resets_at: iso(60 * 24), received_at: iso(-1), expired: false },
+        account: 'bravonix',
+        accounts: [{
+          name: 'bravonix', default: false,
+          five_hour: { used_pct: 12, resets_at: iso(60), received_at: iso(-1), expired: false },
+          seven_day: { used_pct: 5, resets_at: iso(60 * 24), received_at: iso(-1), expired: false },
+          history: { five_hour: [], seven_day: [] },
+        }],
+      }),
+    })
+    wrap(<PlanLimits />, '/?projeto=5')
+    expect(await screen.findByText('conta bravonix')).toBeInTheDocument()
+    expect(screen.getByText('12%')).toBeInTheDocument()
+    expect(screen.getByText('5%')).toBeInTheDocument()
+  })
+
+  it('sem projeto selecionado mostra todas as contas separadas', async () => {
+    mock({
+      [URL]: data({
+        five_hour: { used_pct: 85, resets_at: iso(60), received_at: iso(-1), expired: false },
+        account: 'nobretech',
+        accounts: [
+          {
+            name: 'nobretech', default: true,
+            five_hour: { used_pct: 85, resets_at: iso(60), received_at: iso(-1), expired: false },
+            seven_day: null,
+            history: { five_hour: [], seven_day: [] },
+          },
+          {
+            name: 'bravonix', default: false,
+            five_hour: { used_pct: 12, resets_at: iso(60), received_at: iso(-1), expired: false },
+            seven_day: null,
+            history: { five_hour: [], seven_day: [] },
+          },
+        ],
+      }),
+    })
+    wrap(<PlanLimits />)
+    expect(await screen.findByText(/nobretech/)).toBeInTheDocument()
+    expect(screen.getByText('bravonix')).toBeInTheDocument()
+    expect(screen.getByText(/85%/)).toBeInTheDocument()
+    expect(screen.getByText('12%')).toBeInTheDocument()
+  })
+
+  it('mostra cotas do Antigravity (mesmo sem Claude) e aciona atualizar', async () => {
+    const fn = mock({
+      [URL]: data({
+        accounts: [],
+        refreshable: true,
+        providers: [{
+          agent: 'agy',
+          group: 'Gemini Models',
+          five_hour: { used_pct: 66.4, resets_at: iso(104), received_at: iso(-2), expired: false },
+          seven_day: { used_pct: 17.2, resets_at: iso(60 * 48), received_at: iso(-2), expired: false },
+          history: { five_hour: [], seven_day: [] },
+        }],
+      }),
+      'POST /api/plan-limits/refresh': { ok: true },
+    })
+    wrap(<PlanLimits />)
+    expect(await screen.findByText('Antigravity')).toBeInTheDocument()
+    expect(screen.getByText(/Gemini Models/)).toBeInTheDocument()
+    expect(screen.getByText('66%')).toBeInTheDocument()
+    expect(screen.getByText('17%')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Atualizar' }))
+    await waitFor(() => expect(fn.mock.calls.some(([u, i]) => u === '/api/plan-limits/refresh' && i?.method === 'POST')).toBe(true))
+  })
 })
 
 describe('alerta plan_limit na Sala de controle', () => {
@@ -152,8 +225,9 @@ describe('Config: aviso do plano', () => {
   }
   it('mostra o check da status line e salva plan_warn_pct', async () => {
     const fn = mock(routes)
-    wrap(<Config />)
+    wrap(<Config />, '/config#agentes')
     expect(await screen.findByText('Status line integrada')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Limites de custo e plano' }))
     const input = await screen.findByLabelText(/Avisar quando o limite do plano passar de/)
     expect(input).toHaveValue('80')
     fireEvent.change(input, { target: { value: '90' } })
@@ -164,7 +238,7 @@ describe('Config: aviso do plano', () => {
   })
   it('rejeita percentual fora de 1–100 sem enviar', async () => {
     const fn = mock(routes)
-    wrap(<Config />)
+    wrap(<Config />, '/config#limites')
     fireEvent.change(await screen.findByLabelText(/Avisar quando o limite do plano passar de/), { target: { value: '150' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar aviso do plano' }))
     expect(await screen.findByText('Informe um percentual inteiro de 1 a 100.')).toBeInTheDocument()

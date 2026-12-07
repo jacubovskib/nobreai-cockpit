@@ -163,7 +163,7 @@ func worktrees(repo string) map[string]string {
 	for _, line := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(line, "worktree "):
-			path = strings.TrimPrefix(line, "worktree ")
+			path = filepath.FromSlash(strings.TrimPrefix(line, "worktree "))
 		case strings.HasPrefix(line, "branch refs/heads/"):
 			m[strings.TrimPrefix(line, "branch refs/heads/")] = path
 		}
@@ -243,11 +243,11 @@ func plansIn(repo, root string, now time.Time) []Plan {
 			return nil
 		}
 		relRoot, _ := filepath.Rel(root, p)
-		shown := p
+		shown := p // fora do repo: absoluto, no formato do sistema
 		if r, err := filepath.Rel(repo, p); err == nil && !strings.HasPrefix(r, "..") {
-			shown = r
+			shown = filepath.ToSlash(r)
 		}
-		ps = append(ps, Plan{Path: filepath.ToSlash(shown), Open: open, Done: done, Modified: info.ModTime(), rel: filepath.ToSlash(relRoot)})
+		ps = append(ps, Plan{Path: shown, Open: open, Done: done, Modified: info.ModTime(), rel: filepath.ToSlash(relRoot)})
 		return nil
 	})
 	sort.SliceStable(ps, func(i, j int) bool { return ps[i].Modified.After(ps[j].Modified) })

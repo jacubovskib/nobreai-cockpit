@@ -22,12 +22,14 @@ export function NewTask({ epic = '', label = 'Nova tarefa' }: { epic?: string; l
   const [error, setError] = useState('')
   const qc = useQueryClient()
   const projects = useProjects().data
-  const { projectId } = useProjectFilter()
+  const { projectId, visibleProjects, companyId } = useProjectFilter()
   const cards = useCards().data
+  const scopedProjects = companyId === null ? (projects ?? []) : visibleProjects
+  const scopedProjectIds = new Set(scopedProjects.map((p) => p.id))
   // Só épico pode ir para um grupo sem pasta.
-  const choices = (projects ?? []).filter((p) => type === 'epico' || !isGroup(p) || p.path !== '')
+  const choices = scopedProjects.filter((p) => type === 'epico' || !isGroup(p) || p.path !== '')
   const repos = choices
-  const epics = (cards ?? []).filter((c) => c.type === 'epico' && (c.column !== 'concluido' || c.key === epic))
+  const epics = (cards ?? []).filter((c) => c.type === 'epico' && (c.column !== 'concluido' || c.key === epic) && (companyId === null || scopedProjectIds.has(c.project_id)))
   const chosen = project || String(repos.find((p) => p.id === projectId)?.id ?? repos[0]?.id ?? '')
   const create = useMutation({
     mutationFn: () =>

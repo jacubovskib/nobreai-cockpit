@@ -42,7 +42,20 @@ const defaultAddr = "127.0.0.1:7420"
 func main() {
 	dbPath := flag.String("db", "", "caminho do banco SQLite (padrão: "+store.DefaultPath()+")")
 	seedDemo := flag.Bool("seed-demo", false, "carrega os dados de demonstração (sem --db usa "+store.DefaultDemoPath()+", nunca o banco real)")
+	logFile := flag.String("log-file", "", "grava os logs do daemon neste arquivo (padrão: stderr)")
+	background := flag.Bool("background", false, "oculta a janela de console no Windows ao rodar em segundo plano")
 	flag.Parse()
+	if *background {
+		hideConsoleWindow()
+	}
+	if *logFile != "" {
+		f, err := openLogFile(*logFile)
+		if err != nil {
+			log.Fatalf("nobred: abrir log %s: %v", *logFile, err)
+		}
+		defer f.Close()
+		log.SetOutput(f)
+	}
 	path, err := resolveDBPath(*dbPath, *seedDemo)
 	if err != nil {
 		log.Fatalf("nobred: %v", err)
@@ -50,6 +63,19 @@ func main() {
 	if err := run(path, *seedDemo); err != nil {
 		log.Fatalf("nobred: %v", err)
 	}
+}
+
+const maxLogBytes = 10 << 20 // 10 MiB
+
+func openLogFile(path string) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
+	if st, err := os.Stat(path); err == nil && st.Size() > maxLogBytes {
+		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC
+	}
+	return os.OpenFile(path, flags, 0o600)
 }
 
 // resolveDBPath decide o banco a abrir. Com --seed-demo o banco real nunca é
@@ -229,6 +255,13 @@ func run(dbPath string, seedDemo bool) error {
 		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Asker: asker, Now: time.Now, Logf: log.Printf,
 			AllowLoopbackHTTP: loopbackHTTP}
 	}
+	var refreshPlan func(context.Context) error
+	if !seedDemo {
+		refreshPlan = func(ctx context.Context) error {
+			_, err := agyAdapter.FetchQuota(ctx)
+			return err
+		}
+	}
 	handler := api.New(st, api.Deps{
 		Team:        apiTeam,
 		Integration: integ,
@@ -238,6 +271,7 @@ func run(dbPath string, seedDemo bool) error {
 		Launcher:    launch.Exec{},
 		Hub:         hub,
 		AccountMap:  accounts.DefaultMapPath(),
+		RefreshPlan: refreshPlan,
 		NobreBinary: claudeAdapter.NobreBinary,
 		InstallAccount: func(dir string) error {
 			bin := claudeAdapter.NobreBinary()
@@ -272,6 +306,8 @@ func run(dbPath string, seedDemo bool) error {
 	if err != nil {
 		return err
 	}
+	stopWatcher := startStopListener(addr, stop)
+	defer stopWatcher()
 	// Com a porta nossa, nenhum outro nobred usa este banco: a varredura ou
 	// a pergunta que o daemon anterior deixou no meio fecha com erro, antes
 	// de qualquer laço (inclusive no modo demo).
@@ -333,6 +369,14 @@ func run(dbPath string, seedDemo bool) error {
 			sweeper.Run(ctx)
 		}()
 		defer func() { stop(); <-sweepDone }()
+	}
+	if !seedDemo {
+		agyQuotaDone := make(chan struct{})
+		go func() {
+			defer close(agyQuotaDone)
+			agyAdapter.RunQuotaPoller(ctx, 5*time.Minute)
+		}()
+		defer func() { stop(); <-agyQuotaDone }()
 	}
 	go monitor.Sampler.Run(ctx, 5*time.Second)
 	go monitor.Meter.Run(ctx)

@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 )
 
@@ -42,9 +41,10 @@ func main() {
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
-// run roda cmd por /bin/sh -c, como o Claude Code roda hooks e comandos.
+// run roda cmd por /bin/sh -c (Unix) ou cmd.exe /c (Windows), como o agente
+// roda hooks e comandos.
 func run(cmd string, stdin []byte) {
-	c := exec.Command("/bin/sh", "-c", cmd)
+	c := shellCommand(cmd)
 	if stdin != nil {
 		c.Stdin = bytes.NewReader(stdin)
 	}

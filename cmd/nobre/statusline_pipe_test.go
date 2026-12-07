@@ -7,10 +7,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 )
 
 var (
@@ -28,7 +31,7 @@ func realNobre(t *testing.T) string {
 		if buildErr != nil {
 			return
 		}
-		builtBin = filepath.Join(buildDir, "nobre")
+		builtBin = filepath.Join(buildDir, adapter.ExeName("nobre"))
 		out, err := exec.Command("go", "build", "-o", builtBin, ".").CombinedOutput()
 		if err != nil {
 			buildErr = &buildFail{err, string(out)}
@@ -88,6 +91,11 @@ func TestStatuslineRealBinaryInRealPipeUnderShells(t *testing.T) {
 		{"subshell com comentário", "(echo sub)#c", false, false},
 	}
 	for _, shell := range []string{"bash", "dash", "zsh"} {
+		// No Windows o Claude Code roda a status line pelo Git Bash; o dash que
+		// vem junto não é um caminho do produto.
+		if runtime.GOOS == "windows" && shell == "dash" {
+			continue
+		}
 		if _, err := exec.LookPath(shell); err != nil {
 			t.Logf("%s ausente: pulando", shell)
 			continue
@@ -106,7 +114,7 @@ func TestStatuslineRealBinaryInRealPipeUnderShells(t *testing.T) {
 				defer srv.Close()
 				env := []string{"NOBRE_ADDR=" + strings.TrimPrefix(srv.URL, "http://")}
 				wantOut, wantCode := runShell(t, shell, tc.orig, pipeJSON, env)
-				wrapped := "{ " + bin + " statusline || cat; } | {\n" + tc.orig + "\n}"
+				wrapped := "{ " + adapter.QuoteCommandBin(bin) + " statusline || cat; } | {\n" + tc.orig + "\n}"
 				gotOut, gotCode := runShell(t, shell, wrapped, pipeJSON, env)
 				if gotOut != wantOut || gotCode != wantCode {
 					t.Fatalf("(%q, %d) != original (%q, %d)", gotOut, gotCode, wantOut, wantCode)
@@ -134,12 +142,21 @@ func TestStatuslineParentReturnsFastWithHungDaemon(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
 	defer srv.Close()
 	defer close(release)
+	// Criar processo no Windows é mais lento; o teto segue abaixo dos 300 ms
+	// do envio sem processo destacado. A primeira execução fica fora da conta.
+	limit := 100 * time.Millisecond
+	if runtime.GOOS == "windows" {
+		limit = 250 * time.Millisecond
+		if err := exec.Command(bin, "statusline", "--help").Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	c := exec.Command(bin, "statusline")
 	c.Stdin = strings.NewReader(pipeJSON)
 	c.Env = append(os.Environ(), "NOBRE_ADDR="+strings.TrimPrefix(srv.URL, "http://"))
 	start := time.Now()
 	out, err := c.Output()
-	if d := time.Since(start); err != nil || string(out) != pipeJSON || d > 100*time.Millisecond {
+	if d := time.Since(start); err != nil || string(out) != pipeJSON || d > limit {
 		t.Fatalf("out=%q err=%v dur=%v", out, err, d)
 	}
 }

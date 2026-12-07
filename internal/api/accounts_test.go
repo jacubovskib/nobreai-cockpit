@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,7 @@ func newAcctEnv(t *testing.T) *acctEnv {
 	t.Cleanup(func() { st.Close() })
 	hub := NewHub()
 	t.Cleanup(hub.Close)
+	dir := t.TempDir() // antes do Cleanup do mgr (ver termEnv.dir)
 	mgr := pty.NewManager(pty.Options{})
 	t.Cleanup(mgr.Close)
 	srv := httptest.NewServer(New(st, Deps{Hub: hub, Terminals: mgr, Home: home, AccountMap: e.mapPath,
@@ -65,7 +67,7 @@ func newAcctEnv(t *testing.T) *acctEnv {
 		InstallAccount: func(dir string) error { e.installed = append(e.installed, dir); return nil },
 	}))
 	t.Cleanup(srv.Close)
-	e.termEnv = &termEnv{srv: srv, mgr: mgr, hub: hub, st: st}
+	e.termEnv = &termEnv{srv: srv, mgr: mgr, hub: hub, st: st, dir: dir}
 	return e
 }
 
@@ -98,7 +100,7 @@ func (e *acctEnv) termOut(t *testing.T, id string) string {
 	}
 	snap, _, cancel := tm.Subscribe()
 	cancel()
-	return string(snap)
+	return plain(string(snap))
 }
 
 func TestPostAccountPrimeiraExigeNomeDaPadrao(t *testing.T) {
@@ -118,7 +120,7 @@ func TestPostAccountCriaPastaInstalaEAbreLogin(t *testing.T) {
 		t.Fatalf("code %d %v", code, out)
 	}
 	dir := filepath.Join(e.home, ".nobre", "contas", "empresa")
-	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+	if fi, err := os.Stat(dir); err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700) {
 		t.Fatalf("pasta: %v %v", fi, err)
 	}
 	if len(e.installed) != 1 || e.installed[0] != dir {
@@ -251,6 +253,9 @@ func TestPostAccountRecusaHome(t *testing.T) {
 // Pasta escolhida que já existe mas é de outro usuário (ex.: criada com
 // sudo): recusa antes de copiar, com o dono e a dica de chown, sem cadastrar.
 func TestPostAccountRecusaPastaSemEscrita(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod não tira a escrita de uma pasta no Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root escreve em qualquer pasta")
 	}

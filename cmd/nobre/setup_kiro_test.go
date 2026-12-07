@@ -11,6 +11,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // kiroSetup liga o Kiro do setup a um HOME temporário; withBin cria o kiro-cli.
@@ -57,7 +58,7 @@ func TestSetupKiroInstallsAndRemoves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if b, _ := os.ReadFile(hooks); !strings.Contains(string(b), e.d.NobreBin+" hook kiro SessionStart") {
+	if b, _ := os.ReadFile(hooks); !strings.Contains(string(b), testpath.Esc(adapter.QuoteCommandBin(e.d.NobreBin)+" hook kiro SessionStart")) {
 		t.Fatalf("hooks sem o nobre do setup: %s", b)
 	}
 	r = e.run(t, "127.0.0.1:1", "", cwd)

@@ -305,11 +305,14 @@ function Help() {
 // A tela Base do Second Brain: os itens da base e os links colados, o
 // formulário de Adicionar, as atualizações, Apagar a curadoria e a ajuda.
 export function Base() {
+  const { ids } = useProjectFilter()
   const interests = useKnowledgeInterests()
   const sweeps = useKnowledgeSweeps()
   const projects = useProjects().data ?? []
   const [adding, setAdding] = useState(false)
-  const items = (interests.data ?? []).filter((it) => it.status === 'ativo')
+  const items = (interests.data ?? []).filter(
+    (it) => it.status === 'ativo' && (ids === null || it.project_id === null || ids.includes(it.project_id)),
+  )
   const running = (sweeps.data ?? []).find((s) => s.status === 'rodando')
   const reading = (it: KnowledgeInterest) => !!running && (running.scope === '' || running.scope === String(it.id))
   return (

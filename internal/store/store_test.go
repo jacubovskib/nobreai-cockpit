@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+)
 
 func TestOpenMigratesAndIsIdempotent(t *testing.T) {
 	path := t.TempDir() + "/x/cockpit.db"
@@ -26,17 +29,17 @@ func TestOpenMigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("foreign_keys = %d, err = %v", fk, err)
 	}
 	var v int
-	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 27 {
+	if err := s.DB.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil || v != 30 {
 		t.Fatalf("user_version = %d, err = %v", v, err)
 	}
 }
 
 func TestDefaultDemoPath(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "/xdg")
-	if got := DefaultDemoPath(); got != "/xdg/nobreai-cockpit/cockpit-demo.db" {
+	if got := DefaultDemoPath(); got != filepath.FromSlash("/xdg/nobreai-cockpit/cockpit-demo.db") {
 		t.Fatalf("DefaultDemoPath = %q", got)
 	}
-	if got := DefaultPath(); got != "/xdg/nobreai-cockpit/cockpit.db" {
+	if got := DefaultPath(); got != filepath.FromSlash("/xdg/nobreai-cockpit/cockpit.db") {
 		t.Fatalf("DefaultPath = %q", got)
 	}
 }

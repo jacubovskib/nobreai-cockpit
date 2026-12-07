@@ -1,16 +1,11 @@
 package launch
 
 import (
-	"bytes"
-	"context"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -113,116 +108,108 @@ func (u *UserPATH) failTTL() time.Duration {
 	return 30 * time.Second
 }
 
-// probe roda o shell e devolve o PATH dele. why explica a falha ("" quando o
-// shell não é consultável, o que não é erro).
-func (u *UserPATH) probe() (path string, ok bool, why string) {
-	switch filepath.Base(u.Shell) {
-	case "bash", "zsh":
-	default:
-		return "", false, ""
-	}
-	timeout := u.Timeout
-	if timeout <= 0 {
-		timeout = 3 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, u.Shell, "-lic", `printf '\n`+pathMarker+`%s\n' "$PATH"`)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	// Parte do PATH de reserva, não do PATH do daemon (já mesclado pelo
-	// OnChange): senão um diretório que saiu do rc nunca sairia do PATH.
-	cmd.Env = append(withoutPATH(os.Environ()), "PATH="+u.Fallback)
-	cmd.Stdin = nil  // /dev/null
-	cmd.Stderr = nil // /dev/null: um filho do rc com o stderr herdado não segura pipe
-	if home, err := os.UserHomeDir(); err == nil {
-		cmd.Dir = home
-	}
-	// Sessão própria: o grupo inteiro morre no fim, inclusive filhos que o rc
-	// deixou em segundo plano segurando o stdout.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 300 * time.Millisecond
-	err := cmd.Run()
-	if cmd.Process != nil {
-		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	// ErrWaitDelay: o shell saiu bem, mas um filho dele segurava o stdout; o
-	// que ele escreveu antes de sair vale.
-	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
-		return "", false, err.Error()
-	}
-	var last string
-	for _, line := range strings.Split(out.String(), "\n") {
-		if v, ok := strings.CutPrefix(line, pathMarker); ok {
-			last = v
-		}
-	}
-	last = strings.TrimSpace(last)
-	if !strings.Contains(last, "/") {
-		return "", false, "a saída do shell não trouxe o PATH"
-	}
-	return last, true, ""
-}
-
 // mergePATH põe os diretórios de first e depois os de second que ainda não
 // apareceram; entradas vazias e relativas saem.
 func mergePATH(first, second string) string {
+	return mergePATHOn(runtime.GOOS, first, second)
+}
+
+func mergePATHOn(goos, first, second string) string {
+	sep := ":"
+	if goos == "windows" {
+		sep = ";"
+	}
 	seen := map[string]bool{}
 	var out []string
 	for _, p := range []string{first, second} {
-		for _, d := range strings.Split(p, ":") {
-			if !filepath.IsAbs(d) || seen[d] {
+		for _, d := range strings.Split(p, sep) {
+			d = strings.TrimSpace(d)
+			if !isAbsOn(goos, d) {
 				continue
 			}
-			seen[d] = true
+			key := d
+			if goos == "windows" {
+				key = strings.ToLower(strings.TrimRight(d, `\/`))
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 			out = append(out, d)
 		}
 	}
-	return strings.Join(out, ":")
+	return strings.Join(out, sep)
 }
 
-// LookPathIn acha name nos diretórios absolutos de path (sem olhar o PATH do
-// processo). Devolve o caminho sem seguir symlinks, ou "".
-func LookPathIn(name, path string) string {
-	for _, d := range strings.Split(path, ":") {
-		if !filepath.IsAbs(d) {
-			continue
-		}
-		p := filepath.Join(d, name)
-		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode().Perm()&0o111 != 0 {
-			return p
-		}
+func isAbsOn(goos, p string) bool {
+	if p == "" {
+		return false
 	}
-	return ""
+	if goos == "windows" {
+		if len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+			return (p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')
+		}
+		return strings.HasPrefix(p, `\\`)
+	}
+	return strings.HasPrefix(p, "/")
 }
 
-// LoginShell devolve o shell de login do usuário: $SHELL (o systemd do
-// usuário o define) ou, sem ele, o campo do /etc/passwd. "" = não achou.
-func LoginShell() string {
-	if sh := os.Getenv("SHELL"); sh != "" {
-		return sh
-	}
-	b, err := os.ReadFile("/etc/passwd")
-	if err != nil {
+func lookPathInWindows(name, path, pathext string) string {
+	if name == "" {
 		return ""
 	}
-	uid := strconv.Itoa(os.Getuid())
-	for _, line := range strings.Split(string(b), "\n") {
-		f := strings.Split(line, ":")
-		if len(f) == 7 && f[2] == uid {
-			return f[6]
+	exts := parsePathExt(pathext)
+	hasExt := filepath.Ext(name) != ""
+	for _, d := range strings.Split(path, ";") {
+		d = strings.TrimSpace(d)
+		if d == "" || (!isAbsOn("windows", d) && !filepath.IsAbs(d)) {
+			continue
+		}
+		if hasExt {
+			p := filepath.Join(d, name)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
+			continue
+		}
+		for _, ext := range exts {
+			p := filepath.Join(d, name+ext)
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p
+			}
 		}
 	}
 	return ""
+}
+
+func parsePathExt(pathext string) []string {
+	if strings.TrimSpace(pathext) == "" {
+		return []string{".exe", ".cmd", ".bat", ".com"}
+	}
+	var out []string
+	for _, e := range strings.Split(pathext, ";") {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if e[0] != '.' {
+			e = "." + e
+		}
+		out = append(out, strings.ToLower(e))
+	}
+	if len(out) == 0 {
+		return []string{".exe", ".cmd", ".bat", ".com"}
+	}
+	return out
 }
 
 func withoutPATH(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, "PATH=") {
-			out = append(out, kv)
+		if k, _, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			continue
 		}
+		out = append(out, kv)
 	}
 	return out
 }

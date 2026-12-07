@@ -6,6 +6,7 @@ import {
   docLabel, originLabel, useKnowledgeDocument, useKnowledgeDocuments,
   type KnowledgeDocBlock, type KnowledgeDocument,
 } from '../../api/knowledge'
+import { useProjectFilter } from '../../app/project'
 import { ErrorLine, btn, btnPrimary, h2, muted, panel, srOnly } from '../card/shared'
 import { ConfBadge, ConfluenceLink } from './BlockItem'
 import { blockDiff } from './blockDiff'
@@ -147,12 +148,15 @@ function RemovedRow({ doc, done }: { doc: KnowledgeDocument; done: Done }) {
 // um bloco no Pergunte), a tela rola até o cartão da página e põe o foco no
 // título dele, uma vez só.
 export function Review() {
+  const { ids } = useProjectFilter()
   const toReview = useKnowledgeDocuments({ status: 'para_revisar' })
   const removed = useKnowledgeDocuments({ status: 'recusado' })
   const [notice, setNotice] = useState('')
   const title = useRef<HTMLHeadingElement>(null)
   const done: Done = (text) => { setNotice(text); title.current?.focus() }
-  const cards = toReview.data ?? []
+  const inScope = (d: KnowledgeDocument) =>
+    ids === null || d.global || d.project_ids.length === 0 || d.project_ids.some((pid) => ids.includes(pid))
+  const cards = (toReview.data ?? []).filter(inScope)
   const [params] = useSearchParams()
   const target = Number(params.get('doc'))
   const focused = useRef(false)
@@ -163,7 +167,7 @@ export function Review() {
     el?.scrollIntoView?.({ block: 'start' })
     el?.focus()
   }, [cards, target])
-  const gone = removed.data ?? []
+  const gone = (removed.data ?? []).filter(inScope)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <section aria-labelledby="kr-rev" style={panel}>

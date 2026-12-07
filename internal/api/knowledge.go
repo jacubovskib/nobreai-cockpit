@@ -746,6 +746,24 @@ func (s *server) knowledgeAsk(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
+	if in.ProjectID != nil {
+		p, err := s.projectByID(*in.ProjectID)
+		if err != nil {
+			writeStoreError(w, err, "")
+			return
+		}
+		if p != nil {
+			if agentName, _, _ := asker.Agents(); agentName != "" {
+				if reason, err := s.checkProjectProvider(p, agentName); err != nil {
+					writeStoreError(w, err, "")
+					return
+				} else if reason != "" {
+					writeError(w, http.StatusForbidden, reason)
+					return
+				}
+			}
+		}
+	}
 	req := knowledge.AskRequest{Question: in.Question, ProjectID: in.ProjectID, AllScopes: in.ProjectID == nil,
 		OnlyVerified: in.OnlyVerified, ForceSource: in.Source}
 	ask, hits, err := asker.Start(r.Context(), req)

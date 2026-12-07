@@ -78,6 +78,9 @@ func TestTotalsUnpriced(t *testing.T) {
 		if x.Key == "priced" && x.Unpriced || x.Key == "nopriced" && !x.Unpriced {
 			t.Fatalf("model %+v", x)
 		}
+		if x.Agent == "" {
+			t.Fatalf("modelo sem agente: %+v", x)
+		}
 	}
 	f.GroupBy = "card"
 	got, _ = s.Totals(f)

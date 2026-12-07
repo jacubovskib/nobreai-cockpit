@@ -20,9 +20,9 @@ function mock(routes: Record<string, Reply>) {
 }
 const calls = (fn: ReturnType<typeof mock>, method: string, url: string) =>
   fn.mock.calls.filter(([u, i]) => u === url && (i?.method ?? 'GET') === method).map(([, i]) => JSON.parse(i?.body ?? '{}'))
-function wrap(ui: React.ReactNode) {
+function wrap(ui: React.ReactNode, initialEntry = '/config') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}><MemoryRouter>{ui}</MemoryRouter></QueryClientProvider>)
+  return render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[initialEntry]}>{ui}</MemoryRouter></QueryClientProvider>)
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -38,10 +38,45 @@ const routes = (s: object = settings) => ({
   '/api/usage/totals?group=model': [], 'PUT /api/settings': s,
 })
 
+describe('Config menu lateral', () => {
+  it('exibe o menu lateral e troca de seção ao clicar', async () => {
+    mock({
+      ...routes(),
+      '/api/agents': [{ agent: 'agy', installable: true, status_line: false, spends_credits: false, detection: { found: true, path: '/bin/agy', version: '1.5.24', checks: [] } }],
+      '/api/usage/totals?group=model': [{ key: 'gemini-4-neon-high', unpriced: true }],
+    })
+    wrap(<Config />)
+    const nav = await screen.findByRole('navigation', { name: 'Seções de configuração' })
+    const agentesBtn = within(nav).getByRole('button', { name: 'Agentes e setup' })
+    expect(agentesBtn).toHaveAttribute('aria-current', 'page')
+    expect(await screen.findByRole('region', { name: 'Agentes detectados' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Criação de cards' })).not.toBeInTheDocument()
+
+    // Selo de modelos sem preço aparece no menu lateral.
+    const precosBtn = within(nav).getByRole('button', { name: /Preços e moeda/ })
+    expect(within(precosBtn).getByText('1')).toBeInTheDocument()
+
+    // Clicar em "Limites de custo e plano" exibe limites de custo (incluindo Antigravity) e aviso do plano.
+    fireEvent.click(within(nav).getByRole('button', { name: 'Limites de custo e plano' }))
+    expect(await screen.findByRole('region', { name: 'Limites de custo' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Limite diário de Antigravity')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: /Limites do plano/ })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Agentes detectados' })).not.toBeInTheDocument()
+  })
+
+  it('abre direto na seção indicada pelo hash da URL', async () => {
+    mock(routes())
+    wrap(<Config />, '/config#handoff')
+    expect(await screen.findByRole('region', { name: /pronto para handoff/ })).toBeInTheDocument()
+    const nav = screen.getByRole('navigation', { name: 'Seções de configuração' })
+    expect(within(nav).getByRole('button', { name: 'Pronto para handoff' })).toHaveAttribute('aria-current', 'page')
+  })
+})
+
 describe('Config opções reais', () => {
   it('salva as opções de criação de card', async () => {
     const fn = mock(routes())
-    wrap(<Config />)
+    wrap(<Config />, '/config#cards')
     const sec = await screen.findByRole('region', { name: 'Criação de cards' })
     expect(within(sec).queryByText('em breve')).not.toBeInTheDocument()
     const agent = within(sec).getByLabelText(/Quando o agente identificar/)
@@ -57,7 +92,7 @@ describe('Config opções reais', () => {
 
   it('edita os padrões de plano, um por linha', async () => {
     const fn = mock(routes())
-    wrap(<Config />)
+    wrap(<Config />, '/config#cards')
     const sec = await screen.findByRole('region', { name: 'Criação de cards' })
     const f = within(sec).getByLabelText('Arquivos de plano')
     expect(f.tagName).toBe('TEXTAREA')
@@ -71,7 +106,7 @@ describe('Config opções reais', () => {
 
   it('salva o limite das memórias', async () => {
     const fn = mock(routes())
-    wrap(<Config />)
+    wrap(<Config />, '/config#cards')
     const sec = await screen.findByRole('region', { name: 'Criação de cards' })
     const f = within(sec).getByLabelText(/Limite das memórias por sessão/)
     expect(f).toHaveValue('1500')
@@ -87,7 +122,7 @@ describe('Config opções reais', () => {
 
   it('salva carência e comando do terminal', async () => {
     const fn = mock(routes())
-    wrap(<Config />)
+    wrap(<Config />, '/config#handoff')
     const sec = await screen.findByRole('region', { name: /pronto para handoff/ })
     expect(within(sec).getByLabelText('Comando do terminal (separado por espaços)')).toHaveValue('x-terminal-emulator -e')
     fireEvent.change(within(sec).getByLabelText('Carência antes de encerrar uma sessão cujo processo sumiu (minutos)'), { target: { value: '20' } })
@@ -99,14 +134,14 @@ describe('Config opções reais', () => {
 
   it('esconde o comando do terminal fora do modo terminal', async () => {
     mock(routes({ ...settings, launch_mode: 'background' }))
-    wrap(<Config />)
+    wrap(<Config />, '/config#handoff')
     const sec = await screen.findByRole('region', { name: /pronto para handoff/ })
     expect(within(sec).queryByLabelText('Comando do terminal (separado por espaços)')).not.toBeInTheDocument()
   })
 
   it('carência inválida não salva', async () => {
     const fn = mock(routes())
-    wrap(<Config />)
+    wrap(<Config />, '/config#handoff')
     const sec = await screen.findByRole('region', { name: /pronto para handoff/ })
     fireEvent.change(within(sec).getByLabelText('Carência antes de encerrar uma sessão cujo processo sumiu (minutos)'), { target: { value: '-1' } })
     fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
@@ -116,7 +151,7 @@ describe('Config opções reais', () => {
 
   it('mostra o erro do daemon ao salvar o handoff', async () => {
     mock({ ...routes(), 'PUT /api/settings': { status: 400, body: { error: 'comando do terminal inválido' } } })
-    wrap(<Config />)
+    wrap(<Config />, '/config#handoff')
     const sec = await screen.findByRole('region', { name: /pronto para handoff/ })
     fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
     expect(await within(sec).findByRole('alert')).toHaveTextContent('comando do terminal inválido')
@@ -124,8 +159,8 @@ describe('Config opções reais', () => {
 
   it('usa os textos novos das opções mark e pause', async () => {
     mock(routes())
-    wrap(<Config />)
-    expect(await screen.findByRole('option', { name: 'Marcar o card como “handoff incompleto” e avisar na Sala de controle' })).toBeInTheDocument()
+    wrap(<Config />, '/config#handoff')
+    expect(await screen.findByRole('option', { name: 'Marcar o card como “handoff incompleto” e avisar no Overview' })).toBeInTheDocument()
   })
 })
 
@@ -136,7 +171,7 @@ describe('Config sub-projetos', () => {
 
   it('move to parent warns about capture', async () => {
     const fn = mock({ ...routes(), '/api/projects': [loja, web], '/api/projects/1/suggestions': [], 'PATCH /api/projects/2': { ...web, parent_id: 1, moved: { sessions: 2, cards: 1 } } })
-    wrap(<Config />)
+    wrap(<Config />, '/config#projetos')
     const sec = await screen.findByRole('region', { name: 'Projetos' })
     fireEvent.change(await within(sec).findByLabelText('Mover web para…'), { target: { value: '1' } })
     expect(within(sec).getByText('A captura de web passa a seguir a de loja (ligada).')).toBeInTheDocument()
@@ -148,7 +183,7 @@ describe('Config sub-projetos', () => {
   it('move report survives the refetch that remounts the row', async () => {
     const routesMap: Record<string, unknown> = { ...routes(), '/api/projects': [loja, web], '/api/projects/1/suggestions': [], 'PATCH /api/projects/2': { ...web, parent_id: 1, moved: { sessions: 2, cards: 1 } } }
     mock(routesMap)
-    wrap(<Config />)
+    wrap(<Config />, '/config#projetos')
     const sec = await screen.findByRole('region', { name: 'Projetos' })
     fireEvent.change(await within(sec).findByLabelText('Mover web para…'), { target: { value: '1' } })
     routesMap['/api/projects'] = [loja, { ...web, parent_id: 1 }]
@@ -161,7 +196,7 @@ describe('Config sub-projetos', () => {
   it('adds selected suggestions as children', async () => {
     const sug = [{ path: '/w/loja/a', rel: 'a', name: 'a', source: 'pnpm' }, { path: '/w/loja/b', rel: 'b', name: 'b', source: 'pnpm' }, { path: '/w/loja/c', rel: 'c', name: 'c', source: 'pnpm' }]
     const fn = mock({ ...routes(), '/api/projects': [loja], '/api/projects/1/suggestions': sug, 'POST /api/projects': loja })
-    wrap(<Config />)
+    wrap(<Config />, '/config#projetos')
     expect(await screen.findByText('3 sub-projetos sugeridos')).toBeInTheDocument()
     fireEvent.click(screen.getByLabelText(/^c /))
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar selecionados' }))
@@ -174,14 +209,14 @@ describe('Config sub-projetos', () => {
   it('dismiss suggestions calls dismiss route', async () => {
     const sug = [{ path: '/w/loja/a', rel: 'a', name: 'a', source: 'pnpm' }]
     const fn = mock({ ...routes(), '/api/projects': [loja], '/api/projects/1/suggestions': sug, 'POST /api/projects/1/suggestions/dismiss': {} })
-    wrap(<Config />)
+    wrap(<Config />, '/config#projetos')
     fireEvent.click(await screen.findByRole('button', { name: 'Não sugerir estes' }))
     await waitFor(() => expect(calls(fn, 'POST', '/api/projects/1/suggestions/dismiss')).toEqual([{ rels: ['a'] }]))
   })
 
   it('capture toggle hidden on child', async () => {
     mock({ ...routes(), '/api/projects': [loja, api], '/api/projects/1/suggestions': [] })
-    wrap(<Config />)
+    wrap(<Config />, '/config#projetos')
     await screen.findByText('api')
     expect(screen.getByLabelText('Capturar sessões de loja')).toBeInTheDocument()
     expect(screen.queryByLabelText('Capturar sessões de api')).not.toBeInTheDocument()
@@ -192,7 +227,7 @@ describe('Config sub-projetos', () => {
 describe('Config sessões avisadas e histórico', () => {
   const save = async (reply: object) => {
     mock({ ...routes(), 'PUT /api/settings': reply, '/api/config-log': [] })
-    wrap(<Config />)
+    wrap(<Config />, '/config#cards')
     const sec = await screen.findByRole('region', { name: 'Criação de cards' })
     fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
     await within(sec).findByText('Salvo.')
@@ -208,18 +243,18 @@ describe('Config sessões avisadas e histórico', () => {
   })
   it('config log lists entries', async () => {
     mock({ ...routes(), '/api/config-log?limit=50': [{ id: 1, at: '2026-11-17T10:30:00Z', kind: 'integration_fixed', data: { keys: ['hooks'], changed: [] } }] })
-    wrap(<Config />)
+    wrap(<Config />, '/config#historico')
     expect(await screen.findByText(/hooks corrigido por você/)).toBeInTheDocument()
   })
   it('config log shortens a prefixed session id', async () => {
     mock({ ...routes(), '/api/config-log?limit=50': [{ id: 2, at: '2026-11-17T10:30:00Z', kind: 'agent_notified', data: { session: 'claude:abcdef12-3456-7890-abcd-ef1234567890', text: 'x' } }] })
-    wrap(<Config />)
+    wrap(<Config />, '/config#historico')
     expect(await screen.findByText(/Sessão abcdef12 avisada/)).toBeInTheDocument()
   })
   it('capture toggle shows notified sessions', async () => {
     const loja = { id: 1, name: 'loja', path: '/w/loja', capture: true, base_branch: 'main', parent_id: null }
     const fn = mock({ ...routes(), '/api/projects': [loja], '/api/projects/1/suggestions': [], 'PATCH /api/projects/1': { ...loja, capture: false, notified_sessions: 2 } })
-    wrap(<Config />)
+    wrap(<Config />, '/config#projetos')
     const sec = await screen.findByRole('region', { name: 'Projetos' })
     fireEvent.click(await within(sec).findByLabelText('Capturar sessões de loja'))
     expect(await within(sec).findByText('2 sessões abertas vão receber o aviso no próximo passo.')).toBeInTheDocument()
@@ -230,13 +265,13 @@ describe('Config sessões avisadas e histórico', () => {
       { id: 3, at: '2026-11-17T10:30:00Z', kind: 'rtk_on', data: { version: '1.2.0', backup: '/b' } },
       { id: 4, at: '2026-11-17T10:40:00Z', kind: 'rtk_off', data: { version: '1.2.0', backup: '/b' } },
     ] })
-    wrap(<Config />)
+    wrap(<Config />, '/config#historico')
     expect(await screen.findByText(/RTK ativado no Claude Code/)).toBeInTheDocument()
     expect(screen.getByText(/RTK desativado/)).toBeInTheDocument()
   })
   it('config log empty', async () => {
     mock({ ...routes(), '/api/config-log?limit=50': [] })
-    wrap(<Config />)
+    wrap(<Config />, '/config#historico')
     expect(await screen.findByText('Nenhuma mudança registrada.')).toBeInTheDocument()
   })
 })
@@ -246,7 +281,7 @@ describe('Config monitor de contexto', () => {
 
   it('salva as faixas, a saída grande, o máximo e o aviso', async () => {
     const fn = mock(routes(withCtx))
-    wrap(<Config />)
+    wrap(<Config />, '/config#contexto')
     const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
     expect(within(sec).getByLabelText('Faixa 1 (% da janela)')).toHaveValue('60')
     expect(within(sec).getByLabelText('Avisar o agente')).toBeChecked()
@@ -261,7 +296,7 @@ describe('Config monitor de contexto', () => {
 
   it('lista vazia salva e avisa que não há avisos de faixa', async () => {
     const fn = mock(routes({ ...withCtx, context_warn_pcts: [] }))
-    wrap(<Config />)
+    wrap(<Config />, '/config#contexto')
     const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
     expect(within(sec).getByText(/sem avisos de faixa/i)).toBeInTheDocument()
     expect(within(sec).queryByLabelText(/^Faixa 1/)).toBeNull()
@@ -272,7 +307,7 @@ describe('Config monitor de contexto', () => {
 
   it('mostra e salva três faixas inteiras, e remove todas', async () => {
     const fn = mock(routes({ ...withCtx, context_warn_pcts: [50, 70, 90] }))
-    wrap(<Config />)
+    wrap(<Config />, '/config#contexto')
     const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
     expect(within(sec).getByLabelText('Faixa 3 (% da janela)')).toHaveValue('90')
     expect(within(sec).queryByText(/sem avisos de faixa/i)).toBeNull()
@@ -285,7 +320,7 @@ describe('Config monitor de contexto', () => {
 
   it('acrescenta uma faixa', async () => {
     const fn = mock(routes(withCtx))
-    wrap(<Config />)
+    wrap(<Config />, '/config#contexto')
     const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
     fireEvent.click(within(sec).getByRole('button', { name: 'Adicionar faixa' }))
     fireEvent.change(within(sec).getByLabelText('Faixa 3 (% da janela)'), { target: { value: '95' } })
@@ -303,7 +338,7 @@ describe('Config monitor de contexto', () => {
     [/Máximo de avisos/, '21', /entre 0 e 20/],
   ])('valida %s=%s sem enviar', async (label, value, msg) => {
     const fn = mock(routes(withCtx))
-    wrap(<Config />)
+    wrap(<Config />, '/config#contexto')
     const sec = await screen.findByRole('region', { name: 'Monitor de contexto' })
     fireEvent.change(within(sec).getByLabelText(label), { target: { value } })
     fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
@@ -313,7 +348,7 @@ describe('Config monitor de contexto', () => {
 
   it('edita a tabela de janelas por modelo: adiciona, remove e valida', async () => {
     const fn = mock(routes(withCtx))
-    wrap(<Config />)
+    wrap(<Config />, '/config#precos')
     const sec = await screen.findByRole('region', { name: 'Preços e moeda' })
     expect(within(sec).getByDisplayValue('claude-opus-5-5')).toBeInTheDocument()
     fireEvent.click(within(sec).getByRole('button', { name: 'Adicionar janela' }))

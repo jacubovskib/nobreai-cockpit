@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -94,7 +95,11 @@ func TestShellInitNaoMexeNoValorDoUsuario(t *testing.T) {
 }
 
 func TestShellInitAoAbrirOShell(t *testing.T) {
-	w := t.TempDir()
+	// No macOS o temp passa por um symlink (/var) e o zsh abre no caminho real.
+	w, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mkdirs(t, w+"/empresa")
 	// cd antes do source: o gancho roda uma vez ao carregar.
 	zsh, err := exec.LookPath("zsh")
@@ -131,7 +136,7 @@ func TestInstallZshrcIdempotenteERemoveSoOBloco(t *testing.T) {
 	if ok, _ := ZshrcStatus(z); !ok {
 		t.Fatal("status")
 	}
-	if fi, _ := os.Stat(z); fi.Mode().Perm() != 0o640 {
+	if fi, _ := os.Stat(z); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o640 {
 		t.Fatalf("perm %v", fi.Mode().Perm())
 	}
 	if _, err := os.Stat(z + ".nobre-20261204-100000.bak"); err != nil {

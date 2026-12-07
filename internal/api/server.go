@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -65,6 +66,10 @@ type Deps struct {
 	// AccountMap é o arquivo pasta do projeto → conta do Claude
 	// (accounts.DefaultMapPath no nobred); vazio = terminais sem troca de conta.
 	AccountMap string
+	// RefreshPlan atualiza sob demanda os limites de plano obtidos por CLI
+	// (ex.: `agy usage --json` do Antigravity); nil = POST /api/plan-limits/refresh
+	// responde 503.
+	RefreshPlan func(ctx context.Context) error
 }
 
 type server struct {
@@ -93,6 +98,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	})
 	mux.Handle("GET /api/stream", s.hub)
 	s.cardRoutes(mux)
+	s.companyRoutes(mux)
 	s.accountRoutes(mux)
 	s.meRoutes(mux)
 	s.memoryRoutes(mux)

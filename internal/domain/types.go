@@ -7,6 +7,30 @@ import (
 	"time"
 )
 
+// Company agrupa projetos raiz e define os providers permitidos e a conta do
+// Claude usada pela empresa. AllowedProviders vazio significa todos permitidos.
+type Company struct {
+	ID               int64     `json:"id"`
+	Name             string    `json:"name"`
+	Color            string    `json:"color"`
+	AllowedProviders []string  `json:"allowed_providers"`
+	ClaudeAccount    string    `json:"claude_account"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+// AllowsProvider diz se a empresa permite o provider/agente (lista vazia = todos).
+func (c Company) AllowsProvider(agent string) bool {
+	if len(c.AllowedProviders) == 0 {
+		return true
+	}
+	for _, p := range c.AllowedProviders {
+		if p == agent {
+			return true
+		}
+	}
+	return false
+}
+
 type Project struct {
 	ID      int64  `json:"id"`
 	Name    string `json:"name"`
@@ -16,6 +40,8 @@ type Project struct {
 	BaseBranch string `json:"base_branch"`
 	// ParentID é o projeto-pai (nil = projeto de topo).
 	ParentID *int64 `json:"parent_id"`
+	// CompanyID é a empresa do projeto (nil = sem empresa; sub-projetos herdam do pai).
+	CompanyID *int64 `json:"company_id"`
 	// Kind é "repo" ou "group". Um grupo agrupa repositórios e pode ter ou não
 	// pasta (Path "" = sem pasta). Não muda depois do cadastro.
 	Kind string `json:"kind"`

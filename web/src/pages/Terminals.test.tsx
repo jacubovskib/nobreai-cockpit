@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { forwardRef, useImperativeHandle } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { MemoryRouter, useLocation, useSearchParams } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { invalidateForKind } from '../api/useStream'
 import type { TerminalHandle, TerminalViewProps } from '../ui/TerminalView'
@@ -153,6 +153,14 @@ describe('Terminais em grade', () => {
     expect(tileIds()).toEqual(['a'])
     fireEvent.click(within(screen.getByRole('group', { name: 'Estado' })).getByRole('button', { name: 'Todos' }))
     expect(tileIds()).toEqual(['a', 'b'])
+  })
+
+  it('mostra o ícone do agente antes do nome no tile', async () => {
+    api([info({ id: 'a' }), info({ id: 'b', agent: 'agy', card_key: 'NAC-2', started_at: ago(1) })])
+    renderAt()
+    await screen.findAllByTestId('tv')
+    expect(tile('a').querySelector('[data-agent-icon="claude"]')).not.toBeNull()
+    expect(tile('b').querySelector('[data-agent-icon="agy"]')).not.toBeNull()
   })
 
   it('Restaurar layout volta ordem e tamanhos ao padrão', async () => {
@@ -457,6 +465,76 @@ describe('Terminais em grade', () => {
     expect(strip.compareDocumentPosition(tabList()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.click(within(screen.getByRole('group', { name: 'Modo' })).getByRole('button', { name: 'Simples' }))
     expect(within(screen.getByRole('region', { name: 'Uso do plano' })).getByText('Claude 5 h 62% · sem 41%')).toBeInTheDocument()
+  })
+
+  it('trocar de aba de projeto muda a faixa do plano para a conta daquele projeto', async () => {
+    const projs = [proj(1, 'nobretech', '/w/nobretech'), proj(2, 'bravonix', '/w/bravonix')]
+    const terms = [info({ id: 't1', dir: '/w/nobretech' }), info({ id: 't2', dir: '/w/bravonix' })]
+    api(terms, projs, [], {
+      '/api/plan-limits?hours=24': {
+        ...NO_PLAN,
+        five_hour: planWindow(85),
+        seven_day: planWindow(92),
+        account: 'nobretech',
+        accounts: [
+          { name: 'nobretech', default: true, five_hour: planWindow(85), seven_day: planWindow(92), history: { five_hour: null, seven_day: null } },
+          { name: 'bravonix', default: false, five_hour: planWindow(12), seven_day: planWindow(5), history: { five_hour: null, seven_day: null } },
+        ],
+      },
+      '/api/plan-limits?hours=24&project=2': {
+        ...NO_PLAN,
+        five_hour: planWindow(12),
+        seven_day: planWindow(5),
+        account: 'bravonix',
+        accounts: [
+          { name: 'bravonix', default: false, five_hour: planWindow(12), seven_day: planWindow(5), history: { five_hour: null, seven_day: null } },
+        ],
+      },
+    })
+    renderAt()
+    const strip = await screen.findByRole('region', { name: 'Uso do plano' })
+    expect(within(strip).getByText('Claude · nobretech')).toBeInTheDocument()
+    expect(within(strip).getByText('Claude · bravonix')).toBeInTheDocument()
+
+    fireEvent.click(within(tabList()).getByRole('tab', { name: 'bravonix 1' }))
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Uso do plano' })).queryByText('Claude · nobretech')).toBeNull())
+    expect(within(screen.getByRole('region', { name: 'Uso do plano' })).getByText('Claude · bravonix')).toBeInTheDocument()
+    expect(screen.getByRole('meter', { name: 'Sessão de 5 h: 12% usado' })).toBeInTheDocument()
+  })
+
+  it('trocar o projeto no filtro global enquanto está em Terminais muda a aba e a faixa do plano', async () => {
+    const projs = [proj(1, 'nobretech', '/w/nobretech'), proj(2, 'bravonix', '/w/bravonix')]
+    const terms = [info({ id: 't1', dir: '/w/nobretech' }), info({ id: 't2', dir: '/w/bravonix' })]
+    api(terms, projs, [], {
+      '/api/plan-limits?hours=24': {
+        ...NO_PLAN,
+        five_hour: planWindow(85),
+        account: 'nobretech',
+        accounts: [
+          { name: 'nobretech', default: true, five_hour: planWindow(85), seven_day: null, history: { five_hour: null, seven_day: null } },
+          { name: 'bravonix', default: false, five_hour: planWindow(12), seven_day: null, history: { five_hour: null, seven_day: null } },
+        ],
+      },
+      '/api/plan-limits?hours=24&project=2': {
+        ...NO_PLAN,
+        five_hour: planWindow(12),
+        account: 'bravonix',
+        accounts: [
+          { name: 'bravonix', default: false, five_hour: planWindow(12), seven_day: null, history: { five_hour: null, seven_day: null } },
+        ],
+      },
+    })
+    function SidebarSelect() {
+      const [, setParams] = useSearchParams()
+      return <button type="button" onClick={() => setParams({ projeto: '2' })}>Escolher bravonix</button>
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/terminals']}><SidebarSelect /><Terminals /></MemoryRouter></QueryClientProvider>)
+    await screen.findByText('Claude · nobretech')
+    fireEvent.click(screen.getByRole('button', { name: 'Escolher bravonix' }))
+    await waitFor(() => expect(within(tabList()).getByRole('tab', { name: 'bravonix 1' })).toHaveAttribute('aria-selected', 'true'))
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Uso do plano' })).queryByText('Claude · nobretech')).toBeNull())
+    expect(within(screen.getByRole('region', { name: 'Uso do plano' })).getByText('Claude · bravonix')).toBeInTheDocument()
   })
 
   it('sem dado do plano não há faixa', async () => {

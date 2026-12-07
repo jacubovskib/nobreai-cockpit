@@ -113,13 +113,13 @@ func (t *Tool) Find() string {
 		if !filepath.IsAbs(d) {
 			continue
 		}
-		if p := filepath.Join(d, "rtk"); executable(p) {
+		if p := filepath.Join(d, adapter.ExeName("rtk")); executable(p) {
 			return p
 		}
 	}
 	if t.Home != "" {
 		for _, rel := range []string{".cargo/bin/rtk", ".local/bin/rtk"} {
-			if p := filepath.Join(t.Home, rel); executable(p) {
+			if p := filepath.Join(t.Home, filepath.FromSlash(adapter.ExeName(rel))); executable(p) {
 				return p
 			}
 		}
@@ -128,8 +128,7 @@ func (t *Tool) Find() string {
 }
 
 func executable(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+	return adapter.IsExecutableFile(p)
 }
 
 // run executa o rtk, pelo Run injetado ou por os/exec.

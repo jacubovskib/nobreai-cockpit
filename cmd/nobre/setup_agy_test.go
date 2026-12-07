@@ -8,6 +8,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func agySetup(t *testing.T, e *setupEnv, withBin bool) (manifest, hooks, rules string) {
@@ -54,7 +55,7 @@ func TestSetupAgyInstallsAndRemoves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if b, _ := os.ReadFile(hooks); !strings.Contains(string(b), e.d.NobreBin+" hook agy SessionStart") {
+	if b, _ := os.ReadFile(hooks); !strings.Contains(string(b), testpath.Esc(adapter.QuoteCommandBin(e.d.NobreBin)+" hook agy SessionStart")) {
 		t.Fatalf("hooks sem o nobre do setup: %s", b)
 	}
 

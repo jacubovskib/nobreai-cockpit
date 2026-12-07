@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 )
 
@@ -19,7 +20,7 @@ func TestConfig_SalvaCom0600ELeDeVolta(t *testing.T) {
 	}
 	fi, _ := os.Stat(p)
 	di, _ := os.Stat(filepath.Dir(p))
-	if fi.Mode().Perm() != 0o600 || di.Mode().Perm() != 0o700 {
+	if runtime.GOOS != "windows" && (fi.Mode().Perm() != 0o600 || di.Mode().Perm() != 0o700) {
 		t.Fatalf("modos = %v %v", fi.Mode().Perm(), di.Mode().Perm())
 	}
 	got, err := LoadConfig(p)
@@ -52,19 +53,20 @@ func TestConfig_ApertaPermissaoAberta(t *testing.T) {
 	if err != nil || c == nil || c.Token != "tk" {
 		t.Fatalf("lido = %+v %v", c, err)
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(p); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("modo = %v", fi.Mode().Perm())
 	}
 }
 
 func TestDefaultConfigPath(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", "/x/cfg")
-	if got := DefaultConfigPath(); got != "/x/cfg/nobreai-cockpit/team.json" {
+	if got := DefaultConfigPath(); got != filepath.FromSlash("/x/cfg/nobreai-cockpit/team.json") {
 		t.Fatalf("path = %s", got)
 	}
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("HOME", "/h")
-	if got := DefaultConfigPath(); got != "/h/.config/nobreai-cockpit/team.json" {
+	t.Setenv("APPDATA", "/h/.config") // no Windows a base vem daqui
+	if got := DefaultConfigPath(); got != filepath.FromSlash("/h/.config/nobreai-cockpit/team.json") {
 		t.Fatalf("path = %s", got)
 	}
 }

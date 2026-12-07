@@ -7,6 +7,7 @@ import (
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func TestUsageTotalsProject(t *testing.T) {
@@ -26,8 +27,8 @@ func TestUsageTotalsProject(t *testing.T) {
 
 func TestUsageTotalsExpandsFamily(t *testing.T) {
 	a := newTestAPI(t)
-	pai, _ := a.st.CreateProject("loja", "/r/loja")
-	filho, _, _ := a.st.CreateChild("web", "/r/loja/web", pai.ID)
+	pai, _ := a.st.CreateProject("loja", testpath.Abs("/r/loja"))
+	filho, _, _ := a.st.CreateChild("web", testpath.Abs("/r/loja/web"), pai.ID)
 	now := testNow
 	for i, p := range []domain.Project{pai, filho} {
 		id := "claude:" + p.Name
@@ -63,15 +64,15 @@ func TestUsageTotalsExpandsFamily(t *testing.T) {
 
 func TestListSessionsEffectiveProject(t *testing.T) {
 	a := newTestAPI(t)
-	p1, _ := a.st.CreateProject("api", "/w/api")
-	p2, _ := a.st.CreateProject("web", "/w/web")
+	p1, _ := a.st.CreateProject("api", testpath.Abs("/w/api"))
+	p2, _ := a.st.CreateProject("web", testpath.Abs("/w/web"))
 	card, err := a.st.CreateCard(domain.Card{Title: "x", ProjectID: p2.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := testNow
 	for i, id := range []string{"claude:com-card", "claude:sem-card"} {
-		if err := a.st.StartSession(domain.Session{ID: id, Agent: "claude", ProviderSessionID: id, PID: 10 + i, Cwd: "/w/api", ProjectID: &p1.ID, FullCapture: true, StartedAt: now.Add(time.Duration(i) * time.Second), LastEventAt: now}); err != nil {
+		if err := a.st.StartSession(domain.Session{ID: id, Agent: "claude", ProviderSessionID: id, PID: 10 + i, Cwd: testpath.Abs("/w/api"), ProjectID: &p1.ID, FullCapture: true, StartedAt: now.Add(time.Duration(i) * time.Second), LastEventAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		if err := a.st.UpsertUsage([]domain.UsageRow{{SessionID: id, MessageID: "m" + id, Model: "m", Input: 100, At: now}}); err != nil {

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/nobretech/nobreai-cockpit/internal/pathx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,8 +36,8 @@ type querier interface {
 
 func getProjectTx(q querier, id int64) (domain.Project, error) {
 	var p domain.Project
-	err := q.QueryRow(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, kind FROM projects WHERE id=?`, id).
-		Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.Kind)
+	err := q.QueryRow(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, company_id, kind FROM projects WHERE id=?`, id).
+		Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.CompanyID, &p.Kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
@@ -44,7 +45,7 @@ func getProjectTx(q querier, id int64) (domain.Project, error) {
 }
 
 func childrenTx(q querier, id int64) ([]domain.Project, error) {
-	rows, err := q.Query(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, kind FROM projects WHERE parent_id=? ORDER BY id`, id)
+	rows, err := q.Query(`SELECT id, name, COALESCE(path, ''), capture, base_branch, parent_id, company_id, kind FROM projects WHERE parent_id=? ORDER BY id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +53,7 @@ func childrenTx(q querier, id int64) ([]domain.Project, error) {
 	var out []domain.Project
 	for rows.Next() {
 		var p domain.Project
-		if err := rows.Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.Kind); err != nil {
+		if err := rows.Scan(&p.ID, &p.Name, &p.Path, &p.Capture, &p.BaseBranch, &p.ParentID, &p.CompanyID, &p.Kind); err != nil {
 			return nil, err
 		}
 		out = append(out, p)
@@ -62,8 +63,7 @@ func childrenTx(q querier, id int64) ([]domain.Project, error) {
 
 // inside diz se path fica estritamente abaixo de root (limite de diretório).
 func inside(root, path string) bool {
-	root = strings.TrimRight(root, "/")
-	return strings.HasPrefix(path, root+"/")
+	return pathx.Inside(root, path)
 }
 
 // checkInside vale para pai com pasta (monorepo ou grupo com pasta); grupo sem
@@ -100,8 +100,8 @@ func checkNameFree(q querier, p domain.Project, name string) error {
 // numerado (x/api-2, x/api-3...).
 func freeChildName(q querier, parent domain.Project, name, path string) (string, error) {
 	stem := name
-	if parent.Path != "" && inside(parent.Path, path) {
-		stem = filepath.ToSlash(strings.TrimPrefix(path, strings.TrimRight(parent.Path, "/")+"/"))
+	if r, ok := pathx.Rel(parent.Path, path); ok {
+		stem = r
 	}
 	probe := domain.Project{ParentID: &parent.ID}
 	cands := []string{name}
@@ -145,7 +145,7 @@ func resolveExisting(path string) (string, error) {
 		if r, err := filepath.EvalSymlinks(p); err == nil {
 			return filepath.Join(r, rest), nil
 		}
-		if p == "/" || p == "." {
+		if filepath.Dir(p) == p {
 			return "", fmt.Errorf("resolver %s", path)
 		}
 		rest = filepath.Join(filepath.Base(p), rest)
@@ -172,7 +172,7 @@ func checkGroupFolder(q querier, path string, selfID int64) (string, error) {
 	if err != nil {
 		return "", familyErr("não foi possível resolver a pasta do grupo")
 	}
-	if real == home || real == "/" || inside(real, home) {
+	if real == home || filepath.Dir(real) == real || inside(real, home) {
 		return "", familyErr("a pasta do grupo não pode ser a home nem uma pasta que a contém")
 	}
 	rows, err := q.Query(`SELECT name, path FROM projects
@@ -233,12 +233,12 @@ func (s *Store) CreateChild(name, path string, parentID int64) (domain.Project, 
 	if err != nil {
 		return domain.Project{}, Moved{}, err
 	}
-	child := domain.Project{Name: name, Path: path, Capture: parent.Capture, ParentID: &parentID}
+	child := domain.Project{Name: name, Path: path, Capture: parent.Capture, ParentID: &parentID, CompanyID: parent.CompanyID}
 	if err := checkAttach(tx, child, parent); err != nil {
 		return domain.Project{}, Moved{}, err
 	}
-	res, err := tx.Exec(`INSERT INTO projects(name, path, capture, parent_id) VALUES (?, ?, ?, ?)`,
-		name, path, parent.Capture, parentID)
+	res, err := tx.Exec(`INSERT INTO projects(name, path, capture, parent_id, company_id) VALUES (?, ?, ?, ?, ?)`,
+		name, path, parent.Capture, parentID, parent.CompanyID)
 	if err != nil {
 		return domain.Project{}, Moved{}, fmt.Errorf("criar projeto: %w", err)
 	}
@@ -281,7 +281,7 @@ func (s *Store) SetParent(id int64, parentID *int64) (Moved, error) {
 	if err := checkAttach(tx, child, parent); err != nil {
 		return Moved{}, err
 	}
-	if _, err := tx.Exec(`UPDATE projects SET parent_id=?, capture=? WHERE id=?`, parent.ID, parent.Capture, id); err != nil {
+	if _, err := tx.Exec(`UPDATE projects SET parent_id=?, capture=?, company_id=? WHERE id=?`, parent.ID, parent.Capture, parent.CompanyID, id); err != nil {
 		return Moved{}, err
 	}
 	m, err := moveHistory(tx, parent, child)
@@ -299,8 +299,11 @@ func moveHistory(tx querier, parent, child domain.Project) (Moved, error) {
 	if parent.Path == "" {
 		return m, nil // grupo sem pasta: não tem de onde puxar histórico
 	}
-	rel := strings.TrimPrefix(strings.TrimRight(child.Path, "/"), strings.TrimRight(parent.Path, "/")+"/")
-	root := strings.TrimRight(child.Path, "/")
+	rel, ok := pathx.Rel(parent.Path, child.Path)
+	if !ok {
+		rel = filepath.ToSlash(pathx.Trim(child.Path))
+	}
+	root := pathx.Trim(child.Path)
 
 	rows, err := tx.Query(`SELECT id, cwd, worktree, worktree_linked FROM sessions WHERE project_id=?`, parent.ID)
 	if err != nil {
@@ -314,11 +317,9 @@ func moveHistory(tx querier, parent, child domain.Project) (Moved, error) {
 			rows.Close()
 			return m, err
 		}
-		ok := cwd == root || strings.HasPrefix(cwd, root+"/")
+		ok := pathx.Within(root, cwd)
 		if !ok && linked && wt != "" {
-			base := strings.TrimRight(wt, "/")
-			if strings.HasPrefix(cwd, base+"/") {
-				r := strings.TrimPrefix(cwd, base+"/")
+			if r, under := pathx.Rel(wt, cwd); under {
 				ok = r == rel || strings.HasPrefix(r, rel+"/")
 			}
 		}
@@ -447,9 +448,9 @@ func projectAtTx(q querier, path string) (*domain.Project, error) {
 	return &p, err
 }
 
-func insertProjectTx(q querier, name, path, kind string, capture bool, parentID *int64) (domain.Project, error) {
-	res, err := q.Exec(`INSERT INTO projects(name, path, kind, capture, parent_id) VALUES (?, NULLIF(?, ''), ?, ?, ?)`,
-		name, path, kind, capture, parentID)
+func insertProjectTx(q querier, name, path, kind string, capture bool, parentID, companyID *int64) (domain.Project, error) {
+	res, err := q.Exec(`INSERT INTO projects(name, path, kind, capture, parent_id, company_id) VALUES (?, NULLIF(?, ''), ?, ?, ?, ?)`,
+		name, path, kind, capture, parentID, companyID)
 	if err != nil {
 		return domain.Project{}, fmt.Errorf("criar projeto: %w", err)
 	}
@@ -478,16 +479,23 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 		if parent, err = getProjectTx(tx, parent.ID); err != nil {
 			return domain.Project{}, nil, total, err
 		}
-	} else if parent.IsGroup() {
-		path, err := checkGroupFolder(tx, parent.Path, 0)
-		if err != nil {
+	} else {
+		if parent.CompanyID != nil {
+			if err := checkCompanyExistsTx(tx, *parent.CompanyID); err != nil {
+				return domain.Project{}, nil, total, err
+			}
+		}
+		if parent.IsGroup() {
+			path, err := checkGroupFolder(tx, parent.Path, 0)
+			if err != nil {
+				return domain.Project{}, nil, total, err
+			}
+			if parent, err = insertProjectTx(tx, parent.Name, path, "group", true, nil, parent.CompanyID); err != nil {
+				return domain.Project{}, nil, total, err
+			}
+		} else if parent, err = insertProjectTx(tx, parent.Name, parent.Path, "repo", true, nil, parent.CompanyID); err != nil {
 			return domain.Project{}, nil, total, err
 		}
-		if parent, err = insertProjectTx(tx, parent.Name, path, "group", true, nil); err != nil {
-			return domain.Project{}, nil, total, err
-		}
-	} else if parent, err = insertProjectTx(tx, parent.Name, parent.Path, "repo", true, nil); err != nil {
-		return domain.Project{}, nil, total, err
 	}
 	kids := make([]domain.Project, 0, len(children))
 	for _, c := range children {
@@ -507,7 +515,7 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 			if err := checkAttach(tx, child, parent); err != nil {
 				return domain.Project{}, nil, total, err
 			}
-			if child, err = insertProjectTx(tx, c.Name, c.Path, "repo", parent.Capture, &parent.ID); err != nil {
+			if child, err = insertProjectTx(tx, c.Name, c.Path, "repo", parent.Capture, &parent.ID, parent.CompanyID); err != nil {
 				return domain.Project{}, nil, total, err
 			}
 			m, err := moveHistory(tx, parent, child)
@@ -538,7 +546,7 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 			} else if err != nil {
 				return domain.Project{}, nil, total, err
 			}
-			if _, err := tx.Exec(`UPDATE projects SET parent_id=?, capture=? WHERE id=?`, parent.ID, parent.Capture, cur.ID); err != nil {
+			if _, err := tx.Exec(`UPDATE projects SET parent_id=?, capture=?, company_id=? WHERE id=?`, parent.ID, parent.Capture, parent.CompanyID, cur.ID); err != nil {
 				return domain.Project{}, nil, total, err
 			}
 			m, err := moveHistory(tx, parent, *cur)
@@ -547,7 +555,7 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 			}
 			total.Sessions += m.Sessions
 			total.Cards += m.Cards
-			cur.ParentID, cur.Capture = &parent.ID, parent.Capture
+			cur.ParentID, cur.Capture, cur.CompanyID = &parent.ID, parent.Capture, parent.CompanyID
 			kids = append(kids, *cur)
 		}
 	}
@@ -557,8 +565,7 @@ func (s *Store) CreateFamily(parent domain.Project, children []ChildSpec) (domai
 // UnassignedSessionsUnder lista as sessões sem projeto (vivas e encerradas)
 // cujo cwd é root ou fica dentro dele.
 func (s *Store) UnassignedSessionsUnder(root string) ([]domain.Session, error) {
-	root = strings.TrimRight(root, "/")
-	prefix := root + "/"
+	root, prefix := pathx.Trim(root), pathx.Prefix(root)
 	return querySessions(s.DB, `SELECT `+sessionCols+` FROM sessions
 		WHERE project_id IS NULL AND (cwd=? OR substr(cwd, 1, ?)=?) ORDER BY julianday(started_at), id`,
 		root, utf8.RuneCountInString(prefix), prefix)

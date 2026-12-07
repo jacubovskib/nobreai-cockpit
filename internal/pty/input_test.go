@@ -1,3 +1,5 @@
+//go:build unix
+
 package pty
 
 import (
@@ -138,7 +140,7 @@ func TestWriteComPTYFechadoDevolveErrEnded(t *testing.T) {
 	eventually(t, "sleep pronto", func() bool { return strings.Contains(snapStr(tm), "pronto") })
 	tm.mu.Lock()
 	tm.ptmxClosed = true
-	_ = tm.ptmx.Close()
+	_ = tm.proc.Close()
 	tm.mu.Unlock()
 	if tm.ended() {
 		t.Fatal("terminal já encerrado: o teste não cobre a janela")

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // binAdapter é um agente falso cujo binário é um executável do sistema.
@@ -35,6 +37,9 @@ type termEnv struct {
 	mgr *pty.Manager
 	hub *Hub
 	st  *store.Store
+	// dir é o cwd padrão; criado antes do Cleanup do mgr, é apagado depois
+	// de os processos saírem.
+	dir string
 }
 
 func newTermEnv(t *testing.T, bin string) *termEnv {
@@ -51,18 +56,19 @@ func newTermEnvOpts(t *testing.T, bin string, opts pty.Options) *termEnv {
 	t.Cleanup(func() { st.Close() })
 	hub := NewHub()
 	t.Cleanup(hub.Close)
+	dir := t.TempDir()
 	mgr := pty.NewManager(opts)
 	t.Cleanup(mgr.Close)
 	srv := httptest.NewServer(New(st, Deps{Hub: hub, Terminals: mgr,
 		Agents: agents.New(&binAdapter{bin: bin})}))
 	t.Cleanup(srv.Close)
-	return &termEnv{srv: srv, mgr: mgr, hub: hub, st: st}
+	return &termEnv{srv: srv, mgr: mgr, hub: hub, st: st, dir: dir}
 }
 
 func (e *termEnv) create(t *testing.T, body map[string]any) (*http.Response, pty.Info) {
 	t.Helper()
 	if _, ok := body["dir"]; !ok {
-		body["dir"] = t.TempDir()
+		body["dir"] = e.dir
 	}
 	b, _ := json.Marshal(body)
 	resp, err := http.Post(e.srv.URL+"/api/terminals", "application/json", bytes.NewReader(b))
@@ -99,10 +105,10 @@ func readUntil(t *testing.T, c *websocket.Conn, pred func(out string) bool) (str
 	defer cancel()
 	var out strings.Builder
 	var texts []string
-	for !pred(out.String()) {
+	for !pred(plain(out.String())) {
 		typ, data, err := c.Read(ctx)
 		if err != nil {
-			return out.String(), texts
+			return plain(out.String()), texts
 		}
 		if typ == websocket.MessageBinary {
 			out.Write(data)
@@ -110,11 +116,11 @@ func readUntil(t *testing.T, c *websocket.Conn, pred func(out string) bool) (str
 			texts = append(texts, string(data))
 		}
 	}
-	return out.String(), texts
+	return plain(out.String()), texts
 }
 
 func TestTerminalWSStreamsAndAcceptsInput(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	resp, info := e.create(t, map[string]any{"cols": 100, "rows": 30})
 	if resp.StatusCode != http.StatusCreated || info.Cols != 100 || info.Agent != "claude" || info.Origin != "plataforma" {
 		t.Fatalf("resp=%d info=%+v", resp.StatusCode, info)
@@ -136,14 +142,14 @@ func TestTerminalWSStreamsAndAcceptsInput(t *testing.T) {
 }
 
 func TestTerminalWSSnapshotForLateJoiner(t *testing.T) {
-	e := newTermEnv(t, "/bin/sh")
+	e := newTermEnv(t, shBin(t))
 	_, info := e.create(t, map[string]any{"args": []string{"-c", "printf antigo; sleep 30"}})
 	tm, _ := e.mgr.Get(info.ID)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		snap, _, cancel := tm.Subscribe()
 		cancel()
-		if strings.Contains(string(snap), "antigo") {
+		if strings.Contains(plain(string(snap)), "antigo") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -162,7 +168,7 @@ func TestTerminalWSSnapshotForLateJoiner(t *testing.T) {
 }
 
 func TestTerminalWSExitMessage(t *testing.T) {
-	e := newTermEnv(t, "/bin/sh")
+	e := newTermEnv(t, shBin(t))
 	_, info := e.create(t, map[string]any{"args": []string{"-c", "printf fim; exit 3"}})
 	c, _, err := e.dial(t, info.ID, "", nil)
 	if err != nil {
@@ -183,10 +189,10 @@ func TestTerminalWSExitMessage(t *testing.T) {
 		if typ == websocket.MessageText {
 			seq = append(seq, "T:"+string(data))
 		} else {
-			seq = append(seq, "B:"+string(data))
+			seq = append(seq, "B:"+plain(string(data)))
 		}
 	}
-	joined := strings.Join(seq, "|")
+	joined := plain(strings.Join(seq, "|"))
 	last := seq[len(seq)-1]
 	if last != `T:{"type":"exit","code":3,"reason":"agent"}` || !strings.Contains(joined, "fim") {
 		t.Fatalf("seq = %q", seq)
@@ -197,7 +203,7 @@ func TestTerminalWSExitMessage(t *testing.T) {
 }
 
 func TestTerminalWSRejectsForeignOrigin(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, info := e.create(t, map[string]any{})
 	for _, origin := range []string{"http://evil.example", "http://127.0.0.1:1", "https://127.0.0.1:" + portOf(e.srv.URL), "null",
 		"http://10.0.0.1:" + portOf(e.srv.URL), "http://localhost.evil:" + portOf(e.srv.URL), "http://127.0.0.1", "http://127.0.0.1:" + portOf(e.srv.URL) + "/x"} {
@@ -216,7 +222,7 @@ func TestTerminalWSRejectsForeignOrigin(t *testing.T) {
 func portOf(u string) string { return u[strings.LastIndex(u, ":")+1:] }
 
 func TestTerminalWSReadonlyIgnoresInput(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, info := e.create(t, map[string]any{})
 	ro, _, err := e.dial(t, info.ID, "?readonly=1", nil)
 	if err != nil {
@@ -238,7 +244,7 @@ func TestTerminalWSReadonlyIgnoresInput(t *testing.T) {
 	out, _ := readUntil(t, rw, func(o string) bool { return strings.Contains(o, "fim") })
 	snap, _, cancel := mustTerm(t, e, info.ID).Subscribe()
 	cancel()
-	if strings.Contains(string(snap), "proibido") || strings.Contains(out, "proibido") {
+	if strings.Contains(plain(string(snap)), "proibido") || strings.Contains(out, "proibido") {
 		t.Fatalf("entrada do readonly chegou: %q", snap)
 	}
 	if in := e.mgr.List()[0]; in.Cols == 50 {
@@ -256,7 +262,7 @@ func mustTerm(t *testing.T, e *termEnv, id string) *pty.Terminal {
 }
 
 func TestTerminalWSEndedTerminal(t *testing.T) {
-	e := newTermEnv(t, "/bin/sh")
+	e := newTermEnv(t, shBin(t))
 	_, info := e.create(t, map[string]any{"args": []string{"-c", "printf antes; exit 2"}})
 	select {
 	case <-mustTerm(t, e, info.ID).Done():
@@ -292,7 +298,7 @@ func TestTerminalWSEndedTerminal(t *testing.T) {
 }
 
 func TestTerminalWSForeignOriginBeforeLookup(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, resp, err := e.dial(t, "t-naoexiste", "", http.Header{"Origin": {"http://evil.example"}})
 	if err == nil || resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("err=%v resp=%v", err, resp)
@@ -300,7 +306,7 @@ func TestTerminalWSForeignOriginBeforeLookup(t *testing.T) {
 }
 
 func TestTerminalWSResize(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, info := e.create(t, map[string]any{})
 	c, _, err := e.dial(t, info.ID, "", nil)
 	if err != nil {
@@ -317,10 +323,10 @@ func TestTerminalWSResize(t *testing.T) {
 }
 
 func TestCreateTerminalValidation(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	for name, body := range map[string]map[string]any{
 		"agente desconhecido": {"agent": "codex"},
-		"dir inexistente":     {"dir": "/nao/existe/aqui"},
+		"dir inexistente":     {"dir": testpath.Abs("/nao/existe/aqui")},
 		"dir relativo":        {"dir": "relativo"},
 		"origem inválida":     {"origin": "outra"},
 	} {
@@ -332,8 +338,8 @@ func TestCreateTerminalValidation(t *testing.T) {
 }
 
 func TestCreateTerminalUnknownAgent(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
-	b := `{"agent":"codex","dir":"` + t.TempDir() + `"}`
+	e := newTermEnv(t, catBin(t))
+	b := `{"agent":"codex","dir":"` + testpath.Esc(t.TempDir()) + `"}`
 	resp, err := http.Post(e.srv.URL+"/api/terminals", "application/json", strings.NewReader(b))
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +353,7 @@ func TestCreateTerminalUnknownAgent(t *testing.T) {
 }
 
 func TestListTerminalsAndLimit(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	resp, err := http.Get(e.srv.URL + "/api/terminals")
 	if err != nil {
 		t.Fatal(err)
@@ -372,14 +378,14 @@ func TestListTerminalsAndLimit(t *testing.T) {
 }
 
 func TestCreateTerminalTooMany(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	e.mgr.Close() // Start após Close = erro; troca por um manager de limite 1
 	e.mgr = pty.NewManager(pty.Options{MaxLive: 1})
 	t.Cleanup(e.mgr.Close)
 	st, _ := store.Open(t.TempDir() + "/c.db")
 	t.Cleanup(func() { st.Close() })
 	srv := httptest.NewServer(New(st, Deps{Terminals: e.mgr,
-		Agents: agents.New(&binAdapter{bin: "/bin/cat"})}))
+		Agents: agents.New(&binAdapter{bin: catBin(t)})}))
 	t.Cleanup(srv.Close)
 	e.srv = srv
 	if resp, _ := e.create(t, map[string]any{}); resp.StatusCode != http.StatusCreated {
@@ -391,7 +397,7 @@ func TestCreateTerminalTooMany(t *testing.T) {
 }
 
 func TestDeleteTerminalKills(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, info := e.create(t, map[string]any{})
 	req, _ := http.NewRequest(http.MethodDelete, e.srv.URL+"/api/terminals/"+info.ID, nil)
 	req.Header.Set("Content-Type", "application/json")
@@ -409,7 +415,9 @@ func TestDeleteTerminalKills(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("processo não morreu")
 	}
-	if c := tm.Info().ExitCode; c == nil || *c != 128+15 {
+	// No Windows não há sinais: o encerramento é Ctrl+C no ConPTY e o código
+	// de saída depende do agente.
+	if c := tm.Info().ExitCode; c == nil || (runtime.GOOS != "windows" && !fakeExes && *c != 128+15) {
 		t.Fatalf("exit = %v", c)
 	}
 	req, _ = http.NewRequest(http.MethodDelete, e.srv.URL+"/api/terminals/t-naoexiste", nil)
@@ -422,7 +430,7 @@ func TestDeleteTerminalKills(t *testing.T) {
 }
 
 func TestTerminalPublishesOnCreateAndEnd(t *testing.T) {
-	e := newTermEnv(t, "/bin/sh")
+	e := newTermEnv(t, shBin(t))
 	ch, cancel := e.hub.Subscribe()
 	defer cancel()
 	e.create(t, map[string]any{"args": []string{"-c", "exit 0"}})
@@ -466,7 +474,7 @@ func TestCreateTerminalResumeKey(t *testing.T) {
 	<-tm.Done()
 	snap, _, cancel := tm.Subscribe()
 	cancel()
-	if !strings.Contains(string(snap), "R=NAC-12") {
+	if !strings.Contains(plain(string(snap)), "R=NAC-12") {
 		t.Fatalf("saída = %q", snap)
 	}
 	for _, bad := range []string{"NAC-", "nac-1", "NAC-1; rm", "X=1"} {
@@ -474,15 +482,6 @@ func TestCreateTerminalResumeKey(t *testing.T) {
 			t.Fatalf("resume_key %q = %d", bad, resp.StatusCode)
 		}
 	}
-}
-
-func writeScript(t *testing.T, body string) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "agent")
-	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return p
 }
 
 func TestCreateTerminalEnvAllowlist(t *testing.T) {
@@ -496,7 +495,7 @@ func TestCreateTerminalEnvAllowlist(t *testing.T) {
 	<-tm.Done()
 	snap, _, cancel := tm.Subscribe()
 	cancel()
-	if !strings.Contains(string(snap), "K=abc T=UTC") {
+	if !strings.Contains(plain(string(snap)), "K=abc T=UTC") {
 		t.Fatalf("saída = %q", snap)
 	}
 	for _, k := range []string{"PATH", "LD_PRELOAD", "NOBRE_RESUME", "HOME", "anthropic_x", "LD_LIBRARY_PATH"} {
@@ -527,7 +526,7 @@ func readExit(t *testing.T, c *websocket.Conn) (map[string]any, error) {
 }
 
 func TestTerminalWSDaemonShutdownReason(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, info := e.create(t, map[string]any{})
 	c, _, err := e.dial(t, info.ID, "", nil)
 	if err != nil {
@@ -536,7 +535,8 @@ func TestTerminalWSDaemonShutdownReason(t *testing.T) {
 	readUntil(t, c, func(string) bool { return true }) // conectado (info)
 	go e.mgr.Close()                                   // desligamento do nobred
 	exit, rerr := readExit(t, c)
-	if exit == nil || exit["reason"] != "daemon" || exit["code"] != float64(128+15) {
+	// No Windows o ConPTY fechado encerra com 0xC000013A, não com um sinal.
+	if exit == nil || exit["reason"] != "daemon" || (runtime.GOOS != "windows" && exit["code"] != float64(128+15)) {
 		t.Fatalf("exit = %v (%v)", exit, rerr)
 	}
 	if websocket.CloseStatus(rerr) != websocket.StatusNormalClosure {
@@ -545,7 +545,7 @@ func TestTerminalWSDaemonShutdownReason(t *testing.T) {
 }
 
 func TestTerminalWSKilledReason(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, info := e.create(t, map[string]any{})
 	c, _, err := e.dial(t, info.ID, "", nil)
 	if err != nil {
@@ -561,7 +561,7 @@ func TestTerminalWSKilledReason(t *testing.T) {
 }
 
 func TestTerminalWSWriteTimeoutKeepsConnection(t *testing.T) {
-	e := newTermEnvOpts(t, "/bin/sh", pty.Options{WriteTimeout: 200 * time.Millisecond})
+	e := newTermEnvOpts(t, shBin(t), pty.Options{WriteTimeout: 200 * time.Millisecond})
 	_, info := e.create(t, map[string]any{"args": []string{"-c", "stty raw -echo; echo pronto; sleep 30"}})
 	c, _, err := e.dial(t, info.ID, "", nil)
 	if err != nil {
@@ -591,7 +591,7 @@ func TestTerminalWSWriteTimeoutKeepsConnection(t *testing.T) {
 }
 
 func TestTerminalWSSlowClientClosesWithReason(t *testing.T) {
-	e := newTermEnvOpts(t, "/bin/sh", pty.Options{SubLimit: 16})
+	e := newTermEnvOpts(t, shBin(t), pty.Options{SubLimit: 16})
 	_, info := e.create(t, map[string]any{"args": []string{"-c", "sleep 0.5; printf '%080d' 0; sleep 30"}})
 	c, _, err := e.dial(t, info.ID, "", nil)
 	if err != nil {
@@ -606,7 +606,7 @@ func TestTerminalWSSlowClientClosesWithReason(t *testing.T) {
 
 func TestTerminalWSSendsEmptySnapshot(t *testing.T) {
 	// O cliente libera a entrada depois do snapshot: ele chega mesmo vazio.
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, info := e.create(t, map[string]any{})
 	c, _, err := e.dial(t, info.ID, "", nil)
 	if err != nil {
@@ -617,13 +617,15 @@ func TestTerminalWSSendsEmptySnapshot(t *testing.T) {
 	if typ, _, err := c.Read(ctx); err != nil || typ != websocket.MessageText {
 		t.Fatalf("1ª = %v %v", typ, err)
 	}
-	if typ, data, err := c.Read(ctx); err != nil || typ != websocket.MessageBinary || len(data) != 0 {
+	// O ConPTY escreve sequências de inicialização antes de qualquer saída do
+	// agente: o snapshot pode já trazê-las.
+	if typ, data, err := c.Read(ctx); err != nil || typ != websocket.MessageBinary || plain(string(data)) != "" {
 		t.Fatalf("2ª = %v %q %v", typ, data, err)
 	}
 }
 
 func TestCreateTerminalCardKeyFromResumeKey(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	if _, info := e.create(t, map[string]any{"resume_key": "NAC-12", "origin": "nobre run"}); info.CardKey != "NAC-12" {
 		t.Fatalf("card_key = %q", info.CardKey)
 	}
@@ -648,7 +650,7 @@ func TestTerminalEnvDropsDaemonNobreVarsAndSetsColorterm(t *testing.T) {
 		<-tm.Done()
 		snap, _, cancel := tm.Subscribe()
 		cancel()
-		return string(snap)
+		return plain(string(snap))
 	}
 	t.Setenv("LANG", "C")
 	if out := run(map[string]any{}); !strings.Contains(out, "R=[] P=[] C=[truecolor] L=[C]") {
@@ -689,19 +691,27 @@ func TestTerminalWSBatchDeliversAllOutputThenExit(t *testing.T) {
 	script := "printf um; sleep 0.15; printf dois; sleep 0.15; printf tres"
 	var got [2]string
 	for i, query := range []string{"", "?batch=1"} {
-		e := newTermEnv(t, "/bin/sh")
+		e := newTermEnv(t, shBin(t))
 		_, info := e.create(t, map[string]any{"args": []string{"-c", script}})
 		c, _, err := e.dial(t, info.ID, query, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		out, last := drainWS(t, c)
+		out = plain(out)
 		if last != exitMsg {
 			t.Fatalf("query %q: última mensagem = %q", query, last)
 		}
 		got[i] = out
 	}
-	if got[0] != "umdoistres" || got[1] != got[0] {
+	if runtime.GOOS == "windows" { // o ConPTY redesenha: vale a presença e a ordem
+		for _, o := range got {
+			um, dois, tres := strings.Index(o, "um"), strings.Index(o, "dois"), strings.LastIndex(o, "tres")
+			if um < 0 || dois < um || tres < dois {
+				t.Fatalf("saída = %q", o)
+			}
+		}
+	} else if got[0] != "umdoistres" || got[1] != got[0] {
 		t.Fatalf("sem batch = %q, com batch = %q", got[0], got[1])
 	}
 }
@@ -732,6 +742,9 @@ func drainWSCounts(t *testing.T, c *websocket.Conn) (out string, binMsgs int, la
 // Rajada sem pausas: quem assiste com ?batch=1 recebe os mesmos bytes em
 // menos mensagens binárias, e o exit vem por último nos dois casos.
 func TestTerminalWSBatchCoalescesBurst(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("o ConPTY redesenha a tela no ritmo dele: os bytes e o número de mensagens não se repetem entre execuções")
+	}
 	const exitMsg = `{"type":"exit","code":0,"reason":"agent"}`
 	// A pausa inicial dá tempo de o cliente assistir antes da rajada (sem
 	// ela o snapshot entregaria tudo numa mensagem só).
@@ -739,7 +752,7 @@ func TestTerminalWSBatchCoalescesBurst(t *testing.T) {
 	var outs [2]string
 	var msgs [2]int
 	for i, query := range []string{"", "?batch=1"} {
-		e := newTermEnv(t, "/bin/sh")
+		e := newTermEnv(t, shBin(t))
 		_, info := e.create(t, map[string]any{"args": []string{"-c", script}})
 		c, _, err := e.dial(t, info.ID, query, nil)
 		if err != nil {
@@ -776,11 +789,14 @@ func (e *termEnv) postInput(t *testing.T, id string, body any, ct string) int {
 }
 
 func TestTerminalInputWrites(t *testing.T) {
-	e := newTermEnvOpts(t, "/bin/cat", pty.Options{PasteSettle: time.Millisecond})
+	e := newTermEnvOpts(t, catBin(t), pty.Options{PasteSettle: time.Millisecond})
 	_, info := e.create(t, map[string]any{"args": []string{"-v"}, "cols": 90, "rows": 25})
 	c, _, err := e.dial(t, info.ID, "?readonly=1", nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if fakeExes { // só escreve depois de o agente estar em modo cru
+		readUntil(t, c, func(o string) bool { return strings.Contains(o, "cat-pronto") })
 	}
 	// O ESC do texto sai (o cat -v mostraria ^[); os marcadores do Submit ficam.
 	if code := e.postInput(t, info.ID, map[string]any{"text": "oi\x1b[31m\r\nmundo\x1b\n"}, "application/json"); code != http.StatusNoContent {
@@ -796,7 +812,7 @@ func TestTerminalInputWrites(t *testing.T) {
 }
 
 func TestTerminalInputValidation(t *testing.T) {
-	e := newTermEnvOpts(t, "/bin/cat", pty.Options{PasteSettle: time.Millisecond})
+	e := newTermEnvOpts(t, catBin(t), pty.Options{PasteSettle: time.Millisecond})
 	_, info := e.create(t, map[string]any{"args": []string{"-v"}})
 	js := "application/json"
 	if code := e.postInput(t, info.ID, map[string]any{"text": "\n\n"}, js); code != http.StatusBadRequest {
@@ -822,7 +838,7 @@ func TestTerminalInputValidation(t *testing.T) {
 }
 
 func TestTerminalInputMarksPromptUsed(t *testing.T) {
-	e := newTermEnvOpts(t, "/bin/cat", pty.Options{PasteSettle: time.Millisecond})
+	e := newTermEnvOpts(t, catBin(t), pty.Options{PasteSettle: time.Millisecond})
 	if _, err := e.st.CreatePrompt(domain.Prompt{Name: "Revisar", Slug: "revisar", Body: "revise", Agents: []string{}}); err != nil {
 		t.Fatal(err)
 	}
@@ -852,7 +868,7 @@ func TestTerminalInputMarksPromptUsed(t *testing.T) {
 }
 
 func TestCreateTerminalTitle(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	resp, info := e.create(t, map[string]any{"title": "  Revisar PR  "})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("status %d", resp.StatusCode)
@@ -863,7 +879,7 @@ func TestCreateTerminalTitle(t *testing.T) {
 }
 
 func TestCreateTerminalTitleBlankIsDefault(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	resp, info := e.create(t, map[string]any{"title": "   "})
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("status %d", resp.StatusCode)
@@ -874,7 +890,7 @@ func TestCreateTerminalTitleBlankIsDefault(t *testing.T) {
 }
 
 func TestCreateTerminalTitleInvalid(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	for _, title := range []string{"a\nb", strings.Repeat("é", 81)} {
 		resp, _ := e.create(t, map[string]any{"title": title})
 		if resp.StatusCode != http.StatusBadRequest {
@@ -910,7 +926,7 @@ func (e *termEnv) del(t *testing.T, id, query string) int {
 }
 
 func TestDeleteTerminalRemove(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	_, info := e.create(t, map[string]any{})
 	ch, cancel := e.hub.Subscribe()
 	defer cancel()
@@ -943,7 +959,7 @@ func TestDeleteTerminalRemove(t *testing.T) {
 }
 
 func TestDeleteTerminalRemoveUnknown(t *testing.T) {
-	e := newTermEnv(t, "/bin/cat")
+	e := newTermEnv(t, catBin(t))
 	if c := e.del(t, "t-naoexiste", "?remove=1"); c != http.StatusNotFound {
 		t.Fatalf("status %d", c)
 	}
@@ -959,17 +975,21 @@ func newTermEnvMap(t *testing.T, bin, mapPath string) *termEnv {
 	t.Cleanup(func() { st.Close() })
 	hub := NewHub()
 	t.Cleanup(hub.Close)
+	dir := t.TempDir()
 	mgr := pty.NewManager(pty.Options{})
 	t.Cleanup(mgr.Close)
 	srv := httptest.NewServer(New(st, Deps{Hub: hub, Terminals: mgr,
 		Agents: agents.New(&binAdapter{bin: bin}), AccountMap: mapPath}))
 	t.Cleanup(srv.Close)
-	return &termEnv{srv: srv, mgr: mgr, hub: hub, st: st}
+	return &termEnv{srv: srv, mgr: mgr, hub: hub, st: st, dir: dir}
 }
 
 // termOutput cria o terminal e devolve a saída depois que o processo termina.
 func termOutput(t *testing.T, e *termEnv, body map[string]any) string {
 	t.Helper()
+	if fakeExes {
+		body["cols"] = 400 // sem quebrar os caminhos longos do Windows no ConPTY
+	}
 	resp, info := e.create(t, body)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("code = %d", resp.StatusCode)
@@ -978,14 +998,15 @@ func termOutput(t *testing.T, e *termEnv, body map[string]any) string {
 	<-tm.Done()
 	snap, _, cancel := tm.Subscribe()
 	cancel()
-	return string(snap)
+	return plain(string(snap))
 }
 
 func TestCreateTerminalContaDoMapa(t *testing.T) {
 	sh := writeScript(t, "#!/bin/sh\necho \"C=[${CLAUDE_CONFIG_DIR-unset}]\"\n")
 	empresa, pessoal := t.TempDir(), t.TempDir()
 	mapPath := filepath.Join(t.TempDir(), "contas.map")
-	body := empresa + "\t/c/empresa\n" + pessoal + "\t\n"
+	conf := testpath.Abs("/c/empresa") // o mapa só aceita pasta absoluta
+	body := empresa + "\t" + conf + "\n" + pessoal + "\t\n"
 	if err := os.WriteFile(mapPath, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -994,11 +1015,11 @@ func TestCreateTerminalContaDoMapa(t *testing.T) {
 	if err := os.Mkdir(sub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out := termOutput(t, e, map[string]any{"dir": sub}); !strings.Contains(out, "C=[/c/empresa]") {
+	if out := termOutput(t, e, map[string]any{"dir": sub}); !strings.Contains(out, "C=["+conf+"]") {
 		t.Fatalf("empresa: %q", out)
 	}
 	// A conta do projeto vence a variável repassada pelo `nobre run`.
-	if out := termOutput(t, e, map[string]any{"dir": empresa, "env": map[string]string{"CLAUDE_CONFIG_DIR": "/outra"}}); !strings.Contains(out, "C=[/c/empresa]") {
+	if out := termOutput(t, e, map[string]any{"dir": empresa, "env": map[string]string{"CLAUDE_CONFIG_DIR": "/outra"}}); !strings.Contains(out, "C=["+conf+"]") {
 		t.Fatalf("precedência: %q", out)
 	}
 	// Projeto da conta padrão: a variável sai.

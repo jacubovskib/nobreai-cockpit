@@ -8,6 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // runTeam roda o CLI com stdin, opener e cwd injetados e a espera do login curta.
@@ -24,7 +26,7 @@ func runTeam(t *testing.T, addr, stdin string, opened *[]string, args ...string)
 			}
 			return ""
 		},
-		cwd: func() (string, error) { return "/w/api", nil },
+		cwd: func() (string, error) { return testpath.Abs("/w/api"), nil },
 		opener: func(u string) error {
 			if opened != nil {
 				*opened = append(*opened, u)
@@ -95,7 +97,7 @@ func linkServer(t *testing.T, open int, confirmed *map[string]any) string {
 		}
 		var in map[string]any
 		json.NewDecoder(r.Body).Decode(&in)
-		if in["path"] != "/w/api" {
+		if in["path"] != testpath.Abs("/w/api") {
 			t.Errorf("path = %v", in["path"])
 		}
 		if in["confirm"] != true {
@@ -146,7 +148,7 @@ func TestTeamLink_Sim(t *testing.T) {
 
 func TestTeamLink_SemCardsAbertosNaoPergunta(t *testing.T) {
 	var got map[string]any
-	r := runTeam(t, linkServer(t, 0, &got), "s\n", nil, "team", "link", "/w/api")
+	r := runTeam(t, linkServer(t, 0, &got), "s\n", nil, "team", "link", testpath.Abs("/w/api"))
 	if r.code != 0 || strings.Contains(r.stdout, "Subir os") || got["upload_open"] != false {
 		t.Fatalf("%+v got=%v", r, got)
 	}
@@ -174,7 +176,7 @@ func TestTeamUnlink(t *testing.T) {
 	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]string
 		json.NewDecoder(r.Body).Decode(&in)
-		if r.URL.Path != "/api/team/unlink" || in["path"] != "/w/api" {
+		if r.URL.Path != "/api/team/unlink" || in["path"] != testpath.Abs("/w/api") {
 			t.Errorf("%s %v", r.URL.Path, in)
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -231,7 +233,7 @@ func TestTeamPath_RelativoViraAbsoluto(t *testing.T) {
 	if r := runTeam(t, addr, "", nil, "team", "unlink", "sub"); r.code != 0 {
 		t.Fatalf("%+v", r)
 	}
-	if len(paths) != 2 || paths[0] != "/w/api" || paths[1] != "/w/api/sub" {
+	if len(paths) != 2 || paths[0] != testpath.Abs("/w/api") || paths[1] != testpath.Abs("/w/api/sub") {
 		t.Fatalf("paths = %v", paths)
 	}
 }

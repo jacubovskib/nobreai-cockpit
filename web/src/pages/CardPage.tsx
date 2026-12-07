@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { patch } from '../api/client'
-import { useCard, useLimits, useProjects, useSettings } from '../api/queries'
+import { useCard, useCompanies, useLimits, useProjects, useSettings } from '../api/queries'
+import { companyOfProject } from '../app/companyPolicy'
 import { ApiError } from '../api/client'
 import { agentInfo } from '../ui/agents'
 import { Credits, Money } from '../ui/Money'
@@ -39,6 +40,7 @@ export function CardPage() {
   const settings = useSettings()
   const limits = useLimits()
   const projects = useProjects()
+  const companies = useCompanies()
   const [preview, setPreview] = useState(false)
   const [focusTerminal, setFocusTerminal] = useState('')
   const approve = useMutation({
@@ -144,7 +146,7 @@ export function CardPage() {
           <Questions card={c} />
         </div>
         <aside aria-label="Handoff" style={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <ContinuePanel cardKey={c.key} enabled onTerminal={setFocusTerminal} lastAgent={lastAgent} />
+          <ContinuePanel cardKey={c.key} enabled onTerminal={setFocusTerminal} lastAgent={lastAgent} company={companyOfProject(project, companies.data ?? [])} />
           <CliPanel cardKey={c.key} previewOpen={preview} onTogglePreview={() => setPreview(!preview)} />
           {c.type !== 'epico' && <ReadinessPanel readiness={c.readiness} />}
           <LimitPanel card={c} limits={limits.data ?? []} currency={currency} rate={rate} />

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
@@ -124,6 +126,31 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "tamanho de terminal inválido")
 		return
 	}
+	// Verifica se a empresa do projeto/card permite o provider pedido.
+	var targetProj *domain.Project
+	for _, k := range []string{in.CardKey, in.ResumeKey} {
+		if k == "" {
+			continue
+		}
+		if c, err := s.st.GetCard(k); err == nil {
+			if p, err := s.projectByID(c.ProjectID); err == nil && p != nil {
+				targetProj = p
+				break
+			}
+		}
+	}
+	if targetProj == nil {
+		if p, err := s.st.ProjectForPath(in.Dir); err == nil {
+			targetProj = p
+		}
+	}
+	if reason, err := s.checkProjectProvider(targetProj, in.Agent); err != nil {
+		writeStoreError(w, err, "")
+		return
+	} else if reason != "" {
+		writeError(w, http.StatusForbidden, reason)
+		return
+	}
 	path := s.sessionPATH(0)
 	bin := ad.Binary()
 	if bin == "" {
@@ -202,9 +229,7 @@ func (s *server) startTerminal(spec pty.StartSpec) (*pty.Terminal, error) {
 func (s *server) terminalEnv(path string) []string {
 	env := make([]string, 0, 64)
 	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		switch k {
-		case "PATH", "TERM", "COLORTERM", "NOBRE_RESUME", "NOBRE_AGENT_PID":
+		if envIs(kv, "PATH", "TERM", "COLORTERM", "NOBRE_RESUME", "NOBRE_AGENT_PID") {
 			continue
 		}
 		env = append(env, kv)
@@ -212,12 +237,27 @@ func (s *server) terminalEnv(path string) []string {
 	return append(env, "PATH="+path, "TERM=xterm-256color", "COLORTERM=truecolor")
 }
 
+// envIs diz se kv ("NOME=valor") é uma das variáveis names. No Windows o nome
+// não diferencia maiúsculas (o PATH costuma vir como "Path").
+func envIs(kv string, names ...string) bool {
+	k, _, ok := strings.Cut(kv, "=")
+	if !ok {
+		return false
+	}
+	for _, n := range names {
+		if k == n || (runtime.GOOS == "windows" && strings.EqualFold(k, n)) {
+			return true
+		}
+	}
+	return false
+}
+
 // setEnv define k=v substituindo ocorrências anteriores (o getenv da libc
 // devolve a primeira).
 func setEnv(env []string, k, v string) []string {
 	out := env[:0]
 	for _, kv := range env {
-		if !strings.HasPrefix(kv, k+"=") {
+		if !envIs(kv, k) {
 			out = append(out, kv)
 		}
 	}

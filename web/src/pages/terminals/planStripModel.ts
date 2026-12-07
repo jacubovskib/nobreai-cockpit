@@ -49,6 +49,17 @@ export function planWindow(
   }
 }
 
+export interface AccountPlanView {
+  name: string
+  windows: PlanWindowView[]
+}
+
+export interface ProviderPlanView {
+  agent: string
+  group: string
+  windows: PlanWindowView[]
+}
+
 export function claudeWindows(p: PlanLimits | undefined, now: number): PlanWindowView[] {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return []
   const warn = typeof p.warn_pct === 'number' ? p.warn_pct : 80
@@ -56,12 +67,56 @@ export function claudeWindows(p: PlanLimits | undefined, now: number): PlanWindo
     .filter((v): v is PlanWindowView => v !== null)
 }
 
-export function claudeChip(ws: PlanWindowView[]): string {
-  return `Claude ${ws.map((w) => `${w.short} ${w.value}`).join(' · ')}`
+export function claudeAccounts(p: PlanLimits | undefined, now: number, showEmptyNamed = false): AccountPlanView[] {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return []
+  const warn = typeof p.warn_pct === 'number' ? p.warn_pct : 80
+  if (Array.isArray(p.accounts) && p.accounts.length > 0) {
+    const raw: AccountPlanView[] = p.accounts
+      .filter((a) => a && typeof a === 'object')
+      .map((a) => ({
+        name: typeof a.name === 'string' ? a.name : '',
+        windows: [planWindow('five_hour', a.five_hour, warn, now), planWindow('seven_day', a.seven_day, warn, now)]
+          .filter((v): v is PlanWindowView => v !== null),
+      }))
+    const anyData = raw.some((a) => a.windows.length > 0)
+    if (!anyData) return showEmptyNamed ? raw.filter((a) => a.name !== '') : []
+    if (raw.length > 1) return raw
+    return raw.filter((a) => a.windows.length > 0 || (showEmptyNamed && a.name !== ''))
+  }
+  const ws = claudeWindows(p, now)
+  const name = typeof p.account === 'string' ? p.account : ''
+  if (ws.length > 0 || (showEmptyNamed && name !== '')) return [{ name, windows: ws }]
+  return []
+}
+
+export function providerPlans(p: PlanLimits | undefined, now: number): ProviderPlanView[] {
+  if (!p || typeof p !== 'object' || Array.isArray(p) || !Array.isArray(p.providers)) return []
+  const warn = typeof p.warn_pct === 'number' ? p.warn_pct : 80
+  return p.providers
+    .filter((pr) => pr && typeof pr === 'object' && typeof pr.agent === 'string')
+    .map((pr) => ({
+      agent: pr.agent,
+      group: typeof pr.group === 'string' ? pr.group : '',
+      windows: [planWindow('five_hour', pr.five_hour, warn, now), planWindow('seven_day', pr.seven_day, warn, now)]
+        .filter((v): v is PlanWindowView => v !== null),
+    }))
+    .filter((pr) => pr.windows.length > 0)
+}
+
+export function providerChip(v: ProviderPlanView, agentLabel: string): string {
+  const prefix = v.group ? `${agentLabel} (${v.group})` : agentLabel
+  return `${prefix} ${v.windows.map((w) => `${w.short} ${w.value}`).join(' · ')}`
+}
+
+export function claudeChip(ws: PlanWindowView[], name = ''): string {
+  const prefix = name ? `Claude (${name})` : 'Claude'
+  if (ws.length === 0) return `${prefix} sem leitura ainda`
+  return `${prefix} ${ws.map((w) => `${w.short} ${w.value}`).join(' · ')}`
 }
 
 const RANK: Record<PlanTone, number> = { ok: 0, stale: 1, warn: 2, crit: 3 }
 export function worstTone(ws: PlanWindowView[]): PlanTone {
+  if (ws.length === 0) return 'stale'
   return ws.reduce<PlanTone>((t, w) => (RANK[w.tone] > RANK[t] ? w.tone : t), 'ok')
 }
 

@@ -2,14 +2,15 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // Dois processos do Claude na mesma conversa: cada um tem a sua sessão e os
@@ -27,12 +28,12 @@ func TestNobreCommandsPerProcess(t *testing.T) {
 	t.Cleanup(ad.Wait)
 	a := &testAPI{st: st, hub: hub, h: New(st, Deps{Now: func() time.Time { return testNow }, Hub: hub,
 		Agents: agents.New(ad)})}
-	if _, err := st.CreateProject("api", "/w/api"); err != nil {
+	if _, err := st.CreateProject("api", testpath.Abs("/w/api")); err != nil {
 		t.Fatal(err)
 	}
 	hook := func(event string, pid int) {
 		t.Helper()
-		payload := json.RawMessage(`{"session_id":"abc","transcript_path":"/nao/existe.jsonl","cwd":"/w/api","hook_event_name":"` + event + `"}`)
+		payload := json.RawMessage(`{"session_id":"abc","transcript_path":"/nao/existe.jsonl","cwd":"` + testpath.Esc(testpath.Abs("/w/api")) + `","hook_event_name":"` + event + `"}`)
 		if rec := a.do(t, "POST", "/api/hooks/claude", adapter.HookCall{Event: event, Payload: payload, AgentPID: pid}, 0); rec.Code != http.StatusOK {
 			t.Fatalf("hook %s = %d %s", event, rec.Code, rec.Body)
 		}

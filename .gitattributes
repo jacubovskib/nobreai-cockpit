@@ -1,0 +1,2 @@
+# LF em todo checkout: no Windows o autocrlf mudaria os arquivos embutidos no binário.
+* text=auto eol=lf

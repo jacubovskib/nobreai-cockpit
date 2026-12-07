@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 // fullProc escreve um processo completo: stat com tempos e starttime, statm e
@@ -33,8 +35,8 @@ func fullProc(t *testing.T, root string, pid, ppid int, comm, cwd string, utime,
 
 func TestReadProcs(t *testing.T) {
 	root := t.TempDir()
-	fullProc(t, root, 10, 1, "node (vite)", "/w/api", 100, 20, 7, 3, 5000, 256)
-	fullProc(t, root, 11, 10, "bash", "/w/api/src (deleted)", 1, 1, 0, 0, 5001, 10)
+	fullProc(t, root, 10, 1, "node (vite)", testpath.Abs("/w/api"), 100, 20, 7, 3, 5000, 256)
+	fullProc(t, root, 11, 10, "bash", testpath.Abs("/w/api/src (deleted)"), 1, 1, 0, 0, 5001, 10)
 	fullProc(t, root, 12, 1, "kworker", "", 0, 0, 0, 0, 1, 0) // sem cwd legível
 	if err := os.MkdirAll(filepath.Join(root, "self"), 0o755); err != nil {
 		t.Fatal(err)
@@ -48,10 +50,10 @@ func TestReadProcs(t *testing.T) {
 		byPID[p.PID] = p
 	}
 	n := byPID[10]
-	if n.PPID != 1 || n.Comm != "node (vite)" || n.Cwd != "/w/api" || n.Ticks != 130 || n.Start != 5000 || n.RSS != 256*int64(os.Getpagesize()) {
+	if n.PPID != 1 || n.Comm != "node (vite)" || n.Cwd != testpath.Abs("/w/api") || n.Ticks != 130 || n.Start != 5000 || n.RSS != 256*int64(os.Getpagesize()) {
 		t.Fatalf("node = %+v", n)
 	}
-	if b := byPID[11]; b.Cwd != "/w/api/src" || b.PPID != 10 {
+	if b := byPID[11]; b.Cwd != testpath.Abs("/w/api/src") || b.PPID != 10 {
 		t.Fatalf("bash = %+v", b)
 	}
 }
