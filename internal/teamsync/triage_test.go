@@ -119,3 +119,42 @@ func TestPullTriagesSummarizesAndReportsBack(t *testing.T) {
 		t.Fatalf("updates enviados ao servidor: %+v", updates)
 	}
 }
+
+type blockingSummarizer struct{}
+
+func (blockingSummarizer) Summarize(ctx context.Context, _ string, _ syncproto.TriageTask) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func TestRunTriageSummaryReportsTimeoutToServer(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "cockpit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+
+	old := triageSummaryTimeout
+	triageSummaryTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { triageSummaryTimeout = old })
+
+	got := make(chan syncproto.TriageUpdate, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var u syncproto.TriageUpdate
+		_ = json.NewDecoder(r.Body).Decode(&u)
+		got <- u
+	}))
+	t.Cleanup(srv.Close)
+
+	s := &Syncer{St: st, Now: time.Now, Summarizer: blockingSummarizer{}}
+	s.runTriageSummary(&Client{URL: srv.URL, Token: "tok-1"}, "", syncproto.TriageTask{TriageID: 42, CardKey: "PRD-10"})
+
+	select {
+	case u := <-got:
+		if u.Status != "error" {
+			t.Fatalf("status = %q, esperado error", u.Status)
+		}
+	default:
+		t.Fatal("o servidor do time não foi avisado do timeout")
+	}
+}

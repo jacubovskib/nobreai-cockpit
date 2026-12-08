@@ -42,4 +42,9 @@ describe('Markdown', () => {
     expect(screen.queryByRole('link', { name: 'xss' })).toBeNull()
     expect(screen.getByText(/xss/)).toBeInTheDocument()
   })
+
+  it('não trava com título sem texto nem com cerca de código fora do padrão', () => {
+    const { container } = render(<Markdown text={'## \n``` js\nfim'} />)
+    expect(container.textContent).toContain('fim')
+  })
 })

@@ -16,7 +16,9 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
-const triageSummaryTimeout = 2 * time.Minute
+var triageSummaryTimeout = 2 * time.Minute
+
+const triageReportTimeout = 15 * time.Second
 
 // Summarizer gera um resumo técnico somente-leitura para um card vindo do
 // servidor do time, opcionalmente inspecionando projectDir.
@@ -115,8 +117,9 @@ func (CLISummarizer) Summarize(ctx context.Context, projectDir string, task sync
 	case "claude":
 		argv = []string{bin, "-p", prompt,
 			"--output-format", "text",
-			"--permission-mode", "plan",
-			"--allowedTools", "Read,Grep,Glob",
+			"--tools", "Read,Grep,Glob",
+			"--permission-mode", "default",
+			"--strict-mcp-config",
 			"--disable-slash-commands",
 			"--no-session-persistence",
 			"--settings", `{"disableAllHooks":true}`,
@@ -226,16 +229,21 @@ func (s *Syncer) runTriageSummary(cl *Client, projectDir string, task syncproto.
 	}
 	summary, err := sum.Summarize(ctx, projectDir, task)
 	now := s.now()
+	// O envio usa um contexto próprio: o do resumo pode ter acabado de expirar.
+	sendCtx, sendCancel := context.WithTimeout(context.Background(), triageReportTimeout)
+	defer sendCancel()
 	if err != nil {
 		s.logf("time: resumo da triagem %d (%s) falhou: %v", task.TriageID, task.CardKey, err)
 		_ = s.St.UpdateTeamNotification(task.TriageID, "error", "", err.Error(), now)
 		s.changed("team", "notifications")
-		_ = cl.UpdateTriage(ctx, task.TriageID, syncproto.TriageUpdate{Status: "error", Error: err.Error()})
+		if err := cl.UpdateTriage(sendCtx, task.TriageID, syncproto.TriageUpdate{Status: "error", Error: err.Error()}); err != nil {
+			s.logf("time: enviar erro da triagem %d (%s): %v", task.TriageID, task.CardKey, err)
+		}
 		return
 	}
 	_ = s.St.UpdateTeamNotification(task.TriageID, "done", summary, "", now)
 	s.changed("team", "notifications")
-	if err := cl.UpdateTriage(ctx, task.TriageID, syncproto.TriageUpdate{Status: "done", Summary: summary}); err != nil {
+	if err := cl.UpdateTriage(sendCtx, task.TriageID, syncproto.TriageUpdate{Status: "done", Summary: summary}); err != nil {
 		s.logf("time: enviar resumo da triagem %d (%s): %v", task.TriageID, task.CardKey, err)
 	}
 }
