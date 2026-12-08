@@ -1,0 +1,561 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>body{margin:0}</style>
+</head>
+<body>
+<title>Cockpit do time na AWS</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: coluna única de leitura (~62rem), seções com régua fina, tabelas e código em caixas roláveis. */
+  :root {
+    --bg: #f5f7f8;
+    --surface: #ffffff;
+    --fg: #16202a;
+    --muted: #586472;
+    --line: #d7dde3;
+    --line-strong: #8f9aa6;
+    --accent: #0e6f68;
+    --accent-soft: #e2f1ef;
+    --warn: #9a5b00;
+    --warn-soft: #fbf0dc;
+    --ok: #1f7a3a;
+    --ok-soft: #e3f3e7;
+    --todo: #8a2f2f;
+    --todo-soft: #f8e5e5;
+    --code-bg: #eef1f4;
+    --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --f-body: "Inter", "Segoe UI", system-ui, sans-serif;
+    --f-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0e1418; --surface: #151d23; --fg: #e4e9ee; --muted: #9ba7b3;
+      --line: #27323c; --line-strong: #5d6b78; --accent: #3cc9b9; --accent-soft: #123430;
+      --warn: #f0b45a; --warn-soft: #3a2a10; --ok: #6fd18c; --ok-soft: #14301d;
+      --todo: #f08f8f; --todo-soft: #3a1818; --code-bg: #1b252d; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0e1418; --surface: #151d23; --fg: #e4e9ee; --muted: #9ba7b3;
+    --line: #27323c; --line-strong: #5d6b78; --accent: #3cc9b9; --accent-soft: #123430;
+    --warn: #f0b45a; --warn-soft: #3a2a10; --ok: #6fd18c; --ok-soft: #14301d;
+    --todo: #f08f8f; --todo-soft: #3a1818; --code-bg: #1b252d; color-scheme: dark;
+  }
+
+  body {
+    background: var(--bg); color: var(--fg);
+    font-family: var(--f-body); font-size: 15px; line-height: 1.6;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .page { max-width: 62rem; margin: 0 auto; padding-block: 3rem 5rem; display: grid; gap: 3rem; }
+  .page > * { min-width: 0; }
+
+  header { display: grid; gap: 0.9rem; }
+  .eyebrow { font-family: var(--f-mono); font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+  h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; line-height: 1.2; }
+  h1 { font-size: clamp(2rem, 5vw, 2.8rem); font-weight: 700; letter-spacing: -0.01em; }
+  h2 { font-size: 1.45rem; font-weight: 600; }
+  h3 { font-size: 1.05rem; font-weight: 600; }
+  p { margin: 0; max-width: 68ch; }
+  .lede { font-size: 1.08rem; color: var(--fg); max-width: 64ch; }
+  .meta { font-size: 0.85rem; color: var(--muted); }
+
+  section { display: grid; gap: 1.1rem; padding-top: 1.6rem; border-top: 1px solid var(--line); }
+  section > * { min-width: 0; }
+  .sub { color: var(--muted); }
+
+  .pillars { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+  .pillar { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; display: grid; gap: 0.4rem; align-content: start; }
+  .pillar b { font-family: var(--f-display); font-weight: 600; font-size: 1rem; }
+  .pillar span { color: var(--muted); font-size: 0.92rem; }
+
+  figure { margin: 0; display: grid; gap: 0.6rem; }
+  .diagram { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
+  .diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+  figcaption { font-size: 0.88rem; color: var(--muted); max-width: 70ch; }
+
+  /* Estilos do desenho (fora do <svg>, por classe). */
+  .d-region { fill: none; stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 2 4; }
+  .d-host { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; opacity: 0.9; }
+  .d-dev { fill: var(--code-bg); stroke: var(--line-strong); stroke-width: 1; }
+  .d-box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.2; }
+  .d-box-key { fill: var(--surface); stroke: var(--accent); stroke-width: 2; }
+  .d-future { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  .d-title { font-family: var(--f-display); font-size: 14px; font-weight: 600; fill: currentColor; }
+  .d-sub { font-family: var(--f-body); font-size: 11px; fill: var(--muted); }
+  .d-group { font-family: var(--f-mono); font-size: 11px; fill: var(--muted); letter-spacing: 0.04em; }
+  .d-edge { stroke: currentColor; stroke-width: 1.3; fill: none; }
+  .d-edge-key { stroke: var(--accent); stroke-width: 2.4; fill: none; }
+  .d-edge-future { stroke: var(--muted); stroke-width: 1.3; fill: none; stroke-dasharray: 5 4; }
+  .d-label { font-family: var(--f-body); font-size: 11px; fill: currentColor; }
+  .d-label-key { font-family: var(--f-body); font-size: 11.5px; font-weight: 600; fill: var(--accent); }
+  .d-head { fill: currentColor; }
+  .d-head-key { fill: var(--accent); }
+  .d-head-future { fill: var(--muted); }
+
+  .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+  th, td { text-align: left; vertical-align: top; padding: 0.65rem 0.85rem; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  th { font-family: var(--f-mono); font-weight: 500; font-size: 0.74rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); background: var(--code-bg); }
+  td:first-child { font-weight: 500; }
+  td.nowrap, th.nowrap { white-space: nowrap; }
+
+  .pill { display: inline-block; font-family: var(--f-mono); font-size: 0.72rem; font-weight: 500; letter-spacing: 0.03em; padding: 0.1rem 0.5rem; border-radius: 999px; white-space: nowrap; }
+  .pill.ok { color: var(--ok); background: var(--ok-soft); }
+  .pill.wip { color: var(--warn); background: var(--warn-soft); }
+  .pill.todo { color: var(--todo); background: var(--todo-soft); }
+
+  code { font-family: var(--f-mono); font-size: 0.86em; background: var(--code-bg); padding: 0.08rem 0.32rem; border-radius: 4px; }
+  pre { margin: 0; overflow-x: auto; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; padding: 0.9rem 1rem; font-family: var(--f-mono); font-size: 0.82rem; line-height: 1.55; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .code-head { font-family: var(--f-mono); font-size: 0.75rem; color: var(--muted); margin-bottom: -0.6rem; }
+  .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; }
+  .two > * { min-width: 0; display: grid; gap: 0.9rem; align-content: start; }
+
+  ul.notes { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.5rem; max-width: 72ch; }
+  ul.notes li::marker { color: var(--accent); }
+
+  ol.phases { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.9rem; counter-reset: fase; }
+  ol.phases li { counter-increment: fase; display: grid; grid-template-columns: 2.4rem 1fr; gap: 0.9rem; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 1rem 1.1rem; }
+  ol.phases li > div { min-width: 0; display: grid; gap: 0.45rem; }
+  ol.phases li::before { content: counter(fase); font-family: var(--f-display); font-weight: 700; font-size: 1.3rem; color: var(--accent); line-height: 1.1; }
+  .done-when { font-size: 0.9rem; color: var(--muted); }
+  .done-when b { color: var(--fg); font-weight: 600; }
+  .deps { font-family: var(--f-mono); font-size: 0.75rem; color: var(--muted); }
+
+  .decisions { display: grid; gap: 0.9rem; }
+  .decision { border-left: 3px solid var(--warn); padding: 0.2rem 0 0.2rem 1rem; display: grid; gap: 0.35rem; }
+  .decision p { color: var(--muted); font-size: 0.93rem; }
+
+  ul.checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.45rem; }
+  ul.checklist li { display: flex; gap: 0.6rem; align-items: flex-start; }
+  ul.checklist input { margin-top: 0.3rem; accent-color: var(--accent); width: 1rem; height: 1rem; flex: none; }
+  ul.checklist label { cursor: pointer; }
+  ul.checklist input:checked + label { color: var(--muted); text-decoration: line-through; }
+  ul.checklist input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  footer { font-size: 0.85rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 1.2rem; }
+
+  @media (max-width: 520px) {
+    .page { padding-block: 2rem 3rem; gap: 2.4rem; }
+    ol.phases li { grid-template-columns: 1.8rem 1fr; padding: 0.9rem; }
+  }
+</style>
+
+<div class="page">
+
+<header>
+  <div class="eyebrow">NobreAI Cockpit · plano de infraestrutura</div>
+  <h1>Cockpit do time na AWS</h1>
+  <p class="lede">O servidor do time (<code>nobre-team</code>) roda numa EC2, em Docker. Cada dev continua usando o agente na própria máquina, com a própria assinatura, e o <code>nobred</code> local conversa com o servidor por gRPC nos dois sentidos. A estrutura já fica pronta para um agente que rode na plataforma, com credencial da empresa.</p>
+  <p class="meta">1º de dezembro de 2026 · rascunho para discussão · card de origem: NAC-35</p>
+</header>
+
+<section aria-labelledby="s-resumo">
+  <h2 id="s-resumo">O que vai para a AWS</h2>
+  <div class="pillars">
+    <div class="pillar"><b>Servidor do time</b><span>Web do time, login, cards, perguntas e, mais adiante, MCP para os agentes de produto. Um container com SQLite num volume EBS e backup contínuo no S3.</span></div>
+    <div class="pillar"><b>Ponte com o nobred</b><span>O daemon local abre um stream gRPC de saída para o servidor. Nada na AWS entra na máquina do dev, e prompts, transcripts e código não sobem.</span></div>
+    <div class="pillar"><b>Agente da plataforma</b><span>Fica preparado no protocolo: um executor em container é mais um dispositivo do mesmo stream, com credencial da empresa e nunca a assinatura de alguém.</span></div>
+  </div>
+</section>
+
+<section aria-labelledby="s-arq">
+  <h2 id="s-arq">Arquitetura</h2>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 1020 540" role="img" aria-label="Produto e agentes de produto chegam ao Caddy na EC2 por HTTPS; o nobred da máquina do dev abre um stream gRPC bidirecional até o Caddy, que repassa por h2c ao nobre-team; o banco fica no EBS com réplica no S3; o executor futuro usa o mesmo stream e chama o Bedrock por IAM role.">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-head" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="ahk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="d-head-key" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="ahf" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-head-future" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+
+        <!-- Região AWS e EC2 -->
+        <rect class="d-region" x="330" y="20" width="670" height="500" rx="10"/>
+        <text class="d-group" x="346" y="42">AWS · REGIÃO (SUGESTÃO: SA-EAST-1)</text>
+        <rect class="d-host" x="350" y="60" width="400" height="430" rx="8"/>
+        <text class="d-group" x="366" y="84">EC2 · DOCKER COMPOSE · ELASTIC IP</text>
+        <text class="d-sub" x="366" y="478">security group: só 80 e 443 · admin pelo SSM, sem SSH</text>
+
+        <!-- Clientes -->
+        <rect class="d-box" x="20" y="90" width="190" height="56" rx="6"/>
+        <text class="d-title" x="34" y="114">Produto</text>
+        <text class="d-sub" x="34" y="132">web do time no navegador</text>
+
+        <rect class="d-future" x="20" y="180" width="190" height="56" rx="6"/>
+        <text class="d-title" x="34" y="204">Agente de produto</text>
+        <text class="d-sub" x="34" y="222">Claude, ChatGPT, Copilot…</text>
+
+        <rect class="d-dev" x="20" y="280" width="190" height="210" rx="8"/>
+        <text class="d-group" x="34" y="301">MÁQUINA DO DEV</text>
+        <rect class="d-box" x="40" y="315" width="150" height="50" rx="6"/>
+        <text class="d-title" x="54" y="336">Claude Code</text>
+        <text class="d-sub" x="54" y="353">assinatura do próprio dev</text>
+        <rect class="d-box-key" x="40" y="415" width="150" height="56" rx="6"/>
+        <text class="d-title" x="54" y="438">nobred</text>
+        <text class="d-sub" x="54" y="456">127.0.0.1 · SQLite local</text>
+        <line class="d-edge" x1="115" y1="365" x2="115" y2="413" marker-end="url(#ah)"/>
+        <text class="d-label" x="122" y="394">hooks · nobre</text>
+
+        <!-- Dentro da EC2 -->
+        <rect class="d-box" x="380" y="100" width="150" height="60" rx="6"/>
+        <text class="d-title" x="394" y="125">Caddy</text>
+        <text class="d-sub" x="394" y="143">TLS · proxy h2c</text>
+
+        <rect class="d-box-key" x="580" y="100" width="150" height="60" rx="6"/>
+        <text class="d-title" x="594" y="125">nobre-team</text>
+        <text class="d-sub" x="594" y="143">web · gRPC · MCP</text>
+
+        <rect class="d-box" x="580" y="200" width="150" height="56" rx="6"/>
+        <text class="d-title" x="594" y="224">Volume EBS</text>
+        <text class="d-sub" x="594" y="242">/data/team.db</text>
+
+        <rect class="d-box" x="580" y="290" width="150" height="50" rx="6"/>
+        <text class="d-title" x="594" y="312">Litestream</text>
+        <text class="d-sub" x="594" y="329">réplica contínua</text>
+
+        <rect class="d-future" x="580" y="390" width="150" height="56" rx="6"/>
+        <text class="d-title" x="594" y="414">Executor</text>
+        <text class="d-sub" x="594" y="432">futuro · container por tarefa</text>
+
+        <!-- Coluna de serviços AWS -->
+        <rect class="d-box" x="780" y="102" width="200" height="56" rx="6"/>
+        <text class="d-title" x="794" y="126">CloudWatch</text>
+        <text class="d-sub" x="794" y="144">logs e alarmes</text>
+
+        <rect class="d-box" x="780" y="192" width="200" height="56" rx="6"/>
+        <text class="d-title" x="794" y="216">ECR</text>
+        <text class="d-sub" x="794" y="234">imagem puxada pela EC2</text>
+
+        <rect class="d-box" x="780" y="287" width="200" height="56" rx="6"/>
+        <text class="d-title" x="794" y="311">S3</text>
+        <text class="d-sub" x="794" y="329">backup do team.db</text>
+
+        <rect class="d-future" x="780" y="390" width="200" height="56" rx="6"/>
+        <text class="d-title" x="794" y="414">Bedrock</text>
+        <text class="d-sub" x="794" y="432">futuro · modelo da plataforma</text>
+
+        <!-- Arestas: clientes até o Caddy -->
+        <line class="d-edge" x1="210" y1="118" x2="378" y2="118" marker-start="url(#ah)" marker-end="url(#ah)"/>
+        <text class="d-label" x="220" y="110">chamadas + Subscribe</text>
+
+        <line class="d-edge-future" x1="210" y1="208" x2="378" y2="150" marker-end="url(#ahf)"/>
+        <text class="d-label" x="220" y="232">MCP · fase 4</text>
+
+        <polyline class="d-edge-key" points="192,443 455,443 455,162" marker-start="url(#ahk)" marker-end="url(#ahk)"/>
+        <text class="d-label-key" x="220" y="434">gRPC Sync · bidi</text>
+        <text class="d-label" x="220" y="460">aberto sempre pelo dev</text>
+
+        <!-- Dentro da EC2 -->
+        <line class="d-edge" x1="530" y1="130" x2="578" y2="130" marker-end="url(#ah)"/>
+        <text class="d-label" x="540" y="122">h2c</text>
+        <line class="d-edge" x1="655" y1="160" x2="655" y2="198" marker-end="url(#ah)"/>
+        <text class="d-label" x="662" y="184">grava</text>
+        <line class="d-edge" x1="655" y1="256" x2="655" y2="288" marker-end="url(#ah)"/>
+        <text class="d-label" x="662" y="277">lê o WAL</text>
+        <polyline class="d-edge-future" points="580,412 555,412 555,150 578,150" marker-end="url(#ahf)"/>
+        <text class="d-label" x="548" y="380" text-anchor="end">Sync (runner)</text>
+
+        <!-- Para os serviços AWS -->
+        <line class="d-edge" x1="730" y1="130" x2="778" y2="130" marker-end="url(#ah)"/>
+        <text class="d-label" x="740" y="122">logs</text>
+        <line class="d-edge" x1="778" y1="220" x2="752" y2="220" marker-end="url(#ah)"/>
+        <line class="d-edge" x1="730" y1="315" x2="778" y2="315" marker-end="url(#ah)"/>
+        <text class="d-label" x="736" y="307">backup</text>
+        <line class="d-edge-future" x1="730" y1="418" x2="778" y2="418" marker-end="url(#ahf)"/>
+        <text class="d-label" x="740" y="410">IAM</text>
+      </svg>
+    </div>
+    <figcaption>Linhas contínuas são a primeira entrega; tracejadas ficam para depois. A linha em destaque é a ponte com o dev: o stream é aberto pelo <code>nobred</code>, então a máquina do dev não precisa aceitar nenhuma conexão vinda da AWS.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="s-estado">
+  <h2 id="s-estado">Onde estamos</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Peça</th><th class="nowrap">Estado</th><th>Detalhe</th></tr></thead>
+      <tbody>
+        <tr><td>Servidor do time: login, membros, projetos, cards, web, aprovar e devolver, markdown</td><td class="nowrap"><span class="pill ok">no main</span></td><td>Limites de login por IP endurecidos (IPv6 /48, par conhecido no convite e na redefinição).</td></tr>
+        <tr><td>Subida do nobred para o servidor</td><td class="nowrap"><span class="pill wip">em branch</span></td><td><code>feat/sync-subida</code>, 13 commits: token de dispositivo, <code>nobre team login/link/status</code>, fila de saída, Configuração › Time. Falta revisão e merge.</td></tr>
+        <tr><td>Descida do servidor para o nobred</td><td class="nowrap"><span class="pill todo">falta</span></td><td>Card atribuído chega ao dev, respostas, aprovar e devolver, <code>nobre team take</code>, handoff na reatribuição, "Projetar implementação".</td></tr>
+        <tr><td>Comunicação gRPC nos dois sentidos</td><td class="nowrap"><span class="pill todo">falta</span></td><td>Contrato <code>.proto</code>, servidor Connect e cliente da web.</td></tr>
+        <tr><td>Imagem Docker e infraestrutura AWS</td><td class="nowrap"><span class="pill todo">falta</span></td><td>O <code>make dist</code> hoje empacota só o <code>nobre</code> e o <code>nobred</code>.</td></tr>
+        <tr><td>MCP e OAuth para agentes de produto</td><td class="nowrap"><span class="pill todo">falta</span></td><td>Pesquisa feita em <code>docs/superpowers/research/2026-11-19-mcp-conectores.md</code>.</td></tr>
+        <tr><td>Agente da plataforma</td><td class="nowrap"><span class="pill todo">falta</span></td><td>Ainda não está na spec; depende das decisões no fim desta página.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="s-aws">
+  <h2 id="s-aws">Recursos na AWS</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th>Recurso</th><th>Para quê</th><th>Como configurar</th></tr></thead>
+      <tbody>
+        <tr><td>EC2</td><td>Roda o Docker Compose com Caddy e <code>nobre-team</code>.</td><td>Sugestão: Graviton (arm64), algo como <code>t4g.small</code>, a confirmar com carga real. Amazon Linux 2023 com Docker.</td></tr>
+        <tr><td>Elastic IP e Route 53</td><td>Endereço fixo e o domínio do time.</td><td>Registro A de <code>time.&lt;domínio&gt;</code> para o Elastic IP.</td></tr>
+        <tr><td>Security group</td><td>Só o necessário aberto.</td><td>Entrada 443 (aberta para a internet, exigência dos conectores MCP) e 80 (desafio do Let's Encrypt). Sem porta 22.</td></tr>
+        <tr><td>Systems Manager</td><td>Acesso de administração sem SSH.</td><td>Session Manager para rodar <code>invite</code> e <code>reset-password</code> dentro do container.</td></tr>
+        <tr><td>EBS</td><td>Disco do banco SQLite.</td><td>Volume gp3 separado montado em <code>/data</code>. Disco local, não EFS, por causa do WAL do SQLite.</td></tr>
+        <tr><td>S3</td><td>Backup do banco.</td><td>Litestream replicando o <code>team.db</code> continuamente; versionamento ligado no bucket. Snapshot diário do EBS como segunda linha.</td></tr>
+        <tr><td>ECR</td><td>Registro da imagem.</td><td>O release publica <code>nobre-team:&lt;versão&gt;</code>; a EC2 puxa pela IAM role.</td></tr>
+        <tr><td>CloudWatch</td><td>Logs e alarmes.</td><td>Driver <code>awslogs</code> no Compose; alarmes de disco, CPU e healthcheck falhando.</td></tr>
+        <tr><td>IAM role da EC2</td><td>Credenciais sem chave fixa.</td><td>Ler o ECR, escrever no bucket do backup, enviar logs. Depois: Bedrock para o executor.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="s-container">
+  <h2 id="s-container">Container e proxy</h2>
+  <div class="two">
+    <div>
+      <div class="code-head">compose.yaml (esboço)</div>
+<pre><code>services:
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddy-data:/data
+    networks: [edge]
+
+  nobre-team:
+    image: &lt;conta&gt;.dkr.ecr.sa-east-1.amazonaws.com/nobre-team:&lt;versão&gt;
+    command:
+      - serve
+      - --addr=0.0.0.0:7430
+      - --db=/data/team.db
+      - --public-url=https://time.&lt;domínio&gt;
+      - --trusted-proxy=172.30.0.0/24
+    volumes: [team-data:/data]
+    networks: [edge]
+    logging:
+      driver: awslogs
+      options:
+        awslogs-group: /nobre/team
+        awslogs-region: sa-east-1
+
+  litestream:
+    image: litestream/litestream
+    command: replicate
+    volumes: [team-data:/data]
+
+networks:
+  edge:
+    ipam:
+      config: [{ subnet: 172.30.0.0/24 }]
+
+volumes:
+  team-data:
+  caddy-data:</code></pre>
+    </div>
+    <div>
+      <div class="code-head">Caddyfile</div>
+<pre><code>time.&lt;domínio&gt; {
+  reverse_proxy nobre-team:7430 {
+    transport http {
+      versions h2c 2
+    }
+    flush_interval -1
+  }
+}</code></pre>
+      <ul class="notes">
+        <li><b>Imagem em dois estágios.</b> Primeiro o build da web (o Go embute <code>web/dist</code>), depois <code>go build</code> com <code>CGO_ENABLED=0</code>. O SQLite é o modernc, em Go puro, então a imagem final é static ou distroless, inclusive em arm64.</li>
+        <li><b>Volume do usuário do container.</b> O servidor aperta o diretório para 0700 e o banco para 0600 só quando é dono deles; o volume precisa pertencer ao usuário não-root da imagem.</li>
+        <li><b><code>--trusted-proxy</code> com a rede do Caddy.</b> Sem ele, todo mundo aparece com o IP do proxy e o limite de login por IP vira um balde só para o time inteiro.</li>
+        <li><b>HTTP/2 até o servidor.</b> O stream bidi precisa de HTTP/2 de ponta a ponta. O <code>nobre-team</code> passa a aceitar h2c (Go 1.24+ tem isso em <code>http.Protocols</code>), e o <code>flush_interval -1</code> impede o Caddy de segurar mensagens.</li>
+        <li><b>Rota de saúde.</b> Falta um <code>/healthz</code> para o healthcheck do Compose e o alarme.</li>
+        <li><b>Primeiro admin.</b> Pelo SSM: <code>docker compose exec nobre-team nobre-team invite --public-url … --email … --role admin</code>. Não há SMTP; convite e redefinição de senha são links que o admin repassa.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s-grpc">
+  <h2 id="s-grpc">Comunicação nos dois sentidos com gRPC</h2>
+  <p>A biblioteca é o Connect-RPC (<code>connectrpc.com/connect</code>): um único handler <code>net/http</code> atende gRPC, gRPC-Web e Connect na mesma porta do servidor atual, e o <code>buf generate</code> gera o código Go e o cliente TypeScript a partir do mesmo <code>.proto</code>. O navegador tem um limite: ele não abre stream gRPC bidirecional, só chamada simples e stream do servidor para o cliente. Por isso são dois desenhos.</p>
+  <figure>
+    <div class="diagram">
+      <svg viewBox="0 0 900 290" role="img" aria-label="O nobred e o nobre-team trocam mensagens nos dois sentidos por um único stream bidirecional; o navegador manda chamadas simples ao servidor e recebe eventos por um stream Subscribe.">
+        <defs>
+          <marker id="bh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-head" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="bhk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="d-head-key" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+        <text class="d-group" x="20" y="30">NOBRED E EXECUTOR · rpc Sync · UM STREAM BIDI ABERTO PELO CLIENTE</text>
+        <rect class="d-box-key" x="20" y="48" width="170" height="64" rx="6"/>
+        <text class="d-title" x="36" y="76">nobred</text>
+        <text class="d-sub" x="36" y="95">ou executor (runner)</text>
+        <line class="d-edge-key" x1="190" y1="66" x2="708" y2="66" marker-end="url(#bhk)"/>
+        <text class="d-label" x="450" y="58" text-anchor="middle">sobe: retrato do card · sinal de vida · pergunta do dev · resposta do dev</text>
+        <line class="d-edge-key" x1="710" y1="94" x2="192" y2="94" marker-end="url(#bhk)"/>
+        <text class="d-label" x="450" y="114" text-anchor="middle">desce: card atribuído · resposta de produto · aprovar ou devolver · cancelar · reatribuição</text>
+
+        <text class="d-group" x="20" y="172">NAVEGADOR · CHAMADAS SIMPLES + STREAM DO SERVIDOR</text>
+        <rect class="d-box" x="20" y="190" width="170" height="64" rx="6"/>
+        <text class="d-title" x="36" y="218">Web do time</text>
+        <text class="d-sub" x="36" y="237">produto e devs no navegador</text>
+        <line class="d-edge" x1="190" y1="208" x2="708" y2="208" marker-end="url(#bh)"/>
+        <text class="d-label" x="450" y="200" text-anchor="middle">chamadas: SendMessage · UpdateCard · AnswerQuestion</text>
+        <line class="d-edge" x1="710" y1="236" x2="192" y2="236" marker-end="url(#bh)"/>
+        <text class="d-label" x="450" y="256" text-anchor="middle">stream Subscribe: mudança de card · pergunta nova · última notícia</text>
+
+        <rect class="d-box-key" x="710" y="48" width="170" height="206" rx="6"/>
+        <text class="d-title" x="795" y="146" text-anchor="middle">nobre-team</text>
+        <text class="d-sub" x="795" y="165" text-anchor="middle">Connect-RPC</text>
+      </svg>
+    </div>
+    <figcaption>Para quem usa a tela, o efeito é o mesmo de um canal duplo: o front manda por chamada e recebe tudo o que o back empurra pelo Subscribe. Entre Go e Go o stream é bidi de verdade e substitui o SSE e a consulta a cada 60 s previstos no plano da descida.</figcaption>
+  </figure>
+
+  <div class="two">
+    <div>
+      <div class="code-head">proto (esboço)</div>
+<pre><code>service TeamSync {
+  // aberto pelo nobred ou pelo executor
+  rpc Sync(stream DeviceMsg) returns (stream ServerMsg);
+}
+
+service TeamWeb {
+  rpc Subscribe(SubscribeRequest) returns (stream Event);
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  rpc UpdateCard(UpdateCardRequest) returns (Card);
+  rpc AnswerQuestion(AnswerRequest) returns (Question);
+}
+
+message ServerMsg {
+  uint64 seq = 1;   // para retomar depois de cair
+  oneof body { CardAssigned assigned = 2; Answer answer = 3; /* … */ }
+}</code></pre>
+    </div>
+    <div>
+      <ul class="notes">
+        <li><b>A segurança do nobred não muda.</b> Ele continua só em loopback e é sempre quem abre o stream. O token de dispositivo vai no metadata <code>authorization: Bearer</code>.</li>
+        <li><b>Web autenticada pelo cookie de sessão</b> que já existe. O cabeçalho anti-CSRF <code>X-Nobre-Team</code> passa a valer também nas rotas RPC.</li>
+        <li><b>Timeouts por rota.</b> Os 30 s e 60 s de leitura e escrita de hoje derrubariam os streams. Nas rotas de stream eles saem; entram keepalive a cada 30 s e um teto de streams abertos por dispositivo e por sessão.</li>
+        <li><b>Reconexão sem perda.</b> Cada mensagem do servidor tem número de sequência. Quem volta manda o último que recebeu, e o servidor reenvia o que faltou.</li>
+        <li><b>Build.</b> <code>make proto</code> com o <code>buf</code>; o código gerado fica versionado, para o <code>make build</code> não depender do <code>buf</code>.</li>
+        <li><b>Plano B no navegador.</b> Se algum caso exigir um único canal bidi no browser, o caminho é WebSocket carregando as mesmas mensagens protobuf. Só vale se o par chamada + Subscribe não resolver.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s-agentes">
+  <h2 id="s-agentes">Agente local e agente da plataforma</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>Agente local (hoje)</th><th>Agente da plataforma (preparar)</th></tr></thead>
+      <tbody>
+        <tr><td>Onde roda</td><td>Na máquina do dev, como hoje.</td><td>Container separado por tarefa, fora do processo <code>nobre-team</code> e sem acesso ao <code>team.db</code>.</td></tr>
+        <tr><td>Credencial do modelo</td><td>A assinatura do próprio dev. A AWS nunca vê essa credencial.</td><td>Da empresa: chave de API própria ou Bedrock pela IAM role. Nunca a assinatura de uma pessoa. Os termos de uso ainda precisam ser confirmados antes da spec.</td></tr>
+        <tr><td>Como fala com o servidor</td><td>O <code>nobred</code> abre o <code>Sync</code> com o token de dispositivo.</td><td>O mesmo <code>Sync</code>, como dispositivo do tipo <code>runner</code> ligado a um membro robô.</td></tr>
+        <tr><td>Código</td><td>Fica na máquina do dev; não sobe.</td><td>O executor clona o repositório (deploy key ou GitHub App) e entrega um branch ou PR. Nunca faz merge.</td></tr>
+        <tr><td>Custo</td><td>Dentro da assinatura do dev; o Cockpit mede tokens e custo.</td><td>Por token, cobrado da empresa; entra nos limites que o Cockpit já aplica.</td></tr>
+        <tr><td>O que fazer agora</td><td colspan="2">Na descida, o dispositivo ganha um tipo (<code>nobred</code> ou <code>runner</code>) e o membro pode ser robô. A regra "quem manda na coluna é o dispositivo dono" continua valendo sem mudança.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="s-fases">
+  <h2 id="s-fases">Fases</h2>
+  <p class="sub">A ordem importa: cada fase usa o que a anterior deixou no ar.</p>
+  <ol class="phases">
+    <li><div>
+      <h3>Servidor do time no ar</h3>
+      <p>Dockerfile, Compose, Caddy, <code>/healthz</code>, imagem no ECR pelo release, EC2 com EBS, Litestream, CloudWatch e SSM. Revisão e merge do <code>feat/sync-subida</code>.</p>
+      <p class="done-when"><b>Pronto quando</b> produto abre <code>https://time.&lt;domínio&gt;</code>, entra com o convite e vê os cards que sobem do <code>nobred</code> de um dev, com onde parou e a última notícia.</p>
+      <span class="deps">depende de: nada além do main</span>
+    </div></li>
+    <li><div>
+      <h3>Contrato gRPC e web que se atualiza sozinha</h3>
+      <p><code>.proto</code>, servidor Connect com h2c, timeouts por rota, <code>Subscribe</code> com número de sequência e a web do time consumindo o stream.</p>
+      <p class="done-when"><b>Pronto quando</b> uma mudança feita por um membro aparece na tela de outro sem recarregar, inclusive depois de derrubar e voltar a conexão.</p>
+      <span class="deps">depende de: fase 1</span>
+    </div></li>
+    <li><div>
+      <h3>Descida sobre o Sync bidi</h3>
+      <p>Card atribuído no início da sessão, respostas e aprovações chegando ao local, <code>nobre team take</code>, handoff na reatribuição, <code>nobre ask --produto</code>, "Projetar implementação". Dispositivo com tipo e membro robô já no protocolo.</p>
+      <p class="done-when"><b>Pronto quando</b> produto atribui um card na web e ele aparece na próxima sessão do dev naquele repositório, sem o hook esperar a rede.</p>
+      <span class="deps">depende de: fase 2</span>
+    </div></li>
+    <li><div>
+      <h3>MCP e OAuth</h3>
+      <p>Endpoint <code>/mcp</code> em Streamable HTTP, metadados de recurso protegido, servidor de autorização com PKCE e registro de cliente, ferramentas de leitura marcadas como só leitura.</p>
+      <p class="done-when"><b>Pronto quando</b> alguém de produto conecta o Claude ou o ChatGPT e cria um card por conversa.</p>
+      <span class="deps">depende de: fase 1 (porta 443 pública)</span>
+    </div></li>
+    <li><div>
+      <h3>Executor do agente da plataforma</h3>
+      <p>Container por tarefa, isolado, com saída de rede restrita, credencial da empresa, branch ou PR como entrega e o card indo para Revisão.</p>
+      <p class="done-when"><b>Pronto quando</b> um card atribuído ao membro robô vira um PR revisável, com decisões e custo registrados no card.</p>
+      <span class="deps">depende de: fase 3 e das decisões abaixo</span>
+    </div></li>
+  </ol>
+</section>
+
+<section aria-labelledby="s-decisoes">
+  <h2 id="s-decisoes">Decisões em aberto</h2>
+  <div class="decisions">
+    <div class="decision">
+      <h3>Uma instância por time ou uma plataforma para vários times?</h3>
+      <p>A spec atual diz um time por instância. Se for uma plataforma para vários times, mudam o banco, o login, a cobrança do agente da plataforma e o isolamento dos executores, e o <code>.proto</code> precisa carregar o time em toda mensagem desde a fase 2.</p>
+    </div>
+    <div class="decision">
+      <h3>O agente da plataforma pode começar sozinho?</h3>
+      <p>Hoje valem duas regras: o agente só começa quando o dev clica, e texto escrito por produto não vira ordem para um agente de código sem um humano no meio. Ou o agente da plataforma também espera um clique na web, ou essas regras mudam.</p>
+    </div>
+    <div class="decision">
+      <h3>Código no servidor</h3>
+      <p>Até aqui, nada de código sai da máquina do dev. O executor trabalha com o código na AWS; isso precisa de aceite explícito e de regras de acesso ao repositório.</p>
+    </div>
+    <div class="decision">
+      <h3>Credencial do modelo na plataforma</h3>
+      <p>Chave de API própria ou Bedrock na mesma conta AWS. Bedrock simplifica credencial e faturamento; é preciso confirmar a disponibilidade dos modelos na região escolhida.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="s-cuidados">
+  <h2 id="s-cuidados">Cuidados</h2>
+  <ul class="notes">
+    <li>O servidor recusa <code>--public-url</code> sem https fora do localhost. O domínio e o certificado vêm antes do primeiro <code>invite</code>.</li>
+    <li>A porta 443 aberta para a internet é exigência dos conectores MCP (o Claude conecta dos IPs da Anthropic, só pela 443). Restringir aos IPs do escritório quebra a fase 4.</li>
+    <li>Um único arquivo SQLite: teste a restauração pelo Litestream antes de convidar o time, não depois do primeiro incidente.</li>
+    <li>Atualização da imagem derruba os streams. O cliente reconecta com o número de sequência; o tempo fora do ar fica em segundos.</li>
+    <li>O executor nunca roda dentro do container do servidor, nem com acesso ao volume do banco.</li>
+  </ul>
+</section>
+
+<section aria-labelledby="s-check">
+  <h2 id="s-check">Checklist da primeira subida</h2>
+  <ul class="checklist">
+    <li><input type="checkbox" id="c1"><label for="c1">Domínio do time definido e registro no Route 53 apontando para o Elastic IP</label></li>
+    <li><input type="checkbox" id="c2"><label for="c2">EC2 com IAM role (ECR, S3 do backup, CloudWatch) e Session Manager funcionando</label></li>
+    <li><input type="checkbox" id="c3"><label for="c3">Security group só com 80 e 443</label></li>
+    <li><input type="checkbox" id="c4"><label for="c4">Volume EBS montado em <code>/data</code> com o dono certo</label></li>
+    <li><input type="checkbox" id="c5"><label for="c5">Imagem <code>nobre-team</code> publicada no ECR pelo release</label></li>
+    <li><input type="checkbox" id="c6"><label for="c6">Compose no ar; Caddy emitiu o certificado</label></li>
+    <li><input type="checkbox" id="c7"><label for="c7"><code>/healthz</code> respondendo e alarme no CloudWatch</label></li>
+    <li><input type="checkbox" id="c8"><label for="c8">Litestream replicando; restauração testada num banco descartável</label></li>
+    <li><input type="checkbox" id="c9"><label for="c9">Primeiro admin convidado pelo SSM e login feito</label></li>
+    <li><input type="checkbox" id="c10"><label for="c10">Um dev rodou <code>nobre team login</code> e <code>nobre team link</code> e o card apareceu na web do time</label></li>
+  </ul>
+</section>
+
+<footer>Referências no repositório: <code>docs/superpowers/specs/2026-11-18-cockpit-do-time-design.md</code>, <code>docs/superpowers/plans/2026-12-01-sincronizacao-subida.md</code> (branch <code>feat/sync-subida</code>) e <code>docs/superpowers/research/2026-11-19-mcp-conectores.md</code>.</footer>
+
+</div>
+
+</body>
+</html>

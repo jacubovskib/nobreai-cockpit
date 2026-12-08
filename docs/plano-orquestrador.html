@@ -1,0 +1,1788 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Orquestrador Multi-Agente (NAC-158) — NobreAI Cockpit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+  :root {
+    --bg: #f5f7f8;
+    --surface: #ffffff;
+    --surface-2: #f0f3f6;
+    --fg: #14202b;
+    --muted: #586573;
+    --line: #d6dde4;
+    --line-strong: #8e9ba8;
+    --accent: #0e6f68;
+    --accent-soft: #e2f2f0;
+    --blue: #1d5fa7;
+    --blue-soft: #e6f0fb;
+    --purple: #6441a5;
+    --purple-soft: #efeafd;
+    --warn: #9a5b00;
+    --warn-soft: #fbf0dc;
+    --ok: #1f7a3a;
+    --ok-soft: #e3f3e7;
+    --danger: #992e2e;
+    --danger-soft: #fae6e6;
+    --code-bg: #edf1f5;
+    --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 6px 20px rgba(16, 24, 40, 0.04);
+    --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --f-body: "Inter", "Segoe UI", system-ui, sans-serif;
+    --f-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0d1318;
+      --surface: #141c23;
+      --surface-2: #1a242d;
+      --fg: #e5ebf1;
+      --muted: #97a5b3;
+      --line: #26323d;
+      --line-strong: #586878;
+      --accent: #38cbb9;
+      --accent-soft: #113430;
+      --blue: #6aa9f2;
+      --blue-soft: #132842;
+      --purple: #b197fc;
+      --purple-soft: #261d40;
+      --warn: #f2b75c;
+      --warn-soft: #38280e;
+      --ok: #6cd48c;
+      --ok-soft: #13301c;
+      --danger: #f28b8b;
+      --danger-soft: #3a1717;
+      --code-bg: #18222b;
+      --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+      color-scheme: dark;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #0d1318;
+    --surface: #141c23;
+    --surface-2: #1a242d;
+    --fg: #e5ebf1;
+    --muted: #97a5b3;
+    --line: #26323d;
+    --line-strong: #586878;
+    --accent: #38cbb9;
+    --accent-soft: #113430;
+    --blue: #6aa9f2;
+    --blue-soft: #132842;
+    --purple: #b197fc;
+    --purple-soft: #261d40;
+    --warn: #f2b75c;
+    --warn-soft: #38280e;
+    --ok: #6cd48c;
+    --ok-soft: #13301c;
+    --danger: #f28b8b;
+    --danger-soft: #3a1717;
+    --code-bg: #18222b;
+    --shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--f-body);
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 74rem;
+    margin: 0 auto;
+    padding: 0.65rem 1.25rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+  .brand {
+    font-family: var(--f-mono);
+    font-size: 0.78rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+  .brand-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .nav-links {
+    display: flex;
+    gap: 0.85rem;
+    flex-wrap: wrap;
+    font-size: 0.83rem;
+  }
+  .nav-links a { color: var(--muted); text-decoration: none; transition: color 0.15s; }
+  .nav-links a:hover { color: var(--fg); }
+  .theme-btn {
+    font-family: var(--f-mono);
+    font-size: 0.76rem;
+    background: var(--surface);
+    color: var(--fg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.35rem 0.65rem;
+    cursor: pointer;
+  }
+  .theme-btn:hover { border-color: var(--line-strong); }
+
+  .page {
+    max-width: 74rem;
+    margin: 0 auto;
+    padding: 2.6rem 1.25rem 5rem;
+    display: grid;
+    gap: 3.3rem;
+  }
+  .page > * { min-width: 0; }
+
+  header.hero { display: grid; gap: 1rem; }
+  .eyebrow {
+    font-family: var(--f-mono);
+    font-size: 0.78rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  h1, h2, h3, h4 {
+    font-family: var(--f-display);
+    margin: 0;
+    line-height: 1.18;
+    text-wrap: balance;
+  }
+  h1 { font-size: clamp(2rem, 4.4vw, 2.9rem); font-weight: 700; letter-spacing: -0.02em; }
+  h2 { font-size: 1.48rem; font-weight: 600; letter-spacing: -0.01em; }
+  h3 { font-size: 1.05rem; font-weight: 600; }
+  p { margin: 0; max-width: 74ch; }
+  .lede { font-size: 1.06rem; color: var(--fg); max-width: 70ch; }
+  .meta { font-size: 0.84rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.45rem 1rem; align-items: center; }
+
+  section {
+    display: grid;
+    gap: 1.2rem;
+    padding-top: 2rem;
+    border-top: 1px solid var(--line);
+    scroll-margin-top: 4.5rem;
+  }
+  section > * { min-width: 0; }
+  .sub { color: var(--muted); max-width: 76ch; }
+
+  .grid-4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr)); gap: 0.9rem; }
+  .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); gap: 1rem; }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 1.05rem 1.15rem;
+    display: grid;
+    gap: 0.45rem;
+    align-content: start;
+    box-shadow: var(--shadow);
+  }
+  .card b.title { font-family: var(--f-display); font-size: 1rem; font-weight: 600; }
+  .card p, .card span.desc { color: var(--muted); font-size: 0.9rem; }
+  .card.highlight { border-color: var(--accent); background: linear-gradient(180deg, var(--accent-soft), var(--surface) 44%); }
+
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    font-family: var(--f-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    padding: 0.14rem 0.52rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .pill.ok { color: var(--ok); background: var(--ok-soft); }
+  .pill.accent { color: var(--accent); background: var(--accent-soft); }
+  .pill.blue { color: var(--blue); background: var(--blue-soft); }
+  .pill.purple { color: var(--purple); background: var(--purple-soft); }
+  .pill.warn { color: var(--warn); background: var(--warn-soft); }
+  .pill.danger { color: var(--danger); background: var(--danger-soft); }
+  .pill.muted { color: var(--muted); background: var(--code-bg); }
+
+  /* Simulator */
+  .sim-shell {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  .sim-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding: 0.9rem 1.15rem;
+    background: var(--surface-2);
+    border-bottom: 1px solid var(--line);
+  }
+  .sim-title-group { display: flex; flex-direction: column; gap: 0.15rem; }
+  .sim-title-group strong { font-family: var(--f-display); font-size: 0.98rem; }
+  .sim-title-group span { font-size: 0.82rem; color: var(--muted); }
+  .sim-controls { display: flex; gap: 0.55rem; flex-wrap: wrap; align-items: center; }
+
+  .seg {
+    display: inline-flex;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 2px;
+  }
+  .seg button {
+    font-family: var(--f-mono);
+    font-size: 0.74rem;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 0.34rem 0.62rem;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .seg button.active {
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+    font-weight: 600;
+  }
+
+  .btn {
+    font-family: var(--f-body);
+    font-size: 0.84rem;
+    font-weight: 500;
+    border-radius: 7px;
+    padding: 0.44rem 0.85rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .btn:hover { border-color: var(--line-strong); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  :root[data-theme="dark"] .btn.primary { color: #081514; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .btn.primary { color: #081514; }
+  }
+  .btn.primary:hover { filter: brightness(1.06); }
+
+  .autonomy-banner {
+    padding: 0.6rem 1.15rem;
+    background: var(--accent-soft);
+    border-bottom: 1px solid var(--line);
+    font-size: 0.84rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+  .autonomy-banner strong { color: var(--fg); }
+
+  .sim-body {
+    display: grid;
+    grid-template-columns: 1.48fr 1fr;
+    min-height: 450px;
+  }
+  @media (max-width: 920px) { .sim-body { grid-template-columns: 1fr; } }
+
+  .sim-graph-pane {
+    padding: 1.2rem;
+    border-right: 1px solid var(--line);
+    display: grid;
+    gap: 0.85rem;
+    align-content: start;
+  }
+  @media (max-width: 920px) {
+    .sim-graph-pane { border-right: 0; border-bottom: 1px solid var(--line); }
+  }
+
+  .stage-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    gap: 0.65rem;
+  }
+  .stage-connector {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    font-family: var(--f-mono);
+    font-size: 0.7rem;
+    color: var(--muted);
+    margin: -0.25rem 0;
+  }
+  .stage-connector::before, .stage-connector::after {
+    content: "";
+    height: 1px;
+    flex: 1;
+    background: var(--line);
+  }
+
+  .node {
+    text-align: left;
+    background: var(--bg);
+    border: 1.5px solid var(--line);
+    border-radius: 9px;
+    padding: 0.7rem 0.8rem;
+    cursor: pointer;
+    display: grid;
+    gap: 0.32rem;
+    transition: border-color 0.18s, transform 0.15s, box-shadow 0.18s, opacity 0.18s;
+    color: var(--fg);
+    font-family: inherit;
+  }
+  .node:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+  .node.selected { border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .node.running { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-soft); }
+  .node.done { border-color: var(--ok); }
+  .node.waiting { border-color: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+  .node.retry { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+  .node.auto-pass { border-style: dashed; opacity: 0.72; }
+
+  .node-top { display: flex; justify-content: space-between; align-items: center; gap: 0.4rem; }
+  .node-step { font-family: var(--f-mono); font-size: 0.69rem; color: var(--muted); text-transform: uppercase; }
+  .node-name { font-family: var(--f-display); font-weight: 600; font-size: 0.93rem; }
+  .node-agent {
+    font-family: var(--f-mono);
+    font-size: 0.72rem;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); display: inline-block; }
+  .node.running .status-dot { background: var(--blue); animation: pulse 1.1s infinite; }
+  .node.done .status-dot { background: var(--ok); }
+  .node.waiting .status-dot { background: var(--warn); animation: pulse 1.3s infinite; }
+  .node.retry .status-dot { background: var(--danger); }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(1.25); }
+  }
+
+  .sim-log {
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0.65rem 0.85rem;
+    font-family: var(--f-mono);
+    font-size: 0.75rem;
+    color: var(--muted);
+    min-height: 3.4rem;
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+  .sim-log strong { color: var(--fg); }
+
+  .sim-inspector {
+    padding: 1.2rem;
+    display: grid;
+    gap: 0.85rem;
+    align-content: start;
+    background: var(--surface);
+  }
+  .insp-kv { display: grid; gap: 0.55rem; border-top: 1px solid var(--line); padding-top: 0.75rem; }
+  .insp-row { display: grid; gap: 0.15rem; }
+  .insp-label { font-family: var(--f-mono); font-size: 0.69rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .insp-val { font-size: 0.88rem; color: var(--fg); }
+  .insp-list { margin: 0.2rem 0 0; padding-left: 1.1rem; font-size: 0.86rem; color: var(--muted); display: grid; gap: 0.22rem; }
+
+  /* Diagram */
+  .diagram-wrap {
+    overflow-x: auto;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 1.1rem;
+    box-shadow: var(--shadow);
+  }
+  .diagram-wrap svg { display: block; width: 100%; min-width: 800px; height: auto; color: var(--fg); }
+  .d-zone { fill: var(--surface-2); stroke: var(--line); stroke-width: 1.2; rx: 10; }
+  .d-zone-accent { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; opacity: 0.85; rx: 10; }
+  .d-box { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.2; rx: 7; }
+  .d-box-accent { fill: var(--surface); stroke: var(--accent); stroke-width: 2; rx: 7; }
+  .d-box-dashed { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.2; stroke-dasharray: 5 4; rx: 7; }
+  .d-zlabel { font-family: var(--f-mono); font-size: 10.5px; font-weight: 500; fill: var(--muted); letter-spacing: 0.05em; text-transform: uppercase; }
+  .d-title { font-family: var(--f-display); font-size: 13px; font-weight: 600; fill: currentColor; }
+  .d-sub { font-family: var(--f-body); font-size: 10.8px; fill: var(--muted); }
+  .d-edge { stroke: var(--line-strong); stroke-width: 1.5; fill: none; }
+  .d-edge-accent { stroke: var(--accent); stroke-width: 2.2; fill: none; }
+  .d-edge-dashed { stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 4 4; fill: none; }
+  .d-head { fill: var(--line-strong); }
+  .d-head-accent { fill: var(--accent); }
+  .d-elabel { font-family: var(--f-mono); font-size: 10px; fill: var(--muted); }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  table { border-collapse: collapse; width: 100%; font-size: 0.89rem; }
+  th, td { text-align: left; vertical-align: top; padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: 0; }
+  th {
+    font-family: var(--f-mono);
+    font-weight: 500;
+    font-size: 0.71rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: var(--surface-2);
+  }
+  td:first-child { font-weight: 600; }
+
+  code { font-family: var(--f-mono); font-size: 0.85em; background: var(--code-bg); padding: 0.09rem 0.32rem; border-radius: 4px; }
+  pre {
+    margin: 0;
+    overflow-x: auto;
+    background: var(--code-bg);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 0.95rem 1.05rem;
+    font-family: var(--f-mono);
+    font-size: 0.79rem;
+    line-height: 1.55;
+  }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .code-caption { font-family: var(--f-mono); font-size: 0.74rem; color: var(--muted); margin-bottom: -0.55rem; }
+
+  .callout {
+    border-left: 3.5px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 0.95rem 1.15rem;
+    border-radius: 0 8px 8px 0;
+    display: grid;
+    gap: 0.35rem;
+  }
+  .callout strong { font-family: var(--f-display); color: var(--fg); }
+  .callout p { font-size: 0.91rem; color: var(--fg); max-width: 80ch; }
+
+  /* Trace Mockup */
+  .trace-box {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 1rem 1.15rem;
+    display: grid;
+    gap: 0.65rem;
+    box-shadow: var(--shadow);
+  }
+  .trace-row {
+    display: grid;
+    grid-template-columns: 14rem 1fr 5.5rem;
+    gap: 0.75rem;
+    align-items: center;
+    font-family: var(--f-mono);
+    font-size: 0.76rem;
+  }
+  @media (max-width: 700px) { .trace-row { grid-template-columns: 1fr; gap: 0.25rem; } }
+  .trace-bar-track {
+    height: 18px;
+    background: var(--surface-2);
+    border-radius: 4px;
+    position: relative;
+    overflow: hidden;
+  }
+  .trace-bar {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    border-radius: 3px;
+    font-size: 0.68rem;
+    color: #fff;
+    padding: 0 6px;
+    display: flex;
+    align-items: center;
+    white-space: nowrap;
+  }
+
+  .phases { display: grid; gap: 0.85rem; }
+  .phase {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 1rem 1.15rem;
+    display: grid;
+    grid-template-columns: 7.5rem 1fr;
+    gap: 1rem;
+    align-items: start;
+  }
+  @media (max-width: 640px) { .phase { grid-template-columns: 1fr; gap: 0.45rem; } }
+  .phase-tag { font-family: var(--f-mono); font-size: 0.78rem; font-weight: 600; color: var(--accent); padding-top: 0.15rem; }
+  .phase-body { display: grid; gap: 0.35rem; }
+  .phase-body p { color: var(--muted); font-size: 0.9rem; }
+
+  .decisions { display: grid; gap: 0.7rem; }
+  .decision-item {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    padding: 0.85rem 1rem;
+    display: flex;
+    gap: 0.85rem;
+    align-items: start;
+  }
+  .decision-check {
+    font-family: var(--f-mono);
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--ok);
+    background: var(--ok-soft);
+    width: 1.7rem;
+    height: 1.7rem;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  footer {
+    border-top: 1px solid var(--line);
+    padding-top: 1.4rem;
+    font-size: 0.84rem;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+  }
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="topbar-inner">
+    <div class="brand"><span class="brand-dot"></span> NobreAI Cockpit · NAC-158</div>
+    <div class="nav-links">
+      <a href="#fluxo">Simulador &amp; Autonomia</a>
+      <a href="#humanos">Negócio · Produto · Tech</a>
+      <a href="#arquitetura">Arquitetura</a>
+      <a href="#o11y-finops">CLI/API · O11y · FinOps</a>
+      <a href="#piloto">Piloto: Auth</a>
+      <a href="#opensource">Open-Source</a>
+      <a href="#contrato">YAML &amp; SQLite</a>
+      <a href="#fatias">Roadmap</a>
+    </div>
+    <button class="theme-btn" id="themeToggle" type="button">Tema: Auto</button>
+  </div>
+</nav>
+
+<main class="page">
+
+  <!-- HERO -->
+  <header class="hero">
+    <span class="eyebrow">Arquitetura Consolidada · Card NAC-158 · Atualizado com Decisões</span>
+    <h1>Orquestrador Multi-Agente por Card: Humanos + IA com O11y e FinOps</h1>
+    <p class="lede">
+      Uma demanda inteira vive dentro de <strong>1 único Card</strong>. Pessoas de <strong>Negócio</strong>, <strong>Produto</strong> e
+      <strong>Tecnologia</strong> colaboram em gates tipados por papel, enquanto agentes especialistas (PM, Arquiteto, Eng, QA, Segurança)
+      executam cada etapa no melhor modelo/CLI (<strong>Claude</strong>, <strong>Antigravity/Gemini</strong>, <strong>Codex</strong>, <strong>Kiro</strong> — e <strong>APIs</strong> plugáveis),
+      com <strong>nível de autonomia selecionável</strong> e <strong>Observabilidade + FinOps</strong> desenhados desde o dia 1.
+    </p>
+    <div class="meta">
+      <span class="pill ok">Card: NAC-158</span>
+      <span class="pill accent">Piloto: Autenticação (NAC-152)</span>
+      <span class="pill blue">IDE/Plugins: NAC-157</span>
+      <span>Atualizado: 06/12/2026</span>
+    </div>
+
+    <div class="grid-4" style="margin-top: 0.5rem;">
+      <div class="card">
+        <span class="pill warn">Decisão 1 · Autonomia</span>
+        <b class="title">Seletor por Demanda</b>
+        <span class="desc">Escolha no disparo entre <strong>Supervisionado</strong>, <strong>Guiado</strong> ou <strong>Autônomo</strong> conforme risco e criticidade.</span>
+      </div>
+      <div class="card">
+        <span class="pill blue">Decisão 2 · CLI + API</span>
+        <b class="title">O11y &amp; FinOps Nativos</b>
+        <span class="desc">CLI-first hoje, abstração pronta para APIs, com traces OpenTelemetry e attribution de custo por card, papel e retrabalho.</span>
+      </div>
+      <div class="card">
+        <span class="pill purple">Decisão 3 · 1 Card</span>
+        <b class="title">Negócio + Produto + Tech</b>
+        <span class="desc">Um só card com visões adaptadas e gates com RBAC: cada papel humano aprova e responde apenas o que lhe compete.</span>
+      </div>
+      <div class="card">
+        <span class="pill ok">Decisão 4 · Piloto Real</span>
+        <b class="title">Auth na Plataforma</b>
+        <span class="desc">Validar ponta a ponta entregando Autenticação (login gerenciado + provedor externo OIDC/SSO), ligado ao <code>NAC-152</code>.</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- 1. INTERACTIVE SIMULATOR WITH AUTONOMY SELECTOR -->
+  <section id="fluxo">
+    <div>
+      <h2>1. Simulador Interativo: Nível de Autonomia + Fluxo do Piloto de Autenticação</h2>
+      <p class="sub">
+        Troque o <strong>Nível de Autonomia</strong> no topo do simulador para ver quais portões humanos ficam ativos ou passam em modo automático.
+        Clique em qualquer nó para inspecionar quem atua (humano ou agente), modelo, fallback, O11y e custo estimado.
+      </p>
+    </div>
+
+    <div class="sim-shell">
+      <div class="sim-head">
+        <div class="sim-title-group">
+          <strong>Piloto: "Autenticação na Plataforma (Login Gerenciado + Provedor OIDC)"</strong>
+          <span>Vive no Card <code>NAC-152</code> · 3 papéis humanos + 6 agentes especialistas</span>
+        </div>
+        <div class="sim-controls">
+          <div class="seg" role="group" aria-label="Nível de autonomia">
+            <button type="button" data-autonomy="supervised">N1 · Supervisionado</button>
+            <button type="button" data-autonomy="guided" class="active">N2 · Guiado</button>
+            <button type="button" data-autonomy="autonomous">N3 · Autônomo</button>
+          </div>
+          <button class="btn primary" id="btnSimulate" type="button">▶ Simular</button>
+          <button class="btn" id="btnReset" type="button">Reiniciar</button>
+        </div>
+      </div>
+
+      <div class="autonomy-banner" id="autonomyBanner"></div>
+
+      <div class="sim-body">
+        <div class="sim-graph-pane">
+          <!-- Stage 1 -->
+          <div class="stage-row">
+            <button class="node selected" data-node="pm" type="button">
+              <div class="node-top"><span class="node-step">01 · Discovery</span><span class="status-dot"></span></div>
+              <div class="node-name">Agente PM</div>
+              <div class="node-agent"><span class="pill purple">Claude Sonnet</span> <span>Brief + Critérios</span></div>
+            </button>
+
+            <button class="node" data-node="gate_biz" type="button">
+              <div class="node-top"><span class="node-step">Gate A · Negócio/Prod</span><span class="status-dot"></span></div>
+              <div class="node-name">Validar Escopo &amp; Regras</div>
+              <div class="node-agent"><span class="pill warn">Humano: Negócio + PM</span></div>
+            </button>
+          </div>
+
+          <div class="stage-connector">▼ Escopo fechado → Arquitetura e Spec Técnica ▼</div>
+
+          <!-- Stage 2 -->
+          <div class="stage-row">
+            <button class="node" data-node="arch" type="button">
+              <div class="node-top"><span class="node-step">02 · Arquitetura</span><span class="status-dot"></span></div>
+              <div class="node-name">Agente Arquiteto</div>
+              <div class="node-agent"><span class="pill accent">Claude Opus</span> <span>Spec + Plano</span></div>
+            </button>
+
+            <button class="node" data-node="gate_tech" type="button">
+              <div class="node-top"><span class="node-step">Gate B · Tecnologia</span><span class="status-dot"></span></div>
+              <div class="node-name">Aprovar Spec &amp; Riscos</div>
+              <div class="node-agent"><span class="pill blue">Humano: Tech Lead</span></div>
+            </button>
+          </div>
+
+          <div class="stage-connector">▼ Fan-out paralelo em Worktrees isolados ▼</div>
+
+          <!-- Stage 3 -->
+          <div class="stage-row">
+            <button class="node" data-node="eng_be" type="button">
+              <div class="node-top"><span class="node-step">03A · Worktree Core</span><span class="status-dot"></span></div>
+              <div class="node-name">Eng Auth Backend</div>
+              <div class="node-agent"><span class="pill blue">Codex (GPT-5)</span> <span>Go + SQLite + OIDC</span></div>
+            </button>
+
+            <button class="node" data-node="eng_fe" type="button">
+              <div class="node-top"><span class="node-step">03B · Worktree UI</span><span class="status-dot"></span></div>
+              <div class="node-name">Eng Login &amp; RBAC UI</div>
+              <div class="node-agent"><span class="pill ok">Antigravity Pro</span> <span>React + Sessão</span></div>
+            </button>
+          </div>
+
+          <div class="stage-connector">▼ Integração + Testes + Cross-Model Sec Review (loop máx. 3x) ▼</div>
+
+          <!-- Stage 4 -->
+          <div class="stage-row">
+            <button class="node" data-node="qa" type="button">
+              <div class="node-top"><span class="node-step">04 · QA &amp; Segurança</span><span class="status-dot"></span></div>
+              <div class="node-name">Agente Testador</div>
+              <div class="node-agent"><span class="pill blue">Codex Mini</span> <span>Unit + Fluxo Auth</span></div>
+            </button>
+
+            <button class="node" data-node="review" type="button">
+              <div class="node-top"><span class="node-step">05 · Cross-Review</span><span class="status-dot"></span></div>
+              <div class="node-name">Sec &amp; Code Reviewer</div>
+              <div class="node-agent"><span class="pill purple">Modelo ≠ Autor</span> <span>OWASP + Diff</span></div>
+            </button>
+
+            <button class="node" data-node="gate_final" type="button">
+              <div class="node-top"><span class="node-step">Gate C · Entrega</span><span class="status-dot"></span></div>
+              <div class="node-name">Aceite Prod + Merge Tech</div>
+              <div class="node-agent"><span class="pill ok">Humano: Prod + Tech</span></div>
+            </button>
+          </div>
+
+          <div class="sim-log" id="simLog">
+            <span>Escolha o nível de autonomia acima e clique em <strong>▶ Simular</strong> ou inspecione qualquer nó.</span>
+          </div>
+        </div>
+
+        <aside class="sim-inspector" id="inspector"></aside>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Nível de Autonomia</th>
+            <th>Quando escolher</th>
+            <th>Gates obrigatórios</th>
+            <th>Comportamento em dúvidas / falhas</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="pill warn">N1 · Supervisionado</span></td>
+            <td>Features críticas (Auth, pagamentos, migração de dados, arquitetura nova)</td>
+            <td>Todos: <strong>Negócio/Produto</strong> + <strong>Tech (Spec)</strong> + <strong>Entrega (UAT + PR)</strong></td>
+            <td>Pausa antes de cada mudança de fase e em qualquer <code>ask_human</code></td>
+          </tr>
+          <tr>
+            <td><span class="pill accent">N2 · Guiado</span> (Padrão)</td>
+            <td>Features comuns de produto e histórias de sprint</td>
+            <td><strong>Spec + Critérios</strong> (unificado) e <strong>Entrega Final</strong></td>
+            <td>Roda implementação + loops de QA + review direto; pausa se houver dúvida ou limite</td>
+          </tr>
+          <tr>
+            <td><span class="pill ok">N3 · Autônomo</span></td>
+            <td>Bugfixes claros, testes extras, refatorações mecânicas, débito técnico</td>
+            <td>Apenas <strong>Entrega Final (PR/Merge)</strong> — nada faz push/merge sem humano</td>
+            <td>Pula gates intermediários; só interrompe se estourar <code>max_fix_loops</code>, budget ou dúvida bloqueante</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 2. MULTI-ROLE HUMAN COLLABORATION IN ONE CARD -->
+  <section id="humanos">
+    <div>
+      <h2>2. Como Negócio, Produto e Tecnologia trabalham juntos no mesmo Card</h2>
+      <p class="sub">
+        Numa empresa real, entregar uma feature não é só "dev + agente". O segredo para tudo viver num único Card sem virar bagunça
+        é combinar <strong>1 fonte de verdade (o Card)</strong> com <strong>Lentes por Papel</strong>, <strong>Gates Tipados (RBAC)</strong> e
+        <strong>Perguntas Roteadas por Audiência</strong>.
+      </p>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <span class="pill warn">Papel Humano 1 · Negócio</span>
+        <b class="title">Stakeholder / Sponsor</b>
+        <span class="desc">
+          <strong>O que vê no card:</strong> Problema, valor de negócio, status executivo, custo atual vs orçamento, perguntas de regra/compliance e aprovação de escopo.<br><br>
+          <strong>Onde interage:</strong> Interface web do <code>nobre-team</code> (visão limpa, sem código/terminal).<br><br>
+          <strong>O que aprova:</strong> Escopo, trade-offs de negócio (ex.: "aceitamos login social ou só SSO corporativo?") e impacto regulatório.
+        </span>
+      </div>
+
+      <div class="card">
+        <span class="pill purple">Papel Humano 2 · Produto</span>
+        <b class="title">PM / PO / Design</b>
+        <span class="desc">
+          <strong>O que vê no card:</strong> Brief, critérios de aceite, fluxo de usuário, prévia/resumo das entregas, perguntas marcadas <code>audience=product</code> (evolução do <code>nobre ask --produto</code>).<br><br>
+          <strong>Onde interage:</strong> Chat de Produto (<code>NAC-146</code>) ou aba Produto do Card.<br><br>
+          <strong>O que aprova:</strong> Critérios de aceite (Gate A) e Aceite Funcional / UAT (Gate C).
+        </span>
+      </div>
+
+      <div class="card">
+        <span class="pill blue">Papel Humano 3 · Tecnologia</span>
+        <b class="title">Tech Lead / Eng / Sec</b>
+        <span class="desc">
+          <strong>O que vê no card:</strong> Tudo + Spec técnica, grafo ao vivo, worktrees, diffs, terminais PTY, relatório de testes/OWASP, traces O11y e FinOps detalhado.<br><br>
+          <strong>Onde interage:</strong> Cockpit Web, IDE embutida ou Plugin VS Code / Kiro (<code>NAC-157</code>).<br><br>
+          <strong>O que aprova:</strong> Spec &amp; arquitetura (Gate B) e Code Review / Merge (Gate C).
+        </span>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>Roteamento inteligente de perguntas + Execução sem travar o time inteiro</strong>
+      <p>
+        Quando um agente encontra uma dúvida, ele chama via MCP <code>ask_human(audience="business" | "product" | "tech", blocking=true|false, question="...")</code>.
+        O Cockpit envia notificação <strong>apenas para o papel responsável</strong> (alinhado ao RBAC do <code>NAC-152</code>):
+        o PM responde no Chat de Produto em linguagem natural, a resposta vira decisão registrada no card e o nó bloqueado <strong>retoma automaticamente</strong> —
+        enquanto worktrees paralelos que não dependem daquela resposta continuam trabalhando normalmente.
+      </p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Gate / Interação</th>
+            <th>Audiência (RBAC)</th>
+            <th>Ação permitida</th>
+            <th>Se recusar / pedir ajuste</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Gate A · Escopo &amp; Critérios</strong></td>
+            <td><span class="pill warn">Negócio</span> + <span class="pill purple">Produto</span></td>
+            <td>Aprovar · Editar critério · Responder dúvida</td>
+            <td>Reabre nó <code>PM</code> com o feedback exato</td>
+          </tr>
+          <tr>
+            <td><strong>Gate B · Spec Técnica</strong></td>
+            <td><span class="pill blue">Tecnologia</span></td>
+            <td>Aprovar · Ajustar contrato/stack · Escolher modelos</td>
+            <td>Reabre nó <code>Arquiteto</code> sem mexer no brief aprovado</td>
+          </tr>
+          <tr>
+            <td><strong>Gate C · Entrega Final</strong></td>
+            <td><span class="pill purple">Produto (UAT)</span> + <span class="pill blue">Tech (PR)</span></td>
+            <td>Dupla chave: Produto valida comportamento + Tech aprova diff/merge</td>
+            <td>Reabre apenas o nó de <code>Eng</code> do componente reprovado</td>
+          </tr>
+          <tr>
+            <td><strong>Gate Financeiro (FinOps)</strong></td>
+            <td><span class="pill danger">Tech Lead / Gestor</span></td>
+            <td>Aumentar teto <code>budget_usd</code> ou forçar downgrade p/ modelos econômicos</td>
+            <td>Encerra run preservando worktrees e commits já feitos</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 3. ARCHITECTURE SVG -->
+  <section id="arquitetura">
+    <div>
+      <h2>3. Arquitetura Geral: CLI-First, API-Ready, O11y &amp; FinOps no Núcleo</h2>
+      <p class="sub">
+        O motor vive em Go dentro do <code>nobred</code> (com extensão para o <code>nobre-team</code> para usuários de Negócio e Produto).
+        Repare como <strong>O11y</strong> e <strong>FinOps</strong> são <em>middlewares</em> obrigatórios da camada <code>ExecutionProvider</code> —
+        ou seja, qualquer CLI local ou API futura já nasce instrumentada automaticamente.
+      </p>
+    </div>
+
+    <div class="diagram-wrap">
+      <svg viewBox="0 0 1000 560" role="img" aria-label="Arquitetura do Orquestrador com CLI, API, O11y e FinOps">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" class="d-head"/>
+          </marker>
+          <marker id="arr-a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" class="d-head-accent"/>
+          </marker>
+        </defs>
+
+        <!-- Layer 1: Human Lenses -->
+        <rect x="16" y="14" width="968" height="78" class="d-zone"/>
+        <text x="30" y="34" class="d-zlabel">Camada 1 · Lentes por Papel Humano (1 Card, Visões Adaptadas + RBAC NAC-152)</text>
+
+        <rect x="30" y="44" width="295" height="38" class="d-box"/>
+        <text x="44" y="61" class="d-title">Negócio &amp; Produto (nobre-team / Chat)</text>
+        <text x="44" y="74" class="d-sub">Brief, critérios, perguntas direcionadas, UAT</text>
+
+        <rect x="342" y="44" width="310" height="38" class="d-box-accent"/>
+        <text x="356" y="61" class="d-title">Tecnologia (Cockpit Web + Grafo + O11y)</text>
+        <text x="356" y="74" class="d-sub">Seletor de autonomia, worktrees, diffs, traces</text>
+
+        <rect x="668" y="44" width="302" height="38" class="d-box"/>
+        <text x="682" y="61" class="d-title">Plugin VS Code / Kiro &amp; CLI</text>
+        <text x="682" y="74" class="d-sub">Acompanha run, aprova gates, abre worktree</text>
+
+        <line x1="500" y1="92" x2="500" y2="118" class="d-edge-accent" marker-end="url(#arr-a)"/>
+        <text x="510" y="109" class="d-elabel">REST + SSE + Sync Team (NAC-82)</text>
+
+        <!-- Layer 2: Core Orchestrator -->
+        <rect x="16" y="120" width="968" height="142" class="d-zone-accent"/>
+        <text x="30" y="140" class="d-zlabel">Camada 2 · Orchestrator Engine no nobred (Go + SQLite)</text>
+
+        <rect x="30" y="152" width="222" height="96" class="d-box-accent"/>
+        <text x="44" y="173" class="d-title">DAG State Machine</text>
+        <text x="44" y="189" class="d-sub">• Execução sequencial &amp; paralela</text>
+        <text x="44" y="204" class="d-sub">• Nível de autonomia (N1 / N2 / N3)</text>
+        <text x="44" y="219" class="d-sub">• Gates por papel (Biz/Prod/Tech)</text>
+        <text x="44" y="234" class="d-sub">• Loops QA↔Eng com teto rígido</text>
+
+        <rect x="268" y="152" width="222" height="96" class="d-box"/>
+        <text x="282" y="173" class="d-title">Policy &amp; Model Router</text>
+        <text x="282" y="189" class="d-sub">• Papel → Provedor + Modelo</text>
+        <text x="282" y="204" class="d-sub">• Quota-aware via PlanLimits</text>
+        <text x="282" y="219" class="d-sub">• Fallback CLI ↔ CLI ou CLI → API</text>
+        <text x="282" y="234" class="d-sub">• Força Cross-Model Review</text>
+
+        <rect x="506" y="152" width="222" height="96" class="d-box"/>
+        <text x="520" y="173" class="d-title">Context &amp; Handoff Hub</text>
+        <text x="520" y="189" class="d-sub">• Context Packet enxuto p/ etapa</text>
+        <text x="520" y="204" class="d-sub">• Second Brain + Decisões do card</text>
+        <text x="520" y="219" class="d-sub">• Cockpit MCP Server unificado</text>
+        <text x="520" y="234" class="d-sub">• Validação de schema na saída</text>
+
+        <rect x="744" y="152" width="226" height="96" class="d-box"/>
+        <text x="758" y="173" class="d-title">Worktrees &amp; Guardrails</text>
+        <text x="758" y="189" class="d-sub">• 1 git worktree por subtarefa</text>
+        <text x="758" y="204" class="d-sub">• Permissões por papel (RO / RW)</text>
+        <text x="758" y="219" class="d-sub">• Kill-switch por nó ou run</text>
+        <text x="758" y="234" class="d-sub">• Nunca faz push sem Gate C</text>
+
+        <!-- Arrow L2 -> L3 -->
+        <line x1="500" y1="262" x2="500" y2="288" class="d-edge-accent" marker-end="url(#arr-a)"/>
+        <text x="510" y="279" class="d-elabel">Interface única ExecutionProvider envolvida por Middlewares</text>
+
+        <!-- Layer 3: Cross-cutting O11y + FinOps Middleware -->
+        <rect x="16" y="290" width="968" height="98" class="d-zone"/>
+        <text x="30" y="310" class="d-zlabel">Camada 3 · Middlewares Transversais (Valem igualmente para CLIs e APIs)</text>
+
+        <rect x="30" y="320" width="458" height="56" class="d-box-accent"/>
+        <text x="44" y="341" class="d-title">Observabilidade (O11y) — OpenTelemetry Native</text>
+        <text x="44" y="357" class="d-sub">Trace=Run · Span=Step · Child=Tool/Cmd · SQLite local + OTLP (Tempo/Langfuse/Datadog)</text>
+
+        <rect x="512" y="320" width="458" height="56" class="d-box-accent"/>
+        <text x="526" y="341" class="d-title">FinOps Engine — Cost Ledger &amp; Budget Guard</text>
+        <text x="526" y="357" class="d-sub">Tokens + Catálogo de Preços + Cota · Attribution (Card/Papel/Retrabalho) · Soft/Hard Stop</text>
+
+        <!-- Arrow L3 -> L4 -->
+        <line x1="280" y1="388" x2="280" y2="418" class="d-edge-accent" marker-end="url(#arr-a)"/>
+        <line x1="740" y1="388" x2="740" y2="418" class="d-edge-dashed" marker-end="url(#arr)"/>
+
+        <!-- Layer 4: Providers CLI + API -->
+        <rect x="16" y="420" width="600" height="122" class="d-zone"/>
+        <text x="30" y="440" class="d-zlabel">Camada 4A · CLI Providers (Foco V1 — ACP / stream-json / PTY)</text>
+
+        <rect x="30" y="452" width="134" height="74" class="d-box"/>
+        <text x="42" y="473" class="d-title">Claude Code</text>
+        <text x="42" y="490" class="d-sub">Opus / Sonnet</text>
+        <text x="42" y="504" class="d-sub">Haiku · Contas</text>
+
+        <rect x="176" y="452" width="134" height="74" class="d-box"/>
+        <text x="188" y="473" class="d-title">Antigravity</text>
+        <text x="188" y="490" class="d-sub">Gemini Pro</text>
+        <text x="188" y="504" class="d-sub">Gemini Flash</text>
+
+        <rect x="322" y="452" width="134" height="74" class="d-box"/>
+        <text x="334" y="473" class="d-title">Codex CLI</text>
+        <text x="334" y="490" class="d-sub">GPT-5 Codex</text>
+        <text x="334" y="504" class="d-sub">Mini / o3</text>
+
+        <rect x="468" y="452" width="134" height="74" class="d-box"/>
+        <text x="480" y="473" class="d-title">Kiro CLI</text>
+        <text x="480" y="490" class="d-sub">Specs / AWS</text>
+        <text x="480" y="504" class="d-sub">Steering</text>
+
+        <rect x="632" y="420" width="352" height="122" class="d-zone"/>
+        <text x="646" y="440" class="d-zlabel">Camada 4B · API Providers (Plugáveis — V1.5 / Cloud)</text>
+
+        <rect x="646" y="452" width="156" height="74" class="d-box-dashed"/>
+        <text x="658" y="473" class="d-title">APIs Diretas / Gateway</text>
+        <text x="658" y="490" class="d-sub">Anthropic · OpenAI · Gemini</text>
+        <text x="658" y="504" class="d-sub">LiteLLM / OpenRouter</text>
+
+        <rect x="814" y="452" width="156" height="74" class="d-box-dashed"/>
+        <text x="826" y="473" class="d-title">Cloud Sandbox</text>
+        <text x="826" y="490" class="d-sub">OpenHands / Goose</text>
+        <text x="826" y="504" class="d-sub">Container AWS (NAC-82)</text>
+      </svg>
+    </div>
+  </section>
+
+  <!-- 4. CLI + API, O11Y & FINOPS -->
+  <section id="o11y-finops">
+    <div>
+      <h2>4. CLI-First + API-Ready, Observabilidade (O11y) e FinOps desde a Base</h2>
+      <p class="sub">
+        O segredo para APIs, O11y e FinOps serem fáceis de evoluir (sem reescrever o orquestrador) é definir
+        <strong>uma única interface de execução</strong> onde todo provedor emite o mesmo stream de eventos normalizados.
+      </p>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <div class="code-caption">Contrato unificado em Go (internal/orchestrator/provider.go)</div>
+<pre><code>type ExecutionProvider interface {
+  Kind() string // "cli" | "api"
+  Name() string // "claude" | "agy" | "codex" | "kiro" | "litellm"
+  Capabilities() Capabilities // Tools, StreamJSON, ACP, CostExact
+  Run(ctx context.Context, req StepRequest) (&lt;-chan ExecEvent, error)
+}
+
+// Todo CLI e toda API emite o MESMO formato de evento:
+type ExecEvent struct {
+  Type      string // "span_start"|"tool_call"|"message"|"usage"|"artifact"|"done"|"error"
+  TraceID   string
+  SpanID    string
+  TokensIn  int64
+  TokensOut int64
+  CacheRead int64
+  CostUSD   float64 // real (API) ou estimado via priceCatalog (CLI)
+  CostMode  string  // "api_billed" | "plan_quota_equiv"
+  Payload   json.RawMessage
+}</code></pre>
+      </div>
+
+      <div style="display: grid; gap: 0.9rem; align-content: start;">
+        <div class="card">
+          <span class="pill accent">O11y · OpenTelemetry Semântico</span>
+          <b class="title">Zero infra local, plugável em qualquer stack</b>
+          <span class="desc">
+            • <strong>Trace = Run do Card</strong> · <strong>Span = Etapa (PM, Arch, Eng, QA)</strong> · <strong>Child Span = Tool MCP / Comando / Retry</strong>.<br>
+            • Usa convenção OTel <code>gen_ai.*</code> + tags <code>cockpit.card</code>, <code>cockpit.role</code>, <code>cockpit.autonomy</code>, <code>cockpit.provider_kind</code>.<br>
+            • Sempre grava resumo no <strong>SQLite local</strong> (para o visualizador de timeline dentro do Cockpit) e, se <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> estiver setado, exporta direto para <strong>Grafana Tempo, Langfuse, Arize Phoenix ou Datadog</strong>.
+          </span>
+        </div>
+
+        <div class="card">
+          <span class="pill ok">FinOps · Governança de Custo</span>
+          <b class="title">Custo por entrega e visibilidade de retrabalho</b>
+          <span class="desc">
+            • <strong>Unifica CLI + API:</strong> para API registra valor faturado real; para CLI calcula custo equivalente usando o catálogo de preços já presente no Cockpit (<code>priceCatalog.ts</code>) + consumo de cota (<code>PlanLimits</code>).<br>
+            • <strong>Separa "trabalho útil" vs "retrabalho":</strong> mede exatamente quanto custaram retries e loops QA↔Eng.<br>
+            • <strong>Budget Guard em 2 níveis:</strong> 80% = aviso + downgrade automático para modelos econômicos; 100% = pausa em Gate Financeiro.
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Visual Trace + FinOps Mockup -->
+    <div class="trace-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+        <div>
+          <h3>Prévia da aba O11y + FinOps dentro do Card <code>NAC-152</code></h3>
+          <span style="font-size:0.83rem; color:var(--muted);">Trace <code>tr_9f41a2</code> · Duração ativa: 8m 42s · Custo equiv.: <strong>$2.14</strong> (Orçamento: $10.00 · Retrabalho: 14%)</span>
+        </div>
+        <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+          <span class="pill ok">CLI: 100%</span>
+          <span class="pill blue">OTLP: pronto</span>
+          <span class="pill accent">1 loop QA↔Eng</span>
+        </div>
+      </div>
+
+      <div class="trace-row">
+        <span>01. pm · claude/sonnet</span>
+        <div class="trace-bar-track"><div class="trace-bar" style="left:0%; width:12%; background:var(--purple);">42s</div></div>
+        <span style="text-align:right;">$0.14</span>
+      </div>
+      <div class="trace-row">
+        <span>02. arch · claude/opus</span>
+        <div class="trace-bar-track"><div class="trace-bar" style="left:13%; width:20%; background:var(--accent);">1m 28s</div></div>
+        <span style="text-align:right;">$0.68</span>
+      </div>
+      <div class="trace-row">
+        <span>03A. eng_be · codex</span>
+        <div class="trace-bar-track"><div class="trace-bar" style="left:35%; width:26%; background:var(--blue);">2m 45s (worktree)</div></div>
+        <span style="text-align:right;">$0.46</span>
+      </div>
+      <div class="trace-row">
+        <span>03B. eng_fe · agy/pro</span>
+        <div class="trace-bar-track"><div class="trace-bar" style="left:35%; width:23%; background:var(--ok);">2m 20s (paralelo)</div></div>
+        <span style="text-align:right;">$0.31</span>
+      </div>
+      <div class="trace-row">
+        <span>04. qa + fix loop #1</span>
+        <div class="trace-bar-track">
+          <div class="trace-bar" style="left:62%; width:11%; background:var(--danger);">fail</div>
+          <div class="trace-bar" style="left:74%; width:11%; background:var(--ok);">pass</div>
+        </div>
+        <span style="text-align:right;">$0.29</span>
+      </div>
+      <div class="trace-row">
+        <span>05. review · claude/opus</span>
+        <div class="trace-bar-track"><div class="trace-bar" style="left:86%; width:14%; background:var(--purple);">55s</div></div>
+        <span style="text-align:right;">$0.26</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. REAL PILOT: AUTHENTICATION -->
+  <section id="piloto">
+    <div>
+      <h2>5. Piloto Real: Entregar Autenticação na Plataforma (Login Gerenciado + Provedor Externo)</h2>
+      <p class="sub">
+        Escolher <strong>Autenticação</strong> (alinhado ao <code>NAC-152</code>) como primeiro piloto real é perfeito porque exercita
+        todos os 3 papéis humanos, exige segurança rigorosa (<em>Cross-Model Review</em>) e permite testar os 2 modos: login gerenciado pela plataforma e provedor externo (OIDC/OAuth).
+      </p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Etapa do Piloto</th>
+            <th>Quem executa</th>
+            <th>Provedor / Modelo</th>
+            <th>Entregável concreto no Card</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1. Problema &amp; Regras</strong></td>
+            <td>Agente PM → <span class="pill warn">Gate Negócio + Produto</span></td>
+            <td><code>claude/sonnet</code></td>
+            <td>Define escopo V1: login gerenciado (email/senha/root + sessão) + provedor externo plugável (OIDC/PKCE: Google/Keycloak/Cognito) + papéis base (Negócio, Produto, Tech, Admin)</td>
+          </tr>
+          <tr>
+            <td><strong>2. Arquitetura &amp; Spec</strong></td>
+            <td>Agente Arquiteto → <span class="pill blue">Gate Tech Lead</span></td>
+            <td><code>claude/opus</code> (ou <code>kiro</code>)</td>
+            <td>Schema SQLite (<code>users</code>, <code>identities</code>, <code>sessions</code>, <code>roles</code>), interface <code>AuthProvider</code>, middlewares RBAC e 3 subtarefas paralelas</td>
+          </tr>
+          <tr>
+            <td><strong>3A. Core Auth &amp; RBAC (Go)</strong></td>
+            <td>Agente Eng Backend</td>
+            <td><code>codex/gpt-5.1-codex</code></td>
+            <td>Worktree <code>feat/auth-core</code>: hashing Argon2id, cookies httpOnly, middleware RBAC, rotas de login/sessão + testes Go</td>
+          </tr>
+          <tr>
+            <td><strong>3B. Provedor Externo (OIDC)</strong></td>
+            <td>Agente Eng Integrações</td>
+            <td><code>claude/sonnet</code> (ou <code>kiro</code>)</td>
+            <td>Worktree <code>feat/auth-oidc</code>: discovery OIDC, PKCE, validação de <code>state</code>/<code>nonce</code>, mapeamento de grupos → RBAC</td>
+          </tr>
+          <tr>
+            <td><strong>3C. Telas Login &amp; Usuários</strong></td>
+            <td>Agente Eng Frontend</td>
+            <td><code>agy/pro</code></td>
+            <td>Worktree <code>feat/auth-ui</code>: tela de login (gerenciado + botão SSO), gestão de usuários/papéis + testes Vitest</td>
+          </tr>
+          <tr>
+            <td><strong>4. QA &amp; Testes Adversariais</strong></td>
+            <td>Agente QA</td>
+            <td><code>codex/mini</code> ou <code>agy/flash</code></td>
+            <td>Testa token expirado, state/CSRF inválido, tentativa de usuário Produto aprovar Gate Tech, lockout e fallback entre provedores</td>
+          </tr>
+          <tr>
+            <td><strong>5. Sec Review &amp; Aceite</strong></td>
+            <td>Agente Reviewer → <span class="pill ok">Gate Produto + Tech</span></td>
+            <td><code>claude/opus</code> (≠ Codex)</td>
+            <td>Checklist OWASP Auth, relatório de O11y/FinOps do piloto, aceite funcional de Produto + aprovação de PR por Tech</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 6. OPEN SOURCE -->
+  <section id="opensource">
+    <div>
+      <h2>6. Open-Source: O que Adotar vs O que Construir</h2>
+      <p class="sub">
+        Mantemos o núcleo fino em Go (zero infraestrutura obrigatória no desktop) e adotamos padrões abertos exatamente onde dão máxima alavancagem.
+      </p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Projeto / Padrão</th>
+            <th>Papel na Arquitetura</th>
+            <th>Por que encaixa (ou não)</th>
+            <th>Decisão</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Motor DAG Go + SQLite</strong> (próprio)</td>
+            <td>Orquestrador local no <code>nobred</code></td>
+            <td>Binário único, zero Docker/Python obrigatório, integração direta com Cards, Worktrees, RBAC e <code>PlanLimits</code></td>
+            <td><span class="pill ok">Core Local</span></td>
+          </tr>
+          <tr>
+            <td><strong>MCP (SDK Go)</strong></td>
+            <td>Barramento de ferramentas dos agentes</td>
+            <td>Claude, Antigravity, Codex e Kiro falam MCP; unifica <code>ask_human</code>, Second Brain e <code>submit_handoff</code></td>
+            <td><span class="pill ok">Fatia 0</span></td>
+          </tr>
+          <tr>
+            <td><strong>OpenTelemetry Go SDK</strong></td>
+            <td>Observabilidade (O11y)</td>
+            <td>Padrão de mercado; exporta local p/ SQLite e via OTLP p/ Grafana Tempo, Langfuse, Phoenix ou Datadog</td>
+            <td><span class="pill ok">Fatia 0</span></td>
+          </tr>
+          <tr>
+            <td><strong>ACP (Agent Client Protocol)</strong></td>
+            <td>Controle estruturado de CLIs</td>
+            <td>Substitui raspagem frágil de terminal por JSON-RPC tipado junto com <code>stream-json</code></td>
+            <td><span class="pill ok">Camada Runner</span></td>
+          </tr>
+          <tr>
+            <td><strong>LiteLLM / OpenRouter</strong></td>
+            <td>Gateway opcional para <code>APIRunner</code></td>
+            <td>Quando o usuário ativar APIs diretas, dá acesso a 100+ modelos com custo exato na resposta</td>
+            <td><span class="pill blue">Plugável (V1.5)</span></td>
+          </tr>
+          <tr>
+            <td><strong>Temporal + OpenHands</strong></td>
+            <td>Execução distribuída na AWS (<code>NAC-82</code>)</td>
+            <td>Durabilidade de longo prazo e containers sandbox para rodar no <code>nobre-team</code> sem máquina do dev ligada</td>
+            <td><span class="pill blue">Cloud (Fatia 3)</span></td>
+          </tr>
+          <tr>
+            <td><strong>LangGraph / CrewAI / AutoGen</strong></td>
+            <td>Frameworks Python/TS de agentes</td>
+            <td>Exigem sidecar extra, duplicam SQLite e não comandam CLIs de código em worktrees tão bem quanto Go nativo</td>
+            <td><span class="pill danger">Não usar no core</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 7. YAML & DATA MODEL -->
+  <section id="contrato">
+    <div>
+      <h2>7. Pipeline Declarativo e Modelo de Dados (com Autonomia, RBAC, O11y e FinOps)</h2>
+      <p class="sub">
+        O mesmo template YAML suporta os 3 níveis de autonomia, define qual papel humano aprova cada gate e já registra custo e traces no SQLite.
+      </p>
+    </div>
+
+    <div class="grid-2">
+      <div>
+        <div class="code-caption">.cockpit/pipelines/feature-real.yaml</div>
+<pre><code>name: feature-real
+autonomy_default: guided       # supervised | guided | autonomous
+finops:
+  soft_budget_usd: 8.00        # 80%: alerta + downgrade econômico
+  hard_budget_usd: 12.00       # 100%: pausa em gate financeiro
+  max_fix_loops: 3
+
+steps:
+  - id: pm
+    role: pm
+    route: { primary: "cli:claude/sonnet", fallback: ["cli:agy/pro", "api:openai/gpt-5"] }
+    mode: readonly
+    outputs: [brief.md, acceptance_criteria.json]
+
+  - id: gate_scope
+    type: human_gate
+    required_roles: [business, product]
+    active_in: [supervised]    # no guiado, funde com gate_spec; no autônomo, auto-passa
+
+  - id: arch
+    role: architect
+    needs: [pm, gate_scope]
+    route: { primary: "cli:claude/opus", fallback: ["cli:kiro/default", "cli:agy/pro"] }
+    outputs: [spec.md, plan.json]
+
+  - id: gate_spec
+    type: human_gate
+    required_roles: [product, tech]
+    active_in: [supervised, guided]
+
+  - id: implement
+    role: engineer
+    needs: [arch, gate_spec]
+    foreach: arch.plan.tasks
+    isolation: git_worktree
+    route_by_tag:
+      backend: { primary: "cli:codex/gpt-5.1-codex", fallback: ["cli:claude/sonnet"] }
+      oidc:    { primary: "cli:claude/sonnet",       fallback: ["cli:kiro/default"] }
+      ui:      { primary: "cli:agy/pro",             fallback: ["cli:claude/sonnet"] }
+
+  - id: qa
+    role: tester
+    needs: [implement]
+    isolation: merge_worktree
+    route: { primary: "cli:codex/gpt-5.1-codex-mini", fallback: ["cli:agy/flash"] }
+    on_fail: { loop_to: implement, max_loops: 3 }
+
+  - id: review
+    role: reviewer
+    needs: [qa]
+    route: { strategy: "different_provider_from", ref: "implement" }
+
+  - id: gate_delivery
+    type: human_gate
+    needs: [review]
+    required_roles: [product, tech]   # dupla chave: UAT + PR
+    active_in: [supervised, guided, autonomous]</code></pre>
+      </div>
+
+      <div style="display: grid; gap: 0.9rem; align-content: start;">
+        <div>
+          <div class="code-caption">Schema SQLite no nobred (6 tabelas enxutas)</div>
+<pre><code>orch_runs (
+  id, card_id, pipeline_name, autonomy_level, status,
+  trace_id, soft_budget_usd, hard_budget_usd, spent_usd,
+  created_by, created_at, finished_at
+)
+
+orch_steps (
+  id, run_id, step_key, role, status,
+  provider_kind, agent, model, effort,
+  session_id, terminal_id, worktree_path,
+  span_id, attempt, is_rework, started_at, finished_at
+)
+
+orch_gates (
+  id, run_id, step_id, required_roles_json,
+  status, approved_by, approved_role, comment, decided_at
+)
+
+orch_artifacts (
+  id, run_id, step_id, kind, name, path, summary, schema_valid
+)
+
+orch_cost_events (
+  id, run_id, step_id, project_id, card_id, role,
+  provider_kind, model, cost_mode, tokens_in, tokens_out,
+  cache_read, cost_usd, is_rework, created_at
+)
+
+orch_spans (
+  span_id, trace_id, parent_span_id, run_id, step_id,
+  name, status, attrs_json, started_at, duration_ms
+)</code></pre>
+        </div>
+
+        <div class="card">
+          <b class="title">Por que <code>orch_cost_events</code> e <code>orch_spans</code> desde o início?</b>
+          <span class="desc">
+            São tabelas append-only baratas no SQLite que já alimentam a UI do Card (timeline de O11y + breakdown de FinOps)
+            e funcionam como fonte pronta para dashboards de equipe no <code>nobre-team</code> e exportação OTLP.
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8. ROADMAP -->
+  <section id="fatias">
+    <div>
+      <h2>8. Roadmap Incremental (até o Piloto Real de Autenticação)</h2>
+      <p class="sub">Cada fatia entrega infraestrutura testável e converge direto para validar Autenticação ponta a ponta.</p>
+    </div>
+
+    <div class="phases">
+      <div class="phase">
+        <div class="phase-tag">FATIA 0<br><span class="pill accent">Fundação</span></div>
+        <div class="phase-body">
+          <h3><code>ExecutionProvider</code> (CLI + API) + Cockpit MCP + OTel/FinOps Middleware</h3>
+          <p>
+            Interface unificada com drivers CLI (<code>claude</code>, <code>agy</code>, <code>codex</code>, <code>kiro</code>) e 1 driver API pronto (OpenAI-compatible / LiteLLM),
+            middleware de OpenTelemetry (SQLite + OTLP) e ledger <code>orch_cost_events</code> ligado ao catálogo de preços e <code>PlanLimits</code>.
+          </p>
+        </div>
+      </div>
+
+      <div class="phase">
+        <div class="phase-tag">FATIA 1<br><span class="pill blue">Motor + Gates</span></div>
+        <div class="phase-body">
+          <h3>DAG Engine no Card + Seletor de Autonomia + Papéis Humanos (Negócio/Produto/Tech)</h3>
+          <p>
+            Execução linear dentro de 1 Card com escolha de autonomia (<code>N1/N2/N3</code>), gates tipados por papel (integrando <code>ask_human(audience)</code>
+            com o Chat de Produto do <code>NAC-146</code>), 1 worktree, loop QA↔Eng e aba "Orquestrador + O11y + FinOps" no Card.
+          </p>
+        </div>
+      </div>
+
+      <div class="phase">
+        <div class="phase-tag">FATIA 2<br><span class="pill ok">Piloto Auth</span></div>
+        <div class="phase-body">
+          <h3>Fan-out em Worktrees Paralelos + Piloto Real de Autenticação (<code>NAC-152</code>)</h3>
+          <p>
+            Rodar o piloto real entregando Autenticação (login gerenciado + provedor externo OIDC + RBAC) com 3 worktrees paralelos (Core Go, OIDC, UI React),
+            testes adversariais de QA e Cross-Model Security Review — medindo custo real, tempo e taxa de retrabalho.
+          </p>
+        </div>
+      </div>
+
+      <div class="phase">
+        <div class="phase-tag">FATIA 3<br><span class="pill purple">Escala Time</span></div>
+        <div class="phase-body">
+          <h3>Execução Cloud no <code>nobre-team</code> (<code>NAC-82</code>) + FinOps Organizacional</h3>
+          <p>
+            Runners remotos (Docker/OpenHands/Temporal), visão de FinOps por squad/projeto/épico, e aprovação de gates de Negócio/Produto
+            100% pela web/Slack/Teams sem precisar de máquina local ligada.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9. DECISIONS CLOSED -->
+  <section id="decisoes">
+    <div>
+      <h2>9. Decisões Fechadas (registradas no Card <code>NAC-158</code>)</h2>
+      <p class="sub">As 4 decisões abaixo já estão gravadas no Cockpit via <code>nobre decide</code>. Próximo passo: aprovar este blueprint e escrever a Spec técnica da Fatia 0 + Fatia 1.</p>
+    </div>
+
+    <div class="decisions">
+      <div class="decision-item">
+        <div class="decision-check">✓</div>
+        <div>
+          <strong>Nível de autonomia selecionável por demanda</strong>
+          <p class="sub">Supervisionado (N1), Guiado (N2) ou Autônomo (N3) escolhido no disparo conforme risco da entrega.</p>
+        </div>
+      </div>
+      <div class="decision-item">
+        <div class="decision-check">✓</div>
+        <div>
+          <strong>CLI-first com abstração API-ready + O11y e FinOps desde a base</strong>
+          <p class="sub">Mesma interface <code>ExecutionProvider</code> para CLIs e APIs, instrumentada por OpenTelemetry e Cost Ledger no SQLite + OTLP opcional.</p>
+        </div>
+      </div>
+      <div class="decision-item">
+        <div class="decision-check">✓</div>
+        <div>
+          <strong>1 único Card com participação de Negócio, Produto e Tecnologia</strong>
+          <p class="sub">Visões adaptadas por papel, gates com RBAC e perguntas direcionadas por audiência (<code>business | product | tech</code>).</p>
+        </div>
+      </div>
+      <div class="decision-item">
+        <div class="decision-check">✓</div>
+        <div>
+          <strong>Piloto real: Autenticação na plataforma (gerenciada + provedor externo)</strong>
+          <p class="sub">Valida o workflow completo em um domínio real de alta criticidade, conectado ao <code>NAC-152</code>.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <span>NobreAI Cockpit · Card <code>NAC-158</code> — Orquestrador Multi-Agente</span>
+    <span>Arquivo: <code>docs/plano-orquestrador.html</code></span>
+  </footer>
+
+</main>
+
+<script>
+  const AUTONOMY_CONFIG = {
+    supervised: {
+      label: "N1 · Supervisionado",
+      desc: "Pausa em <strong>todos os 3 gates humanos</strong> (Negócio/Produto, Tech Spec e Entrega). Ideal para o piloto de Autenticação e mudanças críticas.",
+      activeGates: ["gate_biz", "gate_tech", "gate_final"]
+    },
+    guided: {
+      label: "N2 · Guiado (Padrão)",
+      desc: "Pula Gate A (funde escopo com Spec), pausa em <strong>Gate B (Produto + Tech)</strong> antes de codar e no <strong>Gate C (Entrega)</strong>.",
+      activeGates: ["gate_tech", "gate_final"]
+    },
+    autonomous: {
+      label: "N3 · Autônomo",
+      desc: "Pula gates intermediários e executa ponta a ponta até o <strong>Gate C (Entrega Final / PR)</strong> — só interrompe se houver dúvida bloqueante ou teto de custo/loops.",
+      activeGates: ["gate_final"]
+    }
+  };
+
+  const NODES = {
+    pm: {
+      step: "01 · Discovery (Agente)",
+      title: "Agente PM",
+      badge: "cli:claude/sonnet · fallback: agy/pro",
+      badgeClass: "purple",
+      why: "Transforma a dor em brief claro, consulta blocos verificados do Second Brain e propõe critérios de aceite mensuráveis para login gerenciado + OIDC.",
+      mode: "Read-only + Cockpit MCP · OTel Span: orch.step.pm",
+      inputs: ["Descrição do problema + contexto do NAC-152", "Blocos verificados do Second Brain"],
+      outputs: ["brief.md (escopo, não-escopo, perfis)", "acceptance_criteria.json (cenários testáveis)"],
+      finops: "Estimativa: ~$0.14 (CLI cota equiv.) · Fallback automático para API ou agy/pro se cota > 90%."
+    },
+    gate_biz: {
+      step: "Gate A · Humano (Negócio + Produto)",
+      title: "Validar Escopo & Regras de Negócio",
+      badge: "RBAC: business + product",
+      badgeClass: "warn",
+      why: "Garante que Negócio e Produto concordam sobre provedores suportados (login local + Google/Keycloak/Cognito) e regras de acesso antes da arquitetura.",
+      mode: "Visão limpa no nobre-team / Chat de Produto (sem ruído técnico)",
+      inputs: ["brief.md em linguagem de negócio", "Perguntas abertas com audience=business|product"],
+      outputs: ["Aprovação registrada em orch_gates (quem, papel, timestamp)"],
+      finops: "Custo $0 enquanto aguarda humano; estado durável em SQLite."
+    },
+    arch: {
+      step: "02 · Arquitetura & Plano (Agente)",
+      title: "Agente Arquiteto",
+      badge: "cli:claude/opus · fallback: kiro / agy/pro",
+      badgeClass: "accent",
+      why: "Define modelagem SQLite, interface AuthProvider (gerenciado + OIDC/PKCE), middleware RBAC e fatia o trabalho em subtarefas paralelas sem conflito.",
+      mode: "Read-only no código + gera spec.md e plan.json",
+      inputs: ["brief.md aprovado + acceptance_criteria.json", "Código atual do nobred/nobre-team e migrações"],
+      outputs: ["spec.md (schema, endpoints, segurança)", "plan.json (subtarefas com tags: backend, oidc, ui)"],
+      finops: "Estimativa: ~$0.68 · Maior peso cognitivo para evitar retrabalho caro na fase de código."
+    },
+    gate_tech: {
+      step: "Gate B · Humano (Tecnologia)",
+      title: "Aprovar Spec Técnica & Orçamento",
+      badge: "RBAC: tech (ou product+tech no modo Guiado)",
+      badgeClass: "blue",
+      why: "Tech Lead valida contratos, segurança da arquitetura de auth, modelos escolhidos por subtarefa e o teto FinOps antes de abrir worktrees.",
+      mode: "Cockpit Web ou Plugin VS Code / Kiro",
+      inputs: ["spec.md + plan.json", "Estimativa FinOps + nível de autonomia escolhido"],
+      outputs: ["Liberação para fan-out paralelo de worktrees"],
+      finops: "Permite ajustar soft_budget_usd / hard_budget_usd antes de iniciar execução."
+    },
+    eng_be: {
+      step: "03A · Implementação (Worktree Core)",
+      title: "Eng Auth Backend (Go + OIDC)",
+      badge: "cli:codex/gpt-5.1-codex · fallback: claude/sonnet",
+      badgeClass: "blue",
+      why: "Implementa tabelas, Argon2id, sessões httpOnly, OIDC/PKCE e middleware RBAC com rigor de tipagem e testes unitários em Go.",
+      mode: "Worktree isolado (feat/auth-core) + PTY ao vivo + MCP",
+      inputs: ["Trecho backend da spec.md + contratos", "Arquivos essenciais do servidor"],
+      outputs: ["Commits no worktree + go test passando", "handoff.json + decisões via nobre decide"],
+      finops: "Estimativa: ~$0.46 · Se houver dúvida de regra, chama ask_human(audience='product')."
+    },
+    eng_fe: {
+      step: "03B · Implementação (Worktree UI)",
+      title: "Eng Login & Gestão de Papéis (React)",
+      badge: "cli:agy/pro · fallback: claude/sonnet",
+      badgeClass: "ok",
+      why: "Roda em paralelo ao backend usando Gemini Pro: cria tela de login (local + SSO), indicador de papel logado e gestão de usuários/papéis.",
+      mode: "Worktree isolado (feat/auth-ui) + PTY ao vivo + Vitest",
+      inputs: ["Contratos de API da spec.md", "Design tokens e componentes do web/src"],
+      outputs: ["Commits no worktree + build TS + Vitest verdes", "handoff.json com rotas e capturas"],
+      finops: "Estimativa: ~$0.31 · Roda simultâneo ao backend reduzindo lead time total."
+    },
+    qa: {
+      step: "04 · QA & Testes Adversariais (Agente)",
+      title: "Agente Testador (QA)",
+      badge: "cli:codex/mini · fallback: agy/flash",
+      badgeClass: "blue",
+      why: "Valida critérios de aceite e casos de borda de segurança (token expirado, state OIDC inválido, CSRF, tentativa de escalação de RBAC).",
+      mode: "Worktree de integração (merge BE + UI) + suíte real",
+      inputs: ["acceptance_criteria.json + diff integrado"],
+      outputs: ["test_report.json (PASSED ou falhas estruturadas)"],
+      finops: "Estimativa: ~$0.15-$0.29 · Se falhar, marca próximo ciclo como is_rework=true no FinOps."
+    },
+    review: {
+      step: "05 · Cross-Model Sec Review (Agente)",
+      title: "Reviewer & Segurança",
+      badge: "Regra: Provedor ≠ Autor (ex.: Opus revisa Codex/Agy)",
+      badgeClass: "purple",
+      why: "Auditoria independente usando outro modelo/fornecedor: checa OWASP Auth, vazamento de segredos, simplicidade do código e gera resumo executivo + técnico.",
+      mode: "Read-only sobre git diff final + test_report.json",
+      inputs: ["git diff completo + spec.md + resultados QA"],
+      outputs: ["review.json + pr_summary.md + resumo em linguagem de produto para UAT"],
+      finops: "Estimativa: ~$0.26 · Bloqueia entrega se encontrar vulnerabilidade crítica."
+    },
+    gate_final: {
+      step: "Gate C · Entrega (Dupla Chave Humana)",
+      title: "Aceite Produto (UAT) + Merge Tech",
+      badge: "RBAC: product + tech (ativo em N1, N2 e N3)",
+      badgeClass: "ok",
+      why: "Produto valida o comportamento entregue em linguagem simples; Tech revisa o PR, traces O11y e custo FinOps, e autoriza o merge final.",
+      mode: "Produto no nobre-team · Tech no Cockpit/IDE",
+      inputs: ["Resumo funcional + diff + relatório de testes + card FinOps"],
+      outputs: ["Card concluído (nobre done) + PR/merge autorizado"],
+      finops: "Fecha o KPI final: Custo total por entrega + % de retrabalho salvo no histórico."
+    }
+  };
+
+  let currentAutonomy = "guided";
+  let simTimers = [];
+  const inspectorEl = document.getElementById("inspector");
+  const simLogEl = document.getElementById("simLog");
+  const bannerEl = document.getElementById("autonomyBanner");
+  const nodeButtons = Array.from(document.querySelectorAll(".node"));
+  const autonomyBtns = Array.from(document.querySelectorAll("[data-autonomy]"));
+
+  function applyAutonomy(level) {
+    currentAutonomy = level;
+    const cfg = AUTONOMY_CONFIG[level];
+    autonomyBtns.forEach(b => b.classList.toggle("active", b.dataset.autonomy === level));
+    bannerEl.innerHTML = `<span><strong>${cfg.label}:</strong> ${cfg.desc}</span><span class="pill accent">Gates ativos: ${cfg.activeGates.length}/3</span>`;
+    ["gate_biz", "gate_tech", "gate_final"].forEach(id => {
+      const el = document.querySelector(`.node[data-node="${id}"]`);
+      if (!el) return;
+      el.classList.toggle("auto-pass", !cfg.activeGates.includes(id));
+    });
+  }
+
+  function renderInspector(id) {
+    const n = NODES[id];
+    if (!n) return;
+    nodeButtons.forEach(b => b.classList.toggle("selected", b.dataset.node === id));
+    const isGate = ["gate_biz", "gate_tech", "gate_final"].includes(id);
+    const gateSkipped = isGate && !AUTONOMY_CONFIG[currentAutonomy].activeGates.includes(id);
+    inspectorEl.innerHTML = `
+      <div style="display:grid; gap:0.45rem;">
+        <span class="node-step">${n.step}</span>
+        <h3>${n.title}</h3>
+        <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+          <span class="pill ${n.badgeClass}">${n.badge}</span>
+          ${gateSkipped ? `<span class="pill muted">Auto-pass no modo ${AUTONOMY_CONFIG[currentAutonomy].label}</span>` : ""}
+        </div>
+        <p style="font-size:0.88rem; color:var(--muted); margin-top:0.15rem;">${n.why}</p>
+      </div>
+      <div class="insp-kv">
+        <div class="insp-row">
+          <span class="insp-label">Modo &amp; Telemetria</span>
+          <span class="insp-val">${n.mode}</span>
+        </div>
+        <div class="insp-row">
+          <span class="insp-label">Entrada (Context Packet)</span>
+          <ul class="insp-list">${n.inputs.map(i => `<li>${i}</li>`).join("")}</ul>
+        </div>
+        <div class="insp-row">
+          <span class="insp-label">Saída (Artefatos)</span>
+          <ul class="insp-list">${n.outputs.map(o => `<li>${o}</li>`).join("")}</ul>
+        </div>
+        <div class="insp-row">
+          <span class="insp-label">FinOps &amp; Fallback</span>
+          <span class="insp-val" style="color:var(--muted);">${n.finops}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function clearSim() {
+    simTimers.forEach(clearTimeout);
+    simTimers = [];
+    nodeButtons.forEach(b => b.classList.remove("running", "done", "waiting", "retry"));
+    simLogEl.innerHTML = `<span>Escolha o nível de autonomia acima e clique em <strong>▶ Simular</strong> ou inspecione qualquer nó.</span>`;
+  }
+
+  function setNodeState(id, state) {
+    const el = document.querySelector(`.node[data-node="${id}"]`);
+    if (!el) return;
+    el.classList.remove("running", "done", "waiting", "retry");
+    if (state) el.classList.add(state);
+  }
+
+  function runSimulation() {
+    clearSim();
+    const gates = AUTONOMY_CONFIG[currentAutonomy].activeGates;
+    let t = 0;
+    const step = (delay, fn) => {
+      simTimers.push(setTimeout(fn, t));
+      t += delay;
+    };
+
+    step(1500, () => {
+      renderInspector("pm"); setNodeState("pm", "running");
+      simLogEl.innerHTML = `<span><strong>[OTel tr_9f41]</strong> PM (Claude Sonnet) lendo Second Brain e criando brief + critérios de Auth...</span>`;
+    });
+    if (gates.includes("gate_biz")) {
+      step(1700, () => {
+        setNodeState("pm", "done"); renderInspector("gate_biz"); setNodeState("gate_biz", "waiting");
+        simLogEl.innerHTML = `<span><strong>[Gate A · N1]</strong> ⏸ Aguardando Negócio + Produto aprovarem escopo (local + OIDC)...</span>`;
+      });
+      step(1300, () => {
+        setNodeState("gate_biz", "done");
+        simLogEl.innerHTML = `<span><strong>[Gate A]</strong> ✓ Aprovado por Produto no nobre-team! Liberando Arquiteto...</span>`;
+      });
+    } else {
+      step(700, () => {
+        setNodeState("pm", "done"); setNodeState("gate_biz", "done");
+        simLogEl.innerHTML = `<span><strong>[Gate A]</strong> ⏭ Auto-pass (${AUTONOMY_CONFIG[currentAutonomy].label}) → seguindo para Arquiteto...</span>`;
+      });
+    }
+
+    step(1700, () => {
+      renderInspector("arch"); setNodeState("arch", "running");
+      simLogEl.innerHTML = `<span><strong>[FinOps $0.82]</strong> Arquiteto (Claude Opus) gerando spec.md (AuthProvider + RBAC) e plano paralelo...</span>`;
+    });
+
+    if (gates.includes("gate_tech")) {
+      step(1700, () => {
+        setNodeState("arch", "done"); renderInspector("gate_tech"); setNodeState("gate_tech", "waiting");
+        simLogEl.innerHTML = `<span><strong>[Gate B]</strong> ⏸ Aguardando Tech Lead aprovar spec técnica e teto FinOps ($10)...</span>`;
+      });
+      step(1200, () => {
+        setNodeState("gate_tech", "done");
+        simLogEl.innerHTML = `<span><strong>[Gate B]</strong> ✓ Spec aprovada! Provisionando worktrees paralelos...</span>`;
+      });
+    } else {
+      step(700, () => {
+        setNodeState("arch", "done"); setNodeState("gate_tech", "done");
+        simLogEl.innerHTML = `<span><strong>[Gate B]</strong> ⏭ Auto-pass (N3 · Autônomo) → abrindo worktrees paralelos...</span>`;
+      });
+    }
+
+    step(2000, () => {
+      renderInspector("eng_be"); setNodeState("eng_be", "running"); setNodeState("eng_fe", "running");
+      simLogEl.innerHTML = `<span><strong>[Paralelo]</strong> Eng BE (Codex) em <code>feat/auth-core</code> + Eng UI (Antigravity Pro) em <code>feat/auth-ui</code>...</span>`;
+    });
+
+    step(1700, () => {
+      setNodeState("eng_be", "done"); setNodeState("eng_fe", "done");
+      renderInspector("qa"); setNodeState("qa", "running");
+      simLogEl.innerHTML = `<span><strong>[QA]</strong> Codex Mini rodando testes unitários + testes adversariais de OIDC/RBAC...</span>`;
+    });
+
+    step(1700, () => {
+      setNodeState("qa", "retry"); renderInspector("eng_be"); setNodeState("eng_be", "running");
+      simLogEl.innerHTML = `<span><strong>[Rework 1/3]</strong> ↺ QA pegou falha de validação de <code>state</code> OIDC. Eng BE corrigindo (FinOps marca <code>is_rework=true</code>)...</span>`;
+    });
+
+    step(1500, () => {
+      setNodeState("eng_be", "done"); renderInspector("qa"); setNodeState("qa", "running");
+      simLogEl.innerHTML = `<span><strong>[QA]</strong> Reexecutando suíte completa após correção...</span>`;
+    });
+
+    step(1600, () => {
+      setNodeState("qa", "done"); renderInspector("review"); setNodeState("review", "running");
+      simLogEl.innerHTML = `<span><strong>[Cross-Model]</strong> Claude Opus auditando segurança (OWASP) no código escrito por Codex + Antigravity...</span>`;
+    });
+
+    step(1600, () => {
+      setNodeState("review", "done"); renderInspector("gate_final"); setNodeState("gate_final", "waiting");
+      simLogEl.innerHTML = `<span><strong>[Gate C · Dupla Chave]</strong> ⏸ Aguardando Aceite Funcional (Produto) + Aprovação de PR (Tech)...</span>`;
+    });
+
+    step(1200, () => {
+      setNodeState("gate_final", "done");
+      simLogEl.innerHTML = `<span><strong>[Concluído ✓]</strong> Entrega pronta no card <code>NAC-152</code> · Custo equiv.: $2.14 (14% retrabalho) · Trace OTel salvo!</span>`;
+    });
+  }
+
+  nodeButtons.forEach(btn => btn.addEventListener("click", () => renderInspector(btn.dataset.node)));
+  autonomyBtns.forEach(btn => btn.addEventListener("click", () => { clearSim(); applyAutonomy(btn.dataset.autonomy); renderInspector("pm"); }));
+  document.getElementById("btnSimulate").addEventListener("click", runSimulation);
+  document.getElementById("btnReset").addEventListener("click", clearSim);
+
+  applyAutonomy("guided");
+  renderInspector("pm");
+
+  // Theme toggle
+  const themeBtn = document.getElementById("themeToggle");
+  const modes = ["auto", "dark", "light"];
+  const labels = { auto: "Tema: Auto", dark: "Tema: Escuro", light: "Tema: Claro" };
+  let modeIdx = 0;
+  themeBtn.addEventListener("click", () => {
+    modeIdx = (modeIdx + 1) % modes.length;
+    const m = modes[modeIdx];
+    if (m === "auto") document.documentElement.removeAttribute("data-theme");
+    else document.documentElement.setAttribute("data-theme", m);
+    themeBtn.textContent = labels[m];
+  });
+</script>
+</body>
+</html>
