@@ -26,14 +26,16 @@
 
 1. Sessão retomada pelo provedor (mesmo id) cujo card foi arquivado depois: ela é desligada do card, que não muda de coluna. (Tarefa 3)
 2. Fechar o painel (Esc ou clique fora) com texto digitado e não salvo: o texto é gravado. (Tarefa 8)
-3. Card bloqueado por outro: se o bloqueador é arquivado, o bloqueio continua visível; se é excluído, o bloqueio some. (Tarefas 3 e 5)
+3. Card bloqueado por outro: se o bloqueador é arquivado, o bloqueio continua visível; se é excluído, o bloqueio some. (Tarefas 4 e 5)
 4. Arquivar as filhas uma a uma recalcula o épico; arquivar o épico inteiro não muda a coluna dele. (Tarefa 3)
 5. Excluir card já enviado ao servidor do time, com item na fila: fila sem pendência nem erro. (Tarefa 5)
 
 ## Decisões deste plano que vão além da spec
 
 - Arquivar é recusado enquanto houver sessão **não encerrada** no card, inclusive a de processo morto na carência (a spec diz "sessão viva"). Sem isso o reconciliador moveria um card escondido.
-- Card arquivado é só leitura: `PATCH` responde 409.
+- Card arquivado é só leitura: `PATCH` do card e inclusão de pendência, decisão, pergunta ou arquivo respondem 409, e a página desabilita a edição.
+- Arquivar um bloqueador não solta o bloqueio: o card segue `bloqueado` até o outro ser restaurado e concluído, ou o bloqueio ser removido.
+- Arquivar uma filha tira ela da coluna e do progresso do épico, mas o custo dela continua no total do épico.
 - No "+ Criar" de uma raia de prioridade ou de projeto, o card nasce com essa prioridade ou projeto, para aparecer na raia.
 - No painel lateral, fechar grava o que foi digitado.
 
@@ -43,7 +45,7 @@
 
 **Arquivos:**
 - Modificar: `internal/domain/column.go`, `internal/api/cards.go` (`patchCard`, ~325-337, e `msgInProgressNeedsLive`), `internal/api/detail.go`, `internal/api/overview.go` (`TodayTotals`, laço de contagem ~452)
-- Testar: `internal/domain/column_test.go`, `internal/api/detail_test.go` (substitui `TestPatchInProgressNeedsLiveSession`), `internal/api/overview_test.go`
+- Testar: `internal/domain/column_test.go`, `internal/api/detail_test.go` (substitui `TestPatchInProgressNeedsLiveSession`), `internal/api/overview_test.go`, `internal/teamsync/syncer_test.go`
 
 **Interfaces:**
 - Produz: `func IsManual(c Card, openSession bool) bool` em `domain` (não épico, `EmAndamento`, sem sessão aberta); JSON `manual: bool` em `CardSummary` e `CardDetail`; JSON `today.cards_manual: int`.
@@ -61,6 +63,10 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 // depois de iniciar uma sessão e ligá-la: manual == false; EndSession → column == pausado
 // ligar sessão e MarkPIDDead: manual == false
 ```
+
+`TestManualCardGetsStaleSignal`: card manual sem atividade há mais de 24 h → `signal == "parado"` em `GET /api/cards`.
+
+`TestPushManualCard` (teamsync): card em andamento sem sessão num projeto ligado é enviado; `OutboxStats()` = `0, 0` e o servidor mostra `em_andamento` com `live == false`.
 
 `TestOverviewManual`: com um card manual, um com sessão na carência, um com sessão viva e um épico em andamento → `cards_in_progress == 3`, `cards_without_live_session == 1`, `cards_manual == 1`.
 
@@ -107,6 +113,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
   - `var ErrArchived = errors.New("card arquivado")`
   - `type OpenSessionError struct{ Key string }` (implementa `error`)
 - `GetCard` e `GetCardByID` não filtram. `CountChildren` conta **todas** as filhas.
+- `func (s *Store) ListAllChildren(parentID int64) ([]domain.Card, error)`: todas, para somar custo.
 - `ListChildren` devolve as filhas visíveis: `archived_at IS NULL OR archived_via = <pai>` (assim um épico arquivado ainda mostra as que foram com ele).
 
 - [ ] **Passo 1: testes que falham** (`archive_test.go`, com `seedCard`, `newEpic`, `newChild`, `startSession`)
@@ -128,7 +135,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 
 **Arquivos:**
 - Criar: `internal/api/archive.go`, `internal/api/archive_test.go`
-- Modificar: `internal/api/cards.go` (rotas, `listCards`, `patchCard`, `attachCard`), `internal/api/hierarchy.go` (`applyHierarchy`), `internal/api/me.go` (`meResume` e o `card set`), `internal/api/continue.go` (`prepareContinue`), `internal/agentcore/start.go` (~96-151)
+- Modificar: `internal/api/cards.go` (rotas, `listCards`, `patchCard`, `attachCard`), `internal/api/hierarchy.go` (`applyHierarchy` e `hierarchyView`), `internal/api/content.go` (`withCardKey` das quatro rotas de inclusão), `internal/api/me.go` (`meResume` e o `card set`), `internal/api/continue.go` (`prepareContinue`), `internal/agentcore/start.go` (~96-151)
 
 **Interfaces:**
 - Consome: Tarefa 3.
@@ -139,9 +146,9 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
   - `<KEY> está arquivado. Restaure-o na página do card antes de retomar.`
   - `o épico <KEY> está arquivado` (400, ao escolher pai arquivado)
 
-- [ ] **Passo 1: testes que falham:** arquivar → some de `GET /api/cards` e aparece com `?archived=1`; `GET /api/cards/{key}` abre com `archived_at`; `PATCH` → 409 com a mensagem; `POST /api/cards` com `parent_key` arquivado → 400; `attach`, `/api/me/resume` e `/continue` → 409 com a mensagem de retomar; `GET /api/overview` não conta o card. Em `agentcore`: início de sessão com `NOBRE_RESUME` de card arquivado não falha, a sessão fica sem card e o texto contém `está arquivado`.
+- [ ] **Passo 1: testes que falham:** arquivar → some de `GET /api/cards` e aparece com `?archived=1`; `GET /api/cards/{key}` abre com `archived_at`; `PATCH` → 409 com a mensagem; `POST /api/cards` com `parent_key` arquivado → 400; `attach`, `/api/me/resume` e `/continue` → 409 com a mensagem de retomar; `GET /api/overview` não conta o card; `POST …/todos`, `…/decisions`, `…/questions` e `…/files` → 409 (`GET` continua aberto); card bloqueado por um arquivado continua com `signal == "bloqueado"`; épico com uma filha arquivada mantém `tree_totals` e `children_totals` iguais aos de antes, com `children.total` menor. Em `agentcore`: início de sessão com `NOBRE_RESUME` de card arquivado não falha, a sessão fica sem card e o texto contém `está arquivado`.
 - [ ] **Passo 2:** `go test ./internal/api ./internal/agentcore -run Archiv` → FAIL (404 nas rotas).
-- [ ] **Passo 3: implementar.** Em `start.go`, tratar `store.ErrArchived` como o `notFound`, com a frase `O card <KEY> está arquivado; a sessão segue sem card. Restaure-o na web antes de retomar.`
+- [ ] **Passo 3: implementar.** `hierarchyView`: lista e progresso de `ListChildren`, totais de `ListAllChildren`. Em `start.go`, tratar `store.ErrArchived` como o `notFound`, com a frase `O card <KEY> está arquivado; a sessão segue sem card. Restaure-o na web antes de retomar.`
 - [ ] **Passo 4:** `go test ./internal/...` → PASS.
 - [ ] **Passo 5:** commit `feat(api): rotas de arquivar e restaurar (NAC-168)`.
 
@@ -185,9 +192,9 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
   - `useArchivedCards(enabled: boolean)` com `queryKey: ['cards','archived']`.
 - Textos: arquivar `O card sai do board; histórico e custo ficam. Dá para restaurar.`; épico com n filhas acrescenta `As n filhas vão junto.`; excluir `Não dá para desfazer.`, botão `Excluir de vez`; no 409 da exclusão, mostrar a mensagem do servidor e o botão `Arquivar em vez disso`.
 
-- [ ] **Passo 1: testes que falham:** menu `⋯` (botão passa a se chamar `Ações de NAC-1`) tem `Editar`, `Mover para`, `Arquivar`, `Excluir`; `Editar` abre o painel; arquivar épico com 3 filhas mostra `As 3 filhas vão junto.` e chama `POST …/archive` só após confirmar; exclusão recusada mostra a mensagem e `Arquivar em vez disso`; página de card com `archived_at` mostra `Este card está arquivado` e `Restaurar`, sem o botão de continuar e com a coluna desabilitada; lista de Cards com `Arquivados` marcado busca `/api/cards?archived=1`.
+- [ ] **Passo 1: testes que falham:** menu `⋯` (botão passa a se chamar `Ações de NAC-1`) tem `Editar`, `Mover para`, `Arquivar`, `Excluir`; `Editar` abre o painel; arquivar épico com 3 filhas mostra `As 3 filhas vão junto.` e chama `POST …/archive` só após confirmar; exclusão recusada mostra a mensagem e `Arquivar em vez disso`; o diálogo de exclusão mostra a chave e o título; a página de um card não arquivado tem `Arquivar` e `Excluir`; página de card com `archived_at` mostra `Este card está arquivado` e `Restaurar`, sem o botão de continuar, e com coluna, título, pessoa, prazo, objetivo, classificação, bloqueio e inclusões desabilitados; lista de Cards com `Arquivados` marcado busca `/api/cards?archived=1`.
 - [ ] **Passo 2:** `pnpm -C web test --run Board CardPage CardsList RemoveDialogs` → FAIL.
-- [ ] **Passo 3: implementar.** Ao concluir, invalidar `['cards']`, `['card']` e `['overview']`; na página do card, excluir navega para o Board.
+- [ ] **Passo 3: implementar.** Na página arquivada, envolver o conteúdo editável e a lateral em `<fieldset disabled>` (com `display: contents`), deixando abas e `Restaurar` de fora. Ao concluir, invalidar `['cards']`, `['card']` e `['overview']`; na página do card, excluir navega para o Board.
 - [ ] **Passo 4:** `pnpm -C web test --run && pnpm -C web build` → PASS.
 - [ ] **Passo 5:** commit `feat(web): arquivar, restaurar e excluir cards (NAC-168)`.
 
