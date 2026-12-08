@@ -45,7 +45,7 @@ Casos que a spec implica e que nenhum teste das tarefas cobria. Cada um ganhou u
 
 ---
 
-### Tarefa 1: `internal/secrets`, onde o segredo fica
+### Task 1: `internal/secrets`, onde o segredo fica
 
 **Arquivos:**
 - Criar: `internal/secrets/secrets.go`, `internal/secrets/secrets_test.go`
@@ -78,7 +78,7 @@ Casos que a spec implica e que nenhum teste das tarefas cobria. Cada um ganhou u
 - [ ] **Passo 4:** `go test ./internal/secrets/` passa, e `GOOS=windows GOARCH=amd64 go vet ./internal/secrets/` não dá erro.
 - [ ] **Passo 5:** commit `feat(secrets): segredos no chaveiro do sistema com arquivo 0600 quando não há chaveiro (NAC-166)`.
 
-### Tarefa 2: `internal/platform`, a validação do token
+### Task 2: `internal/platform`, a validação do token
 
 **Arquivos:**
 - Criar: `internal/platform/validate.go`, `internal/platform/validate_test.go`
@@ -115,7 +115,7 @@ Casos que a spec implica e que nenhum teste das tarefas cobria. Cada um ganhou u
 - [ ] **Passo 4:** os testes passam, e o vet do Windows não dá erro.
 - [ ] **Passo 5:** commit `feat(platform): validação de token do GitHub e do Trello sem vazar segredo (NAC-166)`.
 
-### Tarefa 3: migração 035 e store das contas de plataforma
+### Task 3: migração 035 e store das contas de plataforma
 
 **Arquivos:**
 - Criar: `internal/store/migrations/035_platform_accounts.sql`, `internal/store/platform.go`, `internal/store/platform_test.go`
@@ -157,7 +157,7 @@ Casos que a spec implica e que nenhum teste das tarefas cobria. Cada um ganhou u
 - [ ] **Passo 4:** passa.
 - [ ] **Passo 5:** commit `feat(store): contas de plataforma e atribuições a empresa ou projeto (migração 035, NAC-166)`.
 
-### Tarefa 4: API das contas de plataforma
+### Task 4: API das contas de plataforma
 
 **Arquivos:**
 - Criar: `internal/api/platform_accounts.go`, `internal/api/platform_accounts_test.go`
@@ -206,7 +206,7 @@ Casos que a spec implica e que nenhum teste das tarefas cobria. Cada um ganhou u
   - `GOOS=windows GOARCH=amd64 go vet ./...`.
 - [ ] **Passo 5:** commit `feat(api): contas do GitHub e do Trello na área segura, com validação e atribuições (NAC-166)`.
 
-### Tarefa 5: rota de atribuições do Claude, tudo ou nada
+### Task 5: rota de atribuições do Claude, tudo ou nada
 
 **Arquivos:**
 - Criar: `internal/api/account_assignments.go`, `internal/api/account_assignments_test.go`
@@ -234,7 +234,7 @@ Casos que a spec implica e que nenhum teste das tarefas cobria. Cada um ganhou u
 - [ ] **Passo 4:** `go test ./internal/store/ ./internal/api/` e o vet do Windows passam.
 - [ ] **Passo 5:** commit `feat(api): atribuições da conta do Claude a empresas e projetos numa transação (NAC-166)`.
 
-### Tarefa 6: tela de Contas, parte do Claude
+### Task 6: tela de Contas, parte do Claude
 
 **Arquivos:**
 - Criar: `web/src/pages/config/AccountsPage.tsx`, `web/src/pages/config/AssignDialog.tsx`, `web/src/pages/config/usage.ts`, mais os testes de cada um
@@ -285,7 +285,7 @@ Casos que a spec implica e que nenhum teste das tarefas cobria. Cada um ganhou u
   - `npx vitest run` completo.
 - [ ] **Passo 5:** commit `feat(web): tela de Contas com uso, atribuição e limite de troca do Claude (NAC-166)`.
 
-### Tarefa 7: tela de Contas, parte das plataformas
+### Task 7: tela de Contas, parte das plataformas
 
 **Arquivos:**
 - Criar: `web/src/pages/config/PlatformAccounts.tsx`, `web/src/pages/config/PlatformAccounts.test.tsx`
@@ -321,7 +321,7 @@ Casos que a spec implica e que nenhum teste das tarefas cobria. Cada um ganhou u
 - [ ] **Passo 4:** vitest completo e `tsc --noEmit` passam.
 - [ ] **Passo 5:** commit `feat(web): contas do GitHub e do Trello na tela de Contas (NAC-166)`.
 
-### Tarefa 8: Empresas em resumo e referências antigas
+### Task 8: Empresas em resumo e referências antigas
 
 **Arquivos:**
 - Modificar:
