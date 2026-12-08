@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 )
 
@@ -81,15 +82,24 @@ func (s *server) createWorktree(w http.ResponseWriter, r *http.Request) {
 	if base == "" {
 		base = repo.BaseBranch
 	}
+	// O card é conferido antes: a recusa não pode deixar um worktree criado.
+	// Chave desconhecida só não liga card nenhum.
+	var card *domain.Card
+	if key := strings.TrimSpace(in.CardKey); key != "" {
+		if c, err := s.st.GetCard(s.localKey(key)); err == nil {
+			if refuseArchived(w, c) {
+				return
+			}
+			card = &c
+		}
+	}
 	if err := wc.AddWorktree(repo.Path, wtPath, branch, base); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
-	if key := strings.TrimSpace(in.CardKey); key != "" {
-		if c, err := s.st.GetCard(s.localKey(key)); err == nil {
-			_, _ = s.st.SetCardBranch(c.ID, branch)
-			s.publish("cards")
-		}
+	if card != nil {
+		_, _ = s.st.SetCardBranch(card.ID, branch)
+		s.publish("cards")
 	}
 	s.publish("worktrees")
 	writeJSON(w, http.StatusCreated, map[string]any{

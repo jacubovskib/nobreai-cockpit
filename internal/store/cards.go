@@ -261,7 +261,12 @@ func (s *Store) GetCard(key string) (domain.Card, error) {
 
 // GetCardByID busca um card pelo id (ErrNotFound se não existir).
 func (s *Store) GetCardByID(id int64) (domain.Card, error) {
-	c, err := scanCard(s.DB.QueryRow(`SELECT `+cardCols+` FROM cards WHERE id=?`, id))
+	return s.cardWhere(`id=?`, id)
+}
+
+// cardWhere busca o card da condição (ErrNotFound se não houver).
+func (s *Store) cardWhere(cond string, args ...any) (domain.Card, error) {
+	c, err := scanCard(s.DB.QueryRow(`SELECT `+cardCols+` FROM cards WHERE `+cond, args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -375,7 +380,8 @@ func (s *Store) SetBranchHead(cardID int64, branch, head string, diverged bool) 
 }
 
 // MarkBranchMerged registra quando o branch do card entrou na base. Só grava se
-// o card ainda está em branch e não foi marcado; devolve se gravou.
+// o card ainda está em branch, não foi marcado e não está arquivado; devolve se
+// gravou.
 func (s *Store) MarkBranchMerged(cardID int64, branch string, at time.Time) (bool, error) {
 	return markBranchMerged(s.DB, cardID, branch, at)
 }
@@ -385,7 +391,7 @@ type execer interface {
 }
 
 func markBranchMerged(db execer, cardID int64, branch string, at time.Time) (bool, error) {
-	res, err := db.Exec(`UPDATE cards SET branch_merged_at=? WHERE id=? AND branch=? AND branch_merged_at IS NULL`,
+	res, err := db.Exec(`UPDATE cards SET branch_merged_at=? WHERE id=? AND branch=? AND branch_merged_at IS NULL AND archived_at IS NULL`,
 		fmtTime(at), cardID, branch)
 	if err != nil {
 		return false, err
@@ -396,8 +402,8 @@ func markBranchMerged(db execer, cardID int64, branch string, at time.Time) (boo
 
 // RecordIntegration registra numa transação que o branch do card entrou na
 // base: a marca (MarkBranchMerged), a decisão d e, se o card ainda está em
-// revisao, a ida para concluido. Se a marca não pega (o branch do card mudou ou
-// já estava marcado), nada é gravado. Devolve se gravou.
+// revisao, a ida para concluido. Se a marca não pega (o branch do card mudou, já
+// estava marcado ou o card foi arquivado), nada é gravado. Devolve se gravou.
 func (s *Store) RecordIntegration(cardID int64, branch string, at time.Time, d domain.Decision) (bool, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {

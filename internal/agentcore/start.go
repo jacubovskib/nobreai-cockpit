@@ -93,11 +93,13 @@ func (c *Core) sessionStart(sess domain.Session, ev Event) (Reply, error) {
 	_, _ = c.st.SwapSeenConfig(sess.ID, sess.SeenConfig, domain.SeenConfig{AgentCreatesCards: set.AgentCreatesCards, Capture: sess.FullCapture})
 
 	var resumed *domain.Card
-	var pkg, notFound string
+	var pkg, noCard string // noCard: por que o NOBRE_RESUME não ligou a sessão
 	if key := strings.TrimSpace(ev.Env[resumeEnv]); key != "" && (ev.Source == "" || ev.Source == "startup") {
 		switch err := c.st.AttachSession(sess.ID, key, true); {
 		case errors.Is(err, store.ErrNotFound):
-			notFound = key
+			noCard = fmt.Sprintf("O card %s não foi encontrado; a sessão segue sem card.", key)
+		case errors.Is(err, store.ErrArchived):
+			noCard = fmt.Sprintf("O card %s está arquivado; a sessão segue sem card. Restaure-o na web antes de retomar.", key)
 		case err != nil:
 			return Reply{}, err
 		default:
@@ -122,7 +124,7 @@ func (c *Core) sessionStart(sess domain.Session, ev Event) (Reply, error) {
 	// Compactação numa sessão com card: o pacote de retomada some do
 	// contexto junto com o resto e é reinjetado.
 	compacted := ev.Source == "compact" && resumed == nil && sess.CardID != nil
-	if !sess.FullCapture && resumed == nil && notFound == "" && !compacted {
+	if !sess.FullCapture && resumed == nil && noCard == "" && !compacted {
 		if sess.ProjectID != nil {
 			return Reply{}, nil
 		}
@@ -143,11 +145,11 @@ func (c *Core) sessionStart(sess domain.Session, ev Event) (Reply, error) {
 		return Reply{Context: []string{phrase + " (" + root + ").\n" + todo + "\n\n" + Guidance(set)}}, nil
 	}
 
-	// O começo (instruções e card não encontrado) e o resto são montados
+	// O começo (instruções e card não retomado) e o resto são montados
 	// antes; as memórias entram entre os dois com o espaço que sobrar.
 	head := Instructions(set)
-	if notFound != "" {
-		head += fmt.Sprintf("\n\nO card %s não foi encontrado; a sessão segue sem card.", notFound)
+	if noCard != "" {
+		head += "\n\n" + noCard
 	}
 	var b strings.Builder
 	if n, ok := c.d.(Noter); ok {

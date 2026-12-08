@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 )
 
 func cardKeys(cards []domain.Card) []string {
@@ -331,5 +332,74 @@ func TestArchiveDoesNotDirtyTeamQueue(t *testing.T) {
 	pending, failing, err := f.s.OutboxStats()
 	if err != nil || pending != 0 || failing != 0 {
 		t.Fatalf("OutboxStats = %d, %d, %v", pending, failing, err)
+	}
+}
+
+func TestRestoreEpicIgnoresArchivedChildMovedAway(t *testing.T) {
+	s := newTestStore(t)
+	p, err := s.CreateProject("api", testpath.Abs("/w/api"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(title string, typ domain.CardType, parent *int64) domain.Card {
+		c, err := s.CreateCard(domain.Card{Title: title, ProjectID: p.ID, Type: typ, ParentID: parent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	old := mk("antigo", domain.TypeEpico, nil)
+	other := mk("novo", domain.TypeEpico, nil)
+	stays := mk("fica", domain.TypeTarefa, &old.ID)
+	moved := mk("sai", domain.TypeTarefa, &old.ID)
+	mustArchive(t, s, old.Key, old.Key, stays.Key, moved.Key)
+	c, err := s.GetCard(moved.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ParentID = &other.ID
+	if err := s.UpdateCard(c); err != nil {
+		t.Fatal(err)
+	}
+	mustRestore(t, s, old.Key, old.Key, stays.Key)
+	if !isArchived(t, s, moved.Key) {
+		t.Fatal("a filha que mudou de épico não volta pelo épico antigo")
+	}
+}
+
+// Corrida entre listar os candidatos à integração e arquivar o card.
+func TestRecordIntegrationSkipsArchivedCard(t *testing.T) {
+	s := newTestStore(t)
+	p, err := s.CreateProject("api", testpath.Abs("/w/api"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateCard(domain.Card{Title: "t", ProjectID: p.ID, Branch: "feat/x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MoveCard(c.Key, domain.Revisao); err != nil {
+		t.Fatal(err)
+	}
+	mustArchive(t, s, c.Key, c.Key)
+	ok, err := s.RecordIntegration(c.ID, "feat/x", time.Now(), domain.Decision{What: "integrada"})
+	if err != nil || ok {
+		t.Fatalf("arquivado: gravou=%v err=%v", ok, err)
+	}
+	got, err := s.GetCard(c.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, err := s.CardContent(c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Column != domain.Revisao || got.BranchMergedAt != nil || len(ct.Decisions) != 0 {
+		t.Fatalf("card arquivado mudou: %s %v %v", got.Column, got.BranchMergedAt, ct.Decisions)
+	}
+	// Restaurado, a integração é registrada na passada seguinte.
+	mustRestore(t, s, c.Key, c.Key)
+	if ok, err := s.RecordIntegration(c.ID, "feat/x", time.Now(), domain.Decision{What: "integrada"}); err != nil || !ok {
+		t.Fatalf("restaurado: gravou=%v err=%v", ok, err)
 	}
 }

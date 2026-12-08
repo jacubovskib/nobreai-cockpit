@@ -130,18 +130,19 @@ func (s *Store) RestoreCard(key string) ([]string, error) {
 			if _, err := tx.Exec(restore+`id=?`, c.parent.Int64); err != nil {
 				return nil, err
 			}
-			if _, err := tx.Exec(`UPDATE cards SET archived_via=NULL WHERE archived_via=?`, c.parent.Int64); err != nil {
+			if _, err := tx.Exec(`UPDATE cards SET archived_via=NULL WHERE archived_via=? AND parent_id=?`, c.parent.Int64, c.parent.Int64); err != nil {
 				return nil, err
 			}
 			keys = append(epic, key)
 		}
 	}
 	if c.typ == domain.TypeEpico {
-		children, err := keysTx(tx, `SELECT key FROM cards WHERE archived_via=? ORDER BY id`, c.id)
+		// Só as que ainda são filhas: a que mudou de épico não volta por este.
+		children, err := keysTx(tx, `SELECT key FROM cards WHERE archived_via=? AND parent_id=? ORDER BY id`, c.id, c.id)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(restore+`archived_via=?`, c.id); err != nil {
+		if _, err := tx.Exec(restore+`archived_via=? AND parent_id=?`, c.id, c.id); err != nil {
 			return nil, err
 		}
 		keys = append(keys, children...)

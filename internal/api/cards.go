@@ -24,6 +24,8 @@ func (s *server) cardRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/cards/{key}", s.getCard)
 	mux.HandleFunc("PATCH /api/cards/{key}", s.patchCard)
 	mux.HandleFunc("POST /api/cards/{key}/attach", s.attachCard)
+	mux.HandleFunc("POST /api/cards/{key}/archive", s.archiveCard)
+	mux.HandleFunc("POST /api/cards/{key}/restore", s.restoreCard)
 	mux.HandleFunc("POST /api/cards/{key}/continue", s.continueCard)
 	mux.HandleFunc("POST /api/cards/{key}/continue/preview", s.continuePreview)
 	mux.HandleFunc("GET /api/cards/{key}/resume", s.cardResume)
@@ -90,6 +92,7 @@ func (s *server) listCards(w http.ResponseWriter, r *http.Request) {
 		f.ProjectID = id
 	}
 	f.Agent = r.URL.Query().Get("agent")
+	f.Archived = r.URL.Query().Get("archived") == "1"
 	cards, err := s.st.ListCards(f)
 	if err != nil {
 		writeStoreError(w, err, "")
@@ -223,6 +226,9 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request) {
 	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 	if err != nil {
 		writeStoreError(w, err, msgCardNotFound)
+		return
+	}
+	if refuseArchived(w, c) {
 		return
 	}
 	oldColumn, oldType, oldBranch := c.Column, c.Type, c.Branch
@@ -408,6 +414,10 @@ func (s *server) attachCard(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, busyMessage(key))
 			return
 		}
+		if errors.Is(err, store.ErrArchived) {
+			writeError(w, http.StatusConflict, resumeArchivedMessage(key))
+			return
+		}
 		writeStoreError(w, err, "sessão ou card não encontrado")
 		return
 	}
@@ -433,6 +443,9 @@ func (s *server) summarizeCard(w http.ResponseWriter, r *http.Request) {
 	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 	if err != nil {
 		writeStoreError(w, err, msgCardNotFound)
+		return
+	}
+	if refuseArchived(w, c) {
 		return
 	}
 	var projectDir, projectName string
