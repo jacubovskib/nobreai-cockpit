@@ -10,8 +10,10 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
@@ -63,6 +65,8 @@ type Deps struct {
 	InstallAccount func(configDir string) error
 	// NobreBinary é o caminho do nobre para o gancho do ~/.zshrc; nil = recusa.
 	NobreBinary func() string
+	// Switches guarda as trocas de conta pendentes (NAC-162); nil = recurso desligado.
+	Switches *accounts.SwitchBook
 	// AccountMap é o arquivo pasta do projeto → conta do Claude
 	// (accounts.DefaultMapPath no nobred); vazio = terminais sem troca de conta.
 	AccountMap string
@@ -70,12 +74,21 @@ type Deps struct {
 	// (ex.: `agy usage --json` do Antigravity); nil = POST /api/plan-limits/refresh
 	// responde 503.
 	RefreshPlan func(ctx context.Context) error
+	// RotationTick é o intervalo em que o daemon recalcula a conta ativa de cada
+	// empresa (o limite de uma conta vence sem nova leitura); 0 = sem verificador.
+	RotationTick time.Duration
 }
 
 type server struct {
 	st   *store.Store
 	deps Deps
 	hub  *Hub
+
+	// rotMu protege lastActive: o último mapa empresa → conta ativa calculado.
+	// escWG conta os fechamentos de turno por Esc em andamento (testes esperam).
+	escWG      sync.WaitGroup
+	rotMu      sync.Mutex
+	lastActive map[int64]string
 }
 
 // New monta o roteador da API.
@@ -92,6 +105,9 @@ func New(st *store.Store, deps Deps) http.Handler {
 		deps.Hub = NewHub()
 	}
 	s := &server{st: st, deps: deps, hub: deps.Hub}
+	if deps.Terminals != nil {
+		deps.Terminals.SetInputHook(s.terminalInputHook)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": version.Version})
@@ -116,11 +132,26 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.worktreeRoutes(mux)
 	s.terminalRoutes(mux)
 	s.planLimitsRoutes(mux)
+	s.switchRoutes(mux)
 	s.fsRoutes(mux)
 	s.teamRoutes(mux)
 	s.knowledgeRoutes(mux)
 	mux.Handle("/", spaHandler(distFS()))
 	s.RefreshAccountMap()
+	s.lastActive = s.activeCompanyAccounts()
+	if deps.Switches != nil {
+		deps.Switches.SetExecutor(s.executeSwitch)
+	}
+	if deps.RotationTick > 0 {
+		go func() {
+			t := time.NewTicker(deps.RotationTick)
+			defer t.Stop()
+			for range t.C {
+				s.recheckRotation()
+				s.sweepSwitches(s.now())
+			}
+		}()
+	}
 	return localOnly(mux)
 }
 

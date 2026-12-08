@@ -985,4 +985,53 @@ describe('Terminais em grade', () => {
     renderAt('/terminals?id=sumiu')
     expect(await screen.findByText('Este terminal não existe mais (encerrado e removido).')).toBeInTheDocument()
   })
+
+  // Como o servidor: o terminal antigo sai da lista assim que a troca o fecha.
+  const sw = (o: object) => ({ session_id: 's1', card_key: 'NAC-1', from: 'a', to: 'b', window: 'five_hour', pct: 91, platform: true, state: 'pending', forced: false, old_terminal_id: '', new_terminal_id: '', error: '', created_at: ago(1), ...o })
+  const T1 = info({ id: 't1', card_key: 'NAC-1', dir: '/w/solo', started_at: ago(5) })
+  const T2 = info({ id: 't2', card_key: 'NAC-2', dir: '/w/solo', started_at: ago(4) })
+  const TN = info({ id: 'tn', card_key: 'NAC-1', dir: '/w/solo', started_at: ago(1) })
+
+  it('troca de conta concluída: o terminal novo ocupa o lugar do antigo na grade', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ order: ['t2', 't1'], sizes: {}, cols: 2, simple: false, tab: 'all', sub: 'all' }))
+    // As trocas chegam depois dos terminais: a vaga do antigo não pode sumir antes.
+    api([T2, TN], PROJECTS, [], {
+      '/api/account-switches': () => new Promise<Response>((r) => setTimeout(() => r(json([sw({ state: 'done', old_terminal_id: 't1', new_terminal_id: 'tn' })])), 50)),
+    })
+    renderAt()
+    await waitFor(() => expect(tileIds()).toEqual(['t2', 'tn']))
+    await waitFor(() => expect(saved().order).toEqual(['t2', 'tn']))
+  })
+
+  it('troca de conta em andamento guarda a vaga do antigo até o novo assumir', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ order: ['t2', 't1'], sizes: {}, cols: 2, simple: false, tab: 'all', sub: 'all' }))
+    let terms = [T1, T2]
+    let switches = [sw({})]
+    api([], PROJECTS, [], {
+      '/api/terminals': () => json(terms),
+      '/api/account-switches': () => json(switches),
+    })
+    const { qc } = renderAt()
+    await waitFor(() => expect(tileIds()).toEqual(['t2', 't1']))
+    const reload = async (kind: string) => { await act(async () => { invalidateForKind(qc, kind) }); await settle() }
+
+    // A troca começa: o antigo já saiu da lista do servidor, a vaga fica.
+    switches = [sw({ state: 'running', old_terminal_id: 't1' })]
+    await reload('switches')
+    terms = [T2]
+    await reload('terminals')
+    expect(tileIds()).toEqual(['t2'])
+    expect(saved().order).toEqual(['t2', 't1'])
+
+    // O novo aparece antes de a troca terminar.
+    terms = [T2, TN]
+    await reload('terminals')
+    expect(saved().order).toContain('t1')
+
+    // Troca concluída: o novo ocupa a vaga do antigo.
+    switches = [sw({ state: 'done', old_terminal_id: 't1', new_terminal_id: 'tn' })]
+    await reload('switches')
+    await waitFor(() => expect(tileIds()).toEqual(['t2', 'tn']))
+    expect(saved().order).toEqual(['t2', 'tn'])
+  })
 })

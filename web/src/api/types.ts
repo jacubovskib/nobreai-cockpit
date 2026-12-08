@@ -15,8 +15,12 @@ export interface Company {
   name: string
   color: string
   allowed_providers: string[]
-  claude_account: string
+  claude_accounts: string[]
+  claude_account: string // legado: o primeiro de claude_accounts
   created_at: string
+  // active_claude_account: a conta da lista em uso agora (só em GET /api/companies;
+  // ausente quando a empresa não tem lista de contas).
+  active_claude_account?: string
 }
 
 export interface Project { id: number; name: string; path: string; capture: boolean; base_branch: string; parent_id: number | null; company_id?: number | null; kind: 'repo' | 'group' }
@@ -154,6 +158,7 @@ export interface Settings {
   grace_min: number
   reminder_edit_threshold: number
   launch_mode: string
+  account_switch_pct: number
   terminal_cmd: string[]
   currency: 'USD' | 'BRL' | string
   brl_rate: number
@@ -348,12 +353,12 @@ export interface TodayTotals {
 }
 
 export interface Alert {
-  kind: 'stale' | 'limit_warn' | 'incomplete' | 'unpriced' | 'plan_limit' | 'integration' | string
+  kind: 'stale' | 'limit_warn' | 'incomplete' | 'unpriced' | 'plan_limit' | 'account_switch' | 'account_switch_off' | 'integration' | string
   card_key: string
   agent: string
   account?: string
   text: string
-  // Só plan_limit: quando a janela reinicia (o alerta some depois disso).
+  // Só plan_limit e account_switch_off: quando a janela reinicia (o alerta some depois disso).
   resets_at?: string | null
   // Só kind 'integration': item da integração e a ação oferecida.
   integration?: IntegrationAlert
@@ -532,6 +537,8 @@ export interface AccountPlanLimits {
   five_hour: PlanWindowState | null
   seven_day: PlanWindowState | null
   history: { five_hour: PlanPoint[] | null; seven_day: PlanPoint[] | null }
+  // active_for: empresas (nomes) para as quais esta conta é a ativa agora.
+  active_for?: string[]
 }
 export interface ProviderPlanLimits {
   agent: string
@@ -625,3 +632,24 @@ export interface MemoryPreview { block: string; tokens: number; chosen: number; 
 // merged: itens dos napkin.md unidos numa candidata global.
 export interface MemoryImport { created: number; skipped: number; merged: number; files: { project_id: number; path: string; items: number; error?: string }[] }
 export interface MemoryBatch { done: number[]; refused: { id: number; error: string }[] }
+
+// Troca de conta do Claude ao fim do turno, por limite da janela (NAC-162).
+export interface AccountSwitch {
+  session_id: string
+  card_key: string
+  from: string
+  to: string
+  window: 'five_hour' | 'seven_day'
+  // window_resets_at: resets_at da janela que disparou a oferta (ausente se a leitura não trazia).
+  window_resets_at?: string
+  pct: number
+  // platform: a sessão roda num terminal da plataforma (o Cockpit reabre sozinho).
+  platform: boolean
+  // refused: falhou antes de qualquer efeito; o motivo vem em error.
+  state: 'pending' | 'held' | 'cancelled' | 'running' | 'done' | 'failed' | 'refused'
+  forced: boolean
+  old_terminal_id: string
+  new_terminal_id: string
+  error: string
+  created_at: string
+}

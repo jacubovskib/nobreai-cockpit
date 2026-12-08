@@ -9,7 +9,7 @@ const agentsResp = [
   { agent: 'kiro', detection: { found: true, path: '/bin/kiro', version: '1', checks: [] }, installable: true, status_line: false, spends_credits: true },
 ]
 const kiroOnly: Company = {
-  id: 2, name: 'Bravonix', color: '', allowed_providers: ['kiro'], claude_account: '', created_at: '2026-12-04T00:00:00Z',
+  id: 2, name: 'Bravonix', color: '', allowed_providers: ['kiro'], claude_accounts: [], claude_account: '', created_at: '2026-12-04T00:00:00Z',
 }
 const projects: Project[] = [
   { id: 1, name: 'api', path: '/w/api', capture: true, base_branch: 'main', parent_id: null, company_id: 2, kind: 'repo' },

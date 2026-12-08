@@ -1,28 +1,35 @@
 import { useState, type CSSProperties } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { del, get, patch, post } from '../../api/client'
+import { useSettings } from '../../api/queries'
 import type { Company, Project } from '../../api/types'
 import { AGENTS, agentInfo } from '../../ui/agents'
 import { ErrorLine, btn, btnPrimary, input, muted, panel, td, th, thead } from '../card/shared'
 import type { AccountsResp } from './Accounts'
 
 const PROVIDER_IDS = Object.keys(AGENTS)
+
+// Com o limite de troca em 0 a conta ativa é sempre a primeira: avisado junto
+// das empresas com mais de uma conta (aqui e em Limites do plano).
+export const SWITCH_OFF_TEXT = 'Troca automática desligada (limite 0 em Configuração)'
 const field: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: 'var(--text-2)' }
 
 interface Draft {
   name: string
   restrict: boolean
   providers: string[]
-  claude_account: string
+  claude_accounts: string[]
+  pick: string
 }
 
 function toDraft(c?: Company): Draft {
-  if (!c) return { name: '', restrict: false, providers: ['claude'], claude_account: '' }
+  if (!c) return { name: '', restrict: false, providers: ['claude'], claude_accounts: [], pick: '' }
   return {
     name: c.name,
     restrict: c.allowed_providers.length > 0,
     providers: c.allowed_providers.length > 0 ? [...c.allowed_providers] : ['claude'],
-    claude_account: c.claude_account ?? '',
+    claude_accounts: [...(c.claude_accounts ?? [])],
+    pick: '',
   }
 }
 
@@ -40,7 +47,7 @@ function CompanyForm({
   submitLabel: string
   busy: boolean
   error: unknown
-  onSubmit(body: { name: string; allowed_providers: string[]; claude_account: string }): void
+  onSubmit(body: { name: string; allowed_providers: string[]; claude_accounts: string[] }): void
   onCancel(): void
 }) {
   const [d, setD] = useState<Draft>(() => toDraft(initial))
@@ -51,6 +58,13 @@ function CompanyForm({
       providers: cur.providers.includes(id) ? cur.providers.filter((x) => x !== id) : [...cur.providers, id],
     }))
   const valid = d.name.trim() !== '' && (!d.restrict || d.providers.length > 0)
+  const available = (accounts?.accounts ?? []).filter((a) => !d.claude_accounts.includes(a.name))
+  const move = (i: number, delta: number) =>
+    setD((cur) => {
+      const l = [...cur.claude_accounts]
+      ;[l[i], l[i + delta]] = [l[i + delta], l[i]]
+      return { ...cur, claude_accounts: l }
+    })
   const defaultAccountName = accounts?.accounts.find((a) => a.default)?.name
   return (
     <form
@@ -62,7 +76,7 @@ function CompanyForm({
         onSubmit({
           name: d.name.trim(),
           allowed_providers: d.restrict ? d.providers : [],
-          claude_account: claudeAllowed ? d.claude_account : '',
+          claude_accounts: claudeAllowed ? d.claude_accounts : [],
         })
       }}
     >
@@ -71,24 +85,30 @@ function CompanyForm({
           Nome da empresa
           <input style={input} value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} placeholder="Ex.: Bravonix" required />
         </label>
-        {accounts?.managed && (
-          <label style={{ ...field, minWidth: 220 }}>
-            Conta padrão do Claude
-            <select
-              aria-label="Conta padrão do Claude"
-              style={input}
-              value={claudeAllowed ? d.claude_account : ''}
-              disabled={!claudeAllowed}
-              onChange={(e) => setD({ ...d, claude_account: e.target.value })}
-            >
-              <option value="">padrão ({defaultAccountName || '~/.claude'})</option>
-              {accounts.accounts.map((a) => (
-                <option key={a.name} value={a.name}>{a.name}</option>
-              ))}
-            </select>
-          </label>
-        )}
       </div>
+
+      {accounts?.managed && (
+        <fieldset aria-label="Contas do Claude" style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <legend style={{ ...muted, marginBottom: 4 }}>Contas do Claude (em ordem; a primeira é a principal)</legend>
+          {d.claude_accounts.length === 0 && <span style={muted}>padrão ({defaultAccountName || '~/.claude'})</span>}
+          {d.claude_accounts.map((name, i) => (
+            <div key={name} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="mono">{name}</span>
+              {i === 0 && <span className="badge">principal</span>}
+              <button type="button" style={btn} aria-label={`Subir ${name}`} disabled={!claudeAllowed || i === 0} onClick={() => move(i, -1)}>Subir</button>
+              <button type="button" style={btn} aria-label={`Descer ${name}`} disabled={!claudeAllowed || i === d.claude_accounts.length - 1} onClick={() => move(i, 1)}>Descer</button>
+              <button type="button" style={btn} aria-label={`Remover conta ${name}`} disabled={!claudeAllowed} onClick={() => setD((cur) => ({ ...cur, claude_accounts: cur.claude_accounts.filter((x) => x !== name) }))}>Remover</button>
+            </div>
+          ))}
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <select aria-label="Adicionar conta do Claude" style={input} value={d.pick} disabled={!claudeAllowed || available.length === 0} onChange={(e) => setD({ ...d, pick: e.target.value })}>
+              <option value="">Escolha uma conta</option>
+              {available.map((a) => <option key={a.name} value={a.name}>{a.name}</option>)}
+            </select>
+            <button type="button" style={btn} disabled={!claudeAllowed || d.pick === ''} onClick={() => setD((cur) => ({ ...cur, claude_accounts: [...cur.claude_accounts, cur.pick], pick: '' }))}>Adicionar conta</button>
+          </div>
+        </fieldset>
+      )}
 
       <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
         <legend style={{ ...muted, marginBottom: 4 }}>Providers permitidos</legend>
@@ -131,6 +151,7 @@ function CompanyForm({
 export function Companies({ companies, projects }: { companies: Company[]; projects: Project[] }) {
   const qc = useQueryClient()
   const accountsQ = useQuery({ queryKey: ['accounts', false], queryFn: () => get<AccountsResp>('/api/accounts') })
+  const switchOff = useSettings().data?.account_switch_pct === 0
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<number | null>(null)
   const [err, setErr] = useState<unknown>(null)
@@ -143,11 +164,11 @@ export function Companies({ companies, projects }: { companies: Company[]; proje
   ])
 
   const create = useMutation({
-    mutationFn: (body: { name: string; allowed_providers: string[]; claude_account: string }) => post<Company>('/api/companies', body),
+    mutationFn: (body: { name: string; allowed_providers: string[]; claude_accounts: string[] }) => post<Company>('/api/companies', body),
     onSuccess: async () => { setAdding(false); setErr(null); await refresh() },
   })
   const update = useMutation({
-    mutationFn: ({ id, body }: { id: number; body: { name: string; allowed_providers: string[]; claude_account: string } }) =>
+    mutationFn: ({ id, body }: { id: number; body: { name: string; allowed_providers: string[]; claude_accounts: string[] } }) =>
       patch<Company>(`/api/companies/${id}`, body),
     onSuccess: async () => { setEditing(null); setErr(null); await refresh() },
   })
@@ -165,7 +186,7 @@ export function Companies({ companies, projects }: { companies: Company[]; proje
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}>
         <div>
           <h2 id="empresas-t" style={{ fontSize: 15, fontWeight: 600 }}>Empresas</h2>
-          <p style={{ ...muted, margin: '4px 0 0' }}>Organize os projetos abaixo de cada empresa, defina quais providers ela pode usar e qual conta do Claude ela usa por padrão.</p>
+          <p style={{ ...muted, margin: '4px 0 0' }}>Organize os projetos abaixo de cada empresa, defina quais providers ela pode usar e quais contas do Claude ela usa, em ordem.</p>
         </div>
         {!adding && <button type="button" style={btnPrimary} onClick={() => { create.reset(); setEditing(null); setAdding(true) }}>+ Nova empresa</button>}
       </div>
@@ -189,7 +210,7 @@ export function Companies({ companies, projects }: { companies: Company[]; proje
             <tr style={thead}>
               <th style={th}>Empresa</th>
               <th style={th}>Providers permitidos</th>
-              <th style={th}>Conta do Claude</th>
+              <th style={th}>Contas do Claude</th>
               <th style={th}>Projetos</th>
               <th style={th} />
             </tr>
@@ -216,7 +237,14 @@ export function Companies({ companies, projects }: { companies: Company[]; proje
                   )}
                 </td>
                 <td style={td}>
-                  {c.claude_account ? <span className="mono">{c.claude_account}</span> : <span style={muted}>padrão</span>}
+                  {c.claude_accounts?.length ? <span className="mono">{c.claude_accounts.join(', ')}</span> : <span style={muted}>padrão</span>}
+                  {switchOff && (c.claude_accounts?.length ?? 0) > 1 && <div style={{ marginTop: 4, fontSize: 12.5, color: 'var(--warn)' }}>{SWITCH_OFF_TEXT}</div>}
+                  {c.active_claude_account && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                      <span className="mono">{c.active_claude_account}</span>
+                      <span className="badge">ativa</span>
+                    </div>
+                  )}
                 </td>
                 <td style={td}>{countRoots(c.id)}</td>
                 <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>

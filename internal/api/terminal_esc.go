@@ -1,0 +1,57 @@
+package api
+
+import (
+	"bytes"
+	"log"
+
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+)
+
+var escOnly = []byte{0x1b}
+
+// terminalInputHook é o gancho de entrada dos terminais da plataforma. Um Esc
+// sozinho (um único byte 0x1b) interrompe o turno do Claude: o agente não manda
+// fim de turno nesse caso, então o Cockpit fecha o turno aberto. Setas e outras
+// sequências de escape chegam com mais bytes e não contam. A checagem é barata;
+// o banco é consultado numa goroutine para não atrasar a digitação.
+func (s *server) terminalInputHook(id string, p []byte) {
+	if !bytes.Equal(p, escOnly) {
+		return
+	}
+	s.escWG.Add(1)
+	go func() {
+		defer s.escWG.Done()
+		s.interruptTurn(id)
+	}()
+}
+
+func (s *server) interruptTurn(termID string) {
+	if s.deps.Terminals == nil {
+		return
+	}
+	t, ok := s.deps.Terminals.Get(termID)
+	if !ok {
+		return
+	}
+	pid := t.Info().PID
+	if pid <= 0 {
+		return
+	}
+	sess, err := s.st.SessionByPID(pid)
+	if err != nil {
+		log.Printf("esc no terminal %s: %v", termID, err)
+		return
+	}
+	if sess == nil || sess.Agent != "claude" || sess.CardID == nil {
+		return
+	}
+	open, err := s.st.TurnOpen(sess.ID)
+	if err != nil || !open {
+		return
+	}
+	if err := s.st.CloseOpenTurn(sess.ID, s.now()); err != nil {
+		log.Printf("esc na sessão %s: %v", sess.ID, err)
+		return
+	}
+	s.recordEvent(sess.ID, domain.EvTurnInterrupted, map[string]any{"terminal": termID})
+}

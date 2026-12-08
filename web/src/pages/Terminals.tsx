@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } f
 import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isLive, useTerminals, type TerminalInfo } from '../api/terminals'
-import { useCards, useContextLive, useOverview, useProjects, useSettings } from '../api/queries'
+import { useAccountSwitches, useCards, useContextLive, useOverview, useProjects, useSettings } from '../api/queries'
 import type { ActiveSession, CardSummary, LiveContextSummary, Project } from '../api/types'
 import { useProjectFilter } from '../app/project'
 import { agentInfo } from '../ui/agents'
@@ -14,7 +14,7 @@ import { TerminalFocusLayout, type FocusItem } from './terminals/TerminalFocusLa
 import { TerminalPanel, type PanelTab } from './terminals/TerminalPanel'
 import { ctxLimit, tileMeter } from './terminals/contextLevel'
 import {
-  FULL_H, chips, move, place, reconcile, sizeOf, step, tabs, toggleFull, visible,
+  FULL_H, chips, move, place, reconcile, replaceId, sizeOf, step, tabs, toggleFull, visible,
   type Cols, type Layout, type Placed, type StateFilter, type TileSize,
 } from './terminals/gridModel'
 import { loadLayout, saveLayout } from './terminals/gridStore'
@@ -32,8 +32,9 @@ const NO_SESSIONS: ActiveSession[] = []
 const NO_CTX: LiveContextSummary[] = []
 
 type Action =
-  | { type: 'reconcile'; newestFirst: string[] }
+  | { type: 'reconcile'; newestFirst: string[]; keep: string[] }
   | { type: 'reset'; newestFirst: string[] }
+  | { type: 'replace'; from: string; to: string }
   | { type: 'cols'; cols: Cols }
   | { type: 'simple'; simple: boolean }
   | { type: 'tab'; tab: Layout['tab']; sub?: Layout['sub'] }
@@ -51,9 +52,11 @@ function reducer(l: Layout, a: Action): Layout {
   switch (a.type) {
     case 'reconcile': {
       // Sem mudança devolve o mesmo objeto: a lista recarregada não regrava o layout.
-      const n = reconcile(l, a.newestFirst, a.newestFirst)
+      // keep: ids fora da lista que guardam a vaga (troca de conta em andamento).
+      const n = reconcile(l, [...a.newestFirst, ...a.keep], a.newestFirst)
       return sameList(n.order, l.order) && Object.keys(n.sizes).length === Object.keys(l.sizes).length ? l : n
     }
+    case 'replace': return replaceId(l, a.from, a.to)
     case 'reset': return { ...l, order: a.newestFirst, sizes: {} }
     case 'cols': return { ...l, cols: a.cols }
     case 'simple': return { ...l, simple: a.simple }
@@ -232,8 +235,28 @@ export function Terminals() {
     closeFailed() { qc.invalidateQueries({ queryKey: ['terminals'] }) },
   }), [])
 
+  // Troca de conta: o servidor encerra o terminal antigo, mas o mantém na lista
+  // (encerrado) até o novo existir, e só então o tira. Enquanto a troca roda
+  // (ou terminou e o novo ainda não chegou na lista lida aqui), o id antigo
+  // guarda a vaga na grade (held); com a troca concluída e o novo na lista, o
+  // novo entra no lugar do antigo (swapped).
+  const switchesQ = useAccountSwitches()
+  const { swapped, held } = useMemo(() => {
+    const ids = new Set((data ?? []).map((t) => t.id))
+    const swapped: { from: string; to: string }[] = []
+    const held: string[] = []
+    if (!Array.isArray(switchesQ.data)) return { swapped, held }
+    for (const s of switchesQ.data) {
+      if (!s.old_terminal_id) continue
+      if (s.state === 'done' && s.new_terminal_id && ids.has(s.new_terminal_id)) swapped.push({ from: s.old_terminal_id, to: s.new_terminal_id })
+      else if (s.state === 'running' || (s.state === 'done' && s.new_terminal_id)) held.push(s.old_terminal_id)
+    }
+    return { swapped, held }
+  }, [data, switchesQ.data])
+  // Resposta atrasada que ainda traga o antigo não o devolve à grade como novo.
+  const oldIds = useMemo(() => new Set(swapped.map((w) => w.from)), [swapped])
   // Mais novo primeiro, como a tabela de antes; terminal novo entra no início.
-  const list = useMemo(() => [...(data ?? [])].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)), [data])
+  const list = useMemo(() => [...(data ?? [])].filter((t) => !oldIds.has(t.id)).sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)), [data, oldIds])
   const hasKiro = useMemo(() => list.some((t) => t.agent === 'kiro'), [list])
   // Sessão casada por terminal (pelo pid) e o que o tile mostra dela. Os
   // objetos são novos a cada leitura; o tile recebe só os primitivos.
@@ -290,8 +313,14 @@ export function Terminals() {
   })
 
   useEffect(() => {
-    if (data) dispatch({ type: 'reconcile', newestFirst: list.map((t) => t.id) })
-  }, [data, list])
+    for (const w of swapped) dispatch({ type: 'replace', from: w.from, to: w.to })
+  }, [swapped])
+  // Espera as trocas chegarem: sem elas, a vaga do terminal antigo sairia da
+  // ordem antes de o novo ocupá-la.
+  const switchesPending = switchesQ.isPending
+  useEffect(() => {
+    if (data && !switchesPending) dispatch({ type: 'reconcile', newestFirst: list.map((t) => t.id), keep: held })
+  }, [data, list, held, switchesPending])
   useEffect(() => { saveLayout(layout) }, [layout])
 
   // Abertura, uma vez: ?id= vence e abre "Todos"; sem id, o filtro global

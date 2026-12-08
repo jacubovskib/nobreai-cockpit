@@ -153,3 +153,22 @@ func TestWriteMapGuardaMapaManual(t *testing.T) {
 		t.Fatalf("backups %v", baks)
 	}
 }
+
+func TestRegistryEffectiveFrom(t *testing.T) {
+	r := reg(t)
+	r.Link(2, "pessoal")
+	byID := map[int64]ProjectRef{
+		1: {ID: 1, CompanyAccount: "empresa", CompanyAccounts: []string{"empresa", "pessoal"}},
+		2: {ID: 2, CompanyAccount: "empresa"},
+		3: {ID: 3},
+	}
+	if n, from := r.EffectiveFrom(2, byID); n != "pessoal" || from {
+		t.Fatalf("ligado direto: %q %v", n, from)
+	}
+	if n, from := r.EffectiveFrom(1, byID); n != "empresa" || !from {
+		t.Fatalf("empresa: %q %v", n, from)
+	}
+	if n, from := r.EffectiveFrom(3, byID); n != r.DefaultName || from {
+		t.Fatalf("nada: %q %v", n, from)
+	}
+}

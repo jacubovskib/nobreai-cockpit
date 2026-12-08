@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +56,31 @@ func (s *server) loadRegistry() (accounts.Registry, error) {
 	return r, err
 }
 
+// accountForEnv é o nome da conta do Claude com que um terminal do agente
+// abre com o ambiente env: a conta cadastrada cuja pasta é o CLAUDE_CONFIG_DIR
+// (a última ocorrência, como o exec, que fica com o último valor repetido);
+// sem a variável ou com a pasta padrão, a conta padrão. Vazio para outros
+// agentes, cadastro não gerenciado, erro ao ler o cadastro ou pasta fora dele.
+func (s *server) accountForEnv(agent string, env []string) string {
+	if agent != "claude" {
+		return ""
+	}
+	reg, err := s.loadRegistry()
+	if err != nil || !reg.Managed() {
+		return ""
+	}
+	dir := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, accounts.EnvVar+"="); ok {
+			dir = v
+		}
+	}
+	if acc, ok := reg.FindByDir(dir, s.defaultConfigDir()); ok {
+		return acc.Name
+	}
+	return ""
+}
+
 // saveRegistry grava o cadastro, regera o mapa e avisa a tela.
 func (s *server) saveRegistry(r accounts.Registry) error {
 	if err := s.st.PutKV(accounts.RegistryKey, r); err != nil {
@@ -79,22 +105,34 @@ func (s *server) rewriteAccountMap(r accounts.Registry) {
 	s.writeMap(r, ps)
 }
 
+// projectAccountRefs monta as referências dos projetos com as empresas lidas
+// agora; com erro ao ler as empresas, nenhum projeto tem conta de empresa.
 func (s *server) projectAccountRefs(ps []domain.Project) []accounts.ProjectRef {
-	companyAcc := map[int64]string{}
-	if cs, err := s.st.ListCompanies(); err == nil {
-		for _, c := range cs {
-			if c.ClaudeAccount != "" {
-				companyAcc[c.ID] = c.ClaudeAccount
-			}
+	cs, err := s.st.ListCompanies()
+	if err != nil {
+		cs = nil
+	}
+	return s.projectAccountRefsWith(ps, cs)
+}
+
+// projectAccountRefsWith monta as referências dos projetos a partir das
+// empresas dadas (uma única leitura, passada adiante por quem já leu).
+func (s *server) projectAccountRefsWith(ps []domain.Project, cs []domain.Company) []accounts.ProjectRef {
+	active := s.activeAccountsOf(cs)
+	lists := map[int64][]string{}
+	for _, c := range cs {
+		if len(c.ClaudeAccounts) > 0 {
+			lists[c.ID] = c.ClaudeAccounts
 		}
 	}
 	refs := make([]accounts.ProjectRef, 0, len(ps))
 	for _, p := range ps {
-		acc := ""
+		ref := accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path}
 		if p.CompanyID != nil {
-			acc = companyAcc[*p.CompanyID]
+			ref.CompanyAccount = active[*p.CompanyID]
+			ref.CompanyAccounts = lists[*p.CompanyID]
 		}
-		refs = append(refs, accounts.ProjectRef{ID: p.ID, ParentID: p.ParentID, Path: p.Path, CompanyAccount: acc})
+		refs = append(refs, ref)
 	}
 	return refs
 }
@@ -232,7 +270,8 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range reg.Accounts {
 		out = append(out, accountView{Name: a.Name, ConfigDir: a.ConfigDir, Projects: count[a.Name], Status: s.claudeStatus(a.ConfigDir, fresh)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": out, "projects": reg.Projects, "managed": reg.Managed()})
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": out, "projects": reg.Projects, "managed": reg.Managed(),
+		"active_by_company": s.activeCompanyAccounts()})
 }
 
 // expandDir resolve ~ e exige caminho absoluto.
@@ -397,7 +436,7 @@ func (s *server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if cs, err := s.st.ListCompanies(); err == nil {
 		for _, c := range cs {
-			if c.ClaudeAccount == name {
+			if c.ClaudeAccount == name || slices.Contains(c.ClaudeAccounts, name) {
 				writeError(w, http.StatusConflict, "a conta está ligada à empresa "+c.Name+"; troque a conta dela antes de remover")
 				return
 			}

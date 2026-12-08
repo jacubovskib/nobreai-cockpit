@@ -184,3 +184,58 @@ func TestCompanyPropagatesAcrossFamily(t *testing.T) {
 		t.Fatalf("CreateFamily não propagou empresa A: fam=%+v kids=%+v", fam, famKids)
 	}
 }
+
+func TestCompanyClaudeAccountsOrderedList(t *testing.T) {
+	s := newTestStore(t)
+	c, err := s.CreateCompany(domain.Company{Name: "Duas", ClaudeAccounts: []string{"bravonix", "nobretech"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(c.ClaudeAccounts, []string{"bravonix", "nobretech"}) || c.ClaudeAccount != "bravonix" {
+		t.Fatalf("empresa = %+v", c)
+	}
+	c.ClaudeAccounts = []string{"nobretech", "bravonix"}
+	upd, err := s.UpdateCompany(c)
+	if err != nil || upd.ClaudeAccount != "nobretech" || !slices.Equal(upd.ClaudeAccounts, []string{"nobretech", "bravonix"}) {
+		t.Fatalf("upd = %+v, %v", upd, err)
+	}
+	// Legado: só ClaudeAccount vira lista de um.
+	leg, err := s.CreateCompany(domain.Company{Name: "Legada", ClaudeAccount: "x"})
+	if err != nil || !slices.Equal(leg.ClaudeAccounts, []string{"x"}) || leg.ClaudeAccount != "x" {
+		t.Fatalf("leg = %+v, %v", leg, err)
+	}
+	vazia, _ := s.CreateCompany(domain.Company{Name: "Vazia"})
+	if vazia.ClaudeAccounts == nil || len(vazia.ClaudeAccounts) != 0 || vazia.ClaudeAccount != "" {
+		t.Fatalf("vazia = %+v", vazia)
+	}
+}
+
+func TestCompanyClaudeAccountsMigrationBackfills(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cockpit.db")
+	s33, err := openUpTo(path, 33)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s33.DB.Exec(`INSERT INTO companies(name, color, allowed_providers, claude_account, created_at) VALUES ('Antiga', '', '', 'bravonix', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	s33.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	cs, _ := s.ListCompanies()
+	for _, c := range cs {
+		switch c.Name {
+		case "Antiga":
+			if !slices.Equal(c.ClaudeAccounts, []string{"bravonix"}) {
+				t.Fatalf("Antiga = %+v", c)
+			}
+		case "Pessoal":
+			if len(c.ClaudeAccounts) != 0 {
+				t.Fatalf("Pessoal = %+v", c)
+			}
+		}
+	}
+}

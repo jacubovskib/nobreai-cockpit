@@ -55,13 +55,45 @@ func decodeProviders(raw string) []string {
 	return out
 }
 
+// normalizeAccounts devolve a lista de contas limpa (sem vazios nem repetidas) e a conta principal.
+// Sem lista, a conta legada vira uma lista de um.
+func normalizeAccounts(list []string, legacy string) ([]string, string) {
+	if len(list) == 0 && strings.TrimSpace(legacy) != "" {
+		list = []string{legacy}
+	}
+	seen := make(map[string]bool, len(list))
+	out := make([]string, 0, len(list))
+	for _, a := range list {
+		a = strings.TrimSpace(a)
+		if a == "" || seen[a] {
+			continue
+		}
+		seen[a] = true
+		out = append(out, a)
+	}
+	first := ""
+	if len(out) > 0 {
+		first = out[0]
+	}
+	return out, first
+}
+
+func encodeAccounts(list []string) (string, error) {
+	b, err := json.Marshal(list)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
 func scanCompany(sc interface{ Scan(...any) error }) (domain.Company, error) {
 	var c domain.Company
-	var providersRaw, created string
-	if err := sc.Scan(&c.ID, &c.Name, &c.Color, &providersRaw, &c.ClaudeAccount, &created); err != nil {
+	var providersRaw, accountsRaw, created string
+	if err := sc.Scan(&c.ID, &c.Name, &c.Color, &providersRaw, &c.ClaudeAccount, &accountsRaw, &created); err != nil {
 		return c, err
 	}
 	c.AllowedProviders = decodeProviders(providersRaw)
+	c.ClaudeAccounts, c.ClaudeAccount = normalizeAccounts(decodeProviders(accountsRaw), c.ClaudeAccount)
 	if t, err := time.Parse(time.RFC3339Nano, created); err == nil {
 		c.CreatedAt = t
 	}
@@ -83,7 +115,7 @@ func isUniqueErr(err error) bool {
 
 // ListCompanies lista todas as empresas por id (a inicial Pessoal vem primeiro).
 func (s *Store) ListCompanies() ([]domain.Company, error) {
-	rows, err := s.DB.Query(`SELECT id, name, color, allowed_providers, claude_account, created_at FROM companies ORDER BY id`)
+	rows, err := s.DB.Query(`SELECT id, name, color, allowed_providers, claude_account, claude_accounts, created_at FROM companies ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +133,7 @@ func (s *Store) ListCompanies() ([]domain.Company, error) {
 
 // GetCompany devolve a empresa pelo id.
 func (s *Store) GetCompany(id int64) (domain.Company, error) {
-	c, err := scanCompany(s.DB.QueryRow(`SELECT id, name, color, allowed_providers, claude_account, created_at FROM companies WHERE id=?`, id))
+	c, err := scanCompany(s.DB.QueryRow(`SELECT id, name, color, allowed_providers, claude_account, claude_accounts, created_at FROM companies WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -115,14 +147,18 @@ func (s *Store) CreateCompany(c domain.Company) (domain.Company, error) {
 		return domain.Company{}, ErrCompanyName
 	}
 	c.Color = strings.TrimSpace(c.Color)
-	c.ClaudeAccount = strings.TrimSpace(c.ClaudeAccount)
+	c.ClaudeAccounts, c.ClaudeAccount = normalizeAccounts(c.ClaudeAccounts, c.ClaudeAccount)
 	raw, err := encodeProviders(c.AllowedProviders)
 	if err != nil {
 		return domain.Company{}, err
 	}
+	accRaw, err := encodeAccounts(c.ClaudeAccounts)
+	if err != nil {
+		return domain.Company{}, err
+	}
 	now := fmtTime(time.Now())
-	res, err := s.DB.Exec(`INSERT INTO companies(name, color, allowed_providers, claude_account, created_at) VALUES (?, ?, ?, ?, ?)`,
-		c.Name, c.Color, raw, c.ClaudeAccount, now)
+	res, err := s.DB.Exec(`INSERT INTO companies(name, color, allowed_providers, claude_account, claude_accounts, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		c.Name, c.Color, raw, c.ClaudeAccount, accRaw, now)
 	if err != nil {
 		if isUniqueErr(err) {
 			return domain.Company{}, ErrCompanyExists
@@ -143,13 +179,17 @@ func (s *Store) UpdateCompany(c domain.Company) (domain.Company, error) {
 		return domain.Company{}, ErrCompanyName
 	}
 	c.Color = strings.TrimSpace(c.Color)
-	c.ClaudeAccount = strings.TrimSpace(c.ClaudeAccount)
+	c.ClaudeAccounts, c.ClaudeAccount = normalizeAccounts(c.ClaudeAccounts, c.ClaudeAccount)
 	raw, err := encodeProviders(c.AllowedProviders)
 	if err != nil {
 		return domain.Company{}, err
 	}
-	res, err := s.DB.Exec(`UPDATE companies SET name=?, color=?, allowed_providers=?, claude_account=? WHERE id=?`,
-		c.Name, c.Color, raw, c.ClaudeAccount, c.ID)
+	accRaw, err := encodeAccounts(c.ClaudeAccounts)
+	if err != nil {
+		return domain.Company{}, err
+	}
+	res, err := s.DB.Exec(`UPDATE companies SET name=?, color=?, allowed_providers=?, claude_account=?, claude_accounts=? WHERE id=?`,
+		c.Name, c.Color, raw, c.ClaudeAccount, accRaw, c.ID)
 	if err != nil {
 		if isUniqueErr(err) {
 			return domain.Company{}, ErrCompanyExists

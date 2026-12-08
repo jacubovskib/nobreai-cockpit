@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { createRef } from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { wsUrl } from '../api/terminals'
 import { LazyTerminalView } from './LazyTerminalView'
 import { BASE_FONT, MIN_FONT, TerminalView, fontToFit, xtermFactory, type TerminalHandle, type TermLike, type WsLike } from './TerminalView'
@@ -77,6 +77,19 @@ function setup(props: Partial<React.ComponentProps<typeof TerminalView>> = {}) {
 const text = (b: Uint8Array) => new TextDecoder().decode(b)
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+// O xterm real consulta matchMedia ao abrir e, no resize da janela, também
+// depois do dispose: o xterm 5.5 não tira o listener de resize que o monitor
+// de DPR põe na janela. Com o stub só durante os testes do xtermFactory, um
+// teste seguinte que dispara resize na janela (ordem embaralhada) caía em
+// "matchMedia is not a function" como erro não tratado. O jsdom não tem
+// matchMedia; aqui ele vale para o arquivo inteiro, fora do unstubAllGlobals.
+beforeAll(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    value: () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }),
+  })
+})
 
 const snapshot = (w: FakeWs, t: FakeTerm, data = 'hist') => {
   act(() => w.msg(new TextEncoder().encode(data).buffer))
@@ -662,6 +675,10 @@ describe('TerminalView na grade', () => {
     const socks: FakeWs[] = []
     render(<LazyTerminalView ref={ref} id="t1" grid readonly termFactory={() => new FakeTerm()} wsFactory={(u) => { const w = new FakeWs(u); socks.push(w); return w }} />)
     await screen.findByRole('group', { name: 'Terminal do agente' })
+    // O grupo aparece no commit do Suspense, fora do act; a conexão (e o
+    // reconnect por trás do ref) nasce no efeito, que o React pode rodar
+    // depois. Chamar o reconnect antes disso não faz nada: espera a conexão.
+    await waitFor(() => expect(socks).toHaveLength(1))
     expect(typeof ref.current?.reconnect).toBe('function')
     act(() => ref.current!.reconnect())
     expect(socks).toHaveLength(2)
@@ -869,8 +886,6 @@ describe('TerminalView: fonte acima da base com a medida atrasada', () => {
 describe('xtermFactory', () => {
   beforeEach(() => {
     webgl.mode = 'ok'; webgl.loseContext = null; webgl.disposed = 0
-    // o xterm real consulta matchMedia ao abrir; o jsdom não tem
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }))
   })
   const openReal = (o?: Parameters<typeof xtermFactory>[0]) => {
     const t = xtermFactory(o)

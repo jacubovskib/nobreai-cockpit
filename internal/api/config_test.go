@@ -580,3 +580,24 @@ func TestDeleteProjectPublishesKnowledge(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsAccountSwitchPct(t *testing.T) {
+	if domain.DefaultSettings().AccountSwitchPct != 90 {
+		t.Fatal("padrão deve ser 90")
+	}
+	a := newTestAPI(t)
+	for _, v := range []int{0, 50, 100} {
+		if rec := a.do(t, "PUT", "/api/settings", map[string]any{"account_switch_pct": v}, 0); rec.Code != http.StatusOK {
+			t.Fatalf("pct %d = %d %s", v, rec.Code, rec.Body)
+		}
+		if st, _ := a.st.GetSettings(); st.AccountSwitchPct != v {
+			t.Fatalf("salvo %d, veio %d", v, st.AccountSwitchPct)
+		}
+	}
+	for _, v := range []int{49, 101, -1} {
+		rec := a.do(t, "PUT", "/api/settings", map[string]any{"account_switch_pct": v}, 0)
+		if rec.Code != http.StatusBadRequest || decode[map[string]string](t, rec)["error"] != "account_switch_pct deve ser 0 (desligado) ou de 50 a 100" {
+			t.Fatalf("pct %d = %d %s", v, rec.Code, rec.Body)
+		}
+	}
+}

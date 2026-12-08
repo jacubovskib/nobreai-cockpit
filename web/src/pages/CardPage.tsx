@@ -11,6 +11,7 @@ import { StatusBadge } from '../ui/StatusBadge'
 import { formatTokens } from '../ui/Tokens'
 import { WorktreeTag } from '../ui/WorktreeTag'
 import { COLUMNS, cardMarks, minutesSince, plural } from './boardModel'
+import { AccountSwitchBanner } from './terminals/AccountSwitchBanner'
 import { BlockedBy } from './card/BlockedBy'
 import { CardTerminal } from './card/CardTerminal'
 import { ContinuePanel } from './card/ContinuePanel'
@@ -229,6 +230,7 @@ export function CardPage() {
         )}
 
         <ErrorLine error={approve.error ?? move.error ?? updateField.error} />
+        <AccountSwitchBanner cardKey={c.key} />
       </header>
 
       {/* Barra de ações rápidas do agente (sob demanda) */}

@@ -130,6 +130,9 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 	case st.PlanWarnPct < 1 || st.PlanWarnPct > 100:
 		writeError(w, http.StatusBadRequest, "plan_warn_pct deve ficar entre 1 e 100")
 		return
+	case st.AccountSwitchPct != 0 && (st.AccountSwitchPct < 50 || st.AccountSwitchPct > 100):
+		writeError(w, http.StatusBadRequest, "account_switch_pct deve ser 0 (desligado) ou de 50 a 100")
+		return
 	case st.MemoryBudgetTokens < 0 || st.MemoryBudgetTokens > 2000:
 		writeError(w, http.StatusBadRequest, "limite das memórias deve ficar entre 0 e 2000")
 		return

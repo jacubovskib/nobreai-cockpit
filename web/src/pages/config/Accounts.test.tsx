@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ClaudeAccounts } from './Accounts'
 import type { Project } from '../../api/types'
@@ -101,5 +101,25 @@ describe('ClaudeAccounts', () => {
     expect(screen.getByText(/Vou acrescentar um bloco marcado ao seu \/h\/.zshrc/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar' }))
     await waitFor(() => expect(calls(fn, 'POST', '/api/shell-hook')).toHaveLength(1))
+  })
+
+  it('etiqueta ativa na conta ativa de cada empresa, com o nome da empresa', async () => {
+    mock({ '/api/accounts': { ...managed, active_by_company: { '2': 'empresa', '9': 'empresa' } }, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' } })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const companies = [{ id: 2, name: 'Bravonix', color: '', allowed_providers: [], claude_accounts: ['empresa', 'pessoal'], claude_account: 'empresa', created_at: '' }]
+    render(<QueryClientProvider client={qc}><ClaudeAccounts projects={projects} companies={companies} Term={FakeTerm} /></QueryClientProvider>)
+    const row = (await screen.findByText('logada como eu@empresa.com · Org · max')).closest('tr') as HTMLElement
+    expect(within(row).getByText('ativa')).toBeInTheDocument()
+    // Empresa fora da lista (id 9) não quebra nem aparece.
+    expect(within(row).getByText('Bravonix')).toBeInTheDocument()
+    const other = screen.getByText('logada como eu@x.com · Org · max').closest('tr') as HTMLElement
+    expect(within(other).queryByText('ativa')).toBeNull()
+  })
+
+  it('sem active_by_company: nenhuma etiqueta', async () => {
+    mock({ '/api/accounts': managed, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' } })
+    show()
+    await screen.findByText('logada como eu@empresa.com · Org · max')
+    expect(screen.queryByText('ativa')).toBeNull()
   })
 })

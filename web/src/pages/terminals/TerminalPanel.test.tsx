@@ -67,6 +67,19 @@ describe('TerminalPanel', () => {
     expect(d).toHaveTextContent('ao vivo')
   })
 
+  it('mostra a conta do Claude no cabeçalho; sem conta, nada', () => {
+    const a = setup({ t: term({ account: 'nobretech' }) })
+    expect(screen.getByRole('dialog')).toHaveTextContent('Conta: nobretech')
+    a.unmount()
+    setup()
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Conta:')
+  })
+  it('lado a lado: o terminal da direita também mostra a conta', () => {
+    setup({ tabs: [tab(term()), tab(term({ id: 't2', card_key: 'NAC-8', account: 'bravonix' }))] })
+    fireEvent.click(screen.getByRole('button', { name: 'Lado a lado' }))
+    expect(within(screen.getByTestId('pane-secondary')).getByText('Conta: bravonix')).toBeInTheDocument()
+    expect(within(screen.getByTestId('pane-primary')).queryByText(/Conta:/)).toBeNull()
+  })
   it('terminal da plataforma: fitOnOpen e restoreOnClose, sem readonly', () => {
     setup()
     expect(last?.fitOnOpen).toBe(true)

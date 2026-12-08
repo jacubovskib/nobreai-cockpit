@@ -176,6 +176,21 @@ func (s *Store) SessionByProviderPID(agent, providerID string, pid int) (*domain
 	return &x, nil
 }
 
+// LiveSessionByProvider devolve a sessão viva mais recente do agente com esse
+// provider_session_id; nil se não houver.
+func (s *Store) LiveSessionByProvider(agent, providerID string) (*domain.Session, error) {
+	x, err := scanSession(s.DB.QueryRow(`SELECT `+sessionCols+` FROM sessions
+		WHERE provider_session_id=? AND agent=? AND `+liveCond+`
+		ORDER BY julianday(last_event_at) DESC, julianday(started_at) DESC, id DESC LIMIT 1`, providerID, agent))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &x, nil
+}
+
 // TouchSession atualiza last_event_at.
 func (s *Store) TouchSession(id string, at time.Time) error {
 	res, err := s.DB.Exec(`UPDATE sessions SET last_event_at=? WHERE id=?`, fmtTime(at), id)
@@ -193,6 +208,17 @@ func (s *Store) TurnStart(sessionID string, at time.Time) error {
 		return err
 	}
 	return requireAffected(res)
+}
+
+// TurnOpen diz se a sessão está com um turno do agente aberto (o prompt saiu
+// e o fim de turno ainda não chegou). ErrNotFound se a sessão não existe.
+func (s *Store) TurnOpen(sessionID string) (bool, error) {
+	var open bool
+	err := s.DB.QueryRow(`SELECT turn_started_at IS NOT NULL FROM sessions WHERE id=?`, sessionID).Scan(&open)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return open, err
 }
 
 // CloseOpenTurn fecha o turno aberto da sessão em at: soma ao active_s os

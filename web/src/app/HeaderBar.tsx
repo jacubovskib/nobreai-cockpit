@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { get, patch, post } from '../api/client'
-import { useContextLive, useOverview, useSettings } from '../api/queries'
-import type { AgentSpend, Alert, InstallReport } from '../api/types'
+import { useAccountSwitches, useContextLive, useOverview, useSettings } from '../api/queries'
+import type { AccountSwitch, AgentSpend, Alert, InstallReport } from '../api/types'
 import { ErrorLine } from '../pages/card/shared'
+import { AccountSwitchActions } from '../pages/terminals/AccountSwitchBanner'
 import { SessionContext } from '../pages/context/ContextMeter'
 import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
@@ -33,10 +34,18 @@ const LOST_SESSIONS = 'Sessões abertas enquanto os hooks estavam fora não são
 // O relatório lista os eventos de hook que mudaram, mais "skill" e "statusLine".
 const hooksChanged = (r: InstallReport) => r.changed.some((c) => c !== 'skill' && c !== 'statusLine')
 
-// planAlertExpired: alerta de limite do plano cuja janela já reiniciou no
-// relógio do cliente (o daemon só o tira na próxima leitura da overview).
+// planAlertExpired: alerta de limite do plano (ou de conta esgotada com a troca
+// desligada) cuja janela já reiniciou no relógio do cliente (o daemon só o
+// tira na próxima leitura da overview).
 export const planAlertExpired = (a: Alert, now: number) =>
-  a.kind === 'plan_limit' && !!a.resets_at && new Date(a.resets_at).getTime() <= now
+  (a.kind === 'plan_limit' || a.kind === 'account_switch_off') && !!a.resets_at && new Date(a.resets_at).getTime() <= now
+
+// O alerta account_switch_off é só texto: "Configuração" vira link para /config.
+function withConfigLink(text: string, to: string, onNavigate: () => void) {
+  const i = text.lastIndexOf('Configuração')
+  if (i < 0) return text
+  return <>{text.slice(0, i)}<Link to={to} onClick={onNavigate}>Configuração</Link>{text.slice(i + 'Configuração'.length)}</>
+}
 
 function IntegrationActions({ alert, onInstalled, onNavigate }: { alert: Alert; onInstalled: (r: InstallReport) => void; onNavigate: () => void }) {
   const qc = useQueryClient()
@@ -86,6 +95,19 @@ function IntegrationActions({ alert, onInstalled, onNavigate }: { alert: Alert; 
   )
 }
 
+// O alerta account_switch só traz o card: a troca dele sai da lista de trocas,
+// entre as que geram alerta (pendente, segurada, recusada), a mais recente.
+// Uma troca mais nova de outra sessão, já concluída, não a esconde. Ao seguir
+// para o terminal novo (Reabrir, Tentar de novo do sistema), o popover fecha.
+function SwitchAlertActions({ cardKey, onNavigate }: { cardKey: string; onNavigate: () => void }) {
+  const q = useAccountSwitches()
+  const list = Array.isArray(q.data) ? q.data : []
+  const s = list
+    .filter((x) => x.card_key === cardKey && (x.state === 'pending' || x.state === 'held' || x.state === 'refused'))
+    .reduce<AccountSwitch | undefined>((a, x) => (!a || Date.parse(x.created_at) >= Date.parse(a.created_at) ? x : a), undefined)
+  return s ? <AccountSwitchActions s={s} btnStyle={btn} onNavigate={onNavigate} /> : null
+}
+
 function AlertRow({
   alert, onPause, pausing, onInstalled, onNavigate,
 }: {
@@ -104,10 +126,15 @@ function AlertRow({
         <path d="M12 3 2 21h20z" /><path d="M12 10v5M12 18v.5" />
       </svg>
       <div style={{ flex: '1 1 240px', minWidth: 0, fontSize: 13 }}>
-        <strong style={{ fontWeight: 500 }}>{alert.kind === 'integration' ? withCommands(alert.text) : alert.text}</strong>
+        <strong style={{ fontWeight: 500 }}>
+          {alert.kind === 'integration'
+            ? withCommands(alert.text)
+            : alert.kind === 'account_switch_off' ? withConfigLink(alert.text, withP('/config'), onNavigate) : alert.text}
+        </strong>
       </div>
       {alert.kind === 'integration' && alert.integration && <IntegrationActions alert={alert} onInstalled={onInstalled} onNavigate={onNavigate} />}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {alert.kind === 'account_switch' && alert.card_key && <SwitchAlertActions cardKey={alert.card_key} onNavigate={onNavigate} />}
         {alert.kind === 'stale' && alert.card_key && (
           <button type="button" style={btn} disabled={pausing} onClick={() => onPause(alert.card_key)}>Mover para Pausado</button>
         )}

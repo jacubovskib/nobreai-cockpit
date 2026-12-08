@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ControlRoom } from './ControlRoom'
 import { HeaderBar } from '../app/HeaderBar'
@@ -57,6 +57,158 @@ describe('ControlRoom', () => {
     expect(screen.getByRole('button', { name: 'Mover para Pausado' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Mover para Pausado' }))
     await waitFor(() => expect(calls(fn, 'PATCH', '/api/cards/NAC-38')).toEqual([{ column: 'pausado' }]))
+  })
+
+  it('mostra o alerta account_switch com o texto do servidor e Abrir card', async () => {
+    const text = 'Conta bravonix em 91% do limite de 5h. Ao fim do turno, NAC-162 reabre na conta nobretech.'
+    mock({ '/api/overview': { ...overview, alerts: [{ kind: 'account_switch', card_key: 'NAC-162', agent: 'claude', account: 'bravonix', text }] }, '/api/settings': { currency: 'USD', brl_rate: 0 } })
+    wrap(<><HeaderBar /><ControlRoom /></>)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
+    expect(await screen.findByText(text)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Abrir card' })).toHaveAttribute('href', '/cards/NAC-162')
+  })
+
+  it('mostra o alerta account_switch_off só com texto e o link para Configuração', async () => {
+    const text = 'Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração.'
+    mock({
+      '/api/overview': { ...overview, alerts: [{ kind: 'account_switch_off', card_key: '', agent: 'claude', account: 'bravonix', text, resets_at: '2999-01-01T00:00:00Z' }] },
+      '/api/settings': { currency: 'USD', brl_rate: 0 },
+    })
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
+    const row = (await screen.findByRole('link', { name: 'Configuração' })).closest('div')!
+    expect(row).toHaveTextContent(text)
+    expect(screen.getByRole('link', { name: 'Configuração' })).toHaveAttribute('href', '/config')
+    expect(within(row.parentElement!).queryByRole('button')).toBeNull()
+  })
+
+  it('esconde o alerta account_switch_off quando o reset já passou no relógio do cliente', async () => {
+    const text = 'Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração.'
+    mock({
+      '/api/overview': { ...overview, alerts: [...overview.alerts, { kind: 'account_switch_off', card_key: '', agent: 'claude', account: 'bravonix', text, resets_at: '2000-01-01T00:00:00Z' }] },
+      '/api/settings': { currency: 'USD', brl_rate: 0 },
+    })
+    wrap(<HeaderBar />)
+    fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
+    expect(await screen.findByText(/NAC-38 está em/)).toBeInTheDocument()
+    expect(screen.queryByText(/esgotada/)).toBeNull()
+  })
+
+  describe('alerta account_switch: ações pela troca do card', () => {
+    const sw = (o: object = {}) => ({
+      session_id: 's1', card_key: 'NAC-162', from: 'bravonix', to: 'nobretech', window: 'five_hour', pct: 91, platform: true,
+      state: 'pending', forced: false, old_terminal_id: 't1', new_terminal_id: '', error: '', created_at: '2026-12-07T10:00:00Z', ...o,
+    })
+    const alert = (text: string) => ({ ...overview, alerts: [{ kind: 'account_switch', card_key: 'NAC-162', agent: 'claude', account: 'bravonix', text }] })
+    const Where = () => <output data-testid="where">{useLocation().pathname + useLocation().search}</output>
+    const open = async () => {
+      wrap(<><HeaderBar /><Where /></>)
+      fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
+    }
+
+    it('plataforma: Cancelar troca', async () => {
+      const fn = mock({
+        '/api/overview': alert('Conta bravonix em 91% do limite de 5h: NAC-162 reabre na conta nobretech ao fim do turno.'),
+        '/api/settings': { currency: 'USD', brl_rate: 0 },
+        // Troca mais nova de outra sessão do mesmo card, já concluída: não esconde a pendente.
+        '/api/account-switches': [sw(), sw({ session_id: 's0', state: 'done', created_at: '2026-12-07T11:00:00Z' })],
+        'POST /api/account-switches/s1/cancel': {},
+      })
+      await open()
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancelar troca' }))
+      await waitFor(() => expect(calls(fn, 'POST', '/api/account-switches/s1/cancel')).toHaveLength(1))
+      expect(screen.queryByRole('button', { name: 'Reabrir na plataforma' })).toBeNull()
+    })
+
+    it('sistema: Reabrir na plataforma e segue para o terminal novo', async () => {
+      const fn = mock({
+        '/api/overview': alert('Conta bravonix em 91% do limite de 5h: reabra NAC-162 na plataforma para seguir na conta nobretech.'),
+        '/api/settings': { currency: 'USD', brl_rate: 0 },
+        '/api/account-switches': [sw({ platform: false, state: 'held' })],
+        'POST /api/account-switches/s1/reopen': { terminal_id: 'tn' },
+      })
+      await open()
+      fireEvent.click(await screen.findByRole('button', { name: 'Reabrir na plataforma' }))
+      await waitFor(() => expect(calls(fn, 'POST', '/api/account-switches/s1/reopen')).toHaveLength(1))
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/terminals?id=tn'))
+      expect(screen.queryByRole('button', { name: 'Cancelar troca' })).toBeNull()
+      // ao navegar, o popover do alerta fecha
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Reabrir na plataforma' })).toBeNull())
+      expect(screen.queryByRole('link', { name: 'Abrir card' })).toBeNull()
+    })
+
+    it('recusada do sistema: Tentar de novo segue para o terminal novo e fecha o popover', async () => {
+      const fn = mock({
+        '/api/overview': alert('Troca de conta de NAC-162 recusada: sem terminal livre'),
+        '/api/settings': { currency: 'USD', brl_rate: 0 },
+        '/api/account-switches': [sw({ platform: false, state: 'refused', error: 'sem terminal livre', old_terminal_id: '' })],
+        'POST /api/account-switches/s1/retry': { terminal_id: 'tn' },
+      })
+      await open()
+      fireEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }))
+      await waitFor(() => expect(calls(fn, 'POST', '/api/account-switches/s1/retry')).toHaveLength(1))
+      await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/terminals?id=tn'))
+      await waitFor(() => expect(screen.queryByRole('link', { name: 'Abrir card' })).toBeNull())
+    })
+
+    it('recusada da plataforma: Tentar de novo (204) não navega e o popover segue aberto', async () => {
+      const fn = vi.fn(async (url: string, init?: { method?: string }) => {
+        const m = init?.method ?? 'GET'
+        if (url === '/api/overview') return new Response(JSON.stringify(alert('Troca de conta de NAC-162 recusada: sem terminal livre')), { status: 200 })
+        if (url === '/api/settings') return new Response(JSON.stringify({ currency: 'USD', brl_rate: 0 }), { status: 200 })
+        if (url === '/api/account-switches') return new Response(JSON.stringify([sw({ state: 'refused', error: 'sem terminal livre', old_terminal_id: '' })]), { status: 200 })
+        if (m === 'POST' && url === '/api/account-switches/s1/retry') return new Response(null, { status: 204 })
+        return new Response('{}', { status: 404 })
+      })
+      vi.stubGlobal('fetch', fn)
+      await open()
+      fireEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }))
+      await waitFor(() => expect(fn.mock.calls.filter(([u, i]) => u === '/api/account-switches/s1/retry' && i?.method === 'POST')).toHaveLength(1))
+      await new Promise((r) => setTimeout(r, 30))
+      expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/)
+      expect(screen.getByRole('link', { name: 'Abrir card' })).toBeInTheDocument()
+    })
+
+    it('cancelada da plataforma (dispensada): nenhum botão de troca no alerta', async () => {
+      mock({
+        '/api/overview': alert('Conta bravonix em 91% do limite de 5h: NAC-162 reabre na conta nobretech ao fim do turno.'),
+        '/api/settings': { currency: 'USD', brl_rate: 0 },
+        '/api/account-switches': [sw({ state: 'cancelled', error: 'sem terminal livre', old_terminal_id: '' })],
+      })
+      await open()
+      expect(await screen.findByRole('link', { name: 'Abrir card' })).toBeInTheDocument()
+      await new Promise((r) => setTimeout(r, 20))
+      for (const name of ['Cancelar troca', 'Reabrir na plataforma', 'Tentar de novo', 'Dispensar']) expect(screen.queryByRole('button', { name })).toBeNull()
+    })
+
+    it('recusada: Tentar de novo e Dispensar; o 409 aparece em texto', async () => {
+      const fn = mock({
+        '/api/overview': alert('Troca de conta de NAC-162 recusada: sem terminal livre'),
+        '/api/settings': { currency: 'USD', brl_rate: 0 },
+        '/api/account-switches': [sw({ state: 'refused', error: 'sem terminal livre', old_terminal_id: '' })],
+        'POST /api/account-switches/s1/retry': { status: 409, body: { error: 'a troca já começou' } },
+        'POST /api/account-switches/s1/dismiss': {},
+      })
+      await open()
+      fireEvent.click(await screen.findByRole('button', { name: 'Tentar de novo' }))
+      await waitFor(() => expect(calls(fn, 'POST', '/api/account-switches/s1/retry')).toHaveLength(1))
+      expect(await screen.findByText('a troca já começou')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Dispensar' }))
+      await waitFor(() => expect(calls(fn, 'POST', '/api/account-switches/s1/dismiss')).toHaveLength(1))
+      expect(screen.queryByRole('button', { name: 'Cancelar troca' })).toBeNull()
+    })
+
+    it('sem a troca na lista: nenhum botão de troca', async () => {
+      mock({
+        '/api/overview': alert('Troca de conta de NAC-162 recusada: sem terminal livre'),
+        '/api/settings': { currency: 'USD', brl_rate: 0 },
+        '/api/account-switches': [sw({ card_key: 'NAC-9', state: 'refused' })],
+      })
+      await open()
+      expect(await screen.findByRole('link', { name: 'Abrir card' })).toBeInTheDocument()
+      await new Promise((r) => setTimeout(r, 20))
+      for (const name of ['Cancelar troca', 'Reabrir na plataforma', 'Tentar de novo', 'Dispensar']) expect(screen.queryByRole('button', { name })).toBeNull()
+    })
   })
 
   it('não exibe sessões sem card no Overview mesmo quando a API retorna no_card', async () => {

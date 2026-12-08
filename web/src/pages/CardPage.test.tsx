@@ -53,7 +53,7 @@ function wrap(ui: React.ReactNode, path = '/cards/NAC-42') {
     </QueryClientProvider>,
   )
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 
 describe('CardPage', () => {
   it('mostra a chave do time e a local', async () => {
@@ -243,7 +243,7 @@ describe('ContinuePanel', () => {
     await screen.findByRole('option', { name: 'Retomar card (padrão)' })
     fireEvent.click(screen.getByRole('button', { name: 'Iniciar Claude Code neste card' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('NAC-42 já tem uma sessão viva.')
-    expect(bodies(fn, 'POST', '/api/cards/NAC-42/continue')).toEqual([{ agent: 'claude', mode: 'platform', prompt_slug: 'retomar' }])
+    expect(bodies(fn, 'POST', '/api/cards/NAC-42/continue')).toEqual([{ agent: 'claude', mode: 'terminal', prompt_slug: 'retomar' }])
   })
 
   it('oferece Forçar mesmo assim após o 409 de sessão viva', async () => {
@@ -256,10 +256,31 @@ describe('ContinuePanel', () => {
     expect(bodies(fn, 'POST', '/api/cards/NAC-42/continue')[1]).toMatchObject({ force: true })
   })
 
-  it('mostra o modo padrão da Configuração na opção Padrão da plataforma', async () => {
-    mock({ ...base, '/api/settings': { currency: 'USD', brl_rate: 0, launch_mode: 'background' } })
+  it('Abrir em tem as opções do terminal, sem Padrão da plataforma', async () => {
+    mock({ ...base })
     wrap(<ContinuePanel cardKey="NAC-42" enabled />)
-    expect(await screen.findByRole('option', { name: 'Padrão da plataforma (Segundo plano, com saída na interface)' })).toBeInTheDocument()
+    const sel = await screen.findByLabelText('Abrir em')
+    expect(within(sel).getAllByRole('option').map((o) => o.textContent)).toEqual(['Terminal da plataforma', 'Terminal do sistema (nova janela)', 'Sessão tmux (em breve)'])
+    expect(within(sel).getByRole('option', { name: 'Sessão tmux (em breve)' })).toBeDisabled()
+    expect(screen.queryByRole('option', { name: /Padrão da plataforma/ })).not.toBeInTheDocument()
+  })
+
+  it('começa pelo modo padrão da Configuração e lembra a escolha ao remontar', async () => {
+    const fn = mock({ ...base, '/api/settings': { currency: 'USD', brl_rate: 0, launch_mode: 'background' }, 'POST /api/cards/NAC-42/continue': { ok: true } })
+    const { unmount } = wrap(<ContinuePanel cardKey="NAC-42" enabled />)
+    await waitFor(() => expect(screen.getByLabelText('Abrir em')).toHaveValue('background'))
+    fireEvent.change(screen.getByLabelText('Abrir em'), { target: { value: 'terminal' } })
+    unmount()
+    const second = wrap(<ContinuePanel cardKey="NAC-42" enabled />)
+    await waitFor(() => expect(screen.getByLabelText('Abrir em')).toHaveValue('terminal'))
+    await screen.findByRole('option', { name: 'Retomar card (padrão)' })
+    fireEvent.change(screen.getByLabelText('Abrir em'), { target: { value: 'background' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Iniciar Claude Code neste card' }))
+    await waitFor(() => expect(bodies(fn, 'POST', '/api/cards/NAC-42/continue')).toHaveLength(1))
+    expect(bodies(fn, 'POST', '/api/cards/NAC-42/continue')[0]).toMatchObject({ mode: 'background' })
+    second.unmount()
+    wrap(<ContinuePanel cardKey="NAC-42" enabled />)
+    await waitFor(() => expect(screen.getByLabelText('Abrir em')).toHaveValue('background'))
   })
 
   it('permite escolher nenhum prompt', async () => {
@@ -350,7 +371,7 @@ describe('CardPage contexto', () => {
     // where_stopped_at é nulo no fixture: o registro está velho e o texto é exigido.
     fireEvent.click(sec.querySelector('button')!)
     await screen.findByText('Terminal novo aberto.')
-    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{ where_stopped: 'Falta store.Delete' }])
+    expect(bodies(fn, 'POST', '/api/sessions/s1/restart-clean')).toEqual([{ where_stopped: 'Falta store.Delete', mode: 'terminal' }])
   })
 
   it('sem sessão viva do card, não há seção Contexto', async () => {

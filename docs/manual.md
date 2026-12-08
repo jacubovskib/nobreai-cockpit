@@ -12,6 +12,7 @@ no [README](../README.md).
 - [Usando no dia a dia](#usando-no-dia-a-dia)
 - [Monorepo e sub-projetos](#monorepo-e-sub-projetos)
 - [Contas do Claude por projeto](#contas-do-claude-por-projeto)
+  - [Várias contas por empresa e troca no limite](#várias-contas-por-empresa-e-troca-no-limite)
 - [Second Brain (Confluence)](#second-brain-confluence)
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
 - [Atualizar](#atualizar)
@@ -422,6 +423,25 @@ eval "$(nobre shell-init zsh)"
 Em terminais abertos depois disso, entrar numa pasta do mapa troca a conta, e sair dela volta à padrão. Um `CLAUDE_CONFIG_DIR` que você exportou à mão não é apagado ao sair.
 
 **O que segue a conta do projeto:** o Novo terminal, o Continuar (no Cockpit ou no Terminal) e o `nobre run` usam o mapa. A conta do mapa vence um `CLAUDE_CONFIG_DIR` repassado pelo `nobre run`. Fora do mapa, nada muda. O mapa é lido a cada terminal aberto, então não é preciso reiniciar o `nobred` depois de editar.
+
+### Várias contas por empresa e troca no limite
+
+Quando a empresa tem mais de uma conta do Claude (por exemplo, a principal e uma reserva), o Cockpit pode trocar de conta sozinho quando a principal chega perto do limite.
+
+- **Lista ordenada na empresa.** Em Configuração › Empresas, cada empresa tem a lista de contas do Claude em ordem: a primeira é a principal e as seguintes são as reservas.
+- **Limite de troca.** Em Configuração › Pronto para handoff, "Trocar de conta do Claude ao chegar em N%". O padrão é 90%, e 0 desliga a troca. Vale para a janela de 5 h e para a semanal.
+- **Troca desligada.** Com o limite em 0, as sessões ficam na conta principal, e as trocas que ainda esperavam deixam de valer, sem fechar terminal nenhum. Em Configuração › Empresas e em Limites do plano aparece "Troca automática desligada (limite 0 em Configuração)" para empresas com mais de uma conta. Quando uma conta dessas empresas chega a 100%, o alerta do topo avisa que ela esgotou e que a troca está desligada.
+- **Aviso com Cancelar.** Ao chegar no limite, o card e o terminal mostram uma faixa: "Conta X em N% do limite de 5h. Ao fim do turno, o card reabre na conta Y." Dá para apertar **Cancelar troca** enquanto o aviso estiver na tela. Se a conta esgotar de vez, a faixa avisa que está reabrindo e não há o que cancelar.
+- **Fim de turno.** A troca espera o agente terminar o turno e registrar o "Onde parei". Nada é cortado no meio.
+- **Reabertura no mesmo card.** O Cockpit reabre o mesmo card na conta reserva, com o pacote de retomada, e a grade de Terminais passa a mostrar o terminal novo no lugar do antigo.
+- **Volta à principal.** Quando a janela da conta principal zera, os próximos terminais voltam a abrir nela.
+- **Projeto com ligação própria fica fixo.** Um projeto ligado a uma conta específica (pela tela ou pelo `contas.map`) não troca: só segue a conta dele.
+- **Terminal do sistema.** Uma sessão aberta no terminal do sistema (fora da plataforma) só recebe o aviso, com o botão **Reabrir na plataforma**: ele abre o card na conta reserva num terminal da plataforma. O Cockpit não fecha nem reabre janelas do seu sistema.
+- **Troca recusada.** Se a troca falha antes de mexer em algo (por exemplo, sem outra conta logada), a sessão segue como estava e a faixa diz "Troca de conta recusada: <motivo>", com **Tentar de novo** e **Dispensar**. No terminal da plataforma, **Tentar de novo** troca já se o agente está parado; com um turno em andamento, a troca volta a esperar o fim do turno, como no primeiro aviso. **Dispensar** esconde o aviso pelo resto da janela da conta: se ela chegar a 100%, a troca é forçada uma vez; quando a janela zera, um novo aviso volta a valer. **Cancelar troca** também vale só pela janela: quando a janela que disparou o aviso zera, a troca recusada ou cancelada some, mesmo que a primeira leitura da janela nova já venha acima do limite. Sem leitura da conta, a troca recusada ou cancelada não some antes disso: ela espera uma leitura abaixo do limite ou o reinício da janela. Se a conta de origem sai do cadastro ou da lista de contas da empresa, a troca que ainda não rodou some. O alerta do topo mostra o mesmo motivo e os mesmos botões, e também **Cancelar troca** (terminal da plataforma) ou **Reabrir na plataforma** (terminal do sistema) enquanto a troca espera. Se uma ação não puder ser feita, o motivo aparece ao lado dos botões.
+- **Esc fecha o turno.** No terminal da plataforma, apertar só Esc numa sessão do Claude com card e turno aberto interrompe o agente, e o Cockpit fecha o turno, porque o Claude não avisa o fim do turno nesse caso. Setas, Alt+tecla e texto colado não contam.
+- **Conta à vista.** O cabeçalho do terminal (na grade, no painel e no modo foco) mostra `Conta: <nome>` com a conta do Claude em que ele abriu. Terminais abertos antes de o `nobred` reiniciar ficam sem essa linha. Em Configuração › Empresas e › Contas do Claude, a conta em uso de cada empresa leva a etiqueta **ativa**, e em Limites do plano a conta leva **ativa em <empresas>**.
+
+**Onde abrir o Continuar.** No card, o Continuar pergunta "Abrir em": **Terminal da plataforma** ou **Terminal do sistema**. A escolha fica lembrada no navegador e vale mais que o padrão da Configuração.
 
 ## Second Brain (Confluence)
 

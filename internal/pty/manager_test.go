@@ -4,6 +4,7 @@ package pty
 
 import (
 	"bytes"
+	"encoding/json"
 	"runtime"
 	"strings"
 	"sync"
@@ -397,6 +398,44 @@ func TestStartUsesGivenTitle(t *testing.T) {
 	}
 }
 
+func TestStartKeepsAccount(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	spec := sh("sleep 30")
+	spec.Account = "nobretech"
+	tm, err := m.Start(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tm.Info().Account; got != "nobretech" {
+		t.Fatalf("conta = %q", got)
+	}
+	b, _ := json.Marshal(tm.Info())
+	if !strings.Contains(string(b), `"account":"nobretech"`) {
+		t.Fatalf("json sem a conta: %s", b)
+	}
+	m.Kill(tm.Info().ID)
+	waitDone(t, tm)
+	if got := tm.Info().Account; got != "nobretech" {
+		t.Fatalf("conta depois do fim = %q", got)
+	}
+}
+
+// Terminal sem conta (agente que não é o Claude, daemon antigo) não tem o
+// campo no json.
+func TestInfoWithoutAccountOmitsField(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	tm, err := m.Start(sh("exit 0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(tm.Info())
+	if strings.Contains(string(b), `"account"`) {
+		t.Fatalf("json com conta vazia: %s", b)
+	}
+}
+
 func TestStartDefaultTitleWhenEmpty(t *testing.T) {
 	m := NewManager(Options{})
 	defer m.Close()
@@ -457,5 +496,31 @@ func TestRemoveUnknown(t *testing.T) {
 	m := NewManager(Options{})
 	if err := m.Remove("x"); err != ErrNotFound {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestInputHookChamadoEmWrite(t *testing.T) {
+	m := NewManager(Options{})
+	defer m.Close()
+	type call struct {
+		id string
+		p  string
+	}
+	ch := make(chan call, 4)
+	m.SetInputHook(func(id string, p []byte) { ch <- call{id, string(p)} })
+	tm, err := m.Start(StartSpec{Argv: []string{"cat"}, Origin: "plataforma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tm.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-ch:
+		if c.id != tm.Info().ID || c.p != "\x1b" {
+			t.Fatalf("chamada: %+v", c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gancho não chamado")
 	}
 }

@@ -19,6 +19,9 @@ export interface TerminalInfo {
   clients: number
   // end_reason: 'agent' | 'killed' | 'daemon' depois do fim.
   end_reason?: string
+  // account: conta do Claude com que o terminal abriu (ausente fora do Claude
+  // ou em terminal de antes do daemon reiniciar).
+  account?: string
 }
 
 export const isLive = (t: TerminalInfo) => !t.ended_at

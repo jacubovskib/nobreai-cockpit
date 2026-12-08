@@ -235,7 +235,15 @@ func (s *server) cardProjectPath(keys ...string) string {
 
 // startTerminal inicia o terminal no Manager e publica "terminals" ao criar e
 // ao encerrar. Quem inicia terminais (API, Continuar em segundo plano) usa-o.
+// A conta do terminal sai do ambiente final (accountForEnv).
 func (s *server) startTerminal(spec pty.StartSpec) (*pty.Terminal, error) {
+	if spec.Account == "" {
+		env := spec.Env
+		if env == nil { // o Manager usa o ambiente do daemon
+			env = os.Environ()
+		}
+		spec.Account = s.accountForEnv(spec.Agent, env)
+	}
 	tm, err := s.deps.Terminals.Start(spec)
 	if err != nil {
 		return nil, err

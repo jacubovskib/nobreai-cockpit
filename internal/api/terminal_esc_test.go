@@ -1,0 +1,101 @@
+package api
+
+import (
+	"testing"
+	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/pty"
+)
+
+// escEnv: sessão s1 com PID de um terminal real (cat) da plataforma.
+func escEnv(t *testing.T, agent string, withCard, openTurn bool) (*switchEnv, *pty.Terminal) {
+	t.Helper()
+	e := newSwitchEnv(t, false, withCard)
+	mgr := pty.NewManager(pty.Options{})
+	t.Cleanup(mgr.Close)
+	term, err := mgr.Start(pty.StartSpec{Argv: []string{"cat"}, Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s.deps.Terminals = mgr
+	mgr.SetInputHook(e.s.terminalInputHook)
+	sess, _ := e.st.GetSession("s1")
+	sess.PID = term.Info().PID
+	sess.Agent = agent
+	sess.ID = "s2"
+	sess.ProviderSessionID = "outra"
+	if err := e.st.StartSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	if openTurn {
+		if err := e.st.TurnStart("s2", e.now.Add(-30*time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return e, term
+}
+
+func (e *switchEnv) interrupted(t *testing.T) bool {
+	t.Helper()
+	evs, err := e.st.SessionEvents([]string{"s2"}, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range evs {
+		if ev.Kind == domain.EvTurnInterrupted {
+			return true
+		}
+	}
+	return false
+}
+
+func TestEscFechaOTurnoEGravaEvento(t *testing.T) {
+	e, term := escEnv(t, "claude", true, true)
+	if err := term.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.escWG.Wait()
+	if open, _ := e.st.TurnOpen("s2"); open {
+		t.Fatal("turno seguiu aberto")
+	}
+	if !e.interrupted(t) {
+		t.Fatal("sem evento turn_interrupted")
+	}
+}
+
+func TestEscNaoFechaComOutrasEntradas(t *testing.T) {
+	for name, in := range map[string]string{"seta": "\x1b[A", "alt-x": "\x1bx", "colado": "texto colado\x1b", "vazio": ""} {
+		t.Run(name, func(t *testing.T) {
+			e, term := escEnv(t, "claude", true, true)
+			if err := term.Write([]byte(in)); err != nil {
+				t.Fatal(err)
+			}
+			e.s.escWG.Wait()
+			if open, _ := e.st.TurnOpen("s2"); !open || e.interrupted(t) {
+				t.Fatal("o turno não devia fechar")
+			}
+		})
+	}
+}
+
+func TestEscNaoMudaNadaSemCardSemTurnoOuAgy(t *testing.T) {
+	cases := map[string][3]any{
+		"sem card":  {"claude", false, true},
+		"sem turno": {"claude", true, false},
+		"agy":       {"agy", true, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e, term := escEnv(t, c[0].(string), c[1].(bool), c[2].(bool))
+			if err := term.Write([]byte{0x1b}); err != nil {
+				t.Fatal(err)
+			}
+			e.s.escWG.Wait()
+			open, _ := e.st.TurnOpen("s2")
+			if open != c[2].(bool) || e.interrupted(t) {
+				t.Fatalf("estado mudou: open=%v", open)
+			}
+		})
+	}
+}
