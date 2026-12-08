@@ -239,3 +239,40 @@ func TestCompanyClaudeAccountsMigrationBackfills(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyClaudeAssignmentsTudoOuNada(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "cockpit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := s.CreateCompany(domain.Company{Name: "Um", ClaudeAccounts: []string{"a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutKV("chave", "antes"); err != nil {
+		t.Fatal(err)
+	}
+	err = s.ApplyClaudeAssignments(map[int64][]string{c.ID: {"b", "a"}, 9999: {"b"}}, "chave", "depois")
+	if err == nil {
+		t.Fatal("esperava erro com empresa inexistente")
+	}
+	got, _ := s.GetCompany(c.ID)
+	if !slices.Equal(got.ClaudeAccounts, []string{"a"}) || got.ClaudeAccount != "a" {
+		t.Fatalf("empresa mudou: %+v", got)
+	}
+	var kv string
+	s.GetKV("chave", &kv)
+	if kv != "antes" {
+		t.Fatalf("KV mudou: %q", kv)
+	}
+	// Caminho feliz: grava listas, principal e KV; lista vazia zera a principal.
+	if err := s.ApplyClaudeAssignments(map[int64][]string{c.ID: {}}, "chave", "depois"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.GetCompany(c.ID)
+	s.GetKV("chave", &kv)
+	if len(got.ClaudeAccounts) != 0 || got.ClaudeAccount != "" || kv != "depois" {
+		t.Fatalf("ok: %+v %q", got, kv)
+	}
+}

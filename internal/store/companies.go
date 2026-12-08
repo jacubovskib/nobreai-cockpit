@@ -270,3 +270,37 @@ func (s *Store) CompanyProjectIDs(companyID *int64) ([]int64, error) {
 	}
 	return out, rows.Err()
 }
+
+// ApplyClaudeAssignments grava, numa transação, a lista de contas do Claude de
+// cada empresa do mapa (e a principal, a primeira da lista ou "") e a chave
+// kvKey da tabela chave → valor. Se qualquer passo falhar, nada muda.
+func (s *Store) ApplyClaudeAssignments(lists map[int64][]string, kvKey string, kvValue any) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for id, list := range lists {
+		list, first := normalizeAccounts(list, "")
+		accRaw, err := encodeAccounts(list)
+		if err != nil {
+			return err
+		}
+		res, err := tx.Exec(`UPDATE companies SET claude_account=?, claude_accounts=? WHERE id=?`, first, accRaw, id)
+		if err != nil {
+			return fmt.Errorf("atualizar empresa: %w", err)
+		}
+		if err := requireAffected(res); err != nil {
+			return err
+		}
+	}
+	b, err := json.Marshal(kvValue)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO settings(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, kvKey, string(b)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

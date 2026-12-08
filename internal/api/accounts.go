@@ -31,6 +31,7 @@ func (s *server) accountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/accounts/{name}/login", s.accountLogin)
 	mux.HandleFunc("GET /api/accounts/{name}/copyable", s.accountCopyable)
 	mux.HandleFunc("PUT /api/projects/{id}/account", s.setProjectAccount)
+	mux.HandleFunc("PUT /api/accounts/{name}/assignments", s.putClaudeAssignments)
 	mux.HandleFunc("GET /api/shell-hook", s.getShellHook)
 	mux.HandleFunc("POST /api/shell-hook", s.postShellHook)
 	mux.HandleFunc("DELETE /api/shell-hook", s.deleteShellHook)
@@ -259,7 +260,11 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "")
 		return
 	}
-	fresh := r.URL.Query().Get("fresh") == "1"
+	writeJSON(w, http.StatusOK, s.accountsResp(reg, r.URL.Query().Get("fresh") == "1"))
+}
+
+// accountsResp monta a resposta de GET /api/accounts a partir do cadastro.
+func (s *server) accountsResp(reg accounts.Registry, fresh bool) map[string]any {
 	count := map[string]int{}
 	for _, n := range reg.Projects {
 		count[n]++
@@ -270,8 +275,8 @@ func (s *server) listAccounts(w http.ResponseWriter, r *http.Request) {
 	for _, a := range reg.Accounts {
 		out = append(out, accountView{Name: a.Name, ConfigDir: a.ConfigDir, Projects: count[a.Name], Status: s.claudeStatus(a.ConfigDir, fresh)})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": out, "projects": reg.Projects, "managed": reg.Managed(),
-		"active_by_company": s.activeCompanyAccounts()})
+	return map[string]any{"accounts": out, "projects": reg.Projects, "managed": reg.Managed(),
+		"active_by_company": s.activeCompanyAccounts()}
 }
 
 // expandDir resolve ~ e exige caminho absoluto.

@@ -156,6 +156,8 @@ const (
 	LogPlatformSecret  = "platform_account_secret"
 	LogPlatformLinks   = "platform_account_links"
 	LogPlatformDeleted = "platform_account_deleted"
+	// Atribuições da conta do Claude a empresas e projetos, numa só gravação.
+	LogClaudeAssignments = "claude_account_assignments"
 )
 
 // ConfigLogEntry é uma linha do registro de mudanças de configuração.
