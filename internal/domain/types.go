@@ -283,3 +283,19 @@ type Memory struct {
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }
+
+// PlatformAccount é uma conta de plataforma (GitHub/Trello). O token não fica aqui:
+// vive no chaveiro do sistema; o banco guarda só metadados.
+type PlatformAccount struct {
+	ID         int64      `json:"id"`
+	Provider   string     `json:"provider"`
+	Name       string     `json:"name"`
+	Login      string     `json:"login"`
+	Hint       string     `json:"hint"`
+	Storage    string     `json:"storage"`
+	CheckedAt  *time.Time `json:"checked_at"`
+	CheckError string     `json:"check_error"`
+	CreatedAt  time.Time  `json:"created_at"`
+	Companies  []int64    `json:"companies"` // nunca nil no JSON
+	Projects   []int64    `json:"projects"`  // nunca nil no JSON
+}
