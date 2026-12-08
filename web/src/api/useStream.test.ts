@@ -57,7 +57,7 @@ describe('kind plan', () => {
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
     invalidateForKind(qc, 'accounts')
-    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['accounts', 'plan', 'overview'])
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['accounts', 'plan', 'overview', 'platform-accounts'])
   })
 })
 

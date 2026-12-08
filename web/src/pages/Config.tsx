@@ -15,7 +15,7 @@ import { Team } from './config/Team'
 import { ConfigLog } from './config/ConfigLog'
 import { KnowledgeSettings } from './config/KnowledgeSettings'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
-import { AccountsPage } from './config/AccountsPage'
+import { AccountsScreen } from './config/AccountsPage'
 import { Companies } from './config/Companies'
 
 const RULES: [string, string][] = [
@@ -938,7 +938,7 @@ export function Config() {
       case 'precos':
         return settings.data ? <Prices settings={settings.data} /> : null
       case 'contas':
-        return projects.data ? <AccountsPage projects={projects.data} companies={companies.data ?? []} /> : null
+        return projects.data ? <AccountsScreen projects={projects.data} companies={companies.data ?? []} /> : null
       case 'empresas':
         return projects.data ? <Companies companies={companies.data ?? []} projects={projects.data} /> : null
       case 'projetos':

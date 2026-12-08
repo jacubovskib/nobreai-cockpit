@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { AccountsPage } from './AccountsPage'
+import { AccountsPage, AccountsScreen } from './AccountsPage'
 import type { Company, Project } from '../../api/types'
 
 type Route = unknown | ((body: unknown) => unknown)
@@ -147,6 +147,29 @@ describe('AccountsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Adicionar conta' }))
     fireEvent.click(screen.getByRole('button', { name: 'Claude' }))
     expect(screen.getByRole('form', { name: 'Adicionar conta' })).toBeInTheDocument()
+  })
+
+  it('+ Adicionar conta fica no fim, depois das Plataformas, fora do bloco do Claude', async () => {
+    mock(base)
+    show({ platforms: <section aria-label="Plataformas">plataformas</section>, onAddPlatform: vi.fn() })
+    const add = await screen.findByRole('button', { name: '+ Adicionar conta' })
+    const plat = screen.getByRole('region', { name: 'Plataformas' })
+    expect(plat.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Agentes · Claude' })).queryByRole('button', { name: '+ Adicionar conta' })).toBeNull()
+  })
+
+  it('na tela de Contas, GitHub no + Adicionar conta abre o formulário da plataforma', async () => {
+    mock({ ...base, '/api/platform-accounts': [] })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><AccountsScreen projects={projects} companies={companies} Term={FakeTerm} /></QueryClientProvider>)
+    expect(await screen.findByRole('region', { name: 'Plataformas' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '+ Adicionar conta' }))
+    const gh = screen.getByRole('button', { name: 'GitHub' })
+    expect(gh).toBeEnabled()
+    fireEvent.click(gh)
+    const form = screen.getByRole('form', { name: 'Adicionar conta do GitHub' })
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('form', { name: 'Adicionar conta do GitHub' })).toBeNull()
   })
 
   it('Atribuir… abre o diálogo da conta', async () => {

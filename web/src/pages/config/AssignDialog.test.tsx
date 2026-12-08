@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useState } from 'react'
 import { AssignDialog } from './AssignDialog'
 import type { AccountsResp, Company, Project } from '../../api/types'
 
@@ -107,5 +108,62 @@ describe('AssignDialog', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }))
     expect(await within(dialog).findByText('a empresa NobreTech não permite o Claude')).toBeInTheDocument()
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('Esc fecha, mas não enquanto salva (o erro não se perde)', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    const { onClose, dialog, empresas } = show()
+    fireEvent.click(within(empresas).getByLabelText('NobreTech'))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Salvar' }))
+    await within(dialog).findByRole('button', { name: 'Salvando…' })
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('Esc sem salvamento pendente fecha', () => {
+    mock({})
+    const { onClose } = show()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalled()
+  })
+})
+
+describe('AssignDialog: foco', () => {
+  function Harness() {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>abrir</button>
+        {open && <AssignDialog account="bravonix" data={data()} companies={companies} projects={projects} onClose={() => setOpen(false)} />}
+      </>
+    )
+  }
+  function open() {
+    mock({})
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><Harness /></QueryClientProvider>)
+    const trigger = screen.getByRole('button', { name: 'abrir' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    return { trigger, dialog: screen.getByRole('dialog') }
+  }
+
+  it('foca o diálogo ao abrir e devolve o foco ao botão ao fechar', () => {
+    const { trigger, dialog } = open()
+    expect(dialog.contains(document.activeElement)).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger).toHaveFocus()
+  })
+
+  it('Tab fica preso dentro do diálogo', () => {
+    const { dialog } = open()
+    const cancel = within(dialog).getByRole('button', { name: 'Cancelar' })
+    const first = within(within(dialog).getByRole('group', { name: 'Empresas' })).getByLabelText('NobreTech')
+    cancel.focus()
+    fireEvent.keyDown(cancel, { key: 'Tab' })
+    expect(first).toHaveFocus()
+    fireEvent.keyDown(first, { key: 'Tab', shiftKey: true })
+    expect(cancel).toHaveFocus()
   })
 })
