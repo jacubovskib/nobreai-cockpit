@@ -36,6 +36,23 @@ func (s *server) restoreCard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]string{"restored": nonNil(keys)})
 }
 
+// deleteCard: DELETE /api/cards/{key} exclui de vez um card sem histórico de
+// agente e sem filhas.
+func (s *server) deleteCard(w http.ResponseWriter, r *http.Request) {
+	key := s.localKey(r.PathValue("key"))
+	switch err := s.st.DeleteCard(key); {
+	case errors.Is(err, store.ErrHasHistory):
+		writeError(w, http.StatusConflict, key+" tem histórico de agente e não pode ser excluído. Arquive-o: o histórico e o custo ficam.")
+	case errors.Is(err, store.ErrHasChildren):
+		writeError(w, http.StatusConflict, key+" tem filhas (arquivadas ou não) e não pode ser excluído. Tire as filhas antes ou arquive-o.")
+	case err != nil:
+		writeStoreError(w, err, msgCardNotFound)
+	default:
+		s.publish("cards")
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // refuseArchived recusa a escrita num card arquivado; devolve true se já
 // respondeu.
 func refuseArchived(w http.ResponseWriter, c domain.Card) bool {

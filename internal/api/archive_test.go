@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -440,5 +442,84 @@ func TestArchivedChildStillCountsInEpicTotals(t *testing.T) {
 	d := decode[CardDetail](t, a.do(t, "GET", "/api/cards/"+epic.Key, nil, 0))
 	if len(d.ChildCards) != 1 || d.TreeTotals.CostUSD != 2 {
 		t.Fatalf("detalhe: %+v %+v", d.ChildCards, d.TreeTotals)
+	}
+}
+
+func TestDeleteCardRoute(t *testing.T) {
+	a := newTestAPI(t)
+	c := a.card(t)
+	events, cancel := a.hub.Subscribe()
+	defer cancel()
+
+	rec := a.do(t, "DELETE", "/api/cards/"+c.Key, nil, 0)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("DELETE = %d %s", rec.Code, rec.Body)
+	}
+	select {
+	case k := <-events:
+		if k != "cards" {
+			t.Fatalf("publicou %q", k)
+		}
+	default:
+		t.Fatal("não publicou cards")
+	}
+	a.wantErr(t, "DELETE", "/api/cards/"+c.Key, nil, http.StatusNotFound, msgCardNotFound)
+
+	// Arquivado sem histórico nem filhas também pode.
+	gone := a.newCard(t, domain.Card{ProjectID: c.ProjectID})
+	a.archive(t, gone.Key)
+	if rec := a.do(t, "DELETE", "/api/cards/"+gone.Key, nil, 0); rec.Code != http.StatusNoContent {
+		t.Fatalf("DELETE arquivado = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDeleteCardRouteRefusals(t *testing.T) {
+	a := newTestAPI(t)
+	p := a.project(t)
+	epic := a.epic(t, p)
+	child := a.newCard(t, domain.Card{ProjectID: p.ID, ParentID: &epic.ID})
+	used := a.newCard(t, domain.Card{ProjectID: p.ID})
+	a.liveSession(t, "claude:s", 4242, used.Key)
+
+	a.wantErr(t, "DELETE", "/api/cards/"+used.Key, nil, http.StatusConflict,
+		used.Key+" tem histórico de agente e não pode ser excluído. Arquive-o: o histórico e o custo ficam.")
+	a.wantErr(t, "DELETE", "/api/cards/"+epic.Key, nil, http.StatusConflict,
+		epic.Key+" tem filhas (arquivadas ou não) e não pode ser excluído. Tire as filhas antes ou arquive-o.")
+	if got := a.listedKeys(t, ""); len(got) != 3 || !slices.Contains(got, child.Key) {
+		t.Fatalf("nada podia ser excluído: %v", got)
+	}
+}
+
+func TestCreateTerminalRefusesArchivedResumeKey(t *testing.T) {
+	e := newTermEnv(t, catBin(t))
+	p, err := e.st.CreateProject("api", testpath.Abs("/w/api"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.st.CreateCard(domain.Card{Title: "t", ProjectID: p.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.ArchiveCard(c.Key, testNow); err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]any{"resume_key": c.Key, "dir": e.dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Post(e.srv.URL+"/api/terminals", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusConflict || out["error"] != resumeArchivedMsg(c.Key) {
+		t.Fatalf("POST = %d %v", resp.StatusCode, out)
+	}
+	if l := e.mgr.List(); len(l) != 0 {
+		t.Fatalf("abriu o terminal: %+v", l)
 	}
 }

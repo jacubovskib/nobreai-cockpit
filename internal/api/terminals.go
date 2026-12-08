@@ -146,6 +146,18 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "tamanho de terminal inválido")
 		return
 	}
+	// Card arquivado não é retomado; chave que não existe segue sem card.
+	if in.ResumeKey != "" {
+		c, err := s.st.GetCard(in.ResumeKey)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			writeStoreError(w, err, "")
+			return
+		}
+		if err == nil && c.ArchivedAt != nil {
+			writeError(w, http.StatusConflict, resumeArchivedMessage(c.Key))
+			return
+		}
+	}
 	// Verifica se a empresa do projeto/card permite o provider pedido.
 	var targetProj *domain.Project
 	for _, k := range []string{in.CardKey, in.ResumeKey} {

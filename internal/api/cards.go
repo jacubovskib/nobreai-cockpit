@@ -23,6 +23,7 @@ func (s *server) cardRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/cards", s.createCard)
 	mux.HandleFunc("GET /api/cards/{key}", s.getCard)
 	mux.HandleFunc("PATCH /api/cards/{key}", s.patchCard)
+	mux.HandleFunc("DELETE /api/cards/{key}", s.deleteCard)
 	mux.HandleFunc("POST /api/cards/{key}/attach", s.attachCard)
 	mux.HandleFunc("POST /api/cards/{key}/archive", s.archiveCard)
 	mux.HandleFunc("POST /api/cards/{key}/restore", s.restoreCard)
