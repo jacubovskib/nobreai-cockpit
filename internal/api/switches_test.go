@@ -3,9 +3,9 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -293,9 +293,13 @@ func newExecEnv(t *testing.T, platform bool) *execEnv {
 	}
 	e.envOut = filepath.Join(t.TempDir(), "env.out")
 	bin := filepath.Join(t.TempDir(), "claude")
-	script := "#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR|$NOBRE_RESUME\" > " + e.envOut + "\nsleep 30\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
+	if fakeExes {
+		bin = installFake(t, bin, fakeSpec{Mode: "envout", Out: e.envOut})
+	} else {
+		script := "#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR|$NOBRE_RESUME\" > " + e.envOut + "\nsleep 30\n"
+		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	ad := claude.New(e.st, adapter.Deps{Now: func() time.Time { return e.now }})
 	ad.SetPaths(claude.Paths{ClaudeBin: bin})

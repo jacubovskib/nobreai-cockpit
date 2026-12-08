@@ -3,6 +3,7 @@ package api
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -130,6 +131,9 @@ func TestRotationSemTrocaFicaNaPrincipal(t *testing.T) {
 }
 
 func TestRotationContaDeslogadaNaoEAtiva(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("accounts.LoggedIn depende de .credentials.json (Linux)")
+	}
 	e := newRotEnv(t)
 	os.Remove(filepath.Join(e.brav, ".credentials.json"))
 	if got := e.s.activeCompanyAccounts()[e.company.ID]; got != "nobretech" {
