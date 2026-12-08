@@ -41,7 +41,7 @@
 
 ---
 
-### Tarefa 1: Em andamento manual no servidor
+### Task 1: Em andamento manual no servidor
 
 **Arquivos:**
 - Modificar: `internal/domain/column.go`, `internal/api/cards.go` (`patchCard`, ~325-337, e `msgInProgressNeedsLive`), `internal/api/detail.go`, `internal/api/overview.go` (`TodayTotals`, laço de contagem ~452)
@@ -75,7 +75,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 - [ ] **Passo 4:** `go test ./internal/... ` → PASS. Ajustar expectativas antigas de `cards_in_progress` que contavam épico.
 - [ ] **Passo 5:** commit `feat(api): em andamento manual, sem exigir sessão (NAC-168)`.
 
-### Tarefa 2: Em andamento manual na interface
+### Task 2: Em andamento manual na interface
 
 **Arquivos:**
 - Modificar: `web/src/api/types.ts`, `web/src/ui/StatusBadge.tsx`, `web/src/pages/Board.tsx` (cartão ~184-190 e 300-325; textos ~612 e ~743), `web/src/pages/boardModel.ts` (regra da coluna, linha 5), `web/src/pages/board/CardDrawer.tsx`, `web/src/pages/CardPage.tsx`, `web/src/pages/CardsList.tsx`, `web/src/pages/ControlRoom.tsx` (~182-188)
@@ -97,7 +97,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 - [ ] **Passo 4:** `pnpm -C web test --run` e `pnpm -C web build` → PASS.
 - [ ] **Passo 5:** commit `feat(web): selo manual em andamento (NAC-168)`.
 
-### Tarefa 3: Arquivar e restaurar no store
+### Task 3: Arquivar e restaurar no store
 
 **Arquivos:**
 - Criar: `internal/store/migrations/036_card_archive.sql`, `internal/store/archive.go`, `internal/store/archive_test.go`
@@ -131,7 +131,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 - [ ] **Passo 4:** `go test ./internal/store` → PASS.
 - [ ] **Passo 5:** commit `feat(store): arquivar e restaurar cards (NAC-168)`.
 
-### Tarefa 4: Arquivar e restaurar na API
+### Task 4: Arquivar e restaurar na API
 
 **Arquivos:**
 - Criar: `internal/api/archive.go`, `internal/api/archive_test.go`
@@ -152,7 +152,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 - [ ] **Passo 4:** `go test ./internal/...` → PASS.
 - [ ] **Passo 5:** commit `feat(api): rotas de arquivar e restaurar (NAC-168)`.
 
-### Tarefa 5: Excluir de vez
+### Task 5: Excluir de vez
 
 **Arquivos:**
 - Criar: `internal/store/delete.go`, `internal/store/delete_test.go`
@@ -178,7 +178,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 - [ ] **Passo 4:** os mesmos pacotes → PASS.
 - [ ] **Passo 5:** commit `feat: excluir card criado por engano (NAC-168)`.
 
-### Tarefa 6: Arquivar, restaurar e excluir na interface
+### Task 6: Arquivar, restaurar e excluir na interface
 
 **Arquivos:**
 - Criar: `web/src/ui/Dialog.tsx`, `web/src/pages/card/RemoveDialogs.tsx`, `web/src/pages/card/RemoveDialogs.test.tsx`
@@ -198,7 +198,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 - [ ] **Passo 4:** `pnpm -C web test --run && pnpm -C web build` → PASS.
 - [ ] **Passo 5:** commit `feat(web): arquivar, restaurar e excluir cards (NAC-168)`.
 
-### Tarefa 7: Criar sem trocar de tela
+### Task 7: Criar sem trocar de tela
 
 **Arquivos:**
 - Criar: `web/src/pages/board/InlineCreate.tsx` (sai de `Board.tsx`), `web/src/pages/board/InlineCreate.test.tsx`
@@ -220,7 +220,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 - [ ] **Passo 4:** `pnpm -C web test --run && pnpm -C web build` → PASS.
 - [ ] **Passo 5:** commit `feat(web): criar com épico no board e no formulário (NAC-168)`.
 
-### Tarefa 8: Editar no painel e avisos claros
+### Task 8: Editar no painel e avisos claros
 
 **Arquivos:**
 - Modificar: `web/src/pages/board/CardDrawer.tsx`, `web/src/pages/Board.tsx` (estado `error` ~417-432), `internal/domain/hierarchy.go` (`errEpicFollowsChildren`)
@@ -241,7 +241,7 @@ rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andame
 - [ ] **Passo 4:** os mesmos comandos → PASS.
 - [ ] **Passo 5:** commit `feat(web): editar no painel e avisos claros (NAC-168)`.
 
-### Tarefa 9: Verificação de ponta a ponta
+### Task 9: Verificação de ponta a ponta
 
 **Arquivos:** nenhum novo; atualizar `CHANGELOG.md` na seção não lançada.
 
