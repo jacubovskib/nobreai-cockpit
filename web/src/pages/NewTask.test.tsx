@@ -13,6 +13,8 @@ const cardsList = [
   { key: 'NAC-7', title: 'Plataforma', type: 'epico', column: 'backlog' },
   { key: 'NAC-8', title: 'Velho', type: 'epico', column: 'concluido' },
   { key: 'NAC-9', title: 'Tarefa comum', type: 'tarefa', column: 'backlog' },
+  { key: 'NAC-10', title: 'Do job', type: 'epico', column: 'backlog', project_id: 3 },
+  { key: 'NAC-11', title: 'Do grupo', type: 'epico', column: 'backlog', project_id: 9 },
 ]
 let fetchMock: ReturnType<typeof vi.fn>
 let qcRef: QueryClient
@@ -76,7 +78,7 @@ describe('NewTask · tipo e épico', () => {
     await screen.findByRole('option', { name: 'web' })
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Algo' } })
     fireEvent.click(screen.getByRole('button', { name: 'Criar tarefa' }))
-    await waitFor(() => expect(sent()).toEqual({ title: 'Algo', goal: '', project_id: 1, type: 'tarefa' }))
+    await waitFor(() => expect(sent()).toEqual({ title: 'Algo', project_id: 1, type: 'tarefa', priority: 'media', assignee: '', due_at: '', goal: '', done_when: '' }))
   })
   it('escolher tipo e épico envia type e parent_key; épicos concluídos não aparecem', async () => {
     wrap('/?projeto=1')
@@ -125,5 +127,84 @@ describe('NewTask · tipo e épico', () => {
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Filha' } })
     fireEvent.click(screen.getByRole('button', { name: 'Criar tarefa' }))
     await waitFor(() => expect(spy).toHaveBeenCalledWith({ queryKey: ['card', 'NAC-7'] }))
+  })
+})
+
+describe('NewTask · diálogo', () => {
+  const set = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } })
+  const openDialog = async (at = '/?projeto=1') => {
+    wrap(at)
+    await select()
+    await screen.findByRole('option', { name: 'web' })
+    return screen.getByRole('dialog', { name: 'Nova tarefa' })
+  }
+  const esc = () => fireEvent.keyDown(document, { key: 'Escape' })
+  const outside = () => fireEvent.mouseDown(screen.getByRole('dialog').parentElement!)
+  const posts = () => fetchMock.mock.calls.filter(([, i]) => i?.method === 'POST')
+
+  it('envia todos os campos', async () => {
+    await openDialog()
+    await screen.findByRole('option', { name: 'NAC-7 · Plataforma' })
+    set('Título', '  Algo ')
+    set('Épico', 'NAC-7')
+    set('Prioridade', 'alta')
+    set('Pessoa (opcional)', ' ana ')
+    set('Prazo (opcional)', '2027-01-31')
+    set('Objetivo (opcional)', 'Chegar lá')
+    set('Pronto quando (opcional)', 'Testes passam')
+    fireEvent.click(screen.getByRole('button', { name: 'Criar tarefa' }))
+    await waitFor(() => expect(sent()).toEqual({
+      title: 'Algo', project_id: 1, type: 'tarefa', parent_key: 'NAC-7', priority: 'alta',
+      assignee: 'ana', due_at: '2027-01-31', goal: 'Chegar lá', done_when: 'Testes passam',
+    }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  })
+  it('escolher um épico leva o projeto padrão para o dele, se receber cards', async () => {
+    await openDialog()
+    await screen.findByRole('option', { name: 'NAC-10 · Do job' })
+    const project = screen.getByLabelText('Projeto') as HTMLSelectElement
+    set('Épico', 'NAC-10')
+    expect(project.value).toBe('3')
+    set('Épico', 'NAC-11')
+    expect(project.value).toBe('1')
+    set('Projeto', '2')
+    set('Épico', 'NAC-10')
+    expect(project.value).toBe('2')
+  })
+  it('grupo escolhido como épico não é enviado depois de voltar para tarefa', async () => {
+    await openDialog()
+    set('Tipo', 'epico')
+    set('Projeto', '9')
+    set('Tipo', 'tarefa')
+    set('Título', 'Algo')
+    fireEvent.click(screen.getByRole('button', { name: 'Criar tarefa' }))
+    await waitFor(() => expect(sent()).toMatchObject({ project_id: 1 }))
+  })
+  it('vazio, fecha com Esc e com clique fora', async () => {
+    await openDialog()
+    esc()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await select()
+    outside()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it.each(['Título', 'Pessoa (opcional)', 'Prazo (opcional)', 'Objetivo (opcional)', 'Pronto quando (opcional)'])(
+    'com %s preenchido, Esc e clique fora não fecham; Cancelar fecha', async (name) => {
+      await openDialog()
+      set(name, name.startsWith('Prazo') ? '2027-01-31' : 'x')
+      esc()
+      outside()
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  it('enviar duas vezes seguidas cria um card só', async () => {
+    const dialog = await openDialog()
+    set('Título', 'Algo')
+    const form = dialog.querySelector('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posts()).toHaveLength(1)
   })
 })

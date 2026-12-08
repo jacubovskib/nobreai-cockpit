@@ -508,7 +508,7 @@ describe('Board estilo Jira (drawer, raias e criação inline)', () => {
     wrap(<Board />, '/board')
     await screen.findByText('Crítico')
     fireEvent.change(screen.getByLabelText('Agrupar por raia'), { target: { value: 'priority' } })
-    const laneBtn = await screen.findByRole('button', { name: /Mais alta/ })
+    const laneBtn = await screen.findByRole('button', { name: /^Mais alta/ })
     expect(laneBtn).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(laneBtn)
     expect(laneBtn).toHaveAttribute('aria-expanded', 'false')
@@ -554,6 +554,74 @@ describe('Board estilo Jira (drawer, raias e criação inline)', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Atrasados' }))
     expect(screen.getByText('Card Breno atrasado')).toBeInTheDocument()
     expect(screen.queryByText('Card Ana sem prazo')).toBeNull()
+  })
+})
+
+describe('Board criar nas raias (NAC-168)', () => {
+  const data = [
+    card({ id: 1, key: 'NAC-1', title: 'Plataforma', type: 'epico', project_id: 2, priority: 'media' }),
+    card({ id: 2, key: 'NAC-2', title: 'Filha', project_id: 2, parent_key: 'NAC-1', parent_title: 'Plataforma', priority: 'media' }),
+    card({ id: 3, key: 'NAC-3', title: 'Solta', project_id: 1, priority: 'alta' }),
+  ]
+  function stub() {
+    const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === 'POST') return new Response('{}', { status: 201 })
+      const r = url === '/api/projects' ? routes['/api/projects'] : url === '/api/cards' ? data : undefined
+      return r === undefined ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(r), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fn)
+    return fn
+  }
+  async function group(mode: string) {
+    await screen.findByText('Solta')
+    fireEvent.change(screen.getByLabelText('Agrupar por raia'), { target: { value: mode } })
+  }
+  async function create(fn: ReturnType<typeof stub>, button: string) {
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    fireEvent.change(screen.getByLabelText('Título do novo card'), { target: { value: 'Algo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Criar' }))
+    const posts = () => fn.mock.calls.filter(([, i]) => i?.method === 'POST')
+    await waitFor(() => expect(posts()).toHaveLength(1))
+    return JSON.parse(posts()[0][1]!.body!)
+  }
+
+  it('filtrado por épico, o + Criar vem com ele escolhido', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board?epico=NAC-1')
+    await screen.findByText('Filha')
+    fireEvent.click(await screen.findByRole('button', { name: '+ Criar' }))
+    expect((screen.getByLabelText('Épico do novo card') as HTMLSelectElement).value).toBe('NAC-1')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(await create(fn, '+ Criar')).toMatchObject({ parent_key: 'NAC-1', project_id: 2 })
+  })
+
+  it('agrupado por épico: cada raia tem o seu, com o épico dela', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    await group('epic')
+    expect(screen.getByRole('button', { name: '+ Criar em Sem épico' })).toBeInTheDocument()
+    expect(await create(fn, '+ Criar em NAC-1 · Plataforma')).toMatchObject({ parent_key: 'NAC-1', project_id: 2 })
+  })
+
+  it('na raia Sem épico, o épico vem vazio', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    await group('epic')
+    expect(await create(fn, '+ Criar em Sem épico')).not.toHaveProperty('parent_key')
+  })
+
+  it('raia de prioridade envia priority', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    await group('priority')
+    expect(await create(fn, '+ Criar em Alta')).toMatchObject({ priority: 'alta' })
+  })
+
+  it('raia de projeto envia project_id', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    await group('project')
+    expect(await create(fn, '+ Criar em web')).toMatchObject({ project_id: 2 })
   })
 })
 

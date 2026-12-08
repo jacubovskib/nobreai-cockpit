@@ -3,8 +3,8 @@ import type { CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCards, useProjects } from '../api/queries'
-import { patch, post } from '../api/client'
-import type { CardSummary, CardType, Column, Project } from '../api/types'
+import { patch } from '../api/client'
+import type { CardSummary, CardType, Column, Priority } from '../api/types'
 import { AgentIcon } from '../ui/AgentIcon'
 import { AgentSwatch } from '../ui/AgentSwatch'
 import { Credits, Money } from '../ui/Money'
@@ -15,12 +15,14 @@ import { NewTask } from './NewTask'
 import { CardDrawer } from './board/CardDrawer'
 import { ArchiveDialog, DeleteDialog } from './card/RemoveDialogs'
 import { FilterListbox } from './board/FilterListbox'
+import { InlineCreate } from './board/InlineCreate'
+import { action, actionPrimary, selectStyle, smallBtn } from './board/styles'
 import {
   COLUMNS, DONE_VISIBLE, PRIORITY_COLOR, PRIORITY_LABEL, TYPE_COLOR, TYPE_ICON, TYPE_LABEL,
   ageText, applyBoardFilter, boardStrip, cardMarks, epicOptions, formatDueShort, groupByColumn, groupBySwimlane,
   handoffHint, hasSession, isBareBacklog, manualLabel, matchesDueFilter, minutesSince, plural, recentDone, signalColor, signalText,
   todayISO,
-  type DueFilter, type SwimlaneMode,
+  type DueFilter, type Swimlane, type SwimlaneMode,
 } from './boardModel'
 
 const TYPES = Object.keys(TYPE_LABEL) as CardType[]
@@ -41,25 +43,11 @@ const DUE_OPTIONS: { value: DueFilter; label: string }[] = [
   { value: 'sem_prazo', label: 'Sem prazo' },
 ]
 
-const selectStyle: React.CSSProperties = {
-  minHeight: 36, padding: '0 8px', background: 'var(--surface)', color: 'var(--text)',
-  border: '1px solid #2E333E', borderRadius: 8, font: 'inherit', fontSize: 12.5,
-}
 const nowrap: CSSProperties = { whiteSpace: 'nowrap', flex: 'none' }
 // "Onde parei" no board: no máximo 2 linhas; o texto completo fica na página do card ou drawer.
 const clamp2: CSSProperties = {
   display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden',
   fontSize: 12, color: 'var(--text-2)', lineHeight: 1.4,
-}
-const action: CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 30, padding: '0 10px',
-  borderRadius: 6, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)',
-  fontSize: 12, fontWeight: 500, textDecoration: 'none',
-}
-const actionPrimary: CSSProperties = { ...action, border: '1px solid #E8EAEE', background: '#E8EAEE', color: '#0E1014' }
-const smallBtn: CSSProperties = {
-  minHeight: 28, padding: '0 8px', borderRadius: 6, border: '1px solid #2E333E',
-  background: 'var(--surface)', color: 'var(--text)', font: 'inherit', fontSize: 12, cursor: 'pointer',
 }
 const stripBtn: CSSProperties = {
   display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 34, padding: '0 12px',
@@ -87,92 +75,6 @@ const cardBox = (c: CardSummary, stale: boolean): React.CSSProperties => {
     borderLeft: accent ? `3px solid ${accent}` : undefined,
     color: 'inherit',
   }
-}
-
-function InlineCreate({
-  projects, defaultProjectId, onCreated,
-}: {
-  projects: Project[]; defaultProjectId: number | null; onCreated: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [title, setTitle] = useState('')
-  const [type, setType] = useState<CardType>('tarefa')
-  const [projectId, setProjectId] = useState<number>(defaultProjectId ?? projects[0]?.id ?? 0)
-  const [error, setError] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  const effectiveProject = defaultProjectId ?? (projectId || projects[0]?.id || 0)
-
-  const create = useMutation({
-    mutationFn: () => post('/api/cards', { title: title.trim(), type, project_id: effectiveProject }),
-    onSuccess: () => {
-      setTitle('')
-      setError('')
-      setOpen(false)
-      onCreated()
-    },
-    onError: (e: Error) => setError(e.message),
-  })
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          setOpen(true)
-          setTimeout(() => inputRef.current?.focus(), 0)
-        }}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 6, width: '100%', minHeight: 34, padding: '0 10px',
-          borderRadius: 8, border: '1px dashed #2E333E', background: 'transparent', color: 'var(--text-2)',
-          font: 'inherit', fontSize: 12.5, cursor: 'pointer', textAlign: 'left',
-        }}
-      >
-        + Criar
-      </button>
-    )
-  }
-
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!title.trim() || !effectiveProject) return
-        create.mutate()
-      }}
-      style={{
-        display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 9,
-        background: '#181B22', border: '1px solid #3A3F4B',
-      }}
-    >
-      <input
-        ref={inputRef}
-        aria-label="Título do novo card"
-        placeholder="O que precisa ser feito?"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Escape') { setOpen(false); setError('') } }}
-        style={{ ...selectStyle, width: '100%', padding: '0 10px', background: '#0F1116' }}
-      />
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-        <select aria-label="Tipo do novo card" value={type} onChange={(e) => setType(e.target.value as CardType)} style={{ ...selectStyle, minHeight: 30, fontSize: 12 }}>
-          {TYPES.map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
-        </select>
-        {defaultProjectId == null && projects.length > 1 && (
-          <select aria-label="Projeto do novo card" value={effectiveProject} onChange={(e) => setProjectId(Number(e.target.value))} style={{ ...selectStyle, minHeight: 30, fontSize: 12, flex: 1, minWidth: 90 }}>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-        )}
-      </div>
-      {error && <span role="alert" style={{ fontSize: 12, color: 'var(--err)' }}>{error}</span>}
-      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-        <button type="button" style={smallBtn} onClick={() => { setOpen(false); setError('') }}>Cancelar</button>
-        <button type="submit" disabled={create.isPending || !title.trim() || !effectiveProject} style={{ ...actionPrimary, minHeight: 28, padding: '0 10px', cursor: 'pointer' }}>
-          {create.isPending ? 'Criando…' : 'Criar'}
-        </button>
-      </div>
-    </form>
-  )
 }
 
 function BoardCard({
@@ -501,7 +403,6 @@ export function Board() {
   const num: CSSProperties = { fontWeight: 600, fontVariantNumeric: 'tabular-nums' }
   const showProjectTag = selectedProjectIds === null || selectedProjectIds.size > 1
   const singleProjectId = projectsFilter.length === 1 ? Number(projectsFilter[0]) : null
-  const repoProjects = projects.filter((p) => p.kind !== 'group')
 
   const assigneeList = [...new Set(all.map((c) => (c.assignee ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
   const assigneeOptions = [
@@ -538,7 +439,29 @@ export function Board() {
     if (filter.waiting) setParam('espera', '')
   }
 
-  const renderColumns = (laneCards: CardSummary[], laneId: string, isSingleLane: boolean) => {
+  // O "+ Criar" herda o filtro de épico e de projeto, ou o que a raia representa.
+  const renderCreate = (lane?: Swimlane) => {
+    const defaultEpic = swimlaneMode === 'epic' ? lane?.key ?? '' : filter.epic === 'none' ? '' : filter.epic
+    return (
+      <InlineCreate
+        projects={projects}
+        defaultProjectId={swimlaneMode === 'project' && lane && lane.id !== 'none' ? Number(lane.id) : singleProjectId}
+        epics={all
+          .filter((c) => c.type === 'epico' && (c.column !== 'concluido' || c.key === defaultEpic))
+          .map((c) => ({ key: c.key, title: c.title, project_id: c.project_id }))}
+        defaultEpic={defaultEpic}
+        defaultPriority={swimlaneMode === 'priority' ? lane?.id as Priority | undefined : undefined}
+        laneLabel={lane?.label}
+        onCreated={() => {
+          qc.invalidateQueries({ queryKey: ['cards'] })
+          qc.invalidateQueries({ queryKey: ['overview'] })
+        }}
+      />
+    )
+  }
+
+  const renderColumns = (laneCards: CardSummary[], laneId: string, lane?: Swimlane) => {
+    const isSingleLane = lane === undefined
     const groups = groupByColumn(laneCards)
     return (
       <div style={{ overflowX: 'auto', paddingBottom: 6 }}>
@@ -601,16 +524,7 @@ export function Board() {
                       {doneOpen ? `Mostrar só os ${DONE_VISIBLE} mais recentes` : `Ver os ${total} concluídos`}
                     </button>
                   )}
-                  {isSingleLane && col.id === 'backlog' && repoProjects.length > 0 && (
-                    <InlineCreate
-                      projects={repoProjects}
-                      defaultProjectId={singleProjectId}
-                      onCreated={() => {
-                        qc.invalidateQueries({ queryKey: ['cards'] })
-                        qc.invalidateQueries({ queryKey: ['overview'] })
-                      }}
-                    />
-                  )}
+                  {col.id === 'backlog' && projects.length > 0 && renderCreate(lane)}
                 </div>
               </section>
             )
@@ -720,7 +634,7 @@ export function Board() {
       )}
 
       {swimlaneMode === 'none' ? (
-        renderColumns(cards, 'all', true)
+        renderColumns(cards, 'all')
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {swimlanes.map((lane) => {
@@ -747,7 +661,7 @@ export function Board() {
                     </span>
                   )}
                 </button>
-                {!collapsed && renderColumns(lane.cards, lane.id, false)}
+                {!collapsed && renderColumns(lane.cards, lane.id, lane)}
               </div>
             )
           })}
