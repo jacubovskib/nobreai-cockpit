@@ -197,3 +197,28 @@ func (s *Store) DeletePlatformAccount(id int64) error {
 	}
 	return nil
 }
+
+// RecordPlatformCheck grava só o resultado da conferência, sem tocar na dica
+// nem no lugar do segredo (uma troca de token pode ter mudado os dois durante
+// a conferência). Sucesso (checkErr vazio) grava login e checked_at e limpa
+// check_error; falha grava só check_error e mantém login e checked_at.
+func (s *Store) RecordPlatformCheck(id int64, login string, checkedAt *time.Time, checkErr string) error {
+	var res sql.Result
+	var err error
+	if checkErr != "" {
+		res, err = s.DB.Exec(`UPDATE platform_accounts SET check_error = ? WHERE id = ?`, checkErr, id)
+	} else {
+		var at any
+		if checkedAt != nil {
+			at = fmtTime(*checkedAt)
+		}
+		res, err = s.DB.Exec(`UPDATE platform_accounts SET login = ?, checked_at = ?, check_error = '' WHERE id = ?`, login, at, id)
+	}
+	if err != nil {
+		return fmt.Errorf("gravar conferência da conta: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

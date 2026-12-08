@@ -51,10 +51,19 @@ describe('Contas do Claude na tela de Contas', () => {
     expect(screen.queryByRole('button', { name: 'Remover pessoal' })).not.toBeInTheDocument()
   })
 
-  it('Remover apaga do cadastro e diz onde a pasta ficou', async () => {
+  it('Remover pede confirmação, apaga do cadastro e diz onde a pasta ficou', async () => {
     const fn = mock({ '/api/accounts': managed, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' }, 'DELETE /api/accounts/empresa': { kept_dir: '/h/.nobre/contas/empresa' } })
     show()
     fireEvent.click(await screen.findByRole('button', { name: 'Remover empresa' }))
+    // Primeiro clique só pergunta; Cancelar volta sem apagar.
+    const ask = screen.getByRole('group', { name: 'Confirmar remoção de empresa' })
+    expect(ask).toHaveTextContent('A pasta fica no disco')
+    expect(calls(fn, 'DELETE', '/api/accounts/empresa')).toHaveLength(0)
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('group', { name: 'Confirmar remoção de empresa' })).toBeNull()
+    expect(calls(fn, 'DELETE', '/api/accounts/empresa')).toHaveLength(0)
+    fireEvent.click(screen.getByRole('button', { name: 'Remover empresa' }))
+    fireEvent.click(within(screen.getByRole('group', { name: 'Confirmar remoção de empresa' })).getByRole('button', { name: 'Confirmar remoção' }))
     expect(await screen.findByText('Conta removida do cadastro. A pasta ficou em /h/.nobre/contas/empresa.')).toBeInTheDocument()
     expect(calls(fn, 'DELETE', '/api/accounts/empresa')).toHaveLength(1)
   })

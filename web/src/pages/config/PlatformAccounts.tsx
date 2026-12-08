@@ -4,6 +4,7 @@ import { useCheckPlatformAccount, useCreatePlatformAccount, useDeletePlatformAcc
 import type { Company, PlatformAccount, PlatformProvider, PlatformSecret, Project } from '../../api/types'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from '../card/shared'
 import { PlatformAssignDialog } from './AssignDialog'
+import { ConfirmRemove } from './ConfirmRemove'
 
 // Plataformas na tela de Contas: um cartão por conta do GitHub ou do Trello e
 // o formulário de cadastro. O token só passa pelo campo (type=password) e
@@ -131,7 +132,9 @@ function ReplaceSecretForm({ a, title, onDone }: { a: PlatformAccount; title: st
   )
 }
 
-function PlatformCard({ a, companies, projects, onAssign }: { a: PlatformAccount; companies: Company[]; projects: Project[]; onAssign(): void }) {
+function PlatformCard({ a, companies, projects, assignBlocked, onAssign }: {
+  a: PlatformAccount; companies: Company[]; projects: Project[]; assignBlocked?: string; onAssign(): void
+}) {
   const check = useCheckPlatformAccount()
   const remove = useDeletePlatformAccount()
   const [replacing, setReplacing] = useState(false)
@@ -157,14 +160,13 @@ function PlatformCard({ a, companies, projects, onAssign }: { a: PlatformAccount
       {replacing ? (
         <ReplaceSecretForm a={a} title={title} onDone={() => setReplacing(false)} />
       ) : confirming ? (
-        <div role="group" aria-label={`Confirmar remoção de ${title}`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 13 }}>Remover a conta e apagar o token da área segura?</span>
-          <button type="button" style={btnPrimary} disabled={remove.isPending} onClick={() => remove.mutate(a.id)}>{remove.isPending ? 'Removendo…' : 'Confirmar remoção'}</button>
-          <button type="button" style={btn} disabled={remove.isPending} onClick={() => setConfirming(false)}>Cancelar</button>
-        </div>
+        <ConfirmRemove
+          label={title} question="Remover a conta e apagar o token da área segura?" pending={remove.isPending}
+          onConfirm={() => remove.mutate(a.id)} onCancel={() => setConfirming(false)}
+        />
       ) : (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          <button type="button" style={btn} onClick={onAssign}>Atribuir…</button>
+          <button type="button" style={btn} disabled={assignBlocked !== undefined} title={assignBlocked} onClick={onAssign}>Atribuir…</button>
           <button type="button" style={btn} onClick={() => setReplacing(true)}>Trocar token</button>
           <button type="button" style={btn} disabled={check.isPending} onClick={() => check.mutate(a.id)}>{check.isPending ? 'Conferindo…' : 'Conferir'}</button>
           <button type="button" style={btn} onClick={() => setConfirming(true)}>Remover</button>
@@ -175,8 +177,11 @@ function PlatformCard({ a, companies, projects, onAssign }: { a: PlatformAccount
   )
 }
 
-export function PlatformAccounts({ companies, projects, adding, onAdded }: {
+export function PlatformAccounts({ companies, projects, adding, onAdded, assignBlocked }: {
   companies: Company[]; projects: Project[]
+  // assignBlocked: por que o Atribuir… está desligado (empresas ainda não
+  // lidas); undefined = liberado.
+  assignBlocked?: string
   // adding: o provider escolhido em "+ Adicionar conta"; onAdded fecha o
   // formulário (salvo ou cancelado).
   adding: PlatformProvider | null; onAdded(): void
@@ -203,12 +208,12 @@ export function PlatformAccounts({ companies, projects, adding, onAdded }: {
           {list.isError && <ErrorLine error={list.error} />}
           {list.data && accounts.length === 0 && !adding && <p style={{ ...muted, margin: 0 }}>Nenhuma conta do GitHub ou do Trello.</p>}
           {accounts.map((a) => (
-            <PlatformCard key={a.id} a={a} companies={companies} projects={projects} onAssign={() => setAssigning(a.id)} />
+            <PlatformCard key={a.id} a={a} companies={companies} projects={projects} assignBlocked={assignBlocked} onAssign={() => setAssigning(a.id)} />
           ))}
           {adding && <AddPlatformForm key={adding} provider={adding} onDone={onAdded} />}
         </>
       )}
-      {target && (
+      {target && assignBlocked === undefined && (
         <PlatformAssignDialog account={target} label={providerLabel[target.provider]} companies={companies} projects={projects} onClose={() => setAssigning(null)} />
       )}
     </section>

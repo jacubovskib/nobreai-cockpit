@@ -915,6 +915,11 @@ export function Config() {
   const failed = settings.isError || limits.isError || projects.isError
   const loading = !failed && (settings.isPending || limits.isPending || projects.isPending || (active === 'limites' && agentList.isPending))
 
+  // Atribuir… (Contas) só depois de ler as empresas: o diálogo montado sobre
+  // uma lista vazia salvaria a conta fora de todas elas. Com dados já lidos,
+  // um refetch que falha não desliga (nem fecha um diálogo aberto).
+  const companiesBlocked = companies.data ? undefined : companies.isError ? 'Não consegui ler as empresas' : 'Carregando empresas…'
+
   const badgeFor = (id: ConfigSectionId): { text: string; warn?: boolean } | null => {
     if (id === 'precos' && unpricedCount > 0) return { text: String(unpricedCount), warn: true }
     if (id === 'projetos' && projects.data && projects.data.length > 0) return { text: String(projects.data.length) }
@@ -938,7 +943,7 @@ export function Config() {
       case 'precos':
         return settings.data ? <Prices settings={settings.data} /> : null
       case 'contas':
-        return projects.data ? <AccountsScreen projects={projects.data} companies={companies.data ?? []} /> : null
+        return projects.data ? <AccountsScreen projects={projects.data} companies={companies.data ?? []} assignBlocked={companiesBlocked} /> : null
       case 'empresas':
         return projects.data ? <Companies companies={companies.data ?? []} projects={projects.data} /> : null
       case 'projetos':

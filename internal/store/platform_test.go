@@ -132,3 +132,62 @@ func TestPlatformLinks(t *testing.T) {
 		t.Fatalf("cascata da empresa = %+v", g)
 	}
 }
+
+// Id de conta apagada não volta: o segredo mora em platform:<id>, e um id
+// reaproveitado poderia herdar um segredo esquecido.
+func TestPlatformIDNaoReaproveita(t *testing.T) {
+	s := newTestStore(t)
+	mk := func(name string) domain.PlatformAccount {
+		t.Helper()
+		a, err := s.CreatePlatformAccount(domain.PlatformAccount{Provider: "github", Name: name, Storage: "keychain"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	mk("a")
+	b := mk("b")
+	if err := s.DeletePlatformAccount(b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if c := mk("c"); c.ID <= b.ID {
+		t.Fatalf("id reaproveitado: b=%d c=%d", b.ID, c.ID)
+	}
+}
+
+// A conferência grava só login, checked_at e check_error: a dica e o lugar do
+// segredo, que a troca de token pode ter mudado no meio, ficam como estão.
+// Falha mantém login e checked_at e registra check_error.
+func TestPlatformRecordCheck(t *testing.T) {
+	s := newTestStore(t)
+	a, err := s.CreatePlatformAccount(domain.PlatformAccount{Provider: "github", Name: "a", Login: "velho", Hint: "aaaa", Storage: "keychain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Now().UTC().Truncate(time.Millisecond)
+	if err := s.UpdatePlatformCheck(a.ID, "velho", "aaaa", "keychain", &first, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Troca de token concorrente: dica e lugar mudam.
+	if err := s.UpdatePlatformCheck(a.ID, "novo", "bbbb", "file", &first, ""); err != nil {
+		t.Fatal(err)
+	}
+	later := first.Add(time.Minute)
+	if err := s.RecordPlatformCheck(a.ID, "octo", &later, ""); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := s.GetPlatformAccount(a.ID)
+	if g.Hint != "bbbb" || g.Storage != "file" || g.Login != "octo" || g.CheckedAt == nil || !g.CheckedAt.Equal(later) || g.CheckError != "" {
+		t.Fatalf("sucesso = %+v", g)
+	}
+	if err := s.RecordPlatformCheck(a.ID, "", nil, "token recusado pelo GitHub"); err != nil {
+		t.Fatal(err)
+	}
+	g, _ = s.GetPlatformAccount(a.ID)
+	if g.Hint != "bbbb" || g.Storage != "file" || g.Login != "octo" || g.CheckedAt == nil || !g.CheckedAt.Equal(later) || g.CheckError != "token recusado pelo GitHub" {
+		t.Fatalf("falha = %+v", g)
+	}
+	if err := s.RecordPlatformCheck(999, "x", &later, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("inexistente = %v", err)
+	}
+}

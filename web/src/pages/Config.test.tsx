@@ -158,6 +158,24 @@ describe('Config opções reais', () => {
     expect(await screen.findByRole('article', { name: 'Conta atual' })).toBeInTheDocument()
   })
 
+  it('sem as empresas, Atribuir… do Claude e das plataformas fica desligado', async () => {
+    const logged = { logged_in: true, email: 'eu@x.com', org_name: 'Org', subscription_type: 'max' }
+    mock({
+      ...routes(), '/api/companies': { status: 500, body: { error: 'falhou' } },
+      '/api/accounts': { accounts: [{ name: 'nobretech', config_dir: '/h/.claude', default: true, projects: 0, status: logged }], projects: {}, managed: true },
+      '/api/platform-accounts': [{ id: 1, provider: 'github', name: 'pessoal', login: 'octo', hint: 'abcd', storage: 'keychain', checked_at: null, check_error: '', created_at: '', companies: [], projects: [] }],
+    })
+    wrap(<Config />, '/config#contas')
+    const claude = await screen.findByRole('article', { name: 'Conta nobretech' })
+    await waitFor(() => expect(within(claude).getByRole('button', { name: 'Atribuir…' })).toBeDisabled())
+    expect(within(claude).getByRole('button', { name: 'Atribuir…' })).toHaveAttribute('title', 'Não consegui ler as empresas')
+    const gh = await screen.findByRole('article', { name: 'GitHub · pessoal' })
+    expect(within(gh).getByRole('button', { name: 'Atribuir…' })).toBeDisabled()
+    expect(within(gh).getByRole('button', { name: 'Atribuir…' })).toHaveAttribute('title', 'Não consegui ler as empresas')
+    fireEvent.click(within(claude).getByRole('button', { name: 'Atribuir…' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('esconde o comando do terminal fora do modo terminal', async () => {
     mock(routes({ ...settings, launch_mode: 'background' }))
     wrap(<Config />, '/config#handoff')

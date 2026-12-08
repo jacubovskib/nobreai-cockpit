@@ -106,6 +106,17 @@ func (s *server) validateCompanyClaudeAccounts(names []string) ([]string, int, s
 	return clean, 0, ""
 }
 
+// dropClaudeAccountsIfNotAllowed esvazia a lista de contas do Claude da
+// empresa que não permite o Claude: a lista só é editada em Contas ›
+// Atribuir…, e a tela de Empresas não a envia mais. Limpa também a coluna
+// legada, que o store usaria para remontar a lista.
+func dropClaudeAccountsIfNotAllowed(c *domain.Company) {
+	if !c.AllowsProvider("claude") {
+		c.ClaudeAccounts = nil
+		c.ClaudeAccount = ""
+	}
+}
+
 func writeCompanyError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, store.ErrCompanyName):
@@ -144,12 +155,9 @@ func (s *server) createCompany(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, msg)
 		return
 	}
-	c, err := s.st.CreateCompany(domain.Company{
-		Name:             in.Name,
-		Color:            in.Color,
-		AllowedProviders: providers,
-		ClaudeAccounts:   accounts,
-	})
+	c := domain.Company{Name: in.Name, Color: in.Color, AllowedProviders: providers, ClaudeAccounts: accounts}
+	dropClaudeAccountsIfNotAllowed(&c)
+	c, err := s.st.CreateCompany(c)
 	if err != nil {
 		writeCompanyError(w, err)
 		return
@@ -232,6 +240,12 @@ func (s *server) patchCompany(w http.ResponseWriter, r *http.Request) {
 		}
 		cur.ClaudeAccounts = clean
 		cur.ClaudeAccount = ""
+	}
+	_, hasProviders := fields["allowed_providers"]
+	_, hasList := fields["claude_accounts"]
+	_, hasLegacy := fields["claude_account"]
+	if hasProviders || hasList || hasLegacy {
+		dropClaudeAccountsIfNotAllowed(&cur)
 	}
 	upd, err := s.st.UpdateCompany(cur)
 	if err != nil {

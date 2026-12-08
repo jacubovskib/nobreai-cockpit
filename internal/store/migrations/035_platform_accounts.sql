@@ -1,6 +1,6 @@
 -- Contas de plataforma (GitHub/Trello): só metadados; o token fica no chaveiro do sistema.
 CREATE TABLE platform_accounts (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   provider TEXT NOT NULL CHECK(provider IN ('github','trello')),
   name TEXT NOT NULL,
   login TEXT NOT NULL DEFAULT '',

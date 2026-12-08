@@ -122,7 +122,8 @@ func (s *server) projectAccountRefsWith(ps []domain.Project, cs []domain.Company
 	active := s.activeAccountsOf(cs)
 	lists := map[int64][]string{}
 	for _, c := range cs {
-		if len(c.ClaudeAccounts) > 0 {
+		// Empresa que não permite o Claude não passa a lista adiante.
+		if len(c.ClaudeAccounts) > 0 && c.AllowsProvider("claude") {
 			lists[c.ID] = c.ClaudeAccounts
 		}
 	}

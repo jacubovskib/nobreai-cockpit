@@ -79,7 +79,8 @@ func (s *server) activeAccountsOf(cs []domain.Company) map[int64]string {
 	loggedIn := s.loginFunc(reg)
 	now := s.now()
 	for _, c := range cs {
-		if len(c.ClaudeAccounts) == 0 {
+		// Sem lista ou sem permissão para o Claude: a empresa não tem conta ativa.
+		if len(c.ClaudeAccounts) == 0 || !c.AllowsProvider("claude") {
 			continue
 		}
 		if set.AccountSwitchPct == 0 {

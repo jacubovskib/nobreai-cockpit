@@ -24,6 +24,11 @@ import (
 const (
 	msgSecretsOff       = "área segura indisponível"
 	msgPlatformNotFound = "conta de plataforma não encontrada"
+	// Chaveiro bloqueado: textos fixos pedindo para desbloquear (o erro do
+	// chaveiro nunca é repassado).
+	msgKeyringPut    = "não consegui guardar o token: desbloqueie o chaveiro do sistema e tente de novo"
+	msgKeyringGet    = "não consegui ler o token: desbloqueie o chaveiro do sistema e tente de novo"
+	msgKeyringDelete = "não consegui apagar o token: desbloqueie o chaveiro do sistema e tente de novo"
 	// platformTimeout é o limite de cada validação na API da plataforma.
 	platformTimeout = 10 * time.Second
 )
@@ -86,7 +91,7 @@ func (s *server) putSecret(id int64, cred platform.Cred) (secrets.Kind, error) {
 // writeSecretStoreError responde a falha do Put com texto fixo: o erro do
 // chaveiro não é repassado (não há garantia de que não cite o valor).
 func writeSecretStoreError(w http.ResponseWriter) {
-	writeError(w, http.StatusInternalServerError, "não consegui guardar o token: chaveiro indisponível ou bloqueado")
+	writeError(w, http.StatusInternalServerError, msgKeyringPut)
 }
 
 func platformLogData(a domain.PlatformAccount) map[string]any {
@@ -205,7 +210,8 @@ type platformSecretReq struct {
 }
 
 // putPlatformSecret confere o token novo e troca o segredo. Se o segredo
-// mudou de lugar (arquivo → chaveiro ou o contrário), a cópia antiga sai.
+// mudou de lugar (arquivo → chaveiro ou o contrário), a cópia antiga sai. Se
+// a conta foi apagada no meio, a cópia recém-gravada sai também e dá 404.
 func (s *server) putPlatformSecret(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -242,6 +248,11 @@ func (s *server) putPlatformSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	now := s.now()
 	if err := s.st.UpdatePlatformCheck(id, login, platform.Hint(cred.Token), string(kind), &now, ""); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			if err := s.deps.Secrets.Delete(platformKey(id), kind); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+				log.Printf("plataforma: apagar o segredo da conta %d, apagada durante a troca, falhou", id)
+			}
+		}
 		writeStoreError(w, err, msgPlatformNotFound)
 		return
 	}
@@ -255,9 +266,10 @@ func (s *server) putPlatformSecret(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, acc)
 }
 
-// checkPlatformAccount lê o segredo e confere de novo. Sucesso grava
-// checked_at; falha grava check_error (e mantém o último checked_at). As
-// duas respondem 200 com a conta atualizada.
+// checkPlatformAccount lê o segredo e confere de novo. Sucesso grava login e
+// checked_at; falha grava check_error (e mantém login e o último
+// checked_at). As duas respondem 200 com a conta atualizada. A dica e o lugar
+// do segredo não são regravados: uma troca de token no meio prevalece.
 func (s *server) checkPlatformAccount(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -269,14 +281,12 @@ func (s *server) checkPlatformAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	login, checkErr := s.recheck(r, acc)
-	checkedAt := acc.CheckedAt
+	var checkedAt *time.Time
 	if checkErr == "" {
 		now := s.now()
 		checkedAt = &now
-	} else {
-		login = acc.Login
 	}
-	if err := s.st.UpdatePlatformCheck(id, login, acc.Hint, acc.Storage, checkedAt, checkErr); err != nil {
+	if err := s.st.RecordPlatformCheck(id, login, checkedAt, checkErr); err != nil {
 		writeStoreError(w, err, msgPlatformNotFound)
 		return
 	}
@@ -296,7 +306,7 @@ func (s *server) recheck(r *http.Request, acc domain.PlatformAccount) (string, s
 		return "", "token não encontrado na área segura; troque o token"
 	}
 	if err != nil {
-		return "", "não consegui ler o token: chaveiro indisponível ou bloqueado"
+		return "", msgKeyringGet
 	}
 	var cred platform.Cred
 	if err := json.Unmarshal([]byte(raw), &cred); err != nil {
@@ -390,7 +400,7 @@ func (s *server) deletePlatformAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.deps.Secrets.Delete(platformKey(id), secrets.Kind(acc.Storage)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
-		writeError(w, http.StatusInternalServerError, "não consegui apagar o token: chaveiro indisponível ou bloqueado")
+		writeError(w, http.StatusInternalServerError, msgKeyringDelete)
 		return
 	}
 	if err := s.st.DeletePlatformAccount(id); err != nil {

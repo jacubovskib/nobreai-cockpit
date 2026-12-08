@@ -7,6 +7,7 @@ import { TerminalView } from '../../ui/TerminalView'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from '../card/shared'
 import { ActiveIn, AddAccount, LoginBox, ShellHook, activeIn, statusText, useAccounts, type TermProps } from './Accounts'
 import { AssignDialog } from './AssignDialog'
+import { ConfirmRemove } from './ConfirmRemove'
 import { PlatformAccounts } from './PlatformAccounts'
 import { resetLabel, windowView } from './usage'
 
@@ -96,10 +97,12 @@ function assignedTo(account: string, data: AccountsResp, companies: Company[], p
   return out
 }
 
-function ClaudeCard({ a, data, companies, projects, usage, onAssign, onRelogin, onRemove }: {
+function ClaudeCard({ a, data, companies, projects, usage, assignBlocked, removing, onAssign, onRelogin, onRemove }: {
   a: AccountView; data: AccountsResp; companies: Company[]; projects: Project[]; usage?: AccountPlanLimits
+  assignBlocked?: string; removing: boolean
   onAssign(): void; onRelogin(): void; onRemove(): void
 }) {
+  const [confirming, setConfirming] = useState(false)
   const label = a.name || 'atual'
   const pills = assignedTo(a.name, data, companies, projects)
   return (
@@ -119,17 +122,27 @@ function ClaudeCard({ a, data, companies, projects, usage, onAssign, onRelogin, 
           {pills.length === 0 ? <span style={muted}>nenhuma empresa nem projeto</span> : pills.map((p) => <span key={p} style={pill}>{p}</span>)}
         </div>
       )}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-        {data.managed && <button type="button" style={btn} onClick={onAssign}>Atribuir…</button>}
-        {data.managed && <button type="button" style={btn} onClick={onRelogin}>Entrar de novo</button>}
-        {!a.default && <button type="button" style={btn} aria-label={`Remover ${a.name}`} onClick={onRemove}>Remover</button>}
-      </div>
+      {confirming ? (
+        <ConfirmRemove
+          label={a.name} question="Remover a conta do cadastro? A pasta fica no disco." pending={removing}
+          onConfirm={onRemove} onCancel={() => setConfirming(false)}
+        />
+      ) : (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {data.managed && <button type="button" style={btn} disabled={assignBlocked !== undefined} title={assignBlocked} onClick={onAssign}>Atribuir…</button>}
+          {data.managed && <button type="button" style={btn} onClick={onRelogin}>Entrar de novo</button>}
+          {!a.default && <button type="button" style={btn} aria-label={`Remover ${a.name}`} onClick={() => setConfirming(true)}>Remover</button>}
+        </div>
+      )}
     </article>
   )
 }
 
-export function AccountsPage({ projects, companies, Term = TerminalView as ComponentType<TermProps>, platforms, onAddPlatform, platformsOff = false, platformAdding = false }: {
+export function AccountsPage({ projects, companies, Term = TerminalView as ComponentType<TermProps>, platforms, onAddPlatform, platformsOff = false, platformAdding = false, assignBlocked }: {
   projects: Project[]; companies: Company[]; Term?: ComponentType<TermProps>
+  // assignBlocked: por que o Atribuir… está desligado (empresas ainda não
+  // lidas: salvar com a lista vazia tiraria a conta de todas); undefined = liberado.
+  assignBlocked?: string
   // platforms: a seção das contas de plataforma (Tarefa 7), abaixo do Claude.
   platforms?: ReactNode
   onAddPlatform?: (provider: Platform) => void
@@ -178,6 +191,7 @@ export function AccountsPage({ projects, companies, Term = TerminalView as Compo
         {data?.accounts.map((a) => (
           <ClaudeCard
             key={a.name || 'padrao'} a={a} data={data} companies={companies} projects={projects} usage={usageOf(a)}
+            assignBlocked={assignBlocked} removing={remove.isPending && remove.variables === a.name}
             onAssign={() => setAssigning(a.name)} onRelogin={() => relogin.mutate(a.name)} onRemove={() => remove.mutate(a.name)}
           />
         ))}
@@ -205,7 +219,7 @@ export function AccountsPage({ projects, companies, Term = TerminalView as Compo
         )}
       </div>
       {data && data.accounts.length > 1 && <div style={panel}><ShellHook /></div>}
-      {assigning !== null && data && (
+      {assigning !== null && data && assignBlocked === undefined && (
         <AssignDialog account={assigning} data={data} companies={companies} projects={projects} onClose={() => setAssigning(null)} />
       )}
     </>
@@ -214,7 +228,9 @@ export function AccountsPage({ projects, companies, Term = TerminalView as Compo
 
 // AccountsScreen: a tela de Contas completa, com a seção das plataformas
 // encaixada e o "+ Adicionar conta" abrindo o formulário do GitHub ou do Trello.
-export function AccountsScreen({ projects, companies, Term }: { projects: Project[]; companies: Company[]; Term?: ComponentType<TermProps> }) {
+export function AccountsScreen({ projects, companies, Term, assignBlocked }: {
+  projects: Project[]; companies: Company[]; Term?: ComponentType<TermProps>; assignBlocked?: string
+}) {
   const [adding, setAdding] = useState<Platform | null>(null)
   const done = useCallback(() => setAdding(null), [])
   const list = usePlatformAccounts()
@@ -222,7 +238,8 @@ export function AccountsScreen({ projects, companies, Term }: { projects: Projec
   return (
     <AccountsPage
       projects={projects} companies={companies} Term={Term} onAddPlatform={setAdding} platformsOff={off} platformAdding={adding !== null}
-      platforms={<PlatformAccounts companies={companies} projects={projects} adding={adding} onAdded={done} />}
+      assignBlocked={assignBlocked}
+      platforms={<PlatformAccounts companies={companies} projects={projects} adding={adding} onAdded={done} assignBlocked={assignBlocked} />}
     />
   )
 }

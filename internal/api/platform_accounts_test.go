@@ -36,17 +36,31 @@ const (
 )
 
 // countingSecrets embrulha o secrets.Store real e conta os Put por chave.
+// afterPut e beforeGet simulam o que outra requisição faz no meio.
 type countingSecrets struct {
 	secrets.Store
-	mu   sync.Mutex
-	puts map[string]int
+	mu        sync.Mutex
+	puts      map[string]int
+	afterPut  func(key string)
+	beforeGet func(key string)
 }
 
 func (c *countingSecrets) Put(key, value string) (secrets.Kind, error) {
 	c.mu.Lock()
 	c.puts[key]++
 	c.mu.Unlock()
-	return c.Store.Put(key, value)
+	kind, err := c.Store.Put(key, value)
+	if c.afterPut != nil {
+		c.afterPut(key)
+	}
+	return kind, err
+}
+
+func (c *countingSecrets) Get(key string, kind secrets.Kind) (string, error) {
+	if c.beforeGet != nil {
+		c.beforeGet(key)
+	}
+	return c.Store.Get(key, kind)
 }
 
 func (c *countingSecrets) entries() int {
@@ -423,9 +437,16 @@ func TestPlatformRemoveSemSegredo(t *testing.T) {
 	// Chaveiro bloqueado: 500 e a conta fica.
 	acc = a.createGitHub(t, "trabalho", fakeGitHubToken)
 	keyring.MockInitWithError(errors.New("locked"))
+	rec = a.do(t, "POST", fmt.Sprintf("/api/platform-accounts/%d/check", acc.ID), nil, 0)
+	if got := decode[domain.PlatformAccount](t, rec); got.CheckError != "não consegui ler o token: desbloqueie o chaveiro do sistema e tente de novo" {
+		t.Fatalf("check com chaveiro bloqueado = %d %+v", rec.Code, got)
+	}
 	rec = a.do(t, "DELETE", fmt.Sprintf("/api/platform-accounts/%d", acc.ID), nil, 0)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("DELETE com chaveiro bloqueado = %d %s", rec.Code, rec.Body)
+	}
+	if msg := errorOf(t, rec); msg != "não consegui apagar o token: desbloqueie o chaveiro do sistema e tente de novo" {
+		t.Fatalf("mensagem do DELETE = %q", msg)
 	}
 	list := decode[[]domain.PlatformAccount](t, a.do(t, "GET", "/api/platform-accounts", nil, 0))
 	if len(list) != 1 || list[0].ID != acc.ID {
@@ -441,7 +462,7 @@ func TestPlatformChaveiroBloqueadoNaoCria(t *testing.T) {
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
-	if msg := errorOf(t, rec); !strings.HasPrefix(msg, "não consegui guardar o token: chaveiro") || strings.Contains(msg, fakeGitHubToken) {
+	if msg := errorOf(t, rec); msg != "não consegui guardar o token: desbloqueie o chaveiro do sistema e tente de novo" {
 		t.Fatalf("mensagem = %q", msg)
 	}
 	if list, _ := a.st.ListPlatformAccounts(); len(list) != 0 {
@@ -654,5 +675,48 @@ func TestPlatformPublicaEMudancas(t *testing.T) {
 	}
 	if _, err := a.secrets.Get(fmt.Sprintf("platform:%d", acc.ID), secrets.KindKeychain); !errors.Is(err, secrets.ErrNotFound) {
 		t.Fatalf("o segredo deveria ter saído: %v", err)
+	}
+}
+
+// Conferir não devolve a dica e o lugar do segredo lidos antes da conferência:
+// uma troca de token no meio (aqui simulada no Get) prevalece.
+func TestPlatformConferirNaoDesfazTrocaConcorrente(t *testing.T) {
+	a := newPlatformAPI(t, true)
+	acc := a.createGitHub(t, "pessoal", fakeGitHubToken)
+	a.secrets.beforeGet = func(string) {
+		a.secrets.beforeGet = nil
+		now := testNow
+		if err := a.st.UpdatePlatformCheck(acc.ID, "octo2", "wxyz", "file", &now, ""); err != nil {
+			t.Error(err)
+		}
+	}
+	rec := a.do(t, "POST", fmt.Sprintf("/api/platform-accounts/%d/check", acc.ID), nil, 0)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check = %d %s", rec.Code, rec.Body)
+	}
+	got, err := a.st.GetPlatformAccount(acc.ID)
+	if err != nil || got.Hint != "wxyz" || got.Storage != "file" {
+		t.Fatalf("a troca concorrente foi desfeita: %+v %v", got, err)
+	}
+}
+
+// Conta apagada durante a troca de token: a cópia recém-gravada sai do
+// chaveiro e a resposta é 404.
+func TestPlatformTrocaEmContaApagadaNaoDeixaSegredo(t *testing.T) {
+	a := newPlatformAPI(t, true)
+	acc := a.createGitHub(t, "pessoal", fakeGitHubToken)
+	key := fmt.Sprintf("platform:%d", acc.ID)
+	a.secrets.afterPut = func(string) {
+		a.secrets.afterPut = nil
+		if err := a.st.DeletePlatformAccount(acc.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	rec := a.do(t, "PUT", fmt.Sprintf("/api/platform-accounts/%d/secret", acc.ID), map[string]any{"token": fakeGitHubToken2}, 0)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("troca = %d %s", rec.Code, rec.Body)
+	}
+	if _, err := a.secrets.Get(key, secrets.KindKeychain); !errors.Is(err, secrets.ErrNotFound) {
+		t.Fatalf("o segredo da conta apagada ficou no chaveiro: %v", err)
 	}
 }
