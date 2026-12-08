@@ -151,6 +151,11 @@ const (
 	LogKnowledgeInterestAdd    = "knowledge_interest_added"
 	LogKnowledgeInterestRemove = "knowledge_interest_removed"
 	LogKnowledgeWipe           = "knowledge_wiped"
+	// Contas de plataforma: os dados levam provider, nome e atribuições, nunca o token.
+	LogPlatformCreated = "platform_account_created"
+	LogPlatformSecret  = "platform_account_secret"
+	LogPlatformLinks   = "platform_account_links"
+	LogPlatformDeleted = "platform_account_deleted"
 )
 
 // ConfigLogEntry é uma linha do registro de mudanças de configuração.

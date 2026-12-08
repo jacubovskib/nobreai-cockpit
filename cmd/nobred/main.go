@@ -29,10 +29,13 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge/confluence"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
+	cockpitpaths "github.com/nobretech/nobreai-cockpit/internal/paths"
+	"github.com/nobretech/nobreai-cockpit/internal/platform"
 	"github.com/nobretech/nobreai-cockpit/internal/proc"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/resources"
 	"github.com/nobretech/nobreai-cockpit/internal/rtk"
+	"github.com/nobretech/nobreai-cockpit/internal/secrets"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 	"github.com/nobretech/nobreai-cockpit/internal/teamsync"
 )
@@ -256,6 +259,14 @@ func run(dbPath string, seedDemo bool) error {
 		kservice = &knowledge.Service{St: st, Shared: shared, Sweeper: sweeper, Asker: asker, Now: time.Now, Logf: log.Printf,
 			AllowLoopbackHTTP: loopbackHTTP}
 	}
+	// Área segura das contas de plataforma (GitHub e Trello): chaveiro do
+	// sistema, ou arquivo 0600 na pasta secrets da configuração. O modo demo
+	// fica sem ela (rotas 503): as chaves platform:<id> são as mesmas do
+	// daemon real e o banco de demonstração sobrescreveria os tokens dele.
+	var secretStore secrets.Store
+	if !seedDemo {
+		secretStore = secrets.New(cockpitpaths.ConfigDir("secrets"))
+	}
 	var refreshPlan func(context.Context) error
 	if !seedDemo {
 		refreshPlan = func(ctx context.Context) error {
@@ -294,6 +305,10 @@ func run(dbPath string, seedDemo bool) error {
 		Terminals: terms,
 		RTK:       apiRTK,
 		Knowledge: kservice,
+		Secrets:   secretStore,
+		// O cliente não segue redirecionamento (a chave do Trello vai na query).
+		PlatformBases: platform.DefaultBases(),
+		PlatformHTTP:  api.PlatformHTTPClient(),
 	}
 	handler := api.New(st, deps)
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
