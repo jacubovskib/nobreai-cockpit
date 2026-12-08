@@ -10,7 +10,7 @@ import { ReadinessPips } from '../ui/ReadinessPips'
 import { StatusBadge } from '../ui/StatusBadge'
 import { formatTokens } from '../ui/Tokens'
 import { WorktreeTag } from '../ui/WorktreeTag'
-import { COLUMNS, cardMarks, minutesSince, plural } from './boardModel'
+import { COLUMNS, cardMarks, manualLabel, minutesSince, plural } from './boardModel'
 import { AccountSwitchBanner } from './terminals/AccountSwitchBanner'
 import { BlockedBy } from './card/BlockedBy'
 import { CardTerminal } from './card/CardTerminal'
@@ -186,7 +186,8 @@ export function CardPage() {
             <span className="mono" style={muted}>{c.team_key ?? c.key}</span>
             {c.team_key && <span style={{ ...muted, opacity: 0.7 }}>· {c.key}</span>}
             {c.team_key && <span className="badge">do time</span>}
-            <StatusBadge column={c.column} live={!!c.live} />
+            <StatusBadge column={c.column} live={!!c.live} manual={c.manual} />
+            {c.manual && c.assignee && <span style={muted}>{manualLabel(c.assignee)}</span>}
             {cardMarks(c, c.readiness.ready).map((m) => <span key={m} className="badge">{m}</span>)}
             {c.branch_merged_at && c.column !== 'concluido' && <span className="badge">branch integrada</span>}
             {c.live && <span style={muted}>{agentInfo(c.live.agent).name} ao vivo</span>}

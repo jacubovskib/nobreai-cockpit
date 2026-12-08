@@ -1,6 +1,6 @@
 import { COLUMN_LABELS } from './agents'
 
-export function StatusBadge({ column, live }: { column: string; live?: boolean }) {
+export function StatusBadge({ column, live, manual }: { column: string; live?: boolean; manual?: boolean }) {
   const label = COLUMN_LABELS[column] ?? column
   if (live) {
     return (
@@ -12,5 +12,5 @@ export function StatusBadge({ column, live }: { column: string; live?: boolean }
       </span>
     )
   }
-  return <span className="badge">{label}</span>
+  return <span className="badge">{manual ? `Manual · ${label}` : label}</span>
 }

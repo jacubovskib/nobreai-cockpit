@@ -60,6 +60,10 @@ describe('StatusBadge', () => {
     render(<StatusBadge column="em_andamento" live />)
     expect(screen.getByText(/Ao vivo/)).toBeInTheDocument()
   })
+  it('card manual mostra "Manual" com a coluna', () => {
+    render(<StatusBadge column="em_andamento" manual />)
+    expect(screen.getByText('Manual · Em andamento')).toBeInTheDocument()
+  })
   it('rótulo da coluna sem sessão viva', () => {
     render(<StatusBadge column="revisao" />)
     expect(screen.getByText('Revisão')).toBeInTheDocument()

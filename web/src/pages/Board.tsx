@@ -17,7 +17,7 @@ import { FilterListbox } from './board/FilterListbox'
 import {
   COLUMNS, DONE_VISIBLE, PRIORITY_COLOR, PRIORITY_LABEL, TYPE_COLOR, TYPE_ICON, TYPE_LABEL,
   ageText, applyBoardFilter, boardStrip, cardMarks, epicOptions, formatDueShort, groupByColumn, groupBySwimlane,
-  handoffHint, hasSession, isBareBacklog, matchesDueFilter, minutesSince, plural, recentDone, signalColor, signalText,
+  handoffHint, hasSession, isBareBacklog, manualLabel, matchesDueFilter, minutesSince, plural, recentDone, signalColor, signalText,
   todayISO,
   type DueFilter, type SwimlaneMode,
 } from './boardModel'
@@ -181,7 +181,7 @@ function BoardCard({
   const signal = signalText(card)
   const isEpic = card.type === 'epico'
   // Épico em andamento não tem sessão por desenho: nunca mostra o aviso de sessão parada.
-  const stale = card.column === 'em_andamento' && !card.live && !signal && !isEpic
+  const stale = card.column === 'em_andamento' && !card.live && !card.manual && !signal && !isEpic
   const totals = isEpic && card.tree_totals ? card.tree_totals : card.totals
   const labels = card.labels ?? []
   const mins = minutesSince(card.last_activity_at)
@@ -253,7 +253,7 @@ function BoardCard({
       )}
 
       {/* Épico, projeto, pessoa, prazo e labels */}
-      {(card.parent_key || tag || labels.length > 0 || card.assignee || card.due_at) && (
+      {(card.parent_key || tag || labels.length > 0 || card.manual || card.assignee || card.due_at) && (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
           {card.parent_key && (
             <Link
@@ -268,9 +268,9 @@ function BoardCard({
             </Link>
           )}
           {tag}
-          {card.assignee && (
+          {(card.manual || card.assignee) && (
             <span className="badge" style={{ fontSize: 11, padding: '1px 7px', color: '#D0D6E2' }}>
-              @{card.assignee}
+              {card.manual ? manualLabel(card.assignee) : `@${card.assignee}`}
             </span>
           )}
           {card.due_at && (() => {
@@ -609,7 +609,7 @@ export function Board() {
       <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
           <h1 style={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.02em' }}>Board</h1>
-          <span style={{ fontSize: 13, color: 'var(--text-2)' }}>As colunas seguem o estado real das sessões</span>
+          <span style={{ fontSize: 13, color: 'var(--text-2)' }}>As colunas seguem as sessões dos agentes; trabalho sem agente aparece como manual</span>
         </div>
         <NewTask />
       </header>
@@ -740,7 +740,7 @@ export function Board() {
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 24px', fontSize: 12, color: 'var(--text-2)' }}>
         <span>“contexto n/5” = critérios de “pronto para handoff” cumpridos (regra em Configuração); passe o mouse no nome da coluna para ver a regra dela.</span>
-        <span>Arrastar um card é permitido; “Em andamento” só aceita card com sessão viva — use Continuar com… ou nobre resume.</span>
+        <span>Arrastar um card é permitido; em “Em andamento” sem agente ele aparece como “manual”.</span>
       </div>
 
       {selectedCard && (

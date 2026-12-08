@@ -74,7 +74,7 @@ export function CardsList() {
                   <td style={{ padding: '10px 12px' }}><span aria-hidden="true">{TYPE_ICON[c.type ?? 'tarefa']}</span> {TYPE_LABEL[c.type ?? 'tarefa']}</td>
                   <td style={{ padding: '10px 12px' }}><Link to={withP(`/cards/${c.key}`)}>{c.title}</Link></td>
                   <td style={{ padding: '10px 12px' }}><ProjectTag project={projects.find((p) => p.id === c.project_id) ?? null} projects={projects} /></td>
-                  <td style={{ padding: '10px 12px' }}><StatusBadge column={c.column} live={c.live} /></td>
+                  <td style={{ padding: '10px 12px' }}><StatusBadge column={c.column} live={c.live} manual={c.manual} /></td>
                   <td style={{ padding: '10px 12px' }}>{c.agent ? <AgentSwatch agent={c.agent} /> : '—'}</td>
                   <td style={{ padding: '10px 12px' }}><Money usd={c.totals.cost_usd} unpriced={c.totals.unpriced} /><Credits credits={c.totals.credits} /></td>
                 </tr>

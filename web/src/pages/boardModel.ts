@@ -2,11 +2,14 @@ import type { Card, CardSummary, CardType, Column, Priority } from '../api/types
 
 export const COLUMNS: { id: Column; label: string; rule: string; dot: string }[] = [
   { id: 'backlog', label: 'Backlog', rule: 'Criado por você ou por um agente, sem sessão ainda', dot: '#6B7280' },
-  { id: 'em_andamento', label: 'Em andamento', rule: 'Uma sessão viva é dona do card', dot: '#3987E5' },
+  { id: 'em_andamento', label: 'Em andamento', rule: 'Um agente está nele, ou você (manual)', dot: '#3987E5' },
   { id: 'pausado', label: 'Pausado / Handoff', rule: 'Sessão terminou sem concluir; qualquer agente pode retomar', dot: '#FAB219' },
   { id: 'revisao', label: 'Revisão', rule: 'O agente declarou pronto; aguarda você', dot: '#9085E9' },
   { id: 'concluido', label: 'Concluído', rule: 'Aprovado por você', dot: '#0CA30C' },
 ]
+
+// manualLabel: o selo do card em andamento sem agente, com a pessoa se houver.
+export const manualLabel = (assignee?: string) => (assignee ? `manual · ${assignee}` : 'manual')
 
 // groupByColumn devolve sempre as 5 colunas, na ordem fixa, mesmo vazias.
 export function groupByColumn(cards: CardSummary[]): Record<Column, CardSummary[]> {

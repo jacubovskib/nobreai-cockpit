@@ -138,6 +138,13 @@ describe('CardPage', () => {
     expect(screen.queryByText(/ao vivo/i)).not.toBeInTheDocument()
   })
 
+  it('card manual mostra o selo e a pessoa no topo', async () => {
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, column: 'em_andamento', sessions: [], live: null, manual: true, assignee: 'ana' } })
+    wrap(<CardPage />)
+    expect(await screen.findByText('Manual · Em andamento')).toBeInTheDocument()
+    expect(screen.getByText('manual · ana')).toBeInTheDocument()
+  })
+
   it('card inexistente mostra Card não encontrado', async () => {
     mock({ ...base })
     wrap(<CardPage />)

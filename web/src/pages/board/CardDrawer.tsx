@@ -9,7 +9,7 @@ import { AgentSwatch } from '../../ui/AgentSwatch'
 import { Credits, Money } from '../../ui/Money'
 import { ProjectTag } from '../../ui/ProjectTag'
 import { ReadinessPips } from '../../ui/ReadinessPips'
-import { COLUMNS, PRIORITY_COLOR, PRIORITY_LABEL, PRIORITY_ORDER, TYPE_COLOR, TYPE_ICON, TYPE_LABEL } from '../boardModel'
+import { COLUMNS, PRIORITY_COLOR, PRIORITY_LABEL, PRIORITY_ORDER, TYPE_COLOR, TYPE_ICON, TYPE_LABEL, manualLabel } from '../boardModel'
 
 const TYPES = Object.keys(TYPE_LABEL) as CardType[]
 
@@ -205,6 +205,7 @@ export function CardDrawer({
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', fontSize: 12.5, color: 'var(--text-2)', padding: '10px 12px', borderRadius: 10, background: '#111318', border: '1px solid var(--border)' }}>
+            {c.manual && <span className="badge">{manualLabel(c.assignee)}</span>}
             {summary.agent && <span><AgentSwatch agent={summary.agent} /></span>}
             {c.branch && <span className="mono">{c.branch}</span>}
             <span>Custo <strong style={{ color: 'var(--text)' }}><Money usd={totals.cost_usd} unpriced={totals.unpriced} /><Credits credits={totals.credits} /></strong></span>
