@@ -411,7 +411,7 @@ func moveCardTx(tx *sql.Tx, cardID int64, ev domain.Transition) error {
 // ErrCardBusy, a menos que force (a outra é desligada). Outra sessão não
 // encerrada cujo processo morreu não é viva: não bloqueia e é desligada do
 // card. Quem é desligado perde a posse, mas seus eventos e uso continuam no
-// card (histórico).
+// card (histórico). Card arquivado devolve ErrArchived.
 func (s *Store) AttachSession(sessionID, cardKey string, force bool) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -434,10 +434,14 @@ func attachSessionTx(tx *sql.Tx, sessionID, cardKey string, force bool) error {
 		return err
 	}
 	var cardID int64
-	if err := tx.QueryRow(`SELECT id FROM cards WHERE key=?`, cardKey).Scan(&cardID); errors.Is(err, sql.ErrNoRows) {
+	var archived bool
+	if err := tx.QueryRow(`SELECT id, archived_at IS NOT NULL FROM cards WHERE key=?`, cardKey).Scan(&cardID, &archived); errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	} else if err != nil {
 		return err
+	}
+	if archived {
+		return ErrArchived
 	}
 
 	var others int
@@ -501,6 +505,7 @@ func attachSessionTx(tx *sql.Tx, sessionID, cardKey string, force bool) error {
 // ended_at, end_reason e pid_dead_at e grava o PID e a última atividade. Se a
 // sessão tem card: com outra sessão viva dona dele, a reaberta é desligada;
 // senão, um card pausado volta para em_andamento (as demais colunas ficam).
+// Card arquivado não recebe a sessão de volta: ela é desligada.
 func (s *Store) ReopenSession(id string, pid int, at time.Time) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -523,7 +528,11 @@ func (s *Store) ReopenSession(id string, pid int, at time.Time) error {
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM sessions WHERE card_id=? AND `+liveCond+` AND id<>?`, cardID.Int64, id).Scan(&others); err != nil {
 			return err
 		}
-		if others > 0 {
+		var archived bool
+		if err := tx.QueryRow(`SELECT archived_at IS NOT NULL FROM cards WHERE id=?`, cardID.Int64).Scan(&archived); err != nil {
+			return err
+		}
+		if archived || others > 0 {
 			if _, err := tx.Exec(`UPDATE sessions SET card_id=NULL WHERE id=?`, id); err != nil {
 				return err
 			}

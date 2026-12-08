@@ -44,9 +44,9 @@ type OutboxItem struct {
 }
 
 // LinkTeamProject grava a ligação do projeto (a do pai vale para os filhos).
-// Com uploadOpen, os cards fora de concluido entram na fila; sem ele, os
-// cards que já existem ficam fora da sincronização. Devolve quantos entraram
-// na fila agora.
+// Com uploadOpen, os cards fora de concluido e não arquivados entram na fila;
+// sem ele, os cards que já existem ficam fora da sincronização. Devolve quantos
+// entraram na fila agora.
 func (s *Store) LinkTeamProject(l TeamLink, uploadOpen bool) (int, error) {
 	if l.LinkedAt.IsZero() {
 		l.LinkedAt = time.Now()
@@ -66,7 +66,7 @@ func (s *Store) LinkTeamProject(l TeamLink, uploadOpen bool) (int, error) {
 	queued := 0
 	if uploadOpen {
 		const open = ` FROM cards c JOIN projects p ON p.id = c.project_id
-			WHERE (p.id = ? OR p.parent_id = ?) AND c.col <> ?`
+			WHERE (p.id = ? OR p.parent_id = ?) AND c.col <> ? AND c.archived_at IS NULL`
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO team_cards(card_id, title_at, goal_at, done_when_at)
 			SELECT c.id, c.updated_at, c.updated_at, c.updated_at`+open, l.ProjectID, l.ProjectID, string(domain.Concluido)); err != nil {
 			return 0, err
@@ -155,11 +155,12 @@ func (s *Store) TeamLinkFor(projectID int64) (*TeamLink, error) {
 	return &l, nil
 }
 
-// OpenCardsCount conta os cards do projeto e dos filhos fora de concluido.
+// OpenCardsCount conta os cards não arquivados do projeto e dos filhos fora de
+// concluido.
 func (s *Store) OpenCardsCount(projectID int64) (int, error) {
 	var n int
 	err := s.DB.QueryRow(`SELECT count(*) FROM cards c JOIN projects p ON p.id = c.project_id
-		WHERE (p.id = ? OR p.parent_id = ?) AND c.col <> ?`, projectID, projectID, string(domain.Concluido)).Scan(&n)
+		WHERE (p.id = ? OR p.parent_id = ?) AND c.col <> ? AND c.archived_at IS NULL`, projectID, projectID, string(domain.Concluido)).Scan(&n)
 	return n, err
 }
 

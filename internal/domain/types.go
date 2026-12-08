@@ -91,6 +91,8 @@ type Card struct {
 	UpdatedAt   time.Time  `json:"updated_at"`
 	// ColumnAt é quando o card entrou na coluna atual (nil = sem registro).
 	ColumnAt *time.Time `json:"column_at"`
+	// ArchivedAt é quando o card foi arquivado (nil = não está).
+	ArchivedAt *time.Time `json:"archived_at"`
 }
 
 type Session struct {

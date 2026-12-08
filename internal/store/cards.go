@@ -19,9 +19,10 @@ type CardFilter struct {
 	ProjectID  int64
 	ProjectIDs []int64 // vale junto com ProjectID, como IN (...)
 	Agent      string  // cards com alguma sessão desse agente
+	Archived   bool    // false esconde os arquivados; true traz só eles
 }
 
-const cardCols = `id, key, title, goal, done_when, where_stopped, where_stopped_at, how_to_test, branch, project_id, col, created_at, updated_at, branch_head, branch_diverged, branch_merged_at, pause_reason, handoff_incomplete, blocked_by, type, parent_id, priority, points, col_at, assignee, due_at, pm_summary, pm_summary_at, (SELECT group_concat(label, char(31)) FROM (SELECT label FROM card_labels WHERE card_id=cards.id ORDER BY rowid))`
+const cardCols = `id, key, title, goal, done_when, where_stopped, where_stopped_at, how_to_test, branch, project_id, col, created_at, updated_at, branch_head, branch_diverged, branch_merged_at, pause_reason, handoff_incomplete, blocked_by, type, parent_id, priority, points, col_at, assignee, due_at, pm_summary, pm_summary_at, archived_at, (SELECT group_concat(label, char(31)) FROM (SELECT label FROM card_labels WHERE card_id=cards.id ORDER BY rowid))`
 
 func requireAffected(res sql.Result) error {
 	n, err := res.RowsAffected()
@@ -46,10 +47,10 @@ func scanCard(sc interface{ Scan(...any) error }) (domain.Card, error) {
 	var mergedAt sql.NullString
 	var parent sql.NullInt64
 	var points sql.NullFloat64
-	var labels, colAt, pmSumAt sql.NullString
+	var labels, colAt, pmSumAt, archivedAt sql.NullString
 	err := sc.Scan(&c.ID, &c.Key, &c.Title, &c.Goal, &c.DoneWhen, &c.WhereStopped, &stopAt,
 		&c.HowToTest, &c.Branch, &c.ProjectID, &c.Column, &created, &updated, &c.BranchHead, &c.BranchDiverged, &mergedAt, &c.PauseReason, &c.HandoffIncomplete, &c.BlockedBy,
-		&c.Type, &parent, &c.Priority, &points, &colAt, &c.Assignee, &c.DueAt, &c.PMSummary, &pmSumAt, &labels)
+		&c.Type, &parent, &c.Priority, &points, &colAt, &c.Assignee, &c.DueAt, &c.PMSummary, &pmSumAt, &archivedAt, &labels)
 	if err != nil {
 		return c, err
 	}
@@ -75,6 +76,13 @@ func scanCard(sc interface{ Scan(...any) error }) (domain.Card, error) {
 			return c, err
 		}
 		c.PMSummaryAt = &t
+	}
+	if archivedAt.Valid {
+		t, err := time.Parse(time.RFC3339Nano, archivedAt.String)
+		if err != nil {
+			return c, err
+		}
+		c.ArchivedAt = &t
 	}
 	if mergedAt.Valid {
 		t, err := time.Parse(time.RFC3339Nano, mergedAt.String)
@@ -205,9 +213,21 @@ func createCardTx(tx *sql.Tx, c domain.Card, now time.Time) (domain.Card, error)
 	return c, nil
 }
 
-// ListChildren lista as filhas do card (por id), em qualquer projeto.
+// ListChildren lista as filhas visíveis do card (por id), em qualquer projeto:
+// as não arquivadas e, num épico arquivado, as que foram com ele.
 func (s *Store) ListChildren(parentID int64) ([]domain.Card, error) {
-	rows, err := s.DB.Query(`SELECT `+cardCols+` FROM cards WHERE parent_id=? ORDER BY id`, parentID)
+	return s.queryCards(`SELECT `+cardCols+` FROM cards WHERE parent_id=? AND (archived_at IS NULL OR archived_via=?) ORDER BY id`, parentID, parentID)
+}
+
+// ListAllChildren lista todas as filhas do card, inclusive as arquivadas (o
+// custo delas continua contando no épico).
+func (s *Store) ListAllChildren(parentID int64) ([]domain.Card, error) {
+	return s.queryCards(`SELECT `+cardCols+` FROM cards WHERE parent_id=? ORDER BY id`, parentID)
+}
+
+// queryCards roda uma consulta que seleciona cardCols.
+func (s *Store) queryCards(q string, args ...any) ([]domain.Card, error) {
+	rows, err := s.DB.Query(q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +243,7 @@ func (s *Store) ListChildren(parentID int64) ([]domain.Card, error) {
 	return out, rows.Err()
 }
 
-// CountChildren conta as filhas do card.
+// CountChildren conta todas as filhas do card, inclusive as arquivadas.
 func (s *Store) CountChildren(parentID int64) (int, error) {
 	var n int
 	err := s.DB.QueryRow(`SELECT count(*) FROM cards WHERE parent_id=?`, parentID).Scan(&n)
@@ -248,9 +268,13 @@ func (s *Store) GetCardByID(id int64) (domain.Card, error) {
 	return c, err
 }
 
-// ListCards lista cards por id, com filtros opcionais.
+// ListCards lista cards por id, com filtros opcionais; os arquivados só vêm
+// (sozinhos) com f.Archived.
 func (s *Store) ListCards(f CardFilter) ([]domain.Card, error) {
-	q := `SELECT ` + cardCols + ` FROM cards WHERE 1=1`
+	q := `SELECT ` + cardCols + ` FROM cards WHERE archived_at IS NULL`
+	if f.Archived {
+		q = `SELECT ` + cardCols + ` FROM cards WHERE archived_at IS NOT NULL`
+	}
 	var args []any
 	if f.ProjectID != 0 {
 		q += ` AND project_id=?`
@@ -266,40 +290,14 @@ func (s *Store) ListCards(f CardFilter) ([]domain.Card, error) {
 		q += ` AND id IN (SELECT card_id FROM sessions WHERE agent=? AND card_id IS NOT NULL)`
 		args = append(args, f.Agent)
 	}
-	rows, err := s.DB.Query(q+` ORDER BY id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []domain.Card
-	for rows.Next() {
-		c, err := scanCard(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return s.queryCards(q+` ORDER BY id`, args...)
 }
 
-// ListIntegrationCandidates lista os cards com branch que estão em
-// em_andamento, pausado ou revisao (inclusive os já integrados: o branch pode
+// ListIntegrationCandidates lista os cards não arquivados com branch que estão
+// em em_andamento, pausado ou revisao (inclusive os já integrados: o branch pode
 // ganhar commits novos e voltar a ser acompanhado).
 func (s *Store) ListIntegrationCandidates() ([]domain.Card, error) {
-	rows, err := s.DB.Query(`SELECT ` + cardCols + ` FROM cards WHERE col IN ('em_andamento','pausado','revisao') AND branch<>'' AND type<>'epico' ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []domain.Card
-	for rows.Next() {
-		c, err := scanCard(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return s.queryCards(`SELECT ` + cardCols + ` FROM cards WHERE col IN ('em_andamento','pausado','revisao') AND branch<>'' AND type<>'epico' AND archived_at IS NULL ORDER BY id`)
 }
 
 // UpdateCard grava os campos editáveis do card (identificado por ID) e
