@@ -523,3 +523,83 @@ func TestCreateTerminalRefusesArchivedResumeKey(t *testing.T) {
 		t.Fatalf("abriu o terminal: %+v", l)
 	}
 }
+
+// request manda um POST/DELETE ao servidor do termEnv e devolve status e erro.
+func (e *termEnv) request(t *testing.T, method, path string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, e.srv.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Error string }
+	if resp.StatusCode >= 400 {
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.StatusCode, out.Error
+}
+
+// epicAndChild cria um épico com uma filha no banco do termEnv.
+func (e *termEnv) epicAndChild(t *testing.T) (epic, child domain.Card) {
+	t.Helper()
+	p, err := e.st.CreateProject("api", testpath.Abs("/w/api"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if epic, err = e.st.CreateCard(domain.Card{Title: "épico", ProjectID: p.ID, Type: domain.TypeEpico}); err != nil {
+		t.Fatal(err)
+	}
+	if child, err = e.st.CreateCard(domain.Card{Title: "filha", ProjectID: p.ID, ParentID: &epic.ID}); err != nil {
+		t.Fatal(err)
+	}
+	return epic, child
+}
+
+func TestOpenTerminalBlocksDeleteAndArchive(t *testing.T) {
+	e := newTermEnv(t, catBin(t))
+	epic, child := e.epicAndChild(t)
+	if resp, _ := e.create(t, map[string]any{"card_key": child.Key}); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("terminal = %d", resp.StatusCode)
+	}
+	refused := func(method, path, msg string) {
+		t.Helper()
+		if code, got := e.request(t, method, path); code != http.StatusConflict || got != msg {
+			t.Fatalf("%s %s = %d %q, quero 409 %q", method, path, code, got, msg)
+		}
+	}
+	refused("DELETE", "/api/cards/"+child.Key, child.Key+" tem um terminal aberto; feche-o antes de excluir.")
+	refused("POST", "/api/cards/"+child.Key+"/archive", child.Key+" tem um terminal aberto; feche-o antes de arquivar.")
+	// O épico leva a filha: o terminal dela segura o épico, e a mensagem a cita.
+	refused("POST", "/api/cards/"+epic.Key+"/archive", child.Key+" tem um terminal aberto; feche-o antes de arquivar.")
+	for _, k := range []string{epic.Key, child.Key} {
+		if c, err := e.st.GetCard(k); err != nil || c.ArchivedAt != nil {
+			t.Fatalf("%s mudou: %+v, %v", k, c.ArchivedAt, err)
+		}
+	}
+}
+
+func TestExitedTerminalDoesNotBlock(t *testing.T) {
+	e := newTermEnv(t, writeScript(t, "#!/bin/sh\nexit 0\n"))
+	epic, child := e.epicAndChild(t)
+	resp, info := e.create(t, map[string]any{"card_key": child.Key})
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("terminal = %d", resp.StatusCode)
+	}
+	<-mustTerm(t, e, info.ID).Done()
+	if l := e.mgr.List(); len(l) != 1 || l[0].EndedAt == nil {
+		t.Fatalf("quero o terminal encerrado ainda na lista: %+v", l)
+	}
+	if code, msg := e.request(t, "POST", "/api/cards/"+epic.Key+"/archive"); code != http.StatusOK {
+		t.Fatalf("arquivar = %d %q", code, msg)
+	}
+	if code, msg := e.request(t, "DELETE", "/api/cards/"+child.Key); code != http.StatusNoContent {
+		t.Fatalf("excluir = %d %q", code, msg)
+	}
+}
