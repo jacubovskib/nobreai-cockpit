@@ -18,12 +18,13 @@ function wrap(props: Partial<ComponentProps<typeof InlineCreate>> = {}) {
   vi.stubGlobal('fetch', fetchMock)
   const onCreated = vi.fn()
   const qc = new QueryClient()
-  render(
+  const ui = (next: Partial<ComponentProps<typeof InlineCreate>>) => (
     <QueryClientProvider client={qc}>
-      <InlineCreate projects={projects} defaultProjectId={null} epics={epics} defaultEpic="" onCreated={onCreated} {...props} />
-    </QueryClientProvider>,
+      <InlineCreate projects={projects} defaultProjectId={null} epics={epics} defaultEpic="" onCreated={onCreated} {...next} />
+    </QueryClientProvider>
   )
-  return onCreated
+  const view = render(ui(props))
+  return Object.assign(onCreated, { change: (next: Partial<ComponentProps<typeof InlineCreate>>) => view.rerender(ui({ ...props, ...next })) })
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -111,5 +112,73 @@ describe('InlineCreate', () => {
     fireEvent.submit(form)
     await waitFor(() => expect(screen.getByRole('button', { name: '+ Criar' })).toBeInTheDocument())
     expect(posts()).toHaveLength(1)
+  })
+})
+
+describe('InlineCreate · padrões', () => {
+  const cancel = () => fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+  const escape = () => fireEvent.keyDown(screen.getByLabelText('Título do novo card'), { key: 'Escape' })
+
+  it.each([['Cancelar', cancel], ['Esc', escape]])('%s esquece o épico e o projeto escolhidos à mão', (_, close) => {
+    wrap({ defaultEpic: 'NAC-1' })
+    open()
+    set('Épico do novo card', '')
+    set('Projeto do novo card', '1')
+    close()
+    open()
+    expect(field('Épico do novo card').value).toBe('NAC-1')
+    expect(field('Projeto do novo card').value).toBe('2')
+  })
+
+  it('criar esquece o projeto escolhido à mão', async () => {
+    wrap({ defaultEpic: 'NAC-1' })
+    open()
+    set('Projeto do novo card', '1')
+    await send()
+    await waitFor(() => expect(screen.getByRole('button', { name: '+ Criar' })).toBeInTheDocument())
+    open()
+    expect(field('Projeto do novo card').value).toBe('2')
+  })
+
+  it('mudar o filtro esquece as escolhas e mantém o título', () => {
+    const view = wrap()
+    open()
+    set('Título do novo card', 'Rascunho')
+    set('Épico do novo card', '')
+    set('Projeto do novo card', '1')
+    view.change({ defaultEpic: 'NAC-1' })
+    expect(field('Título do novo card').value).toBe('Rascunho')
+    expect(field('Épico do novo card').value).toBe('NAC-1')
+    expect(field('Projeto do novo card').value).toBe('2')
+  })
+
+  it('mudar o projeto do filtro também esquece as escolhas', () => {
+    const view = wrap({ defaultEpic: 'NAC-1' })
+    open()
+    set('Épico do novo card', '')
+    view.change({ defaultProjectId: 1 })
+    expect(field('Épico do novo card').value).toBe('NAC-1')
+  })
+
+  const family = [...projects, p(10, 'sub-a', { parent_id: 9 }), p(11, 'sub-b', { parent_id: 9 })]
+  const withB = [...epics, { key: 'NAC-6', title: 'Do sub-b', project_id: 11 }]
+
+  it('filtro num grupo sem pasta prefere o sub-projeto do épico ao primeiro', () => {
+    wrap({ projects: family, epics: withB, defaultProjectId: 9, defaultEpic: 'NAC-6' })
+    open()
+    expect(field('Projeto do novo card').value).toBe('11')
+  })
+
+  it('filtro num grupo sem pasta com épico de fora usa o primeiro sub-projeto', () => {
+    wrap({ projects: family, defaultProjectId: 9, defaultEpic: 'NAC-1' })
+    open()
+    expect(field('Projeto do novo card').value).toBe('10')
+  })
+
+  it('épico de um grupo sem pasta começa por um sub-projeto do grupo', async () => {
+    wrap({ projects: family, defaultEpic: 'NAC-5' })
+    open()
+    expect(field('Projeto do novo card').value).toBe('10')
+    expect(await send()).toMatchObject({ project_id: 10, parent_key: 'NAC-5' })
   })
 })

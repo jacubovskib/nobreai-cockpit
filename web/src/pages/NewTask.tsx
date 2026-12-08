@@ -5,7 +5,7 @@ import { useCards, useProjects } from '../api/queries'
 import { post } from '../api/client'
 import type { CardType, Priority } from '../api/types'
 import { PRIORITY_LABEL, PRIORITY_ORDER, TYPE_LABEL } from './boardModel'
-import { displayName, isGroup, useProjectFilter } from '../app/project'
+import { displayName, isGroup, projectOrChild, useProjectFilter } from '../app/project'
 import { Dialog } from '../ui/Dialog'
 
 const field: React.CSSProperties = { width: '100%', minHeight: 40, padding: '0 10px', borderRadius: 8, border: '1px solid #2E333E', background: 'var(--surface)', color: 'var(--text)', font: 'inherit' }
@@ -38,12 +38,19 @@ export function NewTask({ epic = '', label = 'Nova tarefa' }: { epic?: string; l
   const scopedProjectIds = new Set(scopedProjects.map((p) => p.id))
   // Só épico pode ir para um grupo sem pasta.
   const choices = scopedProjects.filter((p) => type === 'epico' || !isGroup(p) || p.path !== '')
-  const epics = (cards ?? []).filter((c) => c.type === 'epico' && (c.column !== 'concluido' || c.key === epic) && (companyId === null || scopedProjectIds.has(c.project_id)))
+  // O épico da "Nova filha" entra sempre, mesmo concluído ou de outra empresa.
+  const epics = (cards ?? []).filter((c) => c.type === 'epico' && (c.key === epic || (c.column !== 'concluido' && (companyId === null || scopedProjectIds.has(c.project_id)))))
   const receives = (id: number | null | undefined) => choices.find((p) => p.id === id)?.id
-  const parentKey = type === 'epico' ? '' : parent
+  // Épico que saiu da lista não é enviado. Sem a lista carregada não dá para saber: o servidor valida.
+  const parentKey = type === 'epico' ? '' : !cards || epics.some((c) => c.key === parent) ? parent : ''
+  const epicProject = epics.find((c) => c.key === parentKey)?.project_id
+  // Épico de um grupo sem pasta: o sub-projeto do seletor global, senão o primeiro do grupo.
+  const globalChild = choices.find((p) => p.id === projectId && p.parent_id === epicProject && epicProject !== undefined)?.id
   // A escolha à mão manda; depois o projeto do épico, o do seletor global e o primeiro.
   const chosen = receives(Number(project))
-    ?? receives(epics.find((c) => c.key === parentKey)?.project_id)
+    ?? receives(epicProject)
+    ?? globalChild
+    ?? projectOrChild(choices, epicProject)
     ?? receives(projectId)
     ?? choices[0]?.id
   const create = useMutation({
@@ -97,7 +104,7 @@ export function NewTask({ epic = '', label = 'Nova tarefa' }: { epic?: string; l
         {type !== 'epico' && (
           <label style={labelStyle}>
             Épico
-            <select value={parent} onChange={(e) => setParent(e.target.value)} style={field}>
+            <select value={parentKey} onChange={(e) => setParent(e.target.value)} style={field}>
               <option value="">sem épico</option>
               {epics.map((c) => <option key={c.key} value={c.key}>{c.key} · {c.title}</option>)}
             </select>

@@ -18,10 +18,11 @@ const cardsList = [
 ]
 let fetchMock: ReturnType<typeof vi.fn>
 let qcRef: QueryClient
-function wrap(at: string, props: { epic?: string; label?: string } = {}) {
+function wrap(at: string, props: { epic?: string; label?: string } = {}, data: { projects?: object[]; cards?: () => object[] | Promise<object[]>; companies?: object[] } = {}) {
   fetchMock = vi.fn(async (url: string, init?: { method?: string }) =>
-    url === '/api/projects' ? new Response(JSON.stringify(allProjects), { status: 200 })
-      : url === '/api/cards' && (init?.method ?? 'GET') === 'GET' ? new Response(JSON.stringify(cardsList), { status: 200 })
+    url === '/api/projects' ? new Response(JSON.stringify(data.projects ?? allProjects), { status: 200 })
+      : url === '/api/companies' && data.companies ? new Response(JSON.stringify(data.companies), { status: 200 })
+      : url === '/api/cards' && (init?.method ?? 'GET') === 'GET' ? new Response(JSON.stringify(await (data.cards?.() ?? cardsList)), { status: 200 })
       : url === '/api/cards' ? new Response('{}', { status: 201 })
       : new Response('{}', { status: 404 }))
   vi.stubGlobal('fetch', fetchMock)
@@ -206,5 +207,68 @@ describe('NewTask · diálogo', () => {
     fireEvent.submit(form)
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(posts()).toHaveLength(1)
+  })
+})
+
+describe('NewTask · padrões', () => {
+  const family = [
+    ...allProjects,
+    { id: 10, name: 'sub-a', path: '/w/a', capture: true, kind: 'repo', parent_id: 9 },
+    { id: 11, name: 'sub-b', path: '/w/b', capture: true, kind: 'repo', parent_id: 9 },
+  ]
+  const openWith = async (at: string, data: Parameters<typeof wrap>[2] = {}, props: Parameters<typeof wrap>[1] = {}) => {
+    wrap(at, props, data)
+    fireEvent.click(await screen.findByRole('button', { name: props.label ?? 'Nova tarefa' }))
+    return (await screen.findByLabelText('Projeto')) as HTMLSelectElement
+  }
+  const pickEpic = async () => {
+    await screen.findByRole('option', { name: 'NAC-11 · Do grupo' })
+    await screen.findByRole('option', { name: 'grupo › sub-b' })
+    fireEvent.change(screen.getByLabelText('Épico'), { target: { value: 'NAC-11' } })
+  }
+  const submit = () => {
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Algo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Criar tarefa' }))
+  }
+
+  it('épico de um grupo sem pasta leva a um sub-projeto do grupo', async () => {
+    const project = await openWith('/?projeto=1', { projects: family })
+    await pickEpic()
+    expect(project.value).toBe('10')
+  })
+  it('entre os sub-projetos do grupo, prefere o do seletor global', async () => {
+    const project = await openWith('/?projeto=9&app=11', { projects: family })
+    await pickEpic()
+    expect(project.value).toBe('11')
+  })
+  it('épico que saiu da lista não é enviado', async () => {
+    let list: object[] = cardsList
+    await openWith('/?projeto=1', { cards: () => list })
+    await screen.findByRole('option', { name: 'NAC-7 · Plataforma' })
+    fireEvent.change(screen.getByLabelText('Épico'), { target: { value: 'NAC-7' } })
+    list = cardsList.filter((c) => c.key !== 'NAC-7')
+    await qcRef.invalidateQueries({ queryKey: ['cards'] })
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'NAC-7 · Plataforma' })).toBeNull())
+    submit()
+    await waitFor(() => expect(sent()).toBeTruthy())
+    expect(sent()).not.toHaveProperty('parent_key')
+  })
+  it('Nova filha de um épico fora da empresa escolhida mostra e envia o épico', async () => {
+    const data = {
+      companies: [{ id: 5, name: 'Acme', allowed_providers: [] }],
+      projects: [{ ...projects[0], company_id: 5 }, { ...projects[2] }],
+    }
+    await openWith('/?empresa=5', data, { epic: 'NAC-10', label: 'Nova filha' })
+    await screen.findByRole('option', { name: 'NAC-10 · Do job' })
+    await waitFor(() => expect(screen.queryByRole('option', { name: 'job' })).toBeNull())
+    expect((screen.getByLabelText('Épico') as HTMLSelectElement).value).toBe('NAC-10')
+    submit()
+    await waitFor(() => expect(sent()).toMatchObject({ project_id: 1, parent_key: 'NAC-10' }))
+  })
+  it('Nova filha enviada antes de a lista carregar mantém o épico', async () => {
+    await openWith('/?projeto=1', { cards: () => new Promise<object[]>(() => {}) }, { epic: 'NAC-7', label: 'Nova filha' })
+    await screen.findByRole('option', { name: 'web' })
+    submit()
+    await waitFor(() => expect(sent()).toMatchObject({ parent_key: 'NAC-7' }))
   })
 })

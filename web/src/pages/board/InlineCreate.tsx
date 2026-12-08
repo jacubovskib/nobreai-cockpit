@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { post } from '../../api/client'
 import type { CardType, Priority, Project } from '../../api/types'
-import { displayName, isGroup } from '../../app/project'
+import { displayName, isGroup, projectOrChild } from '../../app/project'
 import { TYPE_LABEL } from '../boardModel'
 import { actionPrimary, selectStyle, smallBtn } from './styles'
 
@@ -30,17 +30,28 @@ export function InlineCreate({
   // isPending só atualiza depois: a trava segura o segundo Enter ou clique.
   const sending = useRef(false)
 
+  const forgetPicks = () => { setPickedProject(null); setPickedEpic(null) }
+  // Filtro ou raia mudou: as escolhas à mão valiam para o padrão antigo. O título fica.
+  const defaults = `${defaultProjectId}|${defaultEpic}`
+  const [seenDefaults, setSeenDefaults] = useState(defaults)
+  if (seenDefaults !== defaults) {
+    setSeenDefaults(defaults)
+    forgetPicks()
+  }
+
   // Só épico pode ir para um grupo sem pasta.
   const choices = projects.filter((p) => type === 'epico' || !isGroup(p) || p.path !== '')
   const receives = (id: number | null | undefined) => choices.find((p) => p.id === id)?.id
   // Épico que não está na lista não é enviado sem aparecer no seletor.
   const epic = type === 'epico' ? undefined : epics.find((e) => e.key === (pickedEpic ?? defaultEpic))
   const fixed = receives(defaultProjectId)
+  // Filtro ou raia num grupo sem pasta: o sub-projeto do épico, senão o primeiro.
+  const epicChild = choices.find((p) => defaultProjectId !== null && p.parent_id === defaultProjectId && p.id === epic?.project_id)?.id
   const project = fixed
     ?? receives(pickedProject)
-    // Filtro ou raia num grupo sem pasta: começa por um sub-projeto dele.
-    ?? choices.find((p) => defaultProjectId !== null && p.parent_id === defaultProjectId)?.id
-    ?? receives(epic?.project_id)
+    ?? epicChild
+    ?? projectOrChild(choices, defaultProjectId)
+    ?? projectOrChild(choices, epic?.project_id)
     ?? choices[0]?.id
 
   const create = useMutation({
@@ -51,7 +62,7 @@ export function InlineCreate({
     }),
     onSuccess: () => {
       setTitle('')
-      setPickedEpic(null)
+      forgetPicks()
       setError('')
       setOpen(false)
       onCreated()
@@ -60,7 +71,7 @@ export function InlineCreate({
     onSettled: () => { sending.current = false },
   })
 
-  const close = () => { setOpen(false); setError('') }
+  const close = () => { setOpen(false); setError(''); forgetPicks() }
 
   if (!open) {
     return (
