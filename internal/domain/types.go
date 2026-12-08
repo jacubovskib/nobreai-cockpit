@@ -53,6 +53,10 @@ type Project struct {
 // IsGroup diz se o projeto é um grupo de repositórios.
 func (p Project) IsGroup() bool { return p.Kind == "group" }
 
+// CodeCardArchived é o campo "code" da recusa de abrir terminal para card
+// arquivado: o `nobre run` não roda o agente por fora quando a recebe.
+const CodeCardArchived = "card_arquivado"
+
 type Card struct {
 	ID             int64      `json:"id"`
 	Key            string     `json:"key"`

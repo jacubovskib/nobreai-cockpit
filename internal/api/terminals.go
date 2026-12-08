@@ -154,7 +154,7 @@ func (s *server) createTerminal(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil && c.ArchivedAt != nil {
-			writeError(w, http.StatusConflict, resumeArchivedMessage(c.Key))
+			writeJSON(w, http.StatusConflict, map[string]string{"error": resumeArchivedMessage(c.Key), "code": domain.CodeCardArchived})
 			return
 		}
 	}

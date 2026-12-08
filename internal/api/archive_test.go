@@ -516,7 +516,8 @@ func TestCreateTerminalRefusesArchivedResumeKey(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
-	if resp.StatusCode != http.StatusConflict || out["error"] != resumeArchivedMsg(c.Key) {
+	// "code" é o que faz o `nobre run` desistir em vez de abrir o agente por fora.
+	if resp.StatusCode != http.StatusConflict || out["error"] != resumeArchivedMsg(c.Key) || out["code"] != "card_arquivado" {
 		t.Fatalf("POST = %d %v", resp.StatusCode, out)
 	}
 	if l := e.mgr.List(); len(l) != 0 {
