@@ -1,6 +1,6 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
-import { useCards, useSessions, useSettings, useTotals } from '../api/queries'
+import { useArchivedCards, useCards, useSessions, useSettings, useTotals } from '../api/queries'
 import { useProjectFilter, useWithProject } from '../app/project'
 import { sessionProject } from './projectsModel'
 import type { Total } from '../api/types'
@@ -51,7 +51,10 @@ export function Analytics() {
   const byAgent = useTotals('agent', from, to, projectId, exact, companyId)
   const byCard = useTotals('card', from, to, projectId, exact, companyId)
   const sessions = useSessions(200)
-  const cards = useCards().data
+  const active = useCards().data
+  const archived = useArchivedCards(true).data
+  // O uso de card arquivado continua contando: sem eles a linha sai sem título.
+  const cards = [...(active ?? []), ...(archived ?? [])]
 
   const days = useMemo(() => buildDays(dayAgent.data ?? [], from, to), [dayAgent.data, from, to])
   const agents = useMemo(() => {
@@ -71,8 +74,8 @@ export function Analytics() {
   const cardRows = (byCard.data ?? []).filter((t) => t.key !== '')
   const topCards = [...(byCard.data ?? [])].sort((a, b) => b.cost_usd - a.cost_usd).slice(0, 5)
   const topMax = Math.max(0.0001, ...topCards.map((t) => t.cost_usd))
-  const titleOf = (key: string) => cards?.find((c) => c.key === key)?.title ?? ''
-  const cardKeyOf = (id: number | null) => cards?.find((c) => c.id === id)?.key ?? ''
+  const titleOf = (key: string) => cards.find((c) => c.key === key)?.title ?? ''
+  const cardKeyOf = (id: number | null) => cards.find((c) => c.id === id)?.key ?? ''
   const periodSessions = (sessions.data ?? [])
     .filter((s) => { const pid = sessionProject(s); return ids === null || (pid !== null && ids.includes(pid)) })
     .filter((s) => ymd(new Date(s.started_at)) >= from && ymd(new Date(s.started_at)) < to)

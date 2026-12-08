@@ -33,6 +33,17 @@ export const useOverview = (project?: number | null, exact = false, company?: nu
 export const useCards = () =>
   useQuery({ queryKey: ['cards'], queryFn: () => get<CardSummary[]>('/api/cards') })
 
+// Os arquivados ficam fora de useCards; a chave começa por 'cards' para ser
+// invalidada junto.
+export const useArchivedCards = (enabled: boolean) =>
+  useQuery({ queryKey: ['cards', 'archived'], queryFn: () => get<CardSummary[]>('/api/cards?archived=1'), enabled })
+
+// Depois de arquivar, restaurar ou excluir: o card (e as filhas) muda de lugar.
+export function useRefreshCards() {
+  const qc = useQueryClient()
+  return () => Promise.all(['cards', 'card', 'overview'].map((k) => qc.invalidateQueries({ queryKey: [k] })))
+}
+
 export const useProjects = () =>
   useQuery({ queryKey: ['projects'], queryFn: () => get<Project[]>('/api/projects') })
 

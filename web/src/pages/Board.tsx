@@ -13,6 +13,7 @@ import { ProjectTag } from '../ui/ProjectTag'
 import { useWithProject } from '../app/project'
 import { NewTask } from './NewTask'
 import { CardDrawer } from './board/CardDrawer'
+import { ArchiveDialog, DeleteDialog } from './card/RemoveDialogs'
 import { FilterListbox } from './board/FilterListbox'
 import {
   COLUMNS, DONE_VISIBLE, PRIORITY_COLOR, PRIORITY_LABEL, TYPE_COLOR, TYPE_ICON, TYPE_LABEL,
@@ -75,6 +76,8 @@ const pill: CSSProperties = {
 }
 
 const colId = (c: Column) => `board-col-${c}`
+
+type Removal = { kind: 'archive' | 'delete'; card: CardSummary }
 
 const cardBox = (c: CardSummary, stale: boolean): React.CSSProperties => {
   const accent = c.type && c.type !== 'tarefa' ? TYPE_COLOR[c.type] : undefined
@@ -173,9 +176,10 @@ function InlineCreate({
 }
 
 function BoardCard({
-  card, onMove, onOpen, busy, tag,
+  card, onMove, onOpen, onRemove, busy, tag,
 }: {
-  card: CardSummary; onMove: (key: string, col: Column) => void; onOpen: (card: CardSummary) => void; busy: boolean; tag?: React.ReactNode
+  card: CardSummary; onMove: (key: string, col: Column) => void; onOpen: (card: CardSummary) => void
+  onRemove: (removal: Removal) => void; busy: boolean; tag?: React.ReactNode
 }) {
   const withP = useWithProject()
   const signal = signalText(card)
@@ -188,10 +192,10 @@ function BoardCard({
   const staleText = card.pid_dead_at
     ? `processo encerrado há ${minutesSince(card.pid_dead_at)} min`
     : card.last_activity_at ? `sem sessão há ${mins} min` : 'sem sessão viva'
-  const [moving, setMoving] = useState(false)
-  const moveBtn = useRef<HTMLButtonElement>(null)
-  // Fechar as opções devolve o foco ao botão ⋯ (senão ele cairia no body).
-  const closeMove = () => { setMoving(false); moveBtn.current?.focus() }
+  const [menu, setMenu] = useState(false)
+  const menuBtn = useRef<HTMLButtonElement>(null)
+  // Fechar o menu devolve o foco ao botão ⋯ (senão ele cairia no body).
+  const closeMenu = () => { setMenu(false); menuBtn.current?.focus() }
   const cardTo = withP(`/cards/${card.key}`)
   // Backlog sem sessão: só chave, tipo e título (e o que você definiu), sem rodapé zerado.
   const bare = isBareBacklog(card)
@@ -213,11 +217,11 @@ function BoardCard({
       draggable
       onClick={handleCardClick}
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', card.key); e.dataTransfer.effectAllowed = 'move' }}
-      onKeyDown={(e) => { if (e.key === 'Escape' && moving) closeMove() }}
+      onKeyDown={(e) => { if (e.key === 'Escape' && menu) closeMenu() }}
       style={cardBox(card, stale)}
       aria-label={`${card.key} ${card.title}`}
     >
-      {/* Topo estilo Jira: título em destaque + menu de mover */}
+      {/* Topo estilo Jira: título em destaque + menu de ações */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
         <Link
           to={cardTo}
@@ -229,26 +233,33 @@ function BoardCard({
           {card.title}
         </Link>
         <button
-          ref={moveBtn}
+          ref={menuBtn}
           type="button"
-          aria-label={`Mover ${card.key}`}
-          aria-expanded={moving}
-          title="Mover para outra coluna"
-          onClick={() => setMoving((v) => !v)}
-          style={{ ...smallBtn, minWidth: 26, minHeight: 24, padding: 0, background: moving ? '#2A2F3A' : 'transparent', borderColor: moving ? '#4A505D' : 'transparent', color: 'var(--text-2)', fontSize: 15, lineHeight: 1, flexShrink: 0 }}
+          aria-label={`Ações de ${card.key}`}
+          aria-expanded={menu}
+          title="Ações do card"
+          onClick={() => setMenu((v) => !v)}
+          style={{ ...smallBtn, minWidth: 26, minHeight: 24, padding: 0, background: menu ? '#2A2F3A' : 'transparent', borderColor: menu ? '#4A505D' : 'transparent', color: 'var(--text-2)', fontSize: 15, lineHeight: 1, flexShrink: 0 }}
         >
           <span aria-hidden="true">⋯</span>
         </button>
       </div>
 
-      {moving && (
-        <div role="group" aria-label={`Mover ${card.key} para`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-2)' }}>
-          <span>Mover para</span>
-          {COLUMNS.filter((c) => c.id !== card.column).map((c) => (
-            <button key={c.id} type="button" disabled={busy} style={smallBtn} onClick={() => { closeMove(); onMove(card.key, c.id) }}>
-              {c.label}
-            </button>
-          ))}
+      {menu && (
+        <div role="group" aria-label={`Ações de ${card.key}`} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <button type="button" style={{ ...smallBtn, alignSelf: 'flex-start' }} onClick={() => { closeMenu(); onOpen(card) }}>Editar</button>
+          <div role="group" aria-label={`Mover ${card.key} para`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-2)' }}>
+            <span>Mover para</span>
+            {COLUMNS.filter((c) => c.id !== card.column).map((c) => (
+              <button key={c.id} type="button" disabled={busy} style={smallBtn} onClick={() => { closeMenu(); onMove(card.key, c.id) }}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            <button type="button" style={smallBtn} onClick={() => { closeMenu(); onRemove({ kind: 'archive', card }) }}>Arquivar</button>
+            <button type="button" style={{ ...smallBtn, color: 'var(--err)' }} onClick={() => { closeMenu(); onRemove({ kind: 'delete', card }) }}>Excluir</button>
+          </div>
         </div>
       )}
 
@@ -398,6 +409,10 @@ export function Board() {
   const [swimlaneMode, setSwimlaneMode] = useState<SwimlaneMode>('none')
   const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({})
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  // O diálogo fica fora do card: o clique nele não abre o painel, e ele segue
+  // aberto quando o card sai da lista.
+  const [removal, setRemoval] = useState<Removal | null>(null)
+  const closeRemoval = () => setRemoval(null)
   const [params, setParams] = useSearchParams()
   const epicParam = params.get('epico') ?? ''
   const typeParam = params.get('tipo') ?? ''
@@ -576,6 +591,7 @@ export function Board() {
                       card={c}
                       onMove={onMove}
                       onOpen={(item) => setSelectedKey(item.key)}
+                      onRemove={setRemoval}
                       busy={move.isPending}
                       tag={showProjectTag ? <ProjectTag project={projects.find((p) => p.id === c.project_id) ?? null} projects={projects} /> : undefined}
                     />
@@ -742,6 +758,9 @@ export function Board() {
         <span>“contexto n/5” = critérios de “pronto para handoff” cumpridos (regra em Configuração); passe o mouse no nome da coluna para ver a regra dela.</span>
         <span>Arrastar um card é permitido; em “Em andamento” sem agente ele aparece como “manual”.</span>
       </div>
+
+      {removal?.kind === 'archive' && <ArchiveDialog card={removal.card} onClose={closeRemoval} onDone={closeRemoval} />}
+      {removal?.kind === 'delete' && <DeleteDialog card={removal.card} onClose={closeRemoval} onDone={closeRemoval} />}
 
       {selectedCard && (
         <CardDrawer

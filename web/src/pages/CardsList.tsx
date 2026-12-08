@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useCards, useProjects } from '../api/queries'
+import { useArchivedCards, useCards, useProjects } from '../api/queries'
 import { AgentSwatch } from '../ui/AgentSwatch'
 import { Credits, Money } from '../ui/Money'
 import { StatusBadge } from '../ui/StatusBadge'
@@ -11,7 +11,10 @@ import { useProjectFilter, useWithProject } from '../app/project'
 
 export function CardsList() {
   const withP = useWithProject()
-  const { data, isPending, isError } = useCards()
+  const [archived, setArchived] = useState(false)
+  const active = useCards()
+  const old = useArchivedCards(archived)
+  const { data, isPending, isError } = archived ? old : active
   const { ids } = useProjectFilter()
   const projects = useProjects().data ?? []
   const [q, setQ] = useState('')
@@ -24,7 +27,11 @@ export function CardsList() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1180 }}>
       <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16 }}>
         <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>Cards</h1>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44, fontSize: 14, color: 'var(--text-2)' }}>
+            <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />
+            Arquivados
+          </label>
           <label htmlFor="filtro-tipo" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
             Filtrar por tipo
           </label>

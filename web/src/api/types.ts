@@ -53,6 +53,8 @@ export interface Card {
   due_at?: string
   pm_summary?: string
   pm_summary_at?: string | null
+  // archived_at: quando o card foi arquivado; null no card ativo.
+  archived_at: string | null
   created_at: string
   updated_at: string
 }

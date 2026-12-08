@@ -45,7 +45,7 @@ export function EpicChildren({ card }: { card: CardDetail }) {
                   <td className="mono" style={{ ...td, color: 'var(--text-2)' }}>{c.key}</td>
                   <td style={td}><span aria-hidden="true">{TYPE_ICON[c.type]}</span> {TYPE_LABEL[c.type]}</td>
                   <td style={td}><Link to={withP(`/cards/${c.key}`)}>{c.title}</Link></td>
-                  <td style={td}><StatusBadge column={c.column} live={!!c.live} /></td>
+                  <td style={td}><StatusBadge column={c.column} live={!!c.live} manual={c.manual} /></td>
                   <td style={td}><ProjectTag project={projects.find((p) => p.id === c.project_id) ?? null} projects={projects} /></td>
                   <td style={td}>{c.agent ? <AgentSwatch agent={c.agent} /> : '—'}</td>
                   <td style={td}><Money usd={c.totals.cost_usd} unpriced={c.totals.unpriced} /><Credits credits={c.totals.credits} /></td>

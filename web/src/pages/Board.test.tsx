@@ -310,13 +310,13 @@ describe('Board enxuto (NAC-61)', () => {
     expect(where.style.webkitLineClamp ?? where.style.getPropertyValue('-webkit-line-clamp')).toBe('2')
   })
 
-  it('não há seletor "Mover para…" no card; o botão ⋯ abre as colunas e move', async () => {
+  it('não há seletor "Mover para…" no card; o botão ⋯ abre as ações e move', async () => {
     mock({ ...lean, '/api/cards/NAC-4': {} })
     wrap(<Board />, '/board')
     const art = await screen.findByRole('article', { name: /NAC-4/ })
     expect(screen.queryByRole('combobox', { name: /Mover NAC-/ })).toBeNull()
     expect(art).not.toHaveTextContent('Mover para')
-    const btn = within(art).getByRole('button', { name: 'Mover NAC-4' })
+    const btn = within(art).getByRole('button', { name: 'Ações de NAC-4' })
     expect(btn).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(btn)
     expect(btn).toHaveAttribute('aria-expanded', 'true')
@@ -331,7 +331,7 @@ describe('Board enxuto (NAC-61)', () => {
     mock(lean)
     wrap(<Board />, '/board')
     const art = await screen.findByRole('article', { name: /NAC-4/ })
-    const btn = within(art).getByRole('button', { name: 'Mover NAC-4' })
+    const btn = within(art).getByRole('button', { name: 'Ações de NAC-4' })
     fireEvent.click(btn)
     const opt = within(art).getByRole('button', { name: 'Backlog' })
     opt.focus()
@@ -554,5 +554,78 @@ describe('Board estilo Jira (drawer, raias e criação inline)', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Atrasados' }))
     expect(screen.getByText('Card Breno atrasado')).toBeInTheDocument()
     expect(screen.queryByText('Card Ana sem prazo')).toBeNull()
+  })
+})
+
+describe('Board menu ⋯ (NAC-168)', () => {
+  const epic = card({ id: 7, key: 'NAC-7', title: 'Plataforma', type: 'epico', children: { total: 3, done: 1 } })
+  const data = { '/api/projects': routes['/api/projects'], '/api/cards': [card({ id: 1, key: 'NAC-1', title: 'Solto' }), epic] }
+  function stub(refusal?: string) {
+    const fn = vi.fn(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE' && refusal) return new Response(JSON.stringify({ error: refusal }), { status: 409 })
+      if (init?.method !== 'GET') return new Response('{}', { status: 200 })
+      const r = (data as Record<string, unknown>)[url]
+      return r === undefined ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(r), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fn)
+    return fn
+  }
+  const posts = (fn: ReturnType<typeof stub>) => fn.mock.calls.filter(([, i]) => i?.method !== 'GET').map(([u, i]) => `${i?.method} ${u}`)
+  async function openMenu(key: string) {
+    const art = await screen.findByRole('article', { name: new RegExp(`${key} `) })
+    const btn = within(art).getByRole('button', { name: `Ações de ${key}` })
+    fireEvent.click(btn)
+    return { art, btn, menu: within(art).getByRole('group', { name: `Ações de ${key}` }) }
+  }
+
+  it('tem Editar, Mover para, Arquivar e Excluir', async () => {
+    stub()
+    wrap(<Board />, '/board')
+    const { menu } = await openMenu('NAC-1')
+    expect(within(menu).getByRole('button', { name: 'Editar' })).toBeInTheDocument()
+    expect(within(menu).getByText('Mover para')).toBeInTheDocument()
+    expect(within(menu).getByRole('button', { name: 'Arquivar' })).toBeInTheDocument()
+    expect(within(menu).getByRole('button', { name: 'Excluir' })).toBeInTheDocument()
+  })
+
+  it('Editar abre o painel do card', async () => {
+    stub()
+    wrap(<Board />, '/board')
+    const { menu } = await openMenu('NAC-1')
+    fireEvent.click(within(menu).getByRole('button', { name: 'Editar' }))
+    expect(screen.getByRole('complementary', { name: 'Detalhes do card NAC-1' })).toBeInTheDocument()
+  })
+
+  it('arquivar épico avisa das filhas e só chama o servidor após confirmar', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    const { menu, btn } = await openMenu('NAC-7')
+    fireEvent.click(within(menu).getByRole('button', { name: 'Arquivar' }))
+    const dialog = screen.getByRole('dialog', { name: 'Arquivar NAC-7' })
+    expect(dialog).toHaveTextContent('As 3 filhas vão junto.')
+    expect(posts(fn)).toEqual([])
+    // Clicar no diálogo não abre o painel do card.
+    fireEvent.click(within(dialog).getByText('As 3 filhas vão junto.'))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Arquivar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posts(fn)).toEqual(['POST /api/cards/NAC-7/archive'])
+    expect(btn).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('exclusão recusada mostra a mensagem e Arquivar em vez disso', async () => {
+    const msg = 'NAC-1 tem histórico de agente e não pode ser excluído. Arquive-o: o histórico e o custo ficam.'
+    stub(msg)
+    wrap(<Board />, '/board')
+    const { menu, btn } = await openMenu('NAC-1')
+    fireEvent.click(within(menu).getByRole('button', { name: 'Excluir' }))
+    const dialog = screen.getByRole('dialog', { name: 'Excluir NAC-1' })
+    expect(dialog).toHaveTextContent('NAC-1 · Solto')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Excluir de vez' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(msg)
+    expect(within(dialog).getByRole('button', { name: 'Arquivar em vez disso' })).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(btn).toHaveFocus()
   })
 })
