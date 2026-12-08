@@ -33,3 +33,10 @@ describe('logPhrase do Second Brain', () => {
     }
   })
 })
+
+describe('logPhrase das contas', () => {
+  it('atribuições da conta do Claude', () => {
+    const e = entry('claude_account_assignments', { account: 'bravonix', companies: [3], projects: [] })
+    expect(logPhrase(e, projects)).toBe('Atribuições da conta do Claude ‘bravonix’ mudaram')
+  })
+})

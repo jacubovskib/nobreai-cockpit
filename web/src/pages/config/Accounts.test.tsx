@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { ClaudeAccounts } from './Accounts'
-import type { Project } from '../../api/types'
+import { AccountsPage } from './AccountsPage'
+import type { Company, Project } from '../../api/types'
+
+// O cadastro, o login, o Remover e o gancho do zsh (Accounts.tsx) seguem os
+// mesmos na tela de Contas.
 
 type Route = unknown | ((body: unknown) => unknown)
 function mock(routes: Record<string, Route>) {
@@ -23,9 +26,9 @@ const projects: Project[] = [
   { id: 1, name: 'grupo', path: '/w/grupo', capture: true, base_branch: '', parent_id: null, kind: 'group' },
   { id: 2, name: 'api', path: '/w/grupo/api', capture: true, base_branch: '', parent_id: 1, kind: 'repo' },
 ]
-function show() {
+function show(companies: Company[] = []) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(<QueryClientProvider client={qc}><ClaudeAccounts projects={projects} Term={FakeTerm} /></QueryClientProvider>)
+  return render(<QueryClientProvider client={qc}><AccountsPage projects={projects} companies={companies} Term={FakeTerm} /></QueryClientProvider>)
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -39,13 +42,21 @@ const managed = {
   projects: { '1': 'empresa' }, managed: true,
 }
 
-describe('ClaudeAccounts', () => {
+describe('Contas do Claude na tela de Contas', () => {
   it('lista com status e esconde Remover na padrão', async () => {
     mock({ '/api/accounts': managed, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' } })
     show()
     expect(await screen.findByText('logada como eu@empresa.com · Org · max')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Remover empresa' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remover pessoal' })).not.toBeInTheDocument()
+  })
+
+  it('Remover apaga do cadastro e diz onde a pasta ficou', async () => {
+    const fn = mock({ '/api/accounts': managed, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' }, 'DELETE /api/accounts/empresa': { kept_dir: '/h/.nobre/contas/empresa' } })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Remover empresa' }))
+    expect(await screen.findByText('Conta removida do cadastro. A pasta ficou em /h/.nobre/contas/empresa.')).toBeInTheDocument()
+    expect(calls(fn, 'DELETE', '/api/accounts/empresa')).toHaveLength(1)
   })
 
   it('primeira conta pede o nome da atual, copia só o marcado e abre o login sozinha', async () => {
@@ -56,6 +67,7 @@ describe('ClaudeAccounts', () => {
     })
     show()
     fireEvent.click(await screen.findByRole('button', { name: '+ Adicionar conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Claude' }))
     fireEvent.change(screen.getByLabelText('Nome da conta'), { target: { value: 'empresa' } })
     expect(screen.getByLabelText('Como chamar a conta atual do ~/.claude?')).toHaveValue('pessoal')
     fireEvent.click(screen.getByLabelText(/Copiar de/))
@@ -66,7 +78,7 @@ describe('ClaudeAccounts', () => {
     expect(body).toMatchObject({ name: 'empresa', default_name: 'pessoal', copy_from: 'pessoal', selection: { skills: ['a'], plugins: [], settings: false } })
   })
 
-  it('login fecha o terminal quando a conta aparece logada', async () => {
+  it('Entrar de novo abre o login, que fecha o terminal quando a conta aparece logada', async () => {
     let n = 0
     const notYet = { ...managed, accounts: [managed.accounts[0], { ...managed.accounts[1], status: { ...logged, logged_in: false } }] }
     const fn = mock({
@@ -77,20 +89,11 @@ describe('ClaudeAccounts', () => {
       'DELETE /api/terminals/t3?remove=1': {},
     })
     show()
-    const relogin = await screen.findAllByRole('button', { name: 'Refazer login' })
-    fireEvent.click(relogin[1])
+    const card = await screen.findByRole('article', { name: 'Conta empresa' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Entrar de novo' }))
     expect(await screen.findByText('terminal t3')).toBeInTheDocument()
     expect(await screen.findByText(/Conta empresa logada ✓/, {}, { timeout: 4000 })).toBeInTheDocument()
     await waitFor(() => expect(calls(fn, 'DELETE', '/api/terminals/t3?remove=1')).toHaveLength(1))
-  })
-
-  it('filho de grupo mostra herda e troca a conta pelo select', async () => {
-    const fn = mock({ '/api/accounts': managed, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' }, 'PUT /api/projects/2/account': {} })
-    show()
-    const sel = await screen.findByLabelText('Conta de api')
-    expect(sel).toHaveDisplayValue('herda (empresa)')
-    fireEvent.change(sel, { target: { value: 'pessoal' } })
-    await waitFor(() => expect(calls(fn, 'PUT', '/api/projects/2/account')).toEqual([{ account: 'pessoal' }]))
   })
 
   it('gancho do zsh pede confirmação antes do POST', async () => {
@@ -105,14 +108,12 @@ describe('ClaudeAccounts', () => {
 
   it('etiqueta ativa na conta ativa de cada empresa, com o nome da empresa', async () => {
     mock({ '/api/accounts': { ...managed, active_by_company: { '2': 'empresa', '9': 'empresa' } }, '/api/shell-hook': { installed: true, zshrc: '/h/.zshrc' } })
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const companies = [{ id: 2, name: 'Bravonix', color: '', allowed_providers: [], claude_accounts: ['empresa', 'pessoal'], claude_account: 'empresa', created_at: '' }]
-    render(<QueryClientProvider client={qc}><ClaudeAccounts projects={projects} companies={companies} Term={FakeTerm} /></QueryClientProvider>)
-    const row = (await screen.findByText('logada como eu@empresa.com · Org · max')).closest('tr') as HTMLElement
-    expect(within(row).getByText('ativa')).toBeInTheDocument()
+    show([{ id: 2, name: 'Bravonix', color: '', allowed_providers: [], claude_accounts: ['empresa', 'pessoal'], claude_account: 'empresa', created_at: '' }])
+    const card = await screen.findByRole('article', { name: 'Conta empresa' })
+    expect(within(card).getByText('ativa')).toBeInTheDocument()
     // Empresa fora da lista (id 9) não quebra nem aparece.
-    expect(within(row).getByText('Bravonix')).toBeInTheDocument()
-    const other = screen.getByText('logada como eu@x.com · Org · max').closest('tr') as HTMLElement
+    expect(within(card).getByText('Bravonix')).toBeInTheDocument()
+    const other = screen.getByRole('article', { name: 'Conta pessoal' })
     expect(within(other).queryByText('ativa')).toBeNull()
   })
 

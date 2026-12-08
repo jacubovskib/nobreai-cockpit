@@ -72,6 +72,8 @@ export function logPhrase(e: ConfigLogEntry, projects: Project[]): string {
       const host = siteHost(str(d.site))
       return `Curadoria do Second Brain apagada${host ? ` (${host})` : ''}`
     }
+    case 'claude_account_assignments':
+      return `Atribuições da conta do Claude ‘${str(d.account)}’ mudaram`
     default:
       return e.kind
   }

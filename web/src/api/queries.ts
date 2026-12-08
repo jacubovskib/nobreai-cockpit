@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { get, post } from './client'
-import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo, AccountSwitch } from './types'
+import { get, post, put } from './client'
+import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo, AccountSwitch, AccountsResp, ClaudeAssignments } from './types'
 
 export const useHealth = () =>
   useQuery({ queryKey: ['health'], queryFn: () => get<Health>('/api/health'), refetchInterval: 15000, retry: false })
@@ -247,6 +247,18 @@ export function useMarkTeamNotificationRead() {
   return useMutation({
     mutationFn: (id: number) => post<void>(`/api/team/notifications/${id}/read`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['team-notifications'] }),
+  })
+}
+
+// useSetClaudeAssignments grava numa chamada só as empresas (com a posição) e
+// os projetos da conta do Claude. Os cartões leem as listas das empresas, por
+// isso companies entra no que se relê.
+export function useSetClaudeAssignments() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ name, body }: { name: string; body: ClaudeAssignments }) =>
+      put<AccountsResp>(`/api/accounts/${encodeURIComponent(name)}/assignments`, body),
+    onSuccess: () => Promise.all(['accounts', 'companies', 'plan', 'overview', 'config-log'].map((k) => qc.invalidateQueries({ queryKey: [k] }))),
   })
 }
 
