@@ -343,3 +343,36 @@ func TestCompaniesAPIClaudeAccountsList(t *testing.T) {
 		}
 	}
 }
+
+// A tela de Empresas não envia mais claude_accounts: salvar nome e providers
+// não pode apagar nem reordenar a lista de contas.
+func TestCompanyPatchWithoutClaudeAccountsKeepsList(t *testing.T) {
+	a := newTestAPI(t)
+	reg := accounts.Registry{
+		DefaultName: "pessoal",
+		Accounts: []accounts.Account{
+			{Name: "bravonix", ConfigDir: filepath.Join(t.TempDir(), "bravonix")},
+			{Name: "nobretech", ConfigDir: filepath.Join(t.TempDir(), "nobretech")},
+		},
+	}
+	if err := a.st.PutKV(accounts.RegistryKey, reg); err != nil {
+		t.Fatal(err)
+	}
+	rec := a.do(t, "POST", "/api/companies", map[string]any{"name": "Duas", "claude_accounts": []string{"nobretech", "bravonix"}}, 0)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	emp := decode[domain.Company](t, rec)
+	rec = a.do(t, "PATCH", fmt.Sprintf("/api/companies/%d", emp.ID), map[string]any{"name": "Duas SA", "allowed_providers": []string{"claude"}}, 0)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH = %d %s", rec.Code, rec.Body)
+	}
+	upd := decode[domain.Company](t, rec)
+	if upd.Name != "Duas SA" || !slices.Equal(upd.ClaudeAccounts, []string{"nobretech", "bravonix"}) || upd.ClaudeAccount != "nobretech" {
+		t.Fatalf("upd = %+v", upd)
+	}
+	got, err := a.st.GetCompany(emp.ID)
+	if err != nil || !slices.Equal(got.ClaudeAccounts, []string{"nobretech", "bravonix"}) {
+		t.Fatalf("persistido = %+v %v", got, err)
+	}
+}

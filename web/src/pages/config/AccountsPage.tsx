@@ -1,7 +1,7 @@
 import { useCallback, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { del, post, put } from '../../api/client'
-import { usePlanLimits, useSettings } from '../../api/queries'
+import { ApiError, del, post, put } from '../../api/client'
+import { usePlanLimits, usePlatformAccounts, useSettings } from '../../api/queries'
 import type { AccountPlanLimits, AccountView, AccountsResp, Company, PlanWindowState, PlatformProvider, Project } from '../../api/types'
 import { TerminalView } from '../../ui/TerminalView'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from '../card/shared'
@@ -128,11 +128,15 @@ function ClaudeCard({ a, data, companies, projects, usage, onAssign, onRelogin, 
   )
 }
 
-export function AccountsPage({ projects, companies, Term = TerminalView as ComponentType<TermProps>, platforms, onAddPlatform }: {
+export function AccountsPage({ projects, companies, Term = TerminalView as ComponentType<TermProps>, platforms, onAddPlatform, platformsOff = false, platformAdding = false }: {
   projects: Project[]; companies: Company[]; Term?: ComponentType<TermProps>
   // platforms: a seção das contas de plataforma (Tarefa 7), abaixo do Claude.
   platforms?: ReactNode
   onAddPlatform?: (provider: Platform) => void
+  // platformsOff: sem área segura (503): GitHub e Trello ficam desligados no seletor.
+  platformsOff?: boolean
+  // platformAdding: o formulário de uma plataforma está aberto.
+  platformAdding?: boolean
 }) {
   const qc = useQueryClient()
   const list = useAccounts()
@@ -154,6 +158,7 @@ export function AccountsPage({ projects, companies, Term = TerminalView as Compo
     const all = plan.data?.accounts ?? []
     return all.find((p) => p.name === a.name) ?? (a.default ? all.find((p) => p.default) : undefined)
   }
+  const platformTitle = platformsOff ? 'Área segura indisponível' : onAddPlatform ? undefined : 'Em breve'
   const choose = (p: 'claude' | Platform) => {
     setPicking(false)
     if (p === 'claude') setAdding(true)
@@ -183,13 +188,13 @@ export function AccountsPage({ projects, companies, Term = TerminalView as Compo
       {platforms}
       {/* "+ Adicionar conta" no fim, depois das plataformas: vale para todos os providers. */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {!adding && !picking && <div><button type="button" style={btnPrimary} onClick={() => setPicking(true)}>+ Adicionar conta</button></div>}
+        {!adding && !picking && !platformAdding && <div><button type="button" style={btnPrimary} onClick={() => setPicking(true)}>+ Adicionar conta</button></div>}
         {picking && (
           <div role="group" aria-label="Escolher o provider" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             <span style={muted}>Que conta?</span>
             <button type="button" style={btn} onClick={() => choose('claude')}>Claude</button>
-            <button type="button" style={btn} disabled={!onAddPlatform} title={onAddPlatform ? undefined : 'Em breve'} onClick={() => choose('github')}>GitHub</button>
-            <button type="button" style={btn} disabled={!onAddPlatform} title={onAddPlatform ? undefined : 'Em breve'} onClick={() => choose('trello')}>Trello</button>
+            <button type="button" style={btn} disabled={!onAddPlatform || platformsOff} title={platformTitle} onClick={() => choose('github')}>GitHub</button>
+            <button type="button" style={btn} disabled={!onAddPlatform || platformsOff} title={platformTitle} onClick={() => choose('trello')}>Trello</button>
             <button type="button" style={btn} onClick={() => setPicking(false)}>Cancelar</button>
           </div>
         )}
@@ -212,9 +217,11 @@ export function AccountsPage({ projects, companies, Term = TerminalView as Compo
 export function AccountsScreen({ projects, companies, Term }: { projects: Project[]; companies: Company[]; Term?: ComponentType<TermProps> }) {
   const [adding, setAdding] = useState<Platform | null>(null)
   const done = useCallback(() => setAdding(null), [])
+  const list = usePlatformAccounts()
+  const off = list.error instanceof ApiError && list.error.status === 503
   return (
     <AccountsPage
-      projects={projects} companies={companies} Term={Term} onAddPlatform={setAdding}
+      projects={projects} companies={companies} Term={Term} onAddPlatform={setAdding} platformsOff={off} platformAdding={adding !== null}
       platforms={<PlatformAccounts companies={companies} projects={projects} adding={adding} onAdded={done} />}
     />
   )

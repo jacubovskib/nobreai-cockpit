@@ -172,6 +172,34 @@ describe('AccountsPage', () => {
     expect(screen.queryByRole('form', { name: 'Adicionar conta do GitHub' })).toBeNull()
   })
 
+  it('com a área segura indisponível (503), GitHub e Trello ficam desligados no seletor', async () => {
+    const fn = mock({ ...base, '/api/platform-accounts': { error: 'indisponível' } })
+    const real = fn.getMockImplementation()!
+    fn.mockImplementation(async (url, init) => (url === '/api/platform-accounts' ? new Response('{"error":"Área segura indisponível"}', { status: 503 }) : real(url, init)))
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><AccountsScreen projects={projects} companies={companies} Term={FakeTerm} /></QueryClientProvider>)
+    await screen.findByText(/Área segura indisponível \(no modo demo/)
+    fireEvent.click(screen.getByRole('button', { name: '+ Adicionar conta' }))
+    for (const n of ['GitHub', 'Trello']) {
+      const b = screen.getByRole('button', { name: n })
+      expect(b).toBeDisabled()
+      expect(b).toHaveAttribute('title', 'Área segura indisponível')
+    }
+    expect(screen.getByRole('button', { name: 'Claude' })).toBeEnabled()
+  })
+
+  it('+ Adicionar conta some enquanto o formulário do GitHub está aberto e volta ao cancelar', async () => {
+    mock({ ...base, '/api/platform-accounts': [] })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><AccountsScreen projects={projects} companies={companies} Term={FakeTerm} /></QueryClientProvider>)
+    fireEvent.click(await screen.findByRole('button', { name: '+ Adicionar conta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'GitHub' }))
+    const form = screen.getByRole('form', { name: 'Adicionar conta do GitHub' })
+    expect(screen.queryByRole('button', { name: '+ Adicionar conta' })).toBeNull()
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByRole('button', { name: '+ Adicionar conta' })).toBeInTheDocument()
+  })
+
   it('Atribuir… abre o diálogo da conta', async () => {
     mock(base)
     show()

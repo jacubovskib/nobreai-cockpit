@@ -1496,7 +1496,7 @@ func TestSwitchOffAlerts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const want5h = `Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração.`
+	const want5h = `Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração › Contas.`
 	t.Run("conta em 100% de empresa com 2 contas", func(t *testing.T) {
 		e := newSwitchEnv(t, false, true)
 		setPct(t, e, 0)
@@ -1535,7 +1535,7 @@ func TestSwitchOffAlerts(t *testing.T) {
 			SevenDay: &domain.PlanWindow{UsedPct: 100, ResetsAt: &week}}); err != nil {
 			t.Fatal(err)
 		}
-		want := `Conta do Claude "bravonix" esgotada (limite semanal). A troca automática está desligada — ligue em Configuração.`
+		want := `Conta do Claude "bravonix" esgotada (limite semanal). A troca automática está desligada — ligue em Configuração › Contas.`
 		if got := e.s.switchOffAlerts(e.now); len(got) != 1 || got[0].Text != want {
 			t.Fatalf("alertas: %+v", got)
 		}
