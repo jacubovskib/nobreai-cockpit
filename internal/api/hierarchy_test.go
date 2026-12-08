@@ -424,7 +424,7 @@ func TestOverviewIgnoresEpicWithoutLive(t *testing.T) {
 		t.Fatalf("GET = %d %s", rec.Code, rec.Body)
 	}
 	o := decode[overviewResp](t, rec)
-	if o.Today.CardsInProgress != 2 || o.Today.CardsWithoutLive != 0 {
+	if o.Today.CardsInProgress != 1 || o.Today.CardsWithoutLive != 0 {
 		t.Fatalf("today = %+v", o.Today)
 	}
 	for _, al := range o.Alerts {

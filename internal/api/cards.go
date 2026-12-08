@@ -15,8 +15,7 @@ import (
 )
 
 const (
-	msgCardNotFound        = "card não encontrado"
-	msgInProgressNeedsLive = "Em andamento só com uma sessão viva — use Continuar com… ou nobre resume"
+	msgCardNotFound = "card não encontrado"
 )
 
 func (s *server) cardRoutes(mux *http.ServeMux) {
@@ -322,19 +321,6 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request) {
 			}
 			c.Column = to
 		} else {
-			// Em andamento é "uma sessão viva é dona do card": mover para lá à mão
-			// sem sessão viva deixaria o card preso, sem nada que o reconcilie.
-			if *in.Column == domain.EmAndamento {
-				live, err := s.st.HasLiveSession(c.ID)
-				if err != nil {
-					writeStoreError(w, err, "")
-					return
-				}
-				if !live {
-					writeError(w, http.StatusConflict, msgInProgressNeedsLive)
-					return
-				}
-			}
 			// Mudar de coluna derruba o motivo da pausa e, saindo de Pausado, a
 			// marca de handoff incompleto (ela só vale enquanto o card está
 			// pausado); entrar em Em andamento derruba o bloqueio, salvo se o

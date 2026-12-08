@@ -25,6 +25,7 @@ type overviewResp struct {
 		ActiveAgents     int     `json:"active_agents"`
 		CardsInProgress  int     `json:"cards_in_progress"`
 		CardsWithoutLive int     `json:"cards_without_live_session"`
+		CardsManual      int     `json:"cards_manual"`
 		CostUSD          float64 `json:"cost_usd"`
 		CostUnpriced     bool    `json:"cost_unpriced"`
 		Credits          float64 `json:"credits"`
@@ -474,5 +475,31 @@ func TestOverviewYesterdaySummary(t *testing.T) {
 	}
 	if o.Yesterday.CostUSD != 6 {
 		t.Fatalf("yesterday.cost_usd = %v, want 6", o.Yesterday.CostUSD)
+	}
+}
+
+// "Em andamento" conta só cards que não são épicos, divididos em com sessão
+// viva, sem sessão viva (na carência) e manuais.
+func TestOverviewManual(t *testing.T) {
+	a := newTestAPI(t)
+	p := a.project(t)
+	epic := a.postCard(t, map[string]any{"title": "E", "project_id": p.ID, "type": "epico"})
+	manual := a.postCard(t, map[string]any{"title": "manual", "project_id": p.ID, "parent_key": epic.Key})
+	grace := a.postCard(t, map[string]any{"title": "carência", "project_id": p.ID})
+	live := a.postCard(t, map[string]any{"title": "viva", "project_id": p.ID})
+	if err := a.st.MoveCard(manual.Key, domain.EmAndamento); err != nil {
+		t.Fatal(err)
+	}
+	a.liveSession(t, "claude:g", 1, grace.Key)
+	if err := a.st.MarkPIDDead("claude:g", testNow); err != nil {
+		t.Fatal(err)
+	}
+	a.liveSession(t, "claude:v", 2, live.Key)
+	if got := a.getHier(t, epic.Key); got.Column != "em_andamento" {
+		t.Fatalf("épico = %+v", got)
+	}
+	o := decode[overviewResp](t, a.do(t, "GET", "/api/overview", nil, 0))
+	if o.Today.CardsInProgress != 3 || o.Today.CardsWithoutLive != 1 || o.Today.CardsManual != 1 {
+		t.Fatalf("today = %+v", o.Today)
 	}
 }

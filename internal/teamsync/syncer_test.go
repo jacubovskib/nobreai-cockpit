@@ -778,3 +778,23 @@ func TestSyncer_CamposChegamAoServidor(t *testing.T) {
 		t.Fatalf("servidor: %+v", got)
 	}
 }
+
+// Card em andamento sem sessão (manual) sobe como qualquer outro, sem "ao vivo".
+func TestPushManualCard(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Manual")
+	must(t, e.local.MoveCard(c.Key, domain.EmAndamento))
+	e.tick()
+	pending, failing, err := e.local.OutboxStats()
+	must(t, err)
+	if pending != 0 || failing != 0 {
+		t.Fatalf("fila = %d pendentes, %d com falha", pending, failing)
+	}
+	keys, err := e.local.TeamKeys()
+	must(t, err)
+	got := e.serverCard(keys[c.ID])
+	if got.Column != domain.EmAndamento || got.Live {
+		t.Fatalf("servidor = coluna %q, live %v", got.Column, got.Live)
+	}
+}

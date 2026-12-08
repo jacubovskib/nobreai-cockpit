@@ -87,3 +87,10 @@ func NextColumn(cur Column, ev Transition) Column {
 	}
 	return cur
 }
+
+// IsManual diz se o card está em andamento à mão: não é épico, está em "Em
+// andamento" e não tem sessão aberta (ligada a ele e sem ended_at, viva ou na
+// carência).
+func IsManual(c Card, openSession bool) bool {
+	return c.Type != TypeEpico && c.Column == EmAndamento && !openSession
+}

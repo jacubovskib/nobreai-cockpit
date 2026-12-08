@@ -22,6 +22,8 @@ type CardDetail struct {
 	// Live é a sessão viva dona do card (não encerrada e com processo
 	// existindo); nil se não houver.
 	Live *domain.Session `json:"live"`
+	// Manual (domain.IsManual): em andamento por uma pessoa, sem sessão aberta.
+	Manual bool `json:"manual"`
 	// TouchedFiles são os arquivos lidos/editados (eventos dos hooks).
 	TouchedFiles []store.TouchedFile `json:"touched_files"`
 	// ParentKey/ParentTitle: o épico pai ("" sem pai). Children, ChildrenTotals,
@@ -44,6 +46,8 @@ type CardSummary struct {
 	SessionCount int    `json:"session_count"`
 	// Live: uma sessão viva (não encerrada e com processo existindo) é dona do card.
 	Live bool `json:"live"`
+	// Manual (domain.IsManual): em andamento por uma pessoa, sem sessão aberta.
+	Manual bool `json:"manual"`
 	// PIDDeadAt: sem sessão viva, quando o processo da sessão dona (ainda na
 	// carência, não encerrada) sumiu; mostrado como "processo encerrado há N min".
 	PIDDeadAt *time.Time `json:"pid_dead_at"`
@@ -123,11 +127,17 @@ func (s *server) cardDetail(c domain.Card) (CardDetail, error) {
 	}
 	d.Sessions = withUsage(sessions, bySession, projects)
 	d.Totals = byCard[c.Key]
+	open := false
 	for i := range sessions {
-		if owns(sessions[i], c.ID) && sessions[i].Live() {
+		if !owns(sessions[i], c.ID) {
+			continue
+		}
+		open = open || sessions[i].EndedAt == nil
+		if sessions[i].Live() {
 			d.Live = &sessions[i]
 		}
 	}
+	d.Manual = domain.IsManual(c, open)
 	v, err := s.hierarchyView(c, byCard)
 	if err != nil {
 		return d, err
@@ -189,12 +199,14 @@ func (s *server) cardSummary(c domain.Card, byCard map[string]store.Total, teamK
 		return sum, err
 	}
 	sum.SessionCount = len(sessions)
+	open := false
 	for _, x := range sessions {
 		sum.Agent = x.Agent
 		if !owns(x, c.ID) {
 			// Sessão só no histórico: sua atividade agora é em outro card.
 			continue
 		}
+		open = open || x.EndedAt == nil
 		if x.Live() {
 			sum.Live = true
 		} else if x.EndedAt == nil && x.PIDDeadAt != nil {
@@ -211,6 +223,7 @@ func (s *server) cardSummary(c domain.Card, byCard map[string]store.Total, teamK
 	if sum.Live {
 		sum.PIDDeadAt = nil
 	}
+	sum.Manual = domain.IsManual(c, open)
 	ct, err := s.st.CardContent(c.ID)
 	if err != nil {
 		return sum, err
