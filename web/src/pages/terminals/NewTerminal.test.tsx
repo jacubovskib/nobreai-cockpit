@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Card, Project } from '../../api/types'
 import { NewTerminal } from './NewTerminal'
@@ -41,7 +42,9 @@ function setup(o: { defaultProjectId?: number | null; projects?: Project[]; qc?:
   const qc = o.qc ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const ui = (projects: Project[]) => (
     <QueryClientProvider client={qc}>
-      <NewTerminal projects={projects} cards={o.cards ?? CARDS} defaultProjectId={o.defaultProjectId === undefined ? null : o.defaultProjectId} onCreated={onCreated} onClose={onClose} />
+      <MemoryRouter>
+        <NewTerminal projects={projects} cards={o.cards ?? CARDS} defaultProjectId={o.defaultProjectId === undefined ? null : o.defaultProjectId} onCreated={onCreated} onClose={onClose} />
+      </MemoryRouter>
     </QueryClientProvider>
   )
   const r = render(ui(o.projects ?? PROJECTS))
@@ -67,7 +70,16 @@ const ready = async () => { await waitFor(() => expect(create()).toBeEnabled()) 
 afterEach(() => vi.unstubAllGlobals())
 
 describe('NewTerminal', () => {
-  it('abre o diálogo com Projeto, Agente e Card', async () => {
+  it('a linha das contas do Claude da empresa traz o link editar em Contas', async () => {
+  stub(AGENTS, (url) => (url === '/api/companies'
+    ? json([{ id: 7, name: 'Bravonix', color: '', allowed_providers: [], claude_accounts: ['nobretech', 'bravonix'], claude_account: 'nobretech', created_at: '2026-12-04T00:00:00Z' }])
+    : json({ id: 'new1' }, 201)))
+  setup({ defaultProjectId: 1, projects: [{ ...proj(1, 'loja', '/w/loja'), company_id: 7 }] })
+  expect(await screen.findByText('nobretech, bravonix')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'editar em Contas' })).toHaveAttribute('href', '/config#contas')
+})
+
+it('abre o diálogo com Projeto, Agente e Card', async () => {
     stub()
     setup()
     expect(screen.getByRole('dialog', { name: 'Novo terminal' })).toBeInTheDocument()

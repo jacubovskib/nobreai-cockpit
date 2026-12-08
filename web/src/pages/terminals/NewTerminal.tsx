@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
+import { Link } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { useAgents, useCompanies } from '../../api/queries'
 import type { Card, Project } from '../../api/types'
@@ -225,7 +226,7 @@ export function NewTerminal({ projects, cards, defaultProjectId, initialPreset, 
           <p style={note}>Nenhum agente instalado é permitido pela empresa {company.name}.</p>
         )}
         {agent === 'claude' && (company?.claude_accounts?.length ?? 0) > 0 && (
-          <p style={note}>Contas do Claude: <span className="mono">{company!.claude_accounts.join(', ')}</span></p>
+          <p style={note}>Contas do Claude: <span className="mono">{company!.claude_accounts.join(', ')}</span> · <Link to="/config#contas">editar em Contas</Link></p>
         )}
         {(modelOptions.length > 1 || supportsEffort(agent)) && (
           <div style={{ display: 'grid', gridTemplateColumns: supportsEffort(agent) ? '1fr 1fr' : '1fr', gap: 10 }}>

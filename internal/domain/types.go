@@ -151,6 +151,13 @@ const (
 	LogKnowledgeInterestAdd    = "knowledge_interest_added"
 	LogKnowledgeInterestRemove = "knowledge_interest_removed"
 	LogKnowledgeWipe           = "knowledge_wiped"
+	// Contas de plataforma: os dados levam provider, nome e atribuições, nunca o token.
+	LogPlatformCreated = "platform_account_created"
+	LogPlatformSecret  = "platform_account_secret"
+	LogPlatformLinks   = "platform_account_links"
+	LogPlatformDeleted = "platform_account_deleted"
+	// Atribuições da conta do Claude a empresas e projetos, numa só gravação.
+	LogClaudeAssignments = "claude_account_assignments"
 )
 
 // ConfigLogEntry é uma linha do registro de mudanças de configuração.
@@ -282,4 +289,20 @@ type Memory struct {
 	NeedsReview bool      `json:"needs_review"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// PlatformAccount é uma conta de plataforma (GitHub/Trello). O token não fica aqui:
+// vive no chaveiro do sistema; o banco guarda só metadados.
+type PlatformAccount struct {
+	ID         int64      `json:"id"`
+	Provider   string     `json:"provider"`
+	Name       string     `json:"name"`
+	Login      string     `json:"login"`
+	Hint       string     `json:"hint"`
+	Storage    string     `json:"storage"`
+	CheckedAt  *time.Time `json:"checked_at"`
+	CheckError string     `json:"check_error"`
+	CreatedAt  time.Time  `json:"created_at"`
+	Companies  []int64    `json:"companies"` // nunca nil no JSON
+	Projects   []int64    `json:"projects"`  // nunca nil no JSON
 }

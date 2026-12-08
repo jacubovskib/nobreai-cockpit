@@ -40,11 +40,13 @@ const hooksChanged = (r: InstallReport) => r.changed.some((c) => c !== 'skill' &
 export const planAlertExpired = (a: Alert, now: number) =>
   (a.kind === 'plan_limit' || a.kind === 'account_switch_off') && !!a.resets_at && new Date(a.resets_at).getTime() <= now
 
-// O alerta account_switch_off é só texto: "Configuração" vira link para /config.
+// O alerta account_switch_off é só texto: "Configuração › Contas" vira link
+// para a seção Contas (/config#contas).
+const CONFIG_LINK = 'Configuração › Contas'
 function withConfigLink(text: string, to: string, onNavigate: () => void) {
-  const i = text.lastIndexOf('Configuração')
+  const i = text.lastIndexOf(CONFIG_LINK)
   if (i < 0) return text
-  return <>{text.slice(0, i)}<Link to={to} onClick={onNavigate}>Configuração</Link>{text.slice(i + 'Configuração'.length)}</>
+  return <>{text.slice(0, i)}<Link to={to} onClick={onNavigate}>{CONFIG_LINK}</Link>{text.slice(i + CONFIG_LINK.length)}</>
 }
 
 function IntegrationActions({ alert, onInstalled, onNavigate }: { alert: Alert; onInstalled: (r: InstallReport) => void; onNavigate: () => void }) {
@@ -129,7 +131,7 @@ function AlertRow({
         <strong style={{ fontWeight: 500 }}>
           {alert.kind === 'integration'
             ? withCommands(alert.text)
-            : alert.kind === 'account_switch_off' ? withConfigLink(alert.text, withP('/config'), onNavigate) : alert.text}
+            : alert.kind === 'account_switch_off' ? withConfigLink(alert.text, `${withP('/config')}#contas`, onNavigate) : alert.text}
         </strong>
       </div>
       {alert.kind === 'integration' && alert.integration && <IntegrationActions alert={alert} onInstalled={onInstalled} onNavigate={onNavigate} />}

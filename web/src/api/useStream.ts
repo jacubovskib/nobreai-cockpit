@@ -25,7 +25,8 @@ const KIND_KEYS: Record<string, string[]> = {
   team: ['team', 'team-notifications'],
   notifications: ['team-notifications'],
   knowledge: ['knowledge'],
-  accounts: ['accounts', 'plan', 'overview'],
+  // 'platform-accounts': as contas do GitHub e do Trello publicam no mesmo tópico.
+  accounts: ['accounts', 'plan', 'overview', 'platform-accounts'],
   switches: ['account-switches', 'overview'],
   companies: ['companies', 'projects', 'overview', 'plan'],
 }
