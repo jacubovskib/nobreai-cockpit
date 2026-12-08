@@ -4,14 +4,24 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
+	"strings"
 )
 
-// semSessao: no Linux, sem endereço de sessão D-Bus ou com falha ao abrir o
-// barramento não há chaveiro.
+// semSessao: no Linux, falha ao abrir o barramento (socket ausente ou
+// recusado) é "sem chaveiro". Com DBUS_SESSION_BUS_ADDRESS vazio, também conta
+// o erro do godbus ao descobrir o endereço ("dbus: ..." ou falha do
+// dbus-launch). Qualquer outro erro, mesmo com a variável vazia, é erro de
+// verdade (chaveiro bloqueado, acesso negado).
 func semSessao(err error) bool {
-	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Op == "dial" {
 		return true
 	}
-	var oe *net.OpError
-	return errors.As(err, &oe) && oe.Op == "dial"
+	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") != "" {
+		return false
+	}
+	var ee *exec.Error
+	var xe *exec.ExitError
+	return strings.HasPrefix(err.Error(), "dbus: ") || errors.As(err, &ee) || errors.As(err, &xe)
 }

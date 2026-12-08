@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/godbus/dbus/v5"
@@ -49,7 +50,7 @@ func TestPutSemChaveiroVaiParaArquivo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !contem(string(raw), "segredo") {
+	if !strings.Contains(string(raw), "segredo") {
 		t.Fatal("o arquivo deveria conter o valor")
 	}
 	if runtime.GOOS != "windows" {
@@ -131,7 +132,7 @@ func TestErroNaoMostraValor(t *testing.T) {
 	if err == nil {
 		t.Fatal("JSON inválido deveria falhar")
 	}
-	if contem(err.Error(), "SEGREDO") {
+	if strings.Contains(err.Error(), "SEGREDO") {
 		t.Fatalf("erro cita o conteúdo: %v", err)
 	}
 }
@@ -146,13 +147,4 @@ func TestUnavailable(t *testing.T) {
 	if !unavailable(semChaveiro()) {
 		t.Error("ServiceUnknown é indisponível")
 	}
-}
-
-func contem(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }
