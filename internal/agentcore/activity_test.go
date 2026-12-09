@@ -147,3 +147,52 @@ func contains(l []string, s string) bool {
 	}
 	return false
 }
+
+func TestAttentionMarcaAguardando(t *testing.T) {
+	for _, notice := range []string{"permission_prompt", ""} {
+		e, d, rec, pub := activityEnv(t)
+		e.handle(t, d, Event{Kind: Attention, Notice: notice})
+		if got := rec.last(); got.pid != 4242 || got.state != domain.ActivityWaiting {
+			t.Fatalf("notice %q: Mark = %+v", notice, got)
+		}
+		if !contains(*pub, "terminals") {
+			t.Fatalf("notice %q: não avisou terminals", notice)
+		}
+	}
+}
+
+func TestIdlePromptNaoViraAguardando(t *testing.T) {
+	e, d, rec, _ := activityEnv(t)
+	e.handle(t, d, Event{Kind: TurnEnd})
+	n := len(rec.calls)
+	e.handle(t, d, Event{Kind: Attention, Notice: "idle_prompt"})
+	if len(rec.calls) != n {
+		t.Fatalf("idle_prompt marcou: %+v", rec.calls[n:])
+	}
+}
+
+func TestAuthSuccessIgnorado(t *testing.T) {
+	e, d, rec, _ := activityEnv(t)
+	e.handle(t, d, Event{Kind: Attention, Notice: "auth_success"})
+	if len(rec.calls) != 0 {
+		t.Fatalf("auth_success marcou: %+v", rec.calls)
+	}
+}
+
+func TestPromptDepoisDeAttentionVoltaImplementando(t *testing.T) {
+	e, d, rec, _ := activityEnv(t)
+	e.handle(t, d, Event{Kind: Attention, Notice: "permission_prompt"})
+	e.handle(t, d, Event{Kind: Prompt})
+	if got := rec.last(); got.state != domain.ActivityWorking {
+		t.Fatalf("Mark = %+v", got)
+	}
+}
+
+func TestAttentionNaoMudaResposta(t *testing.T) {
+	e, d, _, _ := activityEnv(t)
+	e.handle(t, d, Event{Kind: Attention, Notice: "permission_prompt"})
+	r := lastReply(t, d)
+	if len(r.Context) != 0 || r.Block != nil || r.HoldTurn != nil {
+		t.Fatalf("resposta = %+v", r)
+	}
+}

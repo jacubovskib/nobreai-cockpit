@@ -50,7 +50,7 @@ São dois binários:
 O registro acontece por dois caminhos, e um cobre o outro:
 
 1. **Hooks (automático).** O `nobre setup` instala hooks no Claude Code
-   (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` e
+   (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification` e
    `SessionEnd`). Eles registram a sessão, os prompts, os arquivos editados, os
    comandos e os tokens gastos, mesmo que o agente esqueça de anotar. No início
    de cada sessão o hook injeta no contexto do agente as regras do Cockpit e os

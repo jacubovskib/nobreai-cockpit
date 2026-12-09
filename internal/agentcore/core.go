@@ -169,7 +169,8 @@ func (c *Core) Handle(_ context.Context, h adapter.HookCall) (adapter.HookReply,
 // markActivity grava o estado do terminal do agente (só memória, nunca rede).
 // Prompt, ToolBefore e ToolAfter são trabalho em andamento (um Prompt
 // barrado pela política não conta); TurnEnd conclui, menos quando o Cockpit
-// segura o turno (o agente continua). O fim da sessão esquece o PID. Sem PID
+// segura o turno (o agente continua); Attention é aguardando, menos os
+// avisos que não pedem nada de você. O fim da sessão esquece o PID. Sem PID
 // ou sem gravador, nada acontece.
 func (c *Core) markActivity(ev Event, r Reply) {
 	rec := c.deps.Activity
@@ -189,6 +190,12 @@ func (c *Core) markActivity(ev Event, r Reply) {
 			state = domain.ActivityDone
 		} else {
 			state = domain.ActivityWorking
+		}
+	case Attention:
+		// idle_prompt chega cerca de 60 s depois do fim do turno e auth_success
+		// não pede nada de você: nenhum dos dois é "aguardando".
+		if ev.Notice != "idle_prompt" && ev.Notice != "auth_success" {
+			state = domain.ActivityWaiting
 		}
 	case Ended:
 		rec.Forget(ev.PID)

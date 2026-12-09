@@ -24,7 +24,7 @@ var skillContent string
 const skillName = "nobre-cockpit"
 
 // hookEvents são os eventos do Claude Code que o Cockpit escuta.
-var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd"}
+var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", "SessionEnd", "Notification"}
 
 const hookTimeout = 10
 
