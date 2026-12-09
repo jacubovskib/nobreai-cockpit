@@ -17,6 +17,7 @@ import { KnowledgeSettings } from './config/KnowledgeSettings'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
 import { AccountsScreen } from './config/AccountsPage'
 import { Companies } from './config/Companies'
+import { TrelloSettings } from './config/TrelloSettings'
 
 const RULES: [string, string][] = [
   ['goal', 'Objetivo e “pronto quando” preenchidos'],
@@ -38,6 +39,7 @@ export type ConfigSectionId =
   | 'handoff'
   | 'contexto'
   | 'conhecimento'
+  | 'trello'
   | 'historico'
 
 const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }[] }[] = [
@@ -65,6 +67,7 @@ const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }
       { id: 'handoff', label: 'Pronto para handoff' },
       { id: 'contexto', label: 'Monitor de contexto' },
       { id: 'conhecimento', label: 'Second Brain' },
+      { id: 'trello', label: 'Trello' },
     ],
   },
   {
@@ -958,6 +961,8 @@ export function Config() {
         return settings.data ? <ContextMonitor settings={settings.data} /> : null
       case 'conhecimento':
         return settings.data ? <KnowledgeSettings settings={settings.data} /> : null
+      case 'trello':
+        return projects.data ? <TrelloSettings projects={projects.data} /> : null
       case 'historico':
         return <ConfigLog />
     }

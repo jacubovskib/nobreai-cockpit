@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { del, get, post, put } from './client'
-import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo, AccountSwitch, AccountsResp, ClaudeAssignments, NewPlatformAccount, PlatformAccount, PlatformLinks, PlatformSecret } from './types'
+import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo, AccountSwitch, AccountsResp, ClaudeAssignments, NewPlatformAccount, PlatformAccount, PlatformLinks, PlatformSecret, TrelloState, TrelloBoardChoice, TrelloConnect, TrelloMapBody, TrelloPlan, TrelloImportResult } from './types'
 
 export const useHealth = () =>
   useQuery({ queryKey: ['health'], queryFn: () => get<Health>('/api/health'), refetchInterval: 15000, retry: false })
@@ -365,3 +365,47 @@ export function useDismissAccountSwitch() {
     onSettled: () => { void qc.invalidateQueries({ queryKey: ['account-switches'] }); void qc.invalidateQueries({ queryKey: ['overview'] }) },
   })
 }
+
+// Integração com o Trello. O estado do projeto é a única chave de cache; toda
+// mutação o invalida. Sem área segura (modo demo) as rotas respondem 503.
+export const useTrelloState = (projectId: number | null) =>
+  useQuery({
+    queryKey: ['trello', projectId],
+    queryFn: () => get<TrelloState>(`/api/projects/${projectId}/trello`),
+    enabled: projectId != null,
+    retry: false,
+  })
+
+export const useTrelloBoards = (accountId: number | null) =>
+  useQuery({
+    queryKey: ['trello-boards', accountId],
+    queryFn: () => get<TrelloBoardChoice[]>(`/api/platform-accounts/${accountId}/trello/boards`),
+    enabled: accountId != null,
+    retry: false,
+  })
+
+function useTrelloMutation<V, R>(fn: (v: V) => Promise<R>, refresh = true) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => (refresh
+      ? Promise.all(['trello', 'cards', 'overview', 'config-log'].map((k) => qc.invalidateQueries({ queryKey: [k] })))
+      : undefined),
+  })
+}
+
+export const useTrelloConnect = (projectId: number) =>
+  useTrelloMutation((body: TrelloConnect) => put<TrelloState>(`/api/projects/${projectId}/trello`, body))
+
+export const useTrelloSaveMap = (projectId: number) =>
+  useTrelloMutation((body: TrelloMapBody) => put<TrelloState>(`/api/projects/${projectId}/trello/map`, body))
+
+// A pré-visualização não grava nada: não invalida o estado.
+export const useTrelloPreview = (projectId: number) =>
+  useTrelloMutation(() => post<TrelloPlan>(`/api/projects/${projectId}/trello/preview`), false)
+
+export const useTrelloImport = (projectId: number) =>
+  useTrelloMutation(() => post<TrelloImportResult>(`/api/projects/${projectId}/trello/import`))
+
+export const useTrelloDisconnect = (projectId: number) =>
+  useTrelloMutation(() => del<null>(`/api/projects/${projectId}/trello`))
