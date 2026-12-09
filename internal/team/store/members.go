@@ -185,7 +185,7 @@ func (s *Store) HasActiveAdmin() (bool, error) {
 
 // CreateFirstAdmin cria o primeiro admin, atomicamente: dentro da transação
 // (imediata, então dois chamadores se serializam) confere que não há admin
-// ativo, senão ErrConflict. Cria também a identidade local e marca o IP como
+// ativo, senão ErrConflict; e-mail de membro já existente → ErrInvalid. Cria também a identidade local e marca o IP como
 // conhecido. Nome inválido → ErrInvalid. O e-mail vai para minúsculas.
 func (s *Store) CreateFirstAdmin(email, name, passwordHash, ip string, at time.Time) (Member, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
@@ -200,6 +200,14 @@ func (s *Store) CreateFirstAdmin(email, name, passwordHash, ip string, at time.T
 		}
 		if n > 0 {
 			return ErrConflict
+		}
+		// E-mail de membro que já existe não é corrida perdida: é dado
+		// incorreto (o UNIQUE viraria ErrConflict).
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM members WHERE email = ?`, email).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrInvalid
 		}
 		res, err := tx.Exec(`INSERT INTO members(email, name, role, password_hash, created_at) VALUES (?,?,'admin',?,?)`,
 			email, name, passwordHash, fmtTime(at))

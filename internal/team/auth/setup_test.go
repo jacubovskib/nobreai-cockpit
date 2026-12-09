@@ -146,3 +146,18 @@ func TestLoginSemSenhaRecusa(t *testing.T) {
 		t.Fatalf("inexistente: err=%v chamadas=%d", err2, chamadas)
 	}
 }
+
+// E-mail que já pertence a um membro (aqui, removido) é dado incorreto, não
+// corrida perdida: devolve a ficha do IP e o token segue valendo.
+func TestSetupEmailExistenteDevolveFicha(t *testing.T) {
+	e := novoSemAdmin(t) // ana@x.com existe, removida
+	tok, _ := e.a.StartSetup()
+	for i := 0; i < 8; i++ {
+		if _, err := e.a.CompleteSetup(tok, "Bia", "ana@x.com", "senha-bem-longa", ipA); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("tentativa %d: %v, quer ErrInvalid", i+1, err)
+		}
+	}
+	if _, err := e.a.CompleteSetup(tok, "Bia", "bia@x.com", "senha-bem-longa", ipA); err != nil {
+		t.Fatalf("token deveria seguir válido: %v", err)
+	}
+}

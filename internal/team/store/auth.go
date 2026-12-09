@@ -366,6 +366,9 @@ func (s *Store) ResetPassword(tokenHash, passwordHash, sessionHash, ip string, a
 		if _, err := tx.Exec(`UPDATE members SET password_hash = ? WHERE id = ?`, passwordHash, id); err != nil {
 			return err
 		}
+		if err := insertLocalIdentity(tx, id, email, at); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`DELETE FROM login_sessions WHERE member_id = ?`, id); err != nil {
 			return err
 		}

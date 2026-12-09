@@ -94,3 +94,28 @@ func TestCreateFirstAdminConcorrente(t *testing.T) {
 		t.Fatalf("sucessos=%d conflitos=%d", ok, conf)
 	}
 }
+
+// E-mail de membro que já existe (removido ou comum) não é corrida perdida:
+// é dado incorreto (ErrInvalid). Com admin ativo continua ErrConflict.
+func TestCreateFirstAdminEmailExistente(t *testing.T) {
+	s := novo(t)
+	m, err := s.CreateMember("ana@x.com", "Ana", "membro", "h", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateFirstAdmin("Ana@X.com", "Outra", "h", "", t0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("membro comum: err = %v, quer ErrInvalid", err)
+	}
+	if _, err := s.DB.Exec(`UPDATE members SET removed_at = ? WHERE id = ?`, fmtTime(t0), m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateFirstAdmin("ana@x.com", "Outra", "h", "", t0); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("membro removido: err = %v, quer ErrInvalid", err)
+	}
+	if _, err := s.CreateFirstAdmin("novo@x.com", "Novo", "h", "", t0); err != nil {
+		t.Fatalf("e-mail novo: %v", err)
+	}
+	if _, err := s.CreateFirstAdmin("ana@x.com", "Outra", "h", "", t0); !errors.Is(err, ErrConflict) {
+		t.Fatalf("com admin ativo: err = %v, quer ErrConflict", err)
+	}
+}
