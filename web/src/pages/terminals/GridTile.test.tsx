@@ -7,6 +7,7 @@ import type { TerminalHandle, TerminalViewProps } from '../../ui/TerminalView'
 import { GridTile, type GridTileProps } from './GridTile'
 import { draftFor, resetDrafts } from './inputDrafts'
 import { inputFor } from './inputRegistry'
+import { resetSeen } from './activity'
 
 // Terminal simulado: guarda as props e o handle para o teste comandar.
 const handle = { setReadonly: vi.fn(), fit: vi.fn(), reconnect: vi.fn(), holdFit: vi.fn(), releaseFit: vi.fn() }
@@ -36,9 +37,29 @@ function setup(over: Partial<GridTileProps> = {}) {
   return { props, ...r, rerenderWith: (o: Partial<GridTileProps>) => r.rerender(ui({ ...props, ...o })) }
 }
 
-beforeEach(() => { Object.values(handle).forEach((f) => f.mockClear()); last = null; resetDrafts() })
+beforeEach(() => { Object.values(handle).forEach((f) => f.mockClear()); last = null; resetDrafts(); resetSeen() })
 
 describe('GridTile', () => {
+  it('mostra o selo de estado no cabeçalho; sem estado ou encerrado, nenhum selo extra', () => {
+    const a = setup({ t: term({ activity: 'aguardando' }) })
+    expect(within(screen.getByTestId('tile-header')).getByText('Aguardando você')).toBeInTheDocument()
+    a.unmount()
+    const b = setup()
+    expect(within(screen.getByTestId('tile-header')).queryByText(/Aguardando|Implementando|Concluído/)).toBeNull()
+    b.unmount()
+    setup({ t: term({ activity: 'implementando', ended_at: new Date().toISOString(), exit_code: 0 }) })
+    expect(within(screen.getByTestId('tile-header')).queryByText('Implementando')).toBeNull()
+  })
+
+  it('focar um tile concluído marca como visto e esmaece o selo', () => {
+    const { props } = setup({ t: term({ activity: 'concluido', activity_at: new Date(Date.now() - 1000).toISOString() }) })
+    const badge = () => within(screen.getByTestId('tile-header')).getByText('Concluído').closest('[role="status"]')!
+    expect(badge()).not.toHaveStyle({ opacity: '0.55' })
+    fireEvent.click(screen.getByTestId('tile-header'))
+    expect(props.onFocus).toHaveBeenCalled()
+    expect(badge()).toHaveStyle({ opacity: '0.55' })
+  })
+
   it('em pausa mostra o botão e clicar liga', () => {
     const { props } = setup({ live: false })
     expect(screen.queryByTestId('fake-term')).toBeNull()

@@ -17,6 +17,8 @@ import { TileInput } from './TileInput'
 import { dropDraft } from './inputDrafts'
 import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
+import { ActivityBadge } from './ActivityBadge'
+import { markSeen } from './activity'
 
 export interface GridTileProps {
   t: TerminalInfo; project: Project | null; projects: Project[]
@@ -98,6 +100,8 @@ function GridTileView(p: GridTileProps) {
     el.style.gridColumn = `span ${s.span}`
   }
 
+  // Clicar ou focar o tile é visitá-lo: o selo de concluído esmaece.
+  const visit = () => { markSeen(t.id); p.onFocus() }
   const onCornerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     const el = root.current
     if (!el) return
@@ -145,8 +149,8 @@ function GridTileView(p: GridTileProps) {
       ref={root}
       data-tile={t.id}
       aria-label={`${title ? `${title} — ` : ''}Terminal ${agent.name}${card ? ` do card ${card}` : ''}`}
-      onClick={p.onFocus}
-      onFocus={p.onFocus}
+      onClick={visit}
+      onFocus={visit}
       onDragOver={(e) => { e.preventDefault(); p.onDragOverTile(isAfter(e.clientX)) }}
       onDrop={(e) => { e.preventDefault(); p.onDropTile(isAfter(e.clientX)) }}
       style={{
@@ -165,7 +169,7 @@ function GridTileView(p: GridTileProps) {
         }}
         onDragEnd={p.onDragEnd}
         // Duplo clique em botão ou link do cabeçalho é desses controles, não abre.
-        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a')) p.onOpen?.() }}
+        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a')) { markSeen(t.id); p.onOpen?.() } }}
         style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: 13 }}
       >
         <span aria-hidden="true" title="Arrastar para reordenar" style={{ cursor: 'grab', color: 'var(--text-2)' }}>⠿</span>
@@ -184,6 +188,7 @@ function GridTileView(p: GridTileProps) {
           : lost
             ? <span role="status" style={{ color: 'var(--warn)' }}>Desconectado</span>
             : <span role="status" style={{ color: 'var(--ok)' }}>{live && status !== 'conectado' ? status : 'ao vivo'}</span>}
+        <ActivityBadge t={t} />
         {lost && <button type="button" style={btn} onClick={() => term.current?.reconnect()}>Tentar de novo</button>}
         {!simple && (
           <>
@@ -194,7 +199,7 @@ function GridTileView(p: GridTileProps) {
           </>
         )}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4, position: 'relative' }}>
-          <button type="button" style={btn} aria-label="Abrir em painel" onClick={() => p.onOpen?.()}>Abrir</button>
+          <button type="button" style={btn} aria-label="Abrir em painel" onClick={() => { markSeen(t.id); p.onOpen?.() }}>Abrir</button>
           <button type="button" style={btn} aria-label="Diminuir terminal" onClick={() => p.onStep(-1)}>−</button>
           <button type="button" style={btn} aria-label="Aumentar terminal" onClick={() => p.onStep(1)}>+</button>
           <button type="button" style={btn} aria-label="Ocupar a linha toda" onClick={p.onToggleFull}>⤢</button>
