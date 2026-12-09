@@ -49,3 +49,14 @@ describe('logPhrase das contas', () => {
     expect(logPhrase(entry(kind, d), projects)).toBe(want)
   })
 })
+
+describe('logPhrase do Trello', () => {
+  it.each([
+    ['trello_connected', 'Quadro do Trello ligado'],
+    ['trello_mapped', 'Mapa do Trello salvo'],
+    ['trello_imported', 'Cartões do Trello importados'],
+    ['trello_disconnected', 'Quadro do Trello desligado'],
+  ])('%s', (kind, want) => {
+    expect(logPhrase(entry(kind, {}), projects)).toBe(want)
+  })
+})
