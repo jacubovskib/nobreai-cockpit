@@ -480,7 +480,7 @@ Um projeto liga a **um** quadro do Trello, e um quadro liga a **um** projeto. Na
 **Conectar (Configuração › Trello).**
 
 1. Cadastre a conta do Trello em Configuração › Contas (**+ Adicionar conta**, provider Trello, com a chave e o token) e **atribua-a** ao projeto, ou à empresa dele, no cartão da conta. Sem isso, a seção Trello só mostra o aviso e o link para Contas.
-2. Na seção Trello, escolha o projeto, a conta e o quadro, e clique em **Conectar**. Os sub-projetos herdam a conta do grupo.
+2. Na seção Trello, escolha o projeto (grupo sem pasta não aparece: ele não recebe cards comuns), a conta e o quadro, e clique em **Conectar**. Os sub-projetos herdam a conta do grupo.
 3. Ao conectar, o Cockpit lê as listas e os membros do quadro e já propõe o de:para abaixo. Trocar de quadro num projeto já ligado apaga os mapas antigos; os cards já importados ficam, mas perdem o vínculo com a lista.
 
 **De:para de listas para colunas.** Cada lista do Trello vai para uma coluna do Cockpit (ou fica **sem destino**).
@@ -496,10 +496,10 @@ Um projeto liga a **um** quadro do Trello, e um quadro liga a **um** projeto. Na
 **Pré-visualizar e importar.**
 
 1. **Salvar mapa.** Alterações no mapa precisam ser salvas antes de pré-visualizar.
-2. **Pré-visualizar** lê o quadro e mostra o que seria criado (por coluna), o que seria pulado e os avisos de cada cartão. Nada é gravado.
-3. **Importar** cria os cards do que foi pré-visualizado e mostra "N cards criados, M pulados". Importar de novo não duplica os cards que já vieram: o vínculo cartão↔card é guardado, e os cartões já ligados são pulados.
+2. **Pré-visualizar** lê o quadro e mostra o que seria criado (por coluna), o que seria pulado e os avisos de cada cartão. Nenhum card é criado, mas a leitura atualiza a lista de listas e de membros do mapa: lista nova do Trello aparece na tabela como **Sem destino**. Se o quadro mudar entre abrir a tela e salvar o mapa, o Cockpit avisa que o quadro mudou e pede para recarregar o mapa.
+3. **Importar** relê o quadro na hora e cria os cards do que está nele agora (não do que foi pré-visualizado, que pode ter mudado) e mostra "N cards criados, M pulados". Importar de novo não duplica os cards que já vieram: o vínculo cartão↔card é guardado, e os cartões já ligados são pulados.
 4. Dos cartões vêm: título, descrição (objetivo e "pronto quando", quando a descrição tem esses blocos), data de entrega, responsável (pelo de:para de membros) e etiquetas.
-5. **Tipo e prioridade** vêm de etiquetas com o nome `Tipo: <valor>` e `Prioridade: <valor>` (por exemplo, `Tipo: Bug` e `Prioridade: Alta`). Valor inválido é ignorado e aparece como aviso na pré-visualização. Etiquetas `Épico: …` são **ignoradas**, e **nenhum épico é importado**: importar nunca cria card do tipo épico. As demais etiquetas viram etiquetas do card.
+5. **Tipo e prioridade** vêm de etiquetas com o nome `Tipo: <valor>` e `Prioridade: <valor>` (por exemplo, `Tipo: Bug` e `Prioridade: Alta`). Valor inválido é ignorado e aparece como aviso na pré-visualização. Etiquetas `Épico: …` são **ignoradas**, e **nenhum épico é importado**: importar nunca cria card do tipo épico. As demais etiquetas viram etiquetas do card, ajustadas às regras do Cockpit (espaço vira `-`, vírgula sai, no máximo 50 caracteres), com aviso na pré-visualização.
 6. Ao fim da importação o vínculo fica com **envio desligado** e **ensaio ligado**. Os dois interruptores aparecem na tela, desabilitados: só passam a ter efeito em fatias futuras.
 
 **Desconectar** tira o vínculo e o mapa. Os cards já importados ficam.
@@ -526,6 +526,8 @@ nobre trello map --membro ana --responsavel "Ana Souza"   # "-" limpa o respons�
 **Limites conhecidos (fatia 1).**
 
 - **Desconectar e ligar de novo o mesmo quadro, e importar outra vez, pode duplicar cards.** A tabela que liga cartão a card é apagada ao desconectar, então o Cockpit não reconhece os cartões já importados. Se precisar religar, evite reimportar, ou arquive os cards repetidos.
+- **Card excluído no Cockpit volta na próxima importação.** A ligação cartão↔card cai junto com o card, então o cartão, ainda aberto no Trello, é importado de novo.
+- **Quadro muito grande pode falhar.** Se a resposta de cartões do Trello passar de 4 MiB, a leitura falha com "não consegui falar com o Trello".
 - **Conta do Trello usada por um quadro não pode ser excluída.** O Cockpit recusa e pede para desconectar o quadro antes.
 - Tipo e prioridade só vêm das etiquetas `Tipo: …` e `Prioridade: …`; `Épico: …` é ignorada e nenhum épico é importado.
 

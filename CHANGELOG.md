@@ -24,13 +24,10 @@ Como escrever:
   Configuração › Trello, ajuste o de:para de listas para colunas e de membros
   para responsáveis, pré-visualize e importe os cartões abertos como cards
   (também há `nobre trello status` e `nobre trello map`). Só lê o Trello: nada
-  é enviado ainda. (NAC-170)
-
-### Atenção ao atualizar
-
-- Desconectar e religar o mesmo quadro e importar de novo pode duplicar cards,
-  e uma conta do Trello usada por um quadro só pode ser excluída depois de
-  desconectá-lo. (NAC-170)
+  é enviado ainda. Limites desta primeira fatia: desconectar e religar o mesmo
+  quadro e importar de novo pode duplicar cards, um card excluído aqui volta na
+  próxima importação, e uma conta do Trello usada por um quadro só pode ser
+  excluída depois de desconectá-lo. (NAC-170)
 
 ## v0.5.0 — 2026-12-08
 
