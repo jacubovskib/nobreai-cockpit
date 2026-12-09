@@ -92,6 +92,9 @@ func (s *Store) AcceptInvite(tokenHash, name, passwordHash, ip string, at time.T
 				return err
 			}
 		}
+		if err := insertLocalIdentity(tx, id, email, at); err != nil {
+			return err
+		}
 		return marcaConhecido(tx, id, ip, at)
 	})
 	if err != nil {

@@ -18,7 +18,7 @@ type Member struct {
 	PasswordHash string     `json:"-"`
 }
 
-const memberCols = `id, email, name, role, password_hash, created_at, removed_at`
+const memberCols = `id, email, name, role, COALESCE(password_hash, ''), created_at, removed_at`
 
 func scanMember(sc interface{ Scan(...any) error }) (Member, error) {
 	var m Member
@@ -38,13 +38,29 @@ func (s *Store) CreateMember(email, name, role, passwordHash string, at time.Tim
 	if err := checkMemberName(name); err != nil {
 		return Member{}, err
 	}
-	res, err := s.DB.Exec(`INSERT INTO members(email, name, role, password_hash, created_at) VALUES (?,?,?,?,?)`,
-		email, name, role, passwordHash, fmtTime(at))
+	var id int64
+	err := s.tx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO members(email, name, role, password_hash, created_at) VALUES (?,?,?,?,?)`,
+			email, name, role, passwordHash, fmtTime(at))
+		if err != nil {
+			return mapErr(err)
+		}
+		id, _ = res.LastInsertId()
+		return insertLocalIdentity(tx, id, email, at)
+	})
 	if err != nil {
-		return Member{}, mapErr(err)
+		return Member{}, err
 	}
-	id, _ := res.LastInsertId()
 	return s.MemberByID(id)
+}
+
+// insertLocalIdentity registra a identidade 'local' (e-mail e senha) do
+// membro, com o id dele como subject. Idempotente: reativar um membro
+// removido não duplica (UNIQUE(provider, subject)).
+func insertLocalIdentity(tx *sql.Tx, memberID int64, email string, at time.Time) error {
+	_, err := tx.Exec(`INSERT OR IGNORE INTO user_identities(member_id, provider, subject, email, created_at)
+ VALUES (?, 'local', CAST(? AS TEXT), ?, ?)`, memberID, memberID, email, fmtTime(at))
+	return err
 }
 
 // MemberByEmail busca por e-mail (comparado em minúsculas). Devolve também
