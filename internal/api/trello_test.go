@@ -19,6 +19,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/platform"
 	"github.com/nobretech/nobreai-cockpit/internal/secrets"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/testpath"
 	"github.com/nobretech/nobreai-cockpit/internal/trello"
 	"github.com/nobretech/nobreai-cockpit/internal/trello/trellotest"
 )
@@ -595,10 +596,10 @@ func TestTokenFaltandoNoChaveiroUsaMensagemFixa(t *testing.T) {
 	mustState(t, a.connect(t, "b1"))
 	_ = a.sec.Delete(platformKey(a.acc.ID), secrets.KindKeychain)
 	rec := a.do(t, "POST", a.path("/preview"), nil, 0)
-	if rec.Code != http.StatusBadGateway && rec.Code != http.StatusInternalServerError {
+	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if errorOf(t, rec) != msgKeyringGet && !strings.Contains(errorOf(t, rec), "token") {
+	if errorOf(t, rec) != msgTokenMissing {
 		t.Fatalf("mensagem = %q", errorOf(t, rec))
 	}
 }
@@ -648,7 +649,7 @@ func TestMapaExigeTodasAsListasEMembros(t *testing.T) {
 	body := a.mapBody(s, func(l []map[string]any) {})
 	body["lists"] = []map[string]any{{"list_id": "l3", "column": "backlog", "primary": true}}
 	rec := a.do(t, "PUT", a.path("/map"), body, 0)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(errorOf(t, rec), "todas as listas") {
+	if rec.Code != http.StatusBadRequest || errorOf(t, rec) != msgMapaDesatualizado {
 		t.Fatalf("lista faltando = %d %s", rec.Code, rec.Body)
 	}
 	// A lista fechada (l4) também é obrigatória.
@@ -665,7 +666,7 @@ func TestMapaExigeTodasAsListasEMembros(t *testing.T) {
 	}
 	body = a.mapBody(s, nil)
 	body["members"] = []map[string]any{}
-	if rec := a.do(t, "PUT", a.path("/map"), body, 0); rec.Code != http.StatusBadRequest || !strings.Contains(errorOf(t, rec), "membros") {
+	if rec := a.do(t, "PUT", a.path("/map"), body, 0); rec.Code != http.StatusBadRequest || errorOf(t, rec) != msgMapaDesatualizado {
 		t.Fatalf("membro faltando = %d %s", rec.Code, rec.Body)
 	}
 	// Nada mudou no banco.
@@ -774,5 +775,61 @@ func TestPlatformAccountAllowedHerdaDoPai(t *testing.T) {
 	}
 	if ok, _ := a.st.PlatformAccountAllowed(a.acc.ID+99, a.proj.ID); ok {
 		t.Fatal("outra conta não deveria valer")
+	}
+}
+
+// Grupo sem pasta não recebe cards comuns: conectar, pré-visualizar e importar
+// respondem 400; grupo com pasta funciona.
+func TestTrelloGrupoSemPastaNaoRecebeCards(t *testing.T) {
+	a := newTrelloAPI(t, fixtureTrello())
+	g, err := a.st.CreateGroup("loja")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.assign(t, a.acc, a.proj.ID, g.ID)
+	gpath := fmt.Sprintf("/api/projects/%d/trello", g.ID)
+	rec := a.do(t, "PUT", gpath, map[string]any{"account_id": a.acc.ID, "board_id": "b1"}, 0)
+	if rec.Code != http.StatusBadRequest || errorOf(t, rec) != msgGroupNoCards {
+		t.Fatalf("conectar = %d %s", rec.Code, rec.Body)
+	}
+	// Vínculo antigo (feito antes da regra): pré-visualizar e importar também recusam.
+	if err := a.st.ConnectTrelloBoard(domain.TrelloBoard{ProjectID: g.ID, AccountID: a.acc.ID, BoardID: "b1", BoardName: "Quadro Teste"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, suf := range []string{"/preview", "/import"} {
+		rec := a.do(t, "POST", gpath+suf, nil, 0)
+		if rec.Code != http.StatusBadRequest || errorOf(t, rec) != msgGroupNoCards {
+			t.Fatalf("%s = %d %s", suf, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestTrelloGrupoComPastaConecta(t *testing.T) {
+	a := newTrelloAPI(t, fixtureTrello())
+	g, err := a.st.CreateGroup("loja")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.st.DB.Exec(`UPDATE projects SET path = ? WHERE id = ?`, testpath.Abs("/w/loja"), g.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.assign(t, a.acc, g.ID)
+	rec := a.do(t, "PUT", fmt.Sprintf("/api/projects/%d/trello", g.ID), map[string]any{"account_id": a.acc.ID, "board_id": "b1"}, 0)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("conectar = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMapaIncompletoDizQueOQuadroMudou(t *testing.T) {
+	a := newTrelloAPI(t, fixtureTrello())
+	s := mustState(t, a.connect(t, "b1"))
+	body := a.mapBody(s, nil)
+	body["lists"] = body["lists"].([]map[string]any)[1:]
+	rec := a.do(t, "PUT", a.path("/map"), body, 0)
+	if rec.Code != http.StatusBadRequest || errorOf(t, rec) != msgMapaDesatualizado {
+		t.Fatalf("mapa incompleto = %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(msgMapaDesatualizado, "quadro mudou") || !strings.Contains(msgMapaDesatualizado, "recarregue") {
+		t.Errorf("mensagem = %q", msgMapaDesatualizado)
 	}
 }

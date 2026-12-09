@@ -199,6 +199,33 @@ func (s *server) trelloProject(w http.ResponseWriter, r *http.Request) (int64, b
 	return id, true
 }
 
+// msgMapaDesatualizado responde a um mapa que não traz todas as listas ou
+// membros que o servidor conhece: o quadro mudou depois que a tela carregou.
+const msgMapaDesatualizado = "o quadro mudou no Trello desde que o mapa foi carregado; recarregue o mapa e salve de novo"
+
+// trelloProjectParaCards confere o projeto e recusa grupo sem pasta, que não
+// recebe cards comuns (mesma regra de createCard).
+func (s *server) trelloProjectParaCards(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return 0, false
+	}
+	p, err := s.projectByID(id)
+	if err != nil {
+		writeStoreError(w, err, "")
+		return 0, false
+	}
+	if p == nil {
+		writeError(w, http.StatusNotFound, msgProjectNotFound)
+		return 0, false
+	}
+	if p.IsGroup() && p.Path == "" {
+		writeError(w, http.StatusBadRequest, msgGroupNoCards)
+		return 0, false
+	}
+	return id, true
+}
+
 func (s *server) trelloGet(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.trelloProject(w, r)
 	if !ok {
@@ -232,7 +259,7 @@ type trelloConnectReq struct {
 // trelloConnect liga o projeto ao quadro e devolve o estado, com o mapa de
 // listas e de membros já proposto.
 func (s *server) trelloConnect(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := s.trelloProject(w, r)
+	projectID, ok := s.trelloProjectParaCards(w, r)
 	if !ok {
 		return
 	}
@@ -400,7 +427,7 @@ func (s *server) trelloSaveMap(w http.ResponseWriter, r *http.Request) {
 	}
 	for id := range knownL {
 		if !sentL[id] {
-			writeError(w, http.StatusBadRequest, "o mapa precisa trazer todas as listas do quadro, inclusive as fechadas")
+			writeError(w, http.StatusBadRequest, msgMapaDesatualizado)
 			return
 		}
 	}
@@ -410,7 +437,7 @@ func (s *server) trelloSaveMap(w http.ResponseWriter, r *http.Request) {
 	}
 	for id := range knownM {
 		if !sentM[id] {
-			writeError(w, http.StatusBadRequest, "o mapa precisa trazer todos os membros do quadro")
+			writeError(w, http.StatusBadRequest, msgMapaDesatualizado)
 			return
 		}
 	}
@@ -510,7 +537,7 @@ func (s *server) trelloPlan(w http.ResponseWriter, ctx context.Context, projectI
 }
 
 func (s *server) trelloPreview(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := s.trelloProject(w, r)
+	projectID, ok := s.trelloProjectParaCards(w, r)
 	if !ok {
 		return
 	}
@@ -523,7 +550,7 @@ func (s *server) trelloPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) trelloImport(w http.ResponseWriter, r *http.Request) {
-	projectID, ok := s.trelloProject(w, r)
+	projectID, ok := s.trelloProjectParaCards(w, r)
 	if !ok {
 		return
 	}
