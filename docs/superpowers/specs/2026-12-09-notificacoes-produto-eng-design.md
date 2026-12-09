@@ -185,6 +185,84 @@ dispositivo como autor.
 - Gravação sempre na mesma transação do evento; métodos que hoje não usam
   transação passam a abrir uma.
 
+## Parte 2: estado e som nos terminais (pedido do usuário em 2026-12-09)
+
+Independente da caixa de entrada: pode ser entregue em separado.
+
+**Intenção.** Quem tem vários terminais abertos (abas ou grade) precisa ver de
+relance qual agente está **implementando**, qual está **esperando uma decisão** e
+qual **concluiu**, e ouvir um som diferente para cada mudança, sem ficar olhando
+a tela.
+
+### Estados
+
+| Estado | Significa | Como se detecta |
+|---|---|---|
+| `implementando` | o agente está no meio de um turno | evento `Prompt`, `PreToolUse` ou `PostToolUse` depois do último `TurnEnd` |
+| `aguardando` | o agente parou esperando você | evento `Notification` do Claude (permissão ou parada à espera), ou pergunta aberta (`nobre ask`) no card do terminal |
+| `concluido` | o agente terminou o turno e não há pergunta aberta | evento `TurnEnd` sem pergunta aberta |
+
+Terminal sem sinal (agente sem hooks, terminal de shell puro, processo
+encerrado) não mostra estado: nunca inventa um.
+
+### Onde o estado nasce
+
+- O daemon já traduz os hooks do Claude em eventos do `agentcore`. Passa a
+  manter, **por terminal**, o estado atual e a hora da última mudança, e a
+  incluir `activity` (`implementando | aguardando | concluido`, ausente = sem
+  sinal) em `TerminalInfo`. A mudança avisa a UI pelo mesmo mecanismo de
+  `changed` que já existe.
+- **Novo hook:** `Notification` entra em `hookEvents`
+  (`internal/adapter/claude/install.go`) e em `translate.go`. Quem já tem os
+  hooks instalados recebe o novo na próxima reinstalação; até lá o estado
+  `aguardando` só vem de pergunta aberta.
+- Ligação terminal ↔ sessão do agente: reaproveita o que a página de Terminais
+  já usa (`sessionMatch`). Se a ligação for ambígua, sem estado.
+
+### Onde aparece
+
+- **Aba, tile da grade e painel**: um indicador por terminal, com **ícone e
+  texto curto** além da cor (nunca só cor): girando para `implementando`, ponto
+  de atenção para `aguardando`, check para `concluido`. `concluido` esmaece
+  depois que você visita o terminal.
+- Mudanças de estado são anunciadas para leitor de tela (`role="status"`).
+
+### Som
+
+- **Um som distinto por mudança de estado**, gerado pelo navegador (Web Audio,
+  tons curtos). Sem arquivos de áudio: nada para empacotar nem licenciar.
+  - entrar em `implementando`: toque curto e suave;
+  - entrar em `aguardando`: dois tons de atenção (o mais chamativo);
+  - entrar em `concluido`: acorde ascendente curto.
+- Toca **só na transição**, nunca de novo enquanto o estado se mantém, e nunca
+  ao abrir a página (o estado inicial não toca).
+- **Sem barulheira:** vários terminais mudando juntos geram no máximo um som por
+  estado a cada 2 s; `implementando` pode ser desligado separadamente porque é o
+  mais frequente.
+- Navegadores só liberam áudio depois de um gesto do usuário: o primeiro clique
+  na página libera o `AudioContext`; antes disso o som é descartado em silêncio,
+  e a Configuração mostra um aviso "clique na página para liberar o som".
+- Configuração (campo novo em `domain.Settings`, sem migração, padrão em
+  `DefaultSettings()`): som ligado/desligado (padrão **ligado**), volume, e
+  ligar/desligar cada um dos três estados (padrão: aguardando e concluído
+  ligados, implementando desligado). Botão "testar" por estado.
+
+### Decisões minhas desta parte
+
+- Padrão com `implementando` mudo: o usuário pediu som para cada status, então
+  os três existem e funcionam; só o padrão inicial do mais frequente é desligado,
+  e ele liga com um clique.
+- Sons sintetizados em vez de arquivos.
+- Estado só para agentes com hooks (Claude no começo); os demais ficam sem
+  estado até terem hooks equivalentes.
+- Perguntas abertas contam como `aguardando` mesmo sem o hook `Notification`.
+
+### Deixado para quem construir (parte 2)
+
+- Forma exata do indicador e das cores (seguindo o tema existente e o contraste).
+- Frequências e duração dos tons.
+- Como casar terminal e sessão nos casos de vários terminais no mesmo card.
+
 ## Deixado para quem construir
 
 - Textos exatos de cada aviso e os ícones.
