@@ -79,6 +79,12 @@ type Auth struct {
 	// Limite por IP do início do login de dispositivo, no mesmo esquema de
 	// baldes do login, mas com as regras de regraInicioDispositivo.
 	porIPDispositivo limiteIP
+
+	// Primeiro admin (setup.go): token de boot só em memória e limite por IP.
+	setupMu     sync.Mutex
+	setupHash   string // SHA-256 (hex) do token vigente; "" = nenhum
+	setupExpira time.Time
+	porIPSetup  limiteIP
 }
 
 // Início do login de dispositivo: 10 pedidos por IP a cada 10 min (uma ficha
@@ -401,6 +407,12 @@ func (a *Auth) Login(email, password, ip string) (string, store.Member, error) {
 	case err != nil:
 		devolve(now) // não rodou bcrypt
 		return "", store.Member{}, err
+	}
+	if m.PasswordHash == "" {
+		// Membro sem senha (só SSO): gasta o mesmo tempo de bcrypt do e-mail
+		// inexistente, para o tempo de resposta não revelar quem existe.
+		a.gastaTempo(password)
+		return "", store.Member{}, ErrInvalid
 	}
 	if a.confere([]byte(m.PasswordHash), password) != nil || m.RemovedAt != nil {
 		return "", store.Member{}, ErrInvalid

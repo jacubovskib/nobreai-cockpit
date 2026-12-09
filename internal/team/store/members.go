@@ -175,3 +175,45 @@ func (s *Store) RemoveMember(id, by int64, origin string, at time.Time) error {
 		return err
 	})
 }
+
+// HasActiveAdmin diz se existe ao menos um admin não removido.
+func (s *Store) HasActiveAdmin() (bool, error) {
+	var n int
+	err := s.DB.QueryRow(`SELECT COUNT(*) FROM members WHERE role = 'admin' AND removed_at IS NULL`).Scan(&n)
+	return n > 0, err
+}
+
+// CreateFirstAdmin cria o primeiro admin, atomicamente: dentro da transação
+// (imediata, então dois chamadores se serializam) confere que não há admin
+// ativo, senão ErrConflict. Cria também a identidade local e marca o IP como
+// conhecido. Nome inválido → ErrInvalid. O e-mail vai para minúsculas.
+func (s *Store) CreateFirstAdmin(email, name, passwordHash, ip string, at time.Time) (Member, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if err := checkMemberName(name); err != nil {
+		return Member{}, err
+	}
+	var id int64
+	err := s.tx(func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM members WHERE role = 'admin' AND removed_at IS NULL`).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrConflict
+		}
+		res, err := tx.Exec(`INSERT INTO members(email, name, role, password_hash, created_at) VALUES (?,?,'admin',?,?)`,
+			email, name, passwordHash, fmtTime(at))
+		if err != nil {
+			return mapErr(err)
+		}
+		id, _ = res.LastInsertId()
+		if err := insertLocalIdentity(tx, id, email, at); err != nil {
+			return err
+		}
+		return marcaConhecido(tx, id, ip, at)
+	})
+	if err != nil {
+		return Member{}, err
+	}
+	return s.MemberByID(id)
+}
