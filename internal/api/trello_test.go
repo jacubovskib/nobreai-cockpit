@@ -641,14 +641,136 @@ func TestDesconectarMantemCards(t *testing.T) {
 	}
 }
 
+func TestMapaExigeTodasAsListasEMembros(t *testing.T) {
+	a := newTrelloAPI(t, fixtureTrello())
+	s := mustState(t, a.connect(t, "b1"))
+	// l1 é principal em backlog no banco; o corpo sem l1 não pode passar.
+	body := a.mapBody(s, func(l []map[string]any) {})
+	body["lists"] = []map[string]any{{"list_id": "l3", "column": "backlog", "primary": true}}
+	rec := a.do(t, "PUT", a.path("/map"), body, 0)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(errorOf(t, rec), "todas as listas") {
+		t.Fatalf("lista faltando = %d %s", rec.Code, rec.Body)
+	}
+	// A lista fechada (l4) também é obrigatória.
+	body = a.mapBody(s, nil)
+	var sem []map[string]any
+	for _, l := range body["lists"].([]map[string]any) {
+		if l["list_id"] != "l4" {
+			sem = append(sem, l)
+		}
+	}
+	body["lists"] = sem
+	if rec := a.do(t, "PUT", a.path("/map"), body, 0); rec.Code != http.StatusBadRequest {
+		t.Fatalf("lista fechada faltando = %d %s", rec.Code, rec.Body)
+	}
+	body = a.mapBody(s, nil)
+	body["members"] = []map[string]any{}
+	if rec := a.do(t, "PUT", a.path("/map"), body, 0); rec.Code != http.StatusBadRequest || !strings.Contains(errorOf(t, rec), "membros") {
+		t.Fatalf("membro faltando = %d %s", rec.Code, rec.Body)
+	}
+	// Nada mudou no banco.
+	g := mustState(t, a.do(t, "GET", a.path(""), nil, 0))
+	if l := listByID(g, "l1"); !l.Primary {
+		t.Fatalf("l1 perdeu a principal: %+v", l)
+	}
+}
+
+func TestApagarContaEmUsoPorQuadroDa409(t *testing.T) {
+	a := newTrelloAPI(t, fixtureTrello())
+	mustState(t, a.connect(t, "b1"))
+	rec := a.do(t, "DELETE", fmt.Sprintf("/api/platform-accounts/%d", a.acc.ID), nil, 0)
+	if rec.Code != http.StatusConflict || !strings.Contains(errorOf(t, rec), a.proj.Name) || !strings.Contains(errorOf(t, rec), "desconecte") {
+		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
+	}
+	if _, err := a.sec.Get(platformKey(a.acc.ID), secrets.KindKeychain); err != nil {
+		t.Fatalf("o token foi apagado: %v", err)
+	}
+	if g := mustState(t, a.do(t, "GET", a.path(""), nil, 0)); !g.Connected {
+		t.Fatal("o quadro foi desligado")
+	}
+	// Desconectado, a conta pode sair.
+	a.do(t, "DELETE", a.path(""), nil, 0)
+	if rec := a.do(t, "DELETE", fmt.Sprintf("/api/platform-accounts/%d", a.acc.ID), nil, 0); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete após desconectar = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestConectarMesmoQuadroNaoLimpaEOutroLimpa(t *testing.T) {
+	a := newTrelloAPI(t, fixtureTrello())
+	mustState(t, a.connect(t, "b1"))
+	a.do(t, "POST", a.path("/import"), nil, 0)
+	s := mustState(t, a.do(t, "PUT", a.path(""), map[string]any{"account_id": a.acc.ID, "board_id": "b1"}, 0))
+	if s.Board.BoardID != "b1" || s.Linked != 3 || s.Board.ImportedAt == nil {
+		t.Fatalf("mesmo quadro limpou: %+v", s)
+	}
+	res := decode[map[string]int](t, a.do(t, "POST", a.path("/import"), nil, 0))
+	if res["created"] != 0 || a.cardCount(t) != 3 {
+		t.Fatalf("reimportação duplicou: %v, cards=%d", res, a.cardCount(t))
+	}
+	s = mustState(t, a.do(t, "PUT", a.path(""), map[string]any{"account_id": a.acc.ID, "board_id": "b2"}, 0))
+	if s.Board.BoardID != "b2" || s.Linked != 0 {
+		t.Fatalf("outro quadro não limpou: %+v", s)
+	}
+}
+
 func TestPlatformAccountAllowedHerdaDoPai(t *testing.T) {
 	a := newTrelloAPI(t, fixtureTrello())
-	if ok, err := a.st.PlatformAccountAllowed(a.acc.ID, a.proj.ID); err != nil || ok {
-		t.Fatalf("sem atribuição = %v %v", ok, err)
+	allowed := func(proj int64) bool {
+		t.Helper()
+		ok, err := a.st.PlatformAccountAllowed(a.acc.ID, proj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
 	}
-	a.assign(t, a.acc, a.proj.ID)
-	if ok, err := a.st.PlatformAccountAllowed(a.acc.ID, a.proj.ID); err != nil || !ok {
-		t.Fatalf("atribuída = %v %v", ok, err)
+	pai, err := a.st.CreateProject("grupo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filho, _, err := a.st.CreateChild("filho", t.TempDir(), pai.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	irmao, _, err := a.st.CreateChild("irmao", t.TempDir(), pai.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed(filho.ID) || allowed(pai.ID) {
+		t.Fatal("sem atribuição não deveria valer")
+	}
+	// Atribuída ao projeto-pai: o filho e o irmão herdam; o pai também vale.
+	a.assign(t, a.acc, pai.ID)
+	if !allowed(pai.ID) || !allowed(filho.ID) || !allowed(irmao.ID) {
+		t.Fatal("atribuição ao pai deveria valer para os filhos")
+	}
+	// Atribuída só ao filho: o irmão e o pai não herdam.
+	a.assign(t, a.acc, filho.ID)
+	if !allowed(filho.ID) || allowed(irmao.ID) || allowed(pai.ID) {
+		t.Fatal("atribuição ao filho não vale para o irmão nem para o pai")
+	}
+	// Empresa do pai: os filhos herdam.
+	co, err := a.st.CreateCompany(domain.Company{Name: "Acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.SetProjectCompany(pai.ID, &co.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.st.SetPlatformLinks(a.acc.ID, []int64{co.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !allowed(pai.ID) || !allowed(filho.ID) || !allowed(irmao.ID) {
+		t.Fatal("empresa do pai deveria valer para os filhos")
+	}
+	if allowed(a.proj.ID) {
+		t.Fatal("projeto de outra família não deveria valer")
+	}
+	// Empresa do próprio projeto.
+	if err := a.st.SetProjectCompany(a.proj.ID, &co.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !allowed(a.proj.ID) {
+		t.Fatal("empresa do projeto deveria valer")
 	}
 	if ok, _ := a.st.PlatformAccountAllowed(a.acc.ID+99, a.proj.ID); ok {
 		t.Fatal("outra conta não deveria valer")

@@ -335,3 +335,21 @@ func (s *Store) DisconnectTrelloBoard(projectID int64) error {
 	}
 	return tx.Commit()
 }
+
+// TrelloBoardsByAccount devolve os ids dos projetos cujo quadro usa a conta.
+func (s *Store) TrelloBoardsByAccount(accountID int64) ([]int64, error) {
+	rows, err := s.DB.Query(`SELECT project_id FROM trello_boards WHERE account_id=? ORDER BY project_id`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

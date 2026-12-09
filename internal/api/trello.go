@@ -251,6 +251,16 @@ func (s *server) trelloConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.lockTrello(projectID)()
 
+	// Mesma conta e mesmo quadro: devolve o estado atual. Religar apagaria as
+	// ligações dos cartões e uma nova importação duplicaria os cards.
+	if cur, err := s.st.GetTrelloBoard(projectID); err == nil && cur.AccountID == acc.ID && cur.BoardID == boardID {
+		s.writeTrelloState(w, projectID)
+		return
+	} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+		writeStoreError(w, err, "")
+		return
+	}
+
 	cl, ok := s.trelloClient(w, acc)
 	if !ok {
 		return
@@ -381,6 +391,28 @@ func (s *server) trelloSaveMap(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, m := range ms {
 		knownM[m.MemberID] = true
+	}
+	// O mapa vem completo: o store só valida o que recebe, e uma principal
+	// por coluna depende de ver todas as listas.
+	sentL := map[string]bool{}
+	for _, l := range req.Lists {
+		sentL[l.ListID] = true
+	}
+	for id := range knownL {
+		if !sentL[id] {
+			writeError(w, http.StatusBadRequest, "o mapa precisa trazer todas as listas do quadro, inclusive as fechadas")
+			return
+		}
+	}
+	sentM := map[string]bool{}
+	for _, m := range req.Members {
+		sentM[m.MemberID] = true
+	}
+	for id := range knownM {
+		if !sentM[id] {
+			writeError(w, http.StatusBadRequest, "o mapa precisa trazer todos os membros do quadro")
+			return
+		}
 	}
 	lists := make([]domain.TrelloList, 0, len(req.Lists))
 	for _, l := range req.Lists {
