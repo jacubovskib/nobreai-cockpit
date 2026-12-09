@@ -197,3 +197,22 @@ func TestStartTerminalGuardaConta(t *testing.T) {
 		}
 	}
 }
+
+// Empresa gravada com contas mas sem permitir o Claude (estado antigo) não
+// entra na rotação nem no mapa dos projetos.
+func TestRotationIgnoraEmpresaSemClaude(t *testing.T) {
+	e := newRotEnv(t)
+	c := e.company
+	c.AllowedProviders = []string{"agy"}
+	if _, err := e.st.UpdateCompany(c); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := e.s.activeCompanyAccounts()[c.ID]; ok {
+		t.Fatalf("empresa sem Claude tem conta ativa %q", got)
+	}
+	for _, ref := range e.s.projectAccountRefs([]domain.Project{e.proj}) {
+		if ref.CompanyAccount != "" || len(ref.CompanyAccounts) != 0 {
+			t.Fatalf("ref = %+v", ref)
+		}
+	}
+}

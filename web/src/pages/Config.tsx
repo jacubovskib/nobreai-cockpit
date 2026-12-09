@@ -15,7 +15,7 @@ import { Team } from './config/Team'
 import { ConfigLog } from './config/ConfigLog'
 import { KnowledgeSettings } from './config/KnowledgeSettings'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
-import { ClaudeAccounts } from './config/Accounts'
+import { AccountsScreen } from './config/AccountsPage'
 import { Companies } from './config/Companies'
 
 const RULES: [string, string][] = [
@@ -47,7 +47,7 @@ const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }
       { id: 'agentes', label: 'Agentes e setup' },
       { id: 'limites', label: 'Limites de custo e plano' },
       { id: 'precos', label: 'Preços e moeda' },
-      { id: 'contas', label: 'Contas do Claude' },
+      { id: 'contas', label: 'Contas' },
     ],
   },
   {
@@ -379,7 +379,6 @@ function Handoff({ settings }: { settings: Settings }) {
   const [action, setAction] = useState(settings.incomplete_action)
   const [mode, setMode] = useState(settings.launch_mode || 'terminal')
   const [grace, setGrace] = useState(String(settings.grace_min ?? 15))
-  const [switchPct, setSwitchPct] = useState(String(settings.account_switch_pct ?? 90))
   const [term, setTerm] = useState((settings.terminal_cmd ?? []).join(' '))
   const [bad, setBad] = useState<Error | null>(null)
   const count = RULES.filter(([k]) => rules[k]).length
@@ -388,11 +387,9 @@ function Handoff({ settings }: { settings: Settings }) {
     if (!(Number.isInteger(v) && v >= 0)) return setBad(new Error('A validade do “Onde parei” precisa ser um número de minutos.'))
     const g = parseNum(grace)
     if (!(Number.isInteger(g) && g >= 0)) return setBad(new Error('A carência precisa ser um número inteiro de minutos (0 ou mais).'))
-    const sp = parseNum(switchPct)
-    if (!(Number.isInteger(sp) && (sp === 0 || (sp >= 50 && sp <= 100)))) return setBad(new Error('O limite de troca de conta precisa ser 0 (desligado) ou um número de 50 a 100.'))
     setBad(null)
     save.mutate({
-      rules, where_stopped_ttl_min: v, incomplete_action: action, launch_mode: mode, grace_min: g, account_switch_pct: sp,
+      rules, where_stopped_ttl_min: v, incomplete_action: action, launch_mode: mode, grace_min: g,
       ...(mode === 'terminal' ? { terminal_cmd: term.split(/\s+/).filter(Boolean) } : {}),
     })
   }
@@ -423,14 +420,6 @@ function Handoff({ settings }: { settings: Settings }) {
             <option value="tmux" disabled>Sessão tmux (em breve)</option>
           </select>
         </label>
-        <div style={field}>
-          <span>
-            Trocar de conta do Claude ao chegar em{' '}
-            <input style={small} inputMode="numeric" aria-label="Limite de troca de conta (%)" aria-describedby="switch-pct-hint" value={switchPct} onChange={(e) => setSwitchPct(e.target.value)} />
-            {' '}% do limite (5h ou semanal)
-          </span>
-          <span id="switch-pct-hint" style={muted}>Vale para empresas com mais de uma conta. 0 desliga.</span>
-        </div>
         <label style={field}>Carência antes de encerrar uma sessão cujo processo sumiu (minutos)
           <input style={small} inputMode="numeric" value={grace} onChange={(e) => setGrace(e.target.value)} />
         </label>
@@ -926,6 +915,11 @@ export function Config() {
   const failed = settings.isError || limits.isError || projects.isError
   const loading = !failed && (settings.isPending || limits.isPending || projects.isPending || (active === 'limites' && agentList.isPending))
 
+  // Atribuir… (Contas) só depois de ler as empresas: o diálogo montado sobre
+  // uma lista vazia salvaria a conta fora de todas elas. Com dados já lidos,
+  // um refetch que falha não desliga (nem fecha um diálogo aberto).
+  const companiesBlocked = companies.data ? undefined : companies.isError ? 'Não consegui ler as empresas' : 'Carregando empresas…'
+
   const badgeFor = (id: ConfigSectionId): { text: string; warn?: boolean } | null => {
     if (id === 'precos' && unpricedCount > 0) return { text: String(unpricedCount), warn: true }
     if (id === 'projetos' && projects.data && projects.data.length > 0) return { text: String(projects.data.length) }
@@ -949,7 +943,7 @@ export function Config() {
       case 'precos':
         return settings.data ? <Prices settings={settings.data} /> : null
       case 'contas':
-        return projects.data ? <ClaudeAccounts projects={projects.data} companies={companies.data ?? []} /> : null
+        return projects.data ? <AccountsScreen projects={projects.data} companies={companies.data ?? []} assignBlocked={companiesBlocked} /> : null
       case 'empresas':
         return projects.data ? <Companies companies={companies.data ?? []} projects={projects.data} /> : null
       case 'projetos':

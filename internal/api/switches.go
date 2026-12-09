@@ -28,7 +28,7 @@ const (
 	// SIGKILL vem 3 s depois do SIGTERM e a saída final leva até 2 s.
 	switchKillWait     = 6 * time.Second
 	msgNoSwitchAccount = "Nenhuma outra conta do Claude disponível para trocar."
-	msgSwitchOff       = "A troca automática está desligada (limite 0 em Configuração); a troca não é mais feita."
+	msgSwitchOff       = "A troca automática está desligada (limite 0 em Configuração › Contas); a troca não é mais feita."
 )
 
 func (s *server) switchRoutes(mux *http.ServeMux) {
@@ -293,7 +293,7 @@ func (s *server) switchOffAlerts(now time.Time) []Alert {
 				}
 				seen[name] = true
 				out = append(out, Alert{Kind: "account_switch_off", Agent: "claude", Account: name, ResetsAt: w.ResetsAt,
-					Text: fmt.Sprintf("Conta do Claude %q esgotada (limite %s). A troca automática está desligada — ligue em Configuração.",
+					Text: fmt.Sprintf("Conta do Claude %q esgotada (limite %s). A troca automática está desligada — ligue em Configuração › Contas.",
 						name, switchWindowText(window))})
 				break
 			}

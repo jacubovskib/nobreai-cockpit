@@ -659,3 +659,36 @@ export interface AccountSwitch {
   error: string
   created_at: string
 }
+
+// GET /api/accounts (contas do Claude). active_by_company: id da empresa
+// (string) -> conta do Claude ativa nela agora.
+export interface AccountStatus { logged_in: boolean; email: string; org_name: string; subscription_type: string }
+export interface AccountView { name: string; config_dir: string; default: boolean; projects: number; status: AccountStatus | null }
+export interface AccountsResp { accounts: AccountView[]; projects: Record<string, string> | null; managed: boolean; active_by_company?: Record<string, string> }
+
+// PUT /api/accounts/{name}/assignments: substitui tudo. position é o índice
+// entre as outras contas da empresa (0 = principal); empresa omitida perde a
+// conta; projeto desta conta omitido fica sem ligação própria.
+export interface ClaudeAssignments { companies: { id: number; position: number }[]; projects: number[] }
+
+// GET /api/platform-accounts: contas do GitHub e do Trello. O token nunca vem
+// na resposta; hint é o fim dele ("••••abcd"). storage diz onde o segredo
+// está: chaveiro do sistema ou arquivo protegido (chaveiro indisponível).
+export type PlatformProvider = 'github' | 'trello'
+export interface PlatformAccount {
+  id: number
+  provider: PlatformProvider
+  name: string
+  login: string
+  hint: string
+  storage: 'keychain' | 'file'
+  checked_at: string | null
+  check_error: string
+  created_at: string
+  companies: number[]
+  projects: number[]
+}
+// key: só a chave da API do Trello.
+export interface PlatformSecret { token: string; key?: string }
+export interface NewPlatformAccount extends PlatformSecret { provider: PlatformProvider; name: string }
+export interface PlatformLinks { companies: number[]; projects: number[] }

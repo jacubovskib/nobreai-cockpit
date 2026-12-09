@@ -18,8 +18,10 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/knowledge"
 	"github.com/nobretech/nobreai-cockpit/internal/launch"
+	"github.com/nobretech/nobreai-cockpit/internal/platform"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 	"github.com/nobretech/nobreai-cockpit/internal/rtk"
+	"github.com/nobretech/nobreai-cockpit/internal/secrets"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 	"github.com/nobretech/nobreai-cockpit/internal/version"
 )
@@ -77,6 +79,16 @@ type Deps struct {
 	// RotationTick é o intervalo em que o daemon recalcula a conta ativa de cada
 	// empresa (o limite de uma conta vence sem nova leitura); 0 = sem verificador.
 	RotationTick time.Duration
+	// Secrets guarda os tokens das contas de plataforma (chaveiro do sistema
+	// ou arquivo 0600); nil (modo demo) = as rotas /api/platform-accounts
+	// respondem 503.
+	Secrets secrets.Store
+	// PlatformBases são as URLs base do GitHub e do Trello
+	// (platform.DefaultBases no nobred; httptest nos testes).
+	PlatformBases platform.Bases
+	// PlatformHTTP é o cliente da validação dos tokens; nil = PlatformHTTPClient(),
+	// que não segue redirecionamento.
+	PlatformHTTP *http.Client
 }
 
 type server struct {
@@ -104,6 +116,11 @@ func New(st *store.Store, deps Deps) http.Handler {
 	if deps.Hub == nil {
 		deps.Hub = NewHub()
 	}
+	// Sem padrão para PlatformBases: um teste que esquecesse as bases falaria
+	// com o GitHub real. O nobred liga platform.DefaultBases().
+	if deps.PlatformHTTP == nil {
+		deps.PlatformHTTP = PlatformHTTPClient()
+	}
 	s := &server{st: st, deps: deps, hub: deps.Hub}
 	if deps.Terminals != nil {
 		deps.Terminals.SetInputHook(s.terminalInputHook)
@@ -116,6 +133,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.cardRoutes(mux)
 	s.companyRoutes(mux)
 	s.accountRoutes(mux)
+	s.platformRoutes(mux)
 	s.meRoutes(mux)
 	s.memoryRoutes(mux)
 	s.configRoutes(mux)

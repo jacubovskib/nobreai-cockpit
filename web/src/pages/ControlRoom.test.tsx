@@ -68,22 +68,22 @@ describe('ControlRoom', () => {
     expect(screen.getByRole('link', { name: 'Abrir card' })).toHaveAttribute('href', '/cards/NAC-162')
   })
 
-  it('mostra o alerta account_switch_off só com texto e o link para Configuração', async () => {
-    const text = 'Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração.'
+  it('mostra o alerta account_switch_off só com texto e o link para Configuração › Contas', async () => {
+    const text = 'Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração › Contas.'
     mock({
       '/api/overview': { ...overview, alerts: [{ kind: 'account_switch_off', card_key: '', agent: 'claude', account: 'bravonix', text, resets_at: '2999-01-01T00:00:00Z' }] },
       '/api/settings': { currency: 'USD', brl_rate: 0 },
     })
     wrap(<HeaderBar />)
     fireEvent.click(await screen.findByRole('button', { name: /Precisa de atenção/ }))
-    const row = (await screen.findByRole('link', { name: 'Configuração' })).closest('div')!
+    const row = (await screen.findByRole('link', { name: 'Configuração › Contas' })).closest('div')!
     expect(row).toHaveTextContent(text)
-    expect(screen.getByRole('link', { name: 'Configuração' })).toHaveAttribute('href', '/config')
+    expect(screen.getByRole('link', { name: 'Configuração › Contas' })).toHaveAttribute('href', '/config#contas')
     expect(within(row.parentElement!).queryByRole('button')).toBeNull()
   })
 
   it('esconde o alerta account_switch_off quando o reset já passou no relógio do cliente', async () => {
-    const text = 'Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração.'
+    const text = 'Conta do Claude "bravonix" esgotada (limite de 5h). A troca automática está desligada — ligue em Configuração › Contas.'
     mock({
       '/api/overview': { ...overview, alerts: [...overview.alerts, { kind: 'account_switch_off', card_key: '', agent: 'claude', account: 'bravonix', text, resets_at: '2000-01-01T00:00:00Z' }] },
       '/api/settings': { currency: 'USD', brl_rate: 0 },

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import { Companies } from './Companies'
 import type { Company, Project } from '../../api/types'
 
@@ -38,7 +39,7 @@ function show(cs = companies, ps = projects) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <Companies companies={cs} projects={ps} />
+      <MemoryRouter><Companies companies={cs} projects={ps} /></MemoryRouter>
     </QueryClientProvider>,
   )
 }
@@ -57,29 +58,22 @@ describe('Companies', () => {
     expect(screen.getByText('empresa')).toBeInTheDocument()
   })
 
-  it('cria empresa restringindo providers e escolhendo conta do Claude', async () => {
+  it('cria empresa restringindo providers, sem enviar contas do Claude', async () => {
     const fn = mock({
       '/api/accounts': managedAccounts,
-      'POST /api/companies': { id: 3, name: 'Acme', color: '', allowed_providers: ['claude', 'kiro'], claude_accounts: ['empresa'], claude_account: 'empresa', created_at: '2026-12-04T00:00:00Z' },
+      'POST /api/companies': { id: 3, name: 'Acme', color: '', allowed_providers: ['claude', 'kiro'], claude_accounts: [], claude_account: '', created_at: '2026-12-04T00:00:00Z' },
     })
     show()
     fireEvent.click(screen.getByRole('button', { name: '+ Nova empresa' }))
     fireEvent.change(screen.getByLabelText('Nome da empresa'), { target: { value: 'Acme' } })
     fireEvent.click(screen.getByLabelText('Somente os providers marcados:'))
     fireEvent.click(screen.getByLabelText('Kiro'))
-    const accSelect = await screen.findByLabelText('Adicionar conta do Claude')
-    fireEvent.change(accSelect, { target: { value: 'empresa' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Adicionar conta' }))
     fireEvent.click(screen.getByRole('button', { name: 'Criar empresa' }))
 
     await waitFor(() => {
       const postCalls = fn.mock.calls.filter(([u, i]) => u === '/api/companies' && i?.method === 'POST')
       expect(postCalls).toHaveLength(1)
-      expect(JSON.parse(postCalls[0][1]?.body ?? '{}')).toEqual({
-        name: 'Acme',
-        allowed_providers: ['claude', 'kiro'],
-        claude_accounts: ['empresa'],
-      })
+      expect(JSON.parse(postCalls[0][1]?.body ?? '{}')).toEqual({ name: 'Acme', allowed_providers: ['claude', 'kiro'] })
     })
   })
 
@@ -100,44 +94,22 @@ describe('Companies', () => {
       expect(JSON.parse(patchCalls[0][1]?.body ?? '{}')).toEqual({
         name: 'Bravonix',
         allowed_providers: [],
-        claude_accounts: ['empresa'],
       })
     })
   })
 
-  it('adiciona duas contas, sobe a segunda e envia claude_accounts em ordem', async () => {
-    const fn = mock({
-      '/api/accounts': { ...managedAccounts, accounts: [...managedAccounts.accounts, { name: 'bravonix', config_dir: '/h/b', default: false, projects: 0, status: null }] },
-      'POST /api/companies': { id: 3, name: 'Acme', color: '', allowed_providers: [], claude_accounts: ['empresa', 'bravonix'], claude_account: 'empresa', created_at: '2026-12-04T00:00:00Z' },
-    })
-    show()
-    fireEvent.click(screen.getByRole('button', { name: '+ Nova empresa' }))
-    fireEvent.change(screen.getByLabelText('Nome da empresa'), { target: { value: 'Acme' } })
-    const add = await screen.findByLabelText('Adicionar conta do Claude')
-    fireEvent.change(add, { target: { value: 'bravonix' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Adicionar conta' }))
-    fireEvent.change(screen.getByLabelText('Adicionar conta do Claude'), { target: { value: 'empresa' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Adicionar conta' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Subir empresa' }))
-    expect(screen.getByText('principal').parentElement).toHaveTextContent('empresa')
-    fireEvent.click(screen.getByRole('button', { name: 'Criar empresa' }))
-    await waitFor(() => {
-      const c = fn.mock.calls.filter(([u, i]) => u === '/api/companies' && i?.method === 'POST')
-      expect(c).toHaveLength(1)
-      expect(JSON.parse(c[0][1]?.body ?? '{}').claude_accounts).toEqual(['empresa', 'bravonix'])
-    })
-  })
-
-  it('remove uma conta da lista', async () => {
-    const fn = mock({ '/api/accounts': managedAccounts, 'PATCH /api/companies/2': companies[1] })
-    show()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[1])
-    fireEvent.click(await screen.findByRole('button', { name: 'Remover conta empresa' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar empresa' }))
-    await waitFor(() => {
-      const c = fn.mock.calls.filter(([u, i]) => u === '/api/companies/2' && i?.method === 'PATCH')
-      expect(JSON.parse(c[0][1]?.body ?? '{}').claude_accounts).toEqual([])
-    })
+  it('Empresas não tem mais o editor de contas e mostra o resumo com o link', async () => {
+    mock({ '/api/accounts': managedAccounts })
+    show([{ ...companies[1], claude_accounts: ['nobretech', 'bravonix'] }, companies[0]])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Editar' })[0])
+    expect(screen.queryByLabelText('Adicionar conta do Claude')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Adicionar conta' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Subir / })).toBeNull()
+    expect(screen.getByText('nobretech, bravonix').parentElement).toHaveTextContent('Contas do Claude: nobretech, bravonix')
+    expect(screen.getByText('Pessoal').closest('tr')).toHaveTextContent('Contas do Claude: nenhuma')
+    const links = screen.getAllByRole('link', { name: 'editar em Contas' })
+    expect(links).toHaveLength(2)
+    expect(links[0]).toHaveAttribute('href', '/config#contas')
   })
 
   it('a tabela mostra as contas separadas por vírgula', () => {
@@ -158,7 +130,7 @@ describe('Companies', () => {
   })
 
   describe('troca automática desligada', () => {
-    const off = 'Troca automática desligada (limite 0 em Configuração)'
+    const off = 'Troca automática desligada (limite 0 em Configuração › Contas)'
     it('junto da lista da empresa com mais de uma conta, com o limite 0', async () => {
       mock({ '/api/accounts': managedAccounts, '/api/settings': { account_switch_pct: 0 } })
       show([{ ...companies[1], claude_accounts: ['nobretech', 'bravonix'] }, companies[0]])

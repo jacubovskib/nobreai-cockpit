@@ -33,3 +33,19 @@ describe('logPhrase do Second Brain', () => {
     }
   })
 })
+
+describe('logPhrase das contas', () => {
+  it('atribuições da conta do Claude', () => {
+    const e = entry('claude_account_assignments', { account: 'bravonix', companies: [3], projects: [] })
+    expect(logPhrase(e, projects)).toBe('Atribuições da conta do Claude ‘bravonix’ mudaram')
+  })
+
+  it.each([
+    ['platform_account_created', { provider: 'github', name: 'nobretech' }, 'Conta do GitHub ‘nobretech’ adicionada'],
+    ['platform_account_secret', { provider: 'trello', name: 'pessoal' }, 'Token da conta do Trello ‘pessoal’ trocado'],
+    ['platform_account_links', { provider: 'github', name: 'nobretech', companies: [3], projects: [] }, 'Atribuições da conta do GitHub ‘nobretech’ mudaram'],
+    ['platform_account_deleted', { provider: 'trello', name: 'pessoal' }, 'Conta do Trello ‘pessoal’ removida'],
+  ])('%s', (kind, d, want) => {
+    expect(logPhrase(entry(kind, d), projects)).toBe(want)
+  })
+})

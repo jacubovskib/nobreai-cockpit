@@ -132,29 +132,48 @@ describe('Config opções reais', () => {
     expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ grace_min: 20, terminal_cmd: ['kitty', '-e'] })
   })
 
-  it('salva o limite de troca de conta e oferece os modos de terminal', async () => {
+  it('Fluxo não tem mais o limite de troca e oferece os modos de terminal', async () => {
     const fn = mock(routes())
     wrap(<Config />, '/config#handoff')
     const sec = await screen.findByRole('region', { name: /pronto para handoff/ })
-    const pct = within(sec).getByLabelText('Limite de troca de conta (%)')
-    expect(pct).toHaveValue('90')
-    expect(within(sec).getByText('Vale para empresas com mais de uma conta. 0 desliga.')).toBeInTheDocument()
+    expect(within(sec).queryByLabelText('Limite de troca de conta (%)')).not.toBeInTheDocument()
     expect(within(sec).getByRole('option', { name: 'Terminal da plataforma' })).toHaveValue('background')
     expect(within(sec).getByRole('option', { name: 'Terminal do sistema (nova janela)' })).toHaveValue('terminal')
-    fireEvent.change(pct, { target: { value: '80' } })
     fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
     await waitFor(() => expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(1))
-    expect(calls(fn, 'PUT', '/api/settings')[0]).toMatchObject({ account_switch_pct: 80 })
+    expect(calls(fn, 'PUT', '/api/settings')[0]).not.toHaveProperty('account_switch_pct')
   })
 
-  it('limite de troca fora de 0 ou 50 a 100 não salva', async () => {
-    const fn = mock(routes())
-    wrap(<Config />, '/config#handoff')
-    const sec = await screen.findByRole('region', { name: /pronto para handoff/ })
-    fireEvent.change(within(sec).getByLabelText('Limite de troca de conta (%)'), { target: { value: '30' } })
-    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar' }))
-    expect(await within(sec).findByRole('alert')).toBeInTheDocument()
-    expect(calls(fn, 'PUT', '/api/settings')).toHaveLength(0)
+  it('o menu mostra Contas, com o limite de troca no topo', async () => {
+    mock({
+      ...routes(), '/api/companies': [],
+      '/api/accounts': { accounts: [{ name: '', config_dir: '/h/.claude', default: true, projects: 0, status: null }], projects: null, managed: false },
+    })
+    wrap(<Config />, '/config#contas')
+    const nav = await screen.findByRole('navigation', { name: 'Seções de configuração' })
+    expect(within(nav).getByRole('button', { name: 'Contas' })).toHaveAttribute('aria-current', 'page')
+    expect(within(nav).queryByRole('button', { name: 'Contas do Claude' })).not.toBeInTheDocument()
+    const top = await screen.findByRole('region', { name: 'Troca de conta' })
+    expect(await within(top).findByLabelText('Limite de troca de conta (%)')).toHaveValue('90')
+    expect(await screen.findByRole('article', { name: 'Conta atual' })).toBeInTheDocument()
+  })
+
+  it('sem as empresas, Atribuir… do Claude e das plataformas fica desligado', async () => {
+    const logged = { logged_in: true, email: 'eu@x.com', org_name: 'Org', subscription_type: 'max' }
+    mock({
+      ...routes(), '/api/companies': { status: 500, body: { error: 'falhou' } },
+      '/api/accounts': { accounts: [{ name: 'nobretech', config_dir: '/h/.claude', default: true, projects: 0, status: logged }], projects: {}, managed: true },
+      '/api/platform-accounts': [{ id: 1, provider: 'github', name: 'pessoal', login: 'octo', hint: 'abcd', storage: 'keychain', checked_at: null, check_error: '', created_at: '', companies: [], projects: [] }],
+    })
+    wrap(<Config />, '/config#contas')
+    const claude = await screen.findByRole('article', { name: 'Conta nobretech' })
+    await waitFor(() => expect(within(claude).getByRole('button', { name: 'Atribuir…' })).toBeDisabled())
+    expect(within(claude).getByRole('button', { name: 'Atribuir…' })).toHaveAttribute('title', 'Não consegui ler as empresas')
+    const gh = await screen.findByRole('article', { name: 'GitHub · pessoal' })
+    expect(within(gh).getByRole('button', { name: 'Atribuir…' })).toBeDisabled()
+    expect(within(gh).getByRole('button', { name: 'Atribuir…' })).toHaveAttribute('title', 'Não consegui ler as empresas')
+    fireEvent.click(within(claude).getByRole('button', { name: 'Atribuir…' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('esconde o comando do terminal fora do modo terminal', async () => {

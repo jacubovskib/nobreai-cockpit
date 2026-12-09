@@ -343,3 +343,90 @@ func TestCompaniesAPIClaudeAccountsList(t *testing.T) {
 		}
 	}
 }
+
+// A tela de Empresas não envia mais claude_accounts: salvar nome e providers
+// não pode apagar nem reordenar a lista de contas.
+func TestCompanyPatchWithoutClaudeAccountsKeepsList(t *testing.T) {
+	a := newTestAPI(t)
+	reg := accounts.Registry{
+		DefaultName: "pessoal",
+		Accounts: []accounts.Account{
+			{Name: "bravonix", ConfigDir: filepath.Join(t.TempDir(), "bravonix")},
+			{Name: "nobretech", ConfigDir: filepath.Join(t.TempDir(), "nobretech")},
+		},
+	}
+	if err := a.st.PutKV(accounts.RegistryKey, reg); err != nil {
+		t.Fatal(err)
+	}
+	rec := a.do(t, "POST", "/api/companies", map[string]any{"name": "Duas", "claude_accounts": []string{"nobretech", "bravonix"}}, 0)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	emp := decode[domain.Company](t, rec)
+	rec = a.do(t, "PATCH", fmt.Sprintf("/api/companies/%d", emp.ID), map[string]any{"name": "Duas SA", "allowed_providers": []string{"claude"}}, 0)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH = %d %s", rec.Code, rec.Body)
+	}
+	upd := decode[domain.Company](t, rec)
+	if upd.Name != "Duas SA" || !slices.Equal(upd.ClaudeAccounts, []string{"nobretech", "bravonix"}) || upd.ClaudeAccount != "nobretech" {
+		t.Fatalf("upd = %+v", upd)
+	}
+	got, err := a.st.GetCompany(emp.ID)
+	if err != nil || !slices.Equal(got.ClaudeAccounts, []string{"nobretech", "bravonix"}) {
+		t.Fatalf("persistido = %+v %v", got, err)
+	}
+}
+
+// Empresa que deixa de permitir o Claude perde a lista de contas (a tela de
+// Empresas não envia mais claude_accounts); voltar a permitir não ressuscita.
+func TestCompanySemClaudeLimpaAsContas(t *testing.T) {
+	a := newTestAPI(t)
+	reg := accounts.Registry{
+		DefaultName: "pessoal",
+		Accounts: []accounts.Account{
+			{Name: "bravonix", ConfigDir: filepath.Join(t.TempDir(), "bravonix")},
+			{Name: "nobretech", ConfigDir: filepath.Join(t.TempDir(), "nobretech")},
+		},
+	}
+	if err := a.st.PutKV(accounts.RegistryKey, reg); err != nil {
+		t.Fatal(err)
+	}
+	rec := a.do(t, "POST", "/api/companies", map[string]any{"name": "Duas", "claude_accounts": []string{"bravonix", "nobretech"}}, 0)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	emp := decode[domain.Company](t, rec)
+	path := fmt.Sprintf("/api/companies/%d", emp.ID)
+
+	rec = a.do(t, "PATCH", path, map[string]any{"allowed_providers": []string{"agy"}}, 0)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH sem claude = %d %s", rec.Code, rec.Body)
+	}
+	if upd := decode[domain.Company](t, rec); len(upd.ClaudeAccounts) != 0 || upd.ClaudeAccount != "" {
+		t.Fatalf("resposta = %+v", upd)
+	}
+	got, err := a.st.GetCompany(emp.ID)
+	if err != nil || len(got.ClaudeAccounts) != 0 || got.ClaudeAccount != "" {
+		t.Fatalf("persistido = %+v %v", got, err)
+	}
+
+	rec = a.do(t, "PATCH", path, map[string]any{"allowed_providers": []string{"agy", "claude"}}, 0)
+	if upd := decode[domain.Company](t, rec); rec.Code != http.StatusOK || len(upd.ClaudeAccounts) != 0 || upd.ClaudeAccount != "" {
+		t.Fatalf("voltar a permitir = %d %+v", rec.Code, upd)
+	}
+
+	// Lista enviada junto com providers sem o Claude também não fica.
+	rec = a.do(t, "PATCH", path, map[string]any{"allowed_providers": []string{"agy"}, "claude_accounts": []string{"bravonix"}}, 0)
+	if upd := decode[domain.Company](t, rec); rec.Code != http.StatusOK || len(upd.ClaudeAccounts) != 0 || upd.ClaudeAccount != "" {
+		t.Fatalf("PATCH com lista e sem claude = %d %+v", rec.Code, upd)
+	}
+
+	// Criação: empresa sem o Claude nasce sem lista, mesmo que ela venha.
+	rec = a.do(t, "POST", "/api/companies", map[string]any{"name": "Gemini", "allowed_providers": []string{"agy"}, "claude_accounts": []string{"bravonix"}}, 0)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST sem claude = %d %s", rec.Code, rec.Body)
+	}
+	if c := decode[domain.Company](t, rec); len(c.ClaudeAccounts) != 0 || c.ClaudeAccount != "" {
+		t.Fatalf("criada = %+v", c)
+	}
+}

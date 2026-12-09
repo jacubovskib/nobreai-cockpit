@@ -33,6 +33,10 @@ function items(d: Record<string, unknown>): string {
   return str(d.key) || 'integração'
 }
 
+// platformName: o nome da plataforma de uma conta do GitHub ou do Trello.
+const platformNames: Record<string, string> = { github: 'GitHub', trello: 'Trello' }
+const platformName = (d: Record<string, unknown>) => platformNames[str(d.provider)] ?? str(d.provider)
+
 export function logPhrase(e: ConfigLogEntry, projects: Project[]): string {
   const d = e.data ?? {}
   switch (e.kind) {
@@ -72,6 +76,16 @@ export function logPhrase(e: ConfigLogEntry, projects: Project[]): string {
       const host = siteHost(str(d.site))
       return `Curadoria do Second Brain apagada${host ? ` (${host})` : ''}`
     }
+    case 'claude_account_assignments':
+      return `Atribuições da conta do Claude ‘${str(d.account)}’ mudaram`
+    case 'platform_account_created':
+      return `Conta do ${platformName(d)} ‘${str(d.name)}’ adicionada`
+    case 'platform_account_secret':
+      return `Token da conta do ${platformName(d)} ‘${str(d.name)}’ trocado`
+    case 'platform_account_links':
+      return `Atribuições da conta do ${platformName(d)} ‘${str(d.name)}’ mudaram`
+    case 'platform_account_deleted':
+      return `Conta do ${platformName(d)} ‘${str(d.name)}’ removida`
     default:
       return e.kind
   }

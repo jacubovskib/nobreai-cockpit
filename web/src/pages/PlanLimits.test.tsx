@@ -173,7 +173,7 @@ describe('PlanLimits', () => {
 })
 
 describe('PlanLimits: troca automática desligada', () => {
-  const off = 'Troca automática desligada (limite 0 em Configuração)'
+  const off = 'Troca automática desligada (limite 0 em Configuração › Contas)'
   const w = { used_pct: 12, resets_at: iso(60), received_at: iso(-1), expired: false }
   const plan = data({
     accounts: [
