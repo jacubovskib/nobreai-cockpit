@@ -18,6 +18,8 @@ Como escrever:
 
 ## Ainda não lançado
 
+## v0.5.0 — 2026-12-08
+
 ### Novidades
 
 - **Board para trabalhar com ou sem agente.** Dá para levar um card a Em
@@ -25,13 +27,31 @@ Como escrever:
   "Nova tarefa", editar título, objetivo, "Pronto quando" e épico no painel
   lateral, arquivar e restaurar (filtro "Arquivados" em Cards) e excluir o card
   criado por engano. (NAC-168)
+- **Tela de Contas.** Uma tela só na Configuração, por conta: uso das
+  janelas do Claude, atribuição a empresas ou projetos e o limite de troca.
+  Contas do GitHub e do Trello podem ser cadastradas e conferidas, com o
+  token no chaveiro do sistema; as integrações vêm depois. (NAC-166)
+- **Empresas.** Agrupe projetos por empresa, escolha os agentes permitidos em
+  cada uma, filtre as telas por empresa e acompanhe os limites do plano por
+  conta e por agente. (NAC-104)
+- **Windows nativo e WSL2.** Instalação por `install.ps1`, terminais, hooks e
+  o `nobred` como tarefa agendada. Testado na CI, ainda não numa máquina
+  Windows de uso diário. (NAC-161)
+- **Antigravity CLI.** Terceiro agente suportado, com hooks, ingestão de
+  sessões e custo na interface.
+- **Terminais.** Abrir terminal novo de dentro da visão aberta, mandar
+  prompts, anexar imagens e arquivos, recolher a barra lateral e ver dois
+  lado a lado. (NAC-160)
+- **Board, worktrees e prompts.** Painel lateral do card, filtros e raias no
+  Board, criação e diff de worktrees, remoção em lote e histórico de prompts.
+  (NAC-146)
 - **Troca de conta do Claude no limite.** Com mais de uma conta na empresa, o Cockpit avisa quando a principal chega no limite (padrão 90%, ajustável na Configuração; 0 desliga) e, ao fim do turno, reabre o card na conta reserva, com Cancelar troca. A grade de Terminais passa a mostrar o terminal novo no lugar do antigo; no terminal do sistema, o aviso traz Reabrir na plataforma. A escolha de terminal no Continuar fica lembrada no navegador. (NAC-162)
 - **Contas do Claude por projeto (versão mínima).** Você liga pastas de
   projeto a contas do Claude em `~/.config/nobreai-cockpit/contas.map`. O
   Novo terminal, o Continuar e o `nobre run` abrem o Claude com a conta do
   projeto, e `eval "$(nobre shell-init zsh)"` no `~/.zshrc` faz o mesmo no
   seu terminal. Veja "Contas do Claude por projeto" no manual. (NAC-101)
-- **Contas do Claude pela tela.** Configuração › Contas do Claude: adicione
+- **Contas do Claude pela tela.** Configuração › Contas: adicione
   uma conta (vazia ou copiando o que marcar de outra), faça o login sem passo
   a mais, escolha a conta de cada projeto e ative o gancho do zsh. (NAC-101)
 - **Second Brain** (`/conhecimento`) no lugar de Memórias no menu, abrindo
@@ -61,6 +81,10 @@ Como escrever:
 
 ### Atenção ao atualizar
 
+- Depois de atualizar, não volte para um binário anterior: o banco já terá as
+  migrações novas (até a 036) e os cards arquivados reapareceriam. (NAC-168)
+- A troca de conta do Claude no limite ainda não foi exercitada em uso real.
+  (NAC-162)
 - O Board deixa de recusar Em andamento sem sessão de agente, e o Overview
   passa a não contar épicos em "Cards em andamento". O Cockpit local roda
   sozinho a migração 036, do arquivamento de cards. (NAC-168)
@@ -80,6 +104,12 @@ Como escrever:
 - As perguntas pelo `claude -p` e pelo Kiro foram conferidas com saídas
   gravadas e uma rodada real do Kiro; o `claude -p` não rodou de verdade de
   ponta a ponta. (NAC-78)
+
+### Experimental
+
+- **Chat de produto** no servidor do time (`/chat`): cria o card de produto,
+  avisa o agente de engenharia e mostra o resumo da triagem. O andamento ainda
+  não volta sozinho para o card de produto. (NAC-146)
 
 ## v0.4.0 — 2026-12-03
 
