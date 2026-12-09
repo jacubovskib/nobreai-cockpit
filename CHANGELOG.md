@@ -24,8 +24,9 @@ Como escrever:
   nenhum admin, o `nobre-team serve` imprime no log o endereço `/setup` e um
   token de uso único (vale 30 min, só aparece no log). Abra o endereço, informe
   o token, nome, e-mail e senha e o admin nasce já logado. Com um admin ativo,
-  `/setup` e `/api/setup/*` respondem 404. (NAC-152)
-- **Convites pela web.** Na página Admin o admin cria, lista os pendentes
+  `/api/setup/*` responde 404 e a tela `/setup` avisa que a configuração já foi
+  concluída. (NAC-152)
+- **Convites pela web.** Na página **Time** (`/time`) o admin cria, lista os pendentes
   (e-mail, papel, validade) e revoga convites sem usar a linha de comando; um
   convite revogado deixa de poder ser aceito. (NAC-152)
 

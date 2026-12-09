@@ -700,9 +700,9 @@ Primeiro acesso: abra https://time.exemplo.com/setup com o token <token> (vale 3
 
 Abra o endereço, informe o token, o nome, o e-mail e a senha (mínimo de 10 caracteres). O token
 aparece só nesse log, uma vez: não vai para arquivo nem banco. Se vencer (30 min) ou se perder, reinicie
-o `serve` para gerar outro. Com um admin ativo, `/setup` e `/api/setup/*` respondem 404. Os demais
-membros entram por convite (link de uso único), que o admin cria, lista e revoga na página Admin
-da web, ou cria na linha de comando:
+o `serve` para gerar outro. Com um admin ativo, `/api/setup/*` responde 404 e a tela `/setup` avisa que a configuração já foi concluída. Os demais
+membros entram por convite (link de uso único), que o admin cria, lista e revoga na página **Time**
+(`/time`) da web, ou cria na linha de comando:
 
 ```bash
 nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
