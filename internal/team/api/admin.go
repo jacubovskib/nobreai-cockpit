@@ -137,6 +137,34 @@ func (s *server) invite(w http.ResponseWriter, r *http.Request, me store.Member)
 	writeJSON(w, http.StatusOK, map[string]string{"link": s.deps.PublicURL + "/convite/" + tok})
 }
 
+// listInvites lista os convites pendentes. Sem link: o banco guarda só o hash.
+func (s *server) listInvites(w http.ResponseWriter, r *http.Request, me store.Member) {
+	invs, err := s.st.ListPendingInvites(s.deps.Now())
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	out := make([]map[string]any, 0, len(invs))
+	for _, i := range invs {
+		out = append(out, map[string]any{"id": i.ID, "email": i.Email, "role": i.Role,
+			"created_at": i.CreatedAt, "expires_at": i.ExpiresAt})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) revokeInvite(w http.ResponseWriter, r *http.Request, me store.Member) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "id inválido")
+		return
+	}
+	if err := s.st.RevokeInvite(id, s.deps.Now()); err != nil {
+		fail(w, err, "")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *server) removeMember(w http.ResponseWriter, r *http.Request, me store.Member) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
