@@ -9,7 +9,7 @@ export function TeamSummaryPanel({ card }: { card: CardDetail }) {
   const qc = useQueryClient()
   const notifs = useTeamNotifications().data
   const notif = Array.isArray(notifs)
-    ? notifs.find((n) => n.card_key === card.team_key || n.card_key === card.key)
+    ? notifs.find((n) => (!n.kind || n.kind === 'triage') && (n.card_key === card.team_key || n.card_key === card.key))
     : undefined
 
   const summarize = useMutation({
