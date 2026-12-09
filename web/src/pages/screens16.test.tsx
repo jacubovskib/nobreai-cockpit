@@ -358,3 +358,17 @@ describe('Analytics', () => {
     await waitFor(() => expect(fn.mock.calls.some(([u]) => String(u).includes('group=day_agent') && String(u).includes('from='))).toBe(true))
   })
 })
+
+describe('Analytics · card arquivado (NAC-168)', () => {
+  it('mostra o título de um card arquivado entre os mais caros', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const ok = (v: unknown) => new Response(JSON.stringify(v), { status: 200 })
+      if (url === '/api/cards') return ok([])
+      if (url === '/api/cards?archived=1') return ok([{ id: 9, key: 'NAC-9', title: 'Card arquivado caro' }])
+      if (url.startsWith('/api/usage/totals?group=card')) return ok([{ key: 'NAC-9', agent: '', day: '', sessions: 1, input: 1, output: 1, cache_write: 0, cache_read: 0, cost_usd: 9, credits: 0, unpriced: false }])
+      return new Response('{}', { status: 404 })
+    }))
+    wrap(<Analytics />)
+    expect(await screen.findByRole('link', { name: /NAC-9.*Card arquivado caro/ })).toBeInTheDocument()
+  })
+})

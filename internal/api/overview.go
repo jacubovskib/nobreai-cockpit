@@ -103,9 +103,13 @@ type AgentSpend struct {
 // TodayTotals são os indicadores do dia local (00:00 até 00:00 seguinte).
 type TodayTotals struct {
 	// ActiveAgents conta agentes distintos com sessão viva (processo existindo).
-	ActiveAgents     int `json:"active_agents"`
+	ActiveAgents int `json:"active_agents"`
+	// CardsInProgress conta os cards em andamento que não são épicos. Deles,
+	// CardsWithoutLive têm sessão aberta sem processo vivo (carência) e
+	// CardsManual não têm sessão aberta.
 	CardsInProgress  int `json:"cards_in_progress"`
 	CardsWithoutLive int `json:"cards_without_live_session"`
+	CardsManual      int `json:"cards_manual"`
 	// CostUSD soma só o uso com preço; CostUnpriced avisa que há uso sem preço.
 	CostUSD      float64 `json:"cost_usd"`
 	CostUnpriced bool    `json:"cost_unpriced"`
@@ -305,10 +309,11 @@ func (s *server) buildOverview(sc overviewScope) (Overview, error) {
 		return o, err
 	}
 
-	// Sessões não encerradas: ativas, sem card, e quais cards têm dono vivo.
+	// Sessões não encerradas: ativas, sem card, e quais cards têm sessão aberta
+	// e dono vivo.
 	// Só conta como viva a sessão cujo processo existe (Session.Live).
 	o.Active, o.NoCard = []ActiveSession{}, []SessionWithUsage{}
-	liveCards := map[int64]bool{}
+	liveCards, openCards := map[int64]bool{}, map[int64]bool{}
 	agents := map[string]bool{}
 	scopedSessions := map[string]bool{}
 	for _, x := range live {
@@ -339,6 +344,7 @@ func (s *server) buildOverview(sc overviewScope) (Overview, error) {
 			a.LastActivity = lastActivityText(*ev)
 		}
 		if x.CardID != nil {
+			openCards[*x.CardID] = true
 			if x.Live() {
 				liveCards[*x.CardID] = true
 			}
@@ -455,8 +461,15 @@ func (s *server) buildOverview(sc overviewScope) (Overview, error) {
 	for _, c := range cards {
 		switch c.Column {
 		case domain.EmAndamento:
+			// A coluna do épico só reflete as filhas, que já são contadas.
+			if c.Type == domain.TypeEpico {
+				continue
+			}
 			t.CardsInProgress++
-			if !liveCards[c.ID] && c.Type != domain.TypeEpico {
+			switch {
+			case domain.IsManual(c, openCards[c.ID]):
+				t.CardsManual++
+			case !liveCards[c.ID]:
 				t.CardsWithoutLive++
 			}
 		case domain.Pausado:

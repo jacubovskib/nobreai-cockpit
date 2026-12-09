@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCards, useProjects } from '../api/queries'
-import { patch, post } from '../api/client'
-import type { CardSummary, CardType, Column, Project } from '../api/types'
+import { patch } from '../api/client'
+import type { CardSummary, CardType, Column, Priority } from '../api/types'
 import { AgentIcon } from '../ui/AgentIcon'
 import { AgentSwatch } from '../ui/AgentSwatch'
 import { Credits, Money } from '../ui/Money'
@@ -13,13 +13,17 @@ import { ProjectTag } from '../ui/ProjectTag'
 import { useWithProject } from '../app/project'
 import { NewTask } from './NewTask'
 import { CardDrawer } from './board/CardDrawer'
+import type { Lost } from './board/useDrafts'
+import { ArchiveDialog, DeleteDialog } from './card/RemoveDialogs'
 import { FilterListbox } from './board/FilterListbox'
+import { InlineCreate } from './board/InlineCreate'
+import { action, actionPrimary, selectStyle, smallBtn } from './board/styles'
 import {
   COLUMNS, DONE_VISIBLE, PRIORITY_COLOR, PRIORITY_LABEL, TYPE_COLOR, TYPE_ICON, TYPE_LABEL,
   ageText, applyBoardFilter, boardStrip, cardMarks, epicOptions, formatDueShort, groupByColumn, groupBySwimlane,
-  handoffHint, hasSession, isBareBacklog, matchesDueFilter, minutesSince, plural, recentDone, signalColor, signalText,
+  handoffHint, hasSession, isBareBacklog, manualLabel, matchesDueFilter, minutesSince, plural, recentDone, signalColor, signalText,
   todayISO,
-  type DueFilter, type SwimlaneMode,
+  type DueFilter, type Swimlane, type SwimlaneMode,
 } from './boardModel'
 
 const TYPES = Object.keys(TYPE_LABEL) as CardType[]
@@ -40,25 +44,14 @@ const DUE_OPTIONS: { value: DueFilter; label: string }[] = [
   { value: 'sem_prazo', label: 'Sem prazo' },
 ]
 
-const selectStyle: React.CSSProperties = {
-  minHeight: 36, padding: '0 8px', background: 'var(--surface)', color: 'var(--text)',
-  border: '1px solid #2E333E', borderRadius: 8, font: 'inherit', fontSize: 12.5,
-}
+// Tempo que a recusa de um movimento fica na tela.
+const ERROR_MS = 8000
+
 const nowrap: CSSProperties = { whiteSpace: 'nowrap', flex: 'none' }
 // "Onde parei" no board: no máximo 2 linhas; o texto completo fica na página do card ou drawer.
 const clamp2: CSSProperties = {
   display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden',
   fontSize: 12, color: 'var(--text-2)', lineHeight: 1.4,
-}
-const action: CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 30, padding: '0 10px',
-  borderRadius: 6, border: '1px solid #3A3F4B', background: 'transparent', color: 'var(--text)',
-  fontSize: 12, fontWeight: 500, textDecoration: 'none',
-}
-const actionPrimary: CSSProperties = { ...action, border: '1px solid #E8EAEE', background: '#E8EAEE', color: '#0E1014' }
-const smallBtn: CSSProperties = {
-  minHeight: 28, padding: '0 8px', borderRadius: 6, border: '1px solid #2E333E',
-  background: 'var(--surface)', color: 'var(--text)', font: 'inherit', fontSize: 12, cursor: 'pointer',
 }
 const stripBtn: CSSProperties = {
   display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 34, padding: '0 12px',
@@ -76,6 +69,8 @@ const pill: CSSProperties = {
 
 const colId = (c: Column) => `board-col-${c}`
 
+type Removal = { kind: 'archive' | 'delete'; card: CardSummary }
+
 const cardBox = (c: CardSummary, stale: boolean): React.CSSProperties => {
   const accent = c.type && c.type !== 'tarefa' ? TYPE_COLOR[c.type] : undefined
   return {
@@ -86,112 +81,27 @@ const cardBox = (c: CardSummary, stale: boolean): React.CSSProperties => {
   }
 }
 
-function InlineCreate({
-  projects, defaultProjectId, onCreated,
-}: {
-  projects: Project[]; defaultProjectId: number | null; onCreated: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  const [title, setTitle] = useState('')
-  const [type, setType] = useState<CardType>('tarefa')
-  const [projectId, setProjectId] = useState<number>(defaultProjectId ?? projects[0]?.id ?? 0)
-  const [error, setError] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  const effectiveProject = defaultProjectId ?? (projectId || projects[0]?.id || 0)
-
-  const create = useMutation({
-    mutationFn: () => post('/api/cards', { title: title.trim(), type, project_id: effectiveProject }),
-    onSuccess: () => {
-      setTitle('')
-      setError('')
-      setOpen(false)
-      onCreated()
-    },
-    onError: (e: Error) => setError(e.message),
-  })
-
-  if (!open) {
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          setOpen(true)
-          setTimeout(() => inputRef.current?.focus(), 0)
-        }}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 6, width: '100%', minHeight: 34, padding: '0 10px',
-          borderRadius: 8, border: '1px dashed #2E333E', background: 'transparent', color: 'var(--text-2)',
-          font: 'inherit', fontSize: 12.5, cursor: 'pointer', textAlign: 'left',
-        }}
-      >
-        + Criar
-      </button>
-    )
-  }
-
-  return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault()
-        if (!title.trim() || !effectiveProject) return
-        create.mutate()
-      }}
-      style={{
-        display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 9,
-        background: '#181B22', border: '1px solid #3A3F4B',
-      }}
-    >
-      <input
-        ref={inputRef}
-        aria-label="Título do novo card"
-        placeholder="O que precisa ser feito?"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Escape') { setOpen(false); setError('') } }}
-        style={{ ...selectStyle, width: '100%', padding: '0 10px', background: '#0F1116' }}
-      />
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-        <select aria-label="Tipo do novo card" value={type} onChange={(e) => setType(e.target.value as CardType)} style={{ ...selectStyle, minHeight: 30, fontSize: 12 }}>
-          {TYPES.map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
-        </select>
-        {defaultProjectId == null && projects.length > 1 && (
-          <select aria-label="Projeto do novo card" value={effectiveProject} onChange={(e) => setProjectId(Number(e.target.value))} style={{ ...selectStyle, minHeight: 30, fontSize: 12, flex: 1, minWidth: 90 }}>
-            {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-        )}
-      </div>
-      {error && <span role="alert" style={{ fontSize: 12, color: 'var(--err)' }}>{error}</span>}
-      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-        <button type="button" style={smallBtn} onClick={() => { setOpen(false); setError('') }}>Cancelar</button>
-        <button type="submit" disabled={create.isPending || !title.trim() || !effectiveProject} style={{ ...actionPrimary, minHeight: 28, padding: '0 10px', cursor: 'pointer' }}>
-          {create.isPending ? 'Criando…' : 'Criar'}
-        </button>
-      </div>
-    </form>
-  )
-}
-
 function BoardCard({
-  card, onMove, onOpen, busy, tag,
+  card, onMove, onOpen, onRemove, busy, tag,
 }: {
-  card: CardSummary; onMove: (key: string, col: Column) => void; onOpen: (card: CardSummary) => void; busy: boolean; tag?: React.ReactNode
+  card: CardSummary; onMove: (key: string, col: Column) => void; onOpen: (card: CardSummary) => void
+  onRemove: (removal: Removal) => void; busy: boolean; tag?: React.ReactNode
 }) {
   const withP = useWithProject()
   const signal = signalText(card)
   const isEpic = card.type === 'epico'
   // Épico em andamento não tem sessão por desenho: nunca mostra o aviso de sessão parada.
-  const stale = card.column === 'em_andamento' && !card.live && !signal && !isEpic
+  const stale = card.column === 'em_andamento' && !card.live && !card.manual && !signal && !isEpic
   const totals = isEpic && card.tree_totals ? card.tree_totals : card.totals
   const labels = card.labels ?? []
   const mins = minutesSince(card.last_activity_at)
   const staleText = card.pid_dead_at
     ? `processo encerrado há ${minutesSince(card.pid_dead_at)} min`
     : card.last_activity_at ? `sem sessão há ${mins} min` : 'sem sessão viva'
-  const [moving, setMoving] = useState(false)
-  const moveBtn = useRef<HTMLButtonElement>(null)
-  // Fechar as opções devolve o foco ao botão ⋯ (senão ele cairia no body).
-  const closeMove = () => { setMoving(false); moveBtn.current?.focus() }
+  const [menu, setMenu] = useState(false)
+  const menuBtn = useRef<HTMLButtonElement>(null)
+  // Fechar o menu devolve o foco ao botão ⋯ (senão ele cairia no body).
+  const closeMenu = () => { setMenu(false); menuBtn.current?.focus() }
   const cardTo = withP(`/cards/${card.key}`)
   // Backlog sem sessão: só chave, tipo e título (e o que você definiu), sem rodapé zerado.
   const bare = isBareBacklog(card)
@@ -213,11 +123,11 @@ function BoardCard({
       draggable
       onClick={handleCardClick}
       onDragStart={(e) => { e.dataTransfer.setData('text/plain', card.key); e.dataTransfer.effectAllowed = 'move' }}
-      onKeyDown={(e) => { if (e.key === 'Escape' && moving) closeMove() }}
+      onKeyDown={(e) => { if (e.key === 'Escape' && menu) closeMenu() }}
       style={cardBox(card, stale)}
       aria-label={`${card.key} ${card.title}`}
     >
-      {/* Topo estilo Jira: título em destaque + menu de mover */}
+      {/* Topo estilo Jira: título em destaque + menu de ações */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
         <Link
           to={cardTo}
@@ -229,31 +139,38 @@ function BoardCard({
           {card.title}
         </Link>
         <button
-          ref={moveBtn}
+          ref={menuBtn}
           type="button"
-          aria-label={`Mover ${card.key}`}
-          aria-expanded={moving}
-          title="Mover para outra coluna"
-          onClick={() => setMoving((v) => !v)}
-          style={{ ...smallBtn, minWidth: 26, minHeight: 24, padding: 0, background: moving ? '#2A2F3A' : 'transparent', borderColor: moving ? '#4A505D' : 'transparent', color: 'var(--text-2)', fontSize: 15, lineHeight: 1, flexShrink: 0 }}
+          aria-label={`Ações de ${card.key}`}
+          aria-expanded={menu}
+          title="Ações do card"
+          onClick={() => setMenu((v) => !v)}
+          style={{ ...smallBtn, minWidth: 26, minHeight: 24, padding: 0, background: menu ? '#2A2F3A' : 'transparent', borderColor: menu ? '#4A505D' : 'transparent', color: 'var(--text-2)', fontSize: 15, lineHeight: 1, flexShrink: 0 }}
         >
           <span aria-hidden="true">⋯</span>
         </button>
       </div>
 
-      {moving && (
-        <div role="group" aria-label={`Mover ${card.key} para`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-2)' }}>
-          <span>Mover para</span>
-          {COLUMNS.filter((c) => c.id !== card.column).map((c) => (
-            <button key={c.id} type="button" disabled={busy} style={smallBtn} onClick={() => { closeMove(); onMove(card.key, c.id) }}>
-              {c.label}
-            </button>
-          ))}
+      {menu && (
+        <div role="group" aria-label={`Ações de ${card.key}`} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <button type="button" style={{ ...smallBtn, alignSelf: 'flex-start' }} onClick={() => { closeMenu(); onOpen(card) }}>Editar</button>
+          <div role="group" aria-label={`Mover ${card.key} para`} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5, fontSize: 11.5, color: 'var(--text-2)' }}>
+            <span>Mover para</span>
+            {COLUMNS.filter((c) => c.id !== card.column).map((c) => (
+              <button key={c.id} type="button" disabled={busy} style={smallBtn} onClick={() => { closeMenu(); onMove(card.key, c.id) }}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            <button type="button" style={smallBtn} onClick={() => { closeMenu(); onRemove({ kind: 'archive', card }) }}>Arquivar</button>
+            <button type="button" style={{ ...smallBtn, color: 'var(--err)' }} onClick={() => { closeMenu(); onRemove({ kind: 'delete', card }) }}>Excluir</button>
+          </div>
         </div>
       )}
 
       {/* Épico, projeto, pessoa, prazo e labels */}
-      {(card.parent_key || tag || labels.length > 0 || card.assignee || card.due_at) && (
+      {(card.parent_key || tag || labels.length > 0 || card.manual || card.assignee || card.due_at) && (
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
           {card.parent_key && (
             <Link
@@ -268,9 +185,9 @@ function BoardCard({
             </Link>
           )}
           {tag}
-          {card.assignee && (
+          {(card.manual || card.assignee) && (
             <span className="badge" style={{ fontSize: 11, padding: '1px 7px', color: '#D0D6E2' }}>
-              @{card.assignee}
+              {card.manual ? manualLabel(card.assignee) : `@${card.assignee}`}
             </span>
           )}
           {card.due_at && (() => {
@@ -398,6 +315,10 @@ export function Board() {
   const [swimlaneMode, setSwimlaneMode] = useState<SwimlaneMode>('none')
   const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>({})
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  // O diálogo fica fora do card: o clique nele não abre o painel, e ele segue
+  // aberto quando o card sai da lista.
+  const [removal, setRemoval] = useState<Removal | null>(null)
+  const closeRemoval = () => setRemoval(null)
   const [params, setParams] = useSearchParams()
   const epicParam = params.get('epico') ?? ''
   const typeParam = params.get('tipo') ?? ''
@@ -416,6 +337,13 @@ export function Board() {
   }, { replace: true })
   const [error, setError] = useState('')
   const [over, setOver] = useState<string | null>(null)
+  useEffect(() => {
+    if (!error) return
+    const t = setTimeout(() => setError(''), ERROR_MS)
+    return () => clearTimeout(t)
+  }, [error])
+  // Texto recusado depois que o painel saiu da tela: fica até ser dispensado.
+  const [lost, setLost] = useState<(Lost & { key: string })[]>([])
 
   const move = useMutation({
     mutationFn: ({ key, column }: { key: string; column: Column }) => patch(`/api/cards/${key}`, { column }),
@@ -486,7 +414,6 @@ export function Board() {
   const num: CSSProperties = { fontWeight: 600, fontVariantNumeric: 'tabular-nums' }
   const showProjectTag = selectedProjectIds === null || selectedProjectIds.size > 1
   const singleProjectId = projectsFilter.length === 1 ? Number(projectsFilter[0]) : null
-  const repoProjects = projects.filter((p) => p.kind !== 'group')
 
   const assigneeList = [...new Set(all.map((c) => (c.assignee ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b))
   const assigneeOptions = [
@@ -523,7 +450,29 @@ export function Board() {
     if (filter.waiting) setParam('espera', '')
   }
 
-  const renderColumns = (laneCards: CardSummary[], laneId: string, isSingleLane: boolean) => {
+  // O "+ Criar" herda o filtro de épico e de projeto, ou o que a raia representa.
+  const renderCreate = (lane?: Swimlane) => {
+    const defaultEpic = swimlaneMode === 'epic' ? lane?.key ?? '' : filter.epic === 'none' ? '' : filter.epic
+    return (
+      <InlineCreate
+        projects={projects}
+        defaultProjectId={swimlaneMode === 'project' && lane && lane.id !== 'none' ? Number(lane.id) : singleProjectId}
+        epics={all
+          .filter((c) => c.type === 'epico' && (c.column !== 'concluido' || c.key === defaultEpic))
+          .map((c) => ({ key: c.key, title: c.title, project_id: c.project_id }))}
+        defaultEpic={defaultEpic}
+        defaultPriority={swimlaneMode === 'priority' ? lane?.id as Priority | undefined : undefined}
+        laneLabel={lane?.label}
+        onCreated={() => {
+          qc.invalidateQueries({ queryKey: ['cards'] })
+          qc.invalidateQueries({ queryKey: ['overview'] })
+        }}
+      />
+    )
+  }
+
+  const renderColumns = (laneCards: CardSummary[], laneId: string, lane?: Swimlane) => {
+    const isSingleLane = lane === undefined
     const groups = groupByColumn(laneCards)
     return (
       <div style={{ overflowX: 'auto', paddingBottom: 6 }}>
@@ -576,6 +525,7 @@ export function Board() {
                       card={c}
                       onMove={onMove}
                       onOpen={(item) => setSelectedKey(item.key)}
+                      onRemove={setRemoval}
                       busy={move.isPending}
                       tag={showProjectTag ? <ProjectTag project={projects.find((p) => p.id === c.project_id) ?? null} projects={projects} /> : undefined}
                     />
@@ -585,16 +535,7 @@ export function Board() {
                       {doneOpen ? `Mostrar só os ${DONE_VISIBLE} mais recentes` : `Ver os ${total} concluídos`}
                     </button>
                   )}
-                  {isSingleLane && col.id === 'backlog' && repoProjects.length > 0 && (
-                    <InlineCreate
-                      projects={repoProjects}
-                      defaultProjectId={singleProjectId}
-                      onCreated={() => {
-                        qc.invalidateQueries({ queryKey: ['cards'] })
-                        qc.invalidateQueries({ queryKey: ['overview'] })
-                      }}
-                    />
-                  )}
+                  {col.id === 'backlog' && projects.length > 0 && renderCreate(lane)}
                 </div>
               </section>
             )
@@ -609,7 +550,7 @@ export function Board() {
       <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
           <h1 style={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.02em' }}>Board</h1>
-          <span style={{ fontSize: 13, color: 'var(--text-2)' }}>As colunas seguem o estado real das sessões</span>
+          <span style={{ fontSize: 13, color: 'var(--text-2)' }}>As colunas seguem as sessões dos agentes; trabalho sem agente aparece como manual</span>
         </div>
         <NewTask />
       </header>
@@ -679,6 +620,17 @@ export function Board() {
       </div>
 
       {error && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>{error}</p>}
+      {lost.length > 0 && (
+        <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, color: 'var(--err)' }}>
+          {lost.map((l, i) => (
+            <div key={i}>
+              <span>{l.key}: {l.label} não foi salvo: {l.message}</span>
+              <div style={{ color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{l.text}</div>
+            </div>
+          ))}
+          <button type="button" style={smallBtn} onClick={() => setLost([])}>Dispensar</button>
+        </div>
+      )}
       {isError && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>Não foi possível carregar os cards.</p>}
       {isPending && !isError && <p className="placeholder">Carregando…</p>}
 
@@ -704,7 +656,7 @@ export function Board() {
       )}
 
       {swimlaneMode === 'none' ? (
-        renderColumns(cards, 'all', true)
+        renderColumns(cards, 'all')
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {swimlanes.map((lane) => {
@@ -731,7 +683,7 @@ export function Board() {
                     </span>
                   )}
                 </button>
-                {!collapsed && renderColumns(lane.cards, lane.id, false)}
+                {!collapsed && renderColumns(lane.cards, lane.id, lane)}
               </div>
             )
           })}
@@ -740,14 +692,20 @@ export function Board() {
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 24px', fontSize: 12, color: 'var(--text-2)' }}>
         <span>“contexto n/5” = critérios de “pronto para handoff” cumpridos (regra em Configuração); passe o mouse no nome da coluna para ver a regra dela.</span>
-        <span>Arrastar um card é permitido; “Em andamento” só aceita card com sessão viva — use Continuar com… ou nobre resume.</span>
+        <span>Arrastar um card é permitido; em “Em andamento” sem agente ele aparece como “manual”.</span>
       </div>
+
+      {removal?.kind === 'archive' && <ArchiveDialog card={removal.card} onClose={closeRemoval} onDone={closeRemoval} />}
+      {removal?.kind === 'delete' && <DeleteDialog card={removal.card} onClose={closeRemoval} onDone={closeRemoval} />}
 
       {selectedCard && (
         <CardDrawer
+          // Outro card é outro painel: os rascunhos do anterior são gravados nele.
+          key={selectedCard.key}
           summary={selectedCard}
           projects={projects}
           onClose={() => setSelectedKey(null)}
+          onLost={(l) => setLost((prev) => [...prev, { ...l, key: selectedCard.key }])}
         />
       )}
     </div>

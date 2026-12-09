@@ -102,9 +102,9 @@ func TestCampos_ConflitosDeEpicoComFrase(t *testing.T) {
 	if err := e.st.SetColumn(ep.Key, domain.Revisao); err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, e.adm("POST", "/api/cards/"+ep.Key+"/approve", nil), 409, "a coluna do épico segue as filhas")
+	wantErr(t, e.adm("POST", "/api/cards/"+ep.Key+"/approve", nil), 409, "a coluna do épico segue as filhas: à mão, só dá para concluir com todas concluídas ou reabrir um épico concluído")
 	wantErr(t, e.adm("POST", "/api/cards/"+ep.Key+"/return", map[string]any{"question": "por quê?"}), 409,
-		"a coluna do épico segue as filhas")
+		"a coluna do épico segue as filhas: à mão, só dá para concluir com todas concluídas ou reabrir um épico concluído")
 	// Card comum fora de Revisão segue com a frase de antes.
 	t1 := e.cardWeb(nil2())
 	wantErr(t, e.adm("POST", "/api/cards/"+t1.Key+"/approve", nil), 409, msgNaoRevisao)

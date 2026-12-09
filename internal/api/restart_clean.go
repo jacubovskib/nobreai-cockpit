@@ -44,6 +44,9 @@ func (s *server) restartClean(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, msgCardNotFound)
 		return
 	}
+	if refuseArchived(w, c) {
+		return
+	}
 	// Sessão encerrada não recomeça: o card pode já ser de outra sessão viva,
 	// que perderia o card.
 	if !sess.Live() {

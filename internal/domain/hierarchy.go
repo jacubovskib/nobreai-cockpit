@@ -176,7 +176,7 @@ func CheckHierarchy(h HierarchyCheck) error {
 	return nil
 }
 
-var errEpicFollowsChildren = errors.New("a coluna do épico segue as filhas")
+var errEpicFollowsChildren = errors.New("a coluna do épico segue as filhas: à mão, só dá para concluir com todas concluídas ou reabrir um épico concluído")
 
 func allIn(children []Column, col Column) bool {
 	for _, c := range children {

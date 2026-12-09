@@ -12,7 +12,7 @@ const total = { key: '', agent: '', day: '', sessions: 0, input: 0, output: 0, c
 const overview: Overview = {
   active: [],
   today: {
-    active_agents: 0, cards_in_progress: 1, cards_without_live_session: 1, cost_usd: 1.5, cost_unpriced: false, credits: 0,
+    active_agents: 0, cards_in_progress: 1, cards_without_live_session: 1, cards_manual: 0, cost_usd: 1.5, cost_unpriced: false, credits: 0,
     daily_limit_usd: 33, tokens_input: 1000, tokens_output: 500, tokens_cache_write: 0, tokens_cache_read: 0, per_agent: [],
   },
   alerts: [{ kind: 'stale', card_key: 'NAC-38', agent: 'claude', text: 'NAC-38 está em “Em andamento” sem sessão viva há 12 min.' }],
@@ -342,7 +342,7 @@ describe('ControlRoom', () => {
     fireEvent.change(screen.getByLabelText('Título'), { target: { value: 'Webhook' } })
     await screen.findByRole('option', { name: 'portal-api' })
     fireEvent.click(screen.getByRole('button', { name: 'Criar tarefa' }))
-    await waitFor(() => expect(calls(fn, 'POST', '/api/cards')).toEqual([{ title: 'Webhook', goal: '', project_id: 3, type: 'tarefa' }]))
+    await waitFor(() => expect(calls(fn, 'POST', '/api/cards')).toEqual([{ title: 'Webhook', project_id: 3, type: 'tarefa', priority: 'media', assignee: '', due_at: '', goal: '', done_when: '' }]))
   })
 
   it('Nova tarefa sem projeto orienta a cadastrar', async () => {
@@ -364,16 +364,27 @@ describe('ControlRoom', () => {
     expect(screen.getByRole('button', { name: 'Ocultar eventos' })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('cmd/main.go')).toBeInTheDocument()
   })
+  it.each([
+    [2, 1, 0, '1 manual'],
+    [3, 2, 1, '1 sem sessão viva · 2 manuais'],
+    [1, 0, 0, 'todos com sessão viva'],
+    [0, 0, 0, 'nenhum'],
+  ])('resumo de %i em andamento (%i manuais, %i parados): %s', async (cards_in_progress, cards_manual, cards_without_live_session, sub) => {
+    mock({ '/api/overview': { ...overview, today: { ...overview.today, cards_in_progress, cards_manual, cards_without_live_session }, alerts: [] } })
+    wrap(<ControlRoom />)
+    const metric = within(await screen.findByRole('region', { name: 'Resumo de hoje' }))
+    expect(metric.getByText(sub)).toBeInTheDocument()
+  })
 })
 
 describe('Board', () => {
   const mk = (key: string, column: string, agent: string, extra = {}) => ({ ...card(key, 't-' + key), column, agent, ...extra })
   const cards = [mk('NAC-1', 'backlog', 'claude'), mk('NAC-2', 'backlog', 'codex')]
 
-  it('botão ⋯ "Mover" abre as colunas e envia PATCH column', async () => {
+  it('botão ⋯ abre as colunas e envia PATCH column', async () => {
     const fn = mock({ '/api/cards': cards, 'PATCH /api/cards/NAC-1': {} })
     wrap(<Board />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Mover NAC-1' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ações de NAC-1' }))
     fireEvent.click(within(screen.getByRole('group', { name: 'Mover NAC-1 para' })).getByRole('button', { name: 'Revisão' }))
     await waitFor(() => expect(calls(fn, 'PATCH', '/api/cards/NAC-1')).toEqual([{ column: 'revisao' }]))
   })
@@ -381,7 +392,7 @@ describe('Board', () => {
   it('falha no PATCH mostra o erro do servidor e mantém a coluna', async () => {
     mock({ '/api/cards': cards, 'PATCH /api/cards/NAC-1': { status: 409, body: { error: 'movimento recusado' } } })
     wrap(<Board />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Mover NAC-1' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ações de NAC-1' }))
     fireEvent.click(within(screen.getByRole('group', { name: 'Mover NAC-1 para' })).getByRole('button', { name: 'Concluído' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('movimento recusado')
     const backlog = screen.getByRole('region', { name: 'Backlog' })
@@ -407,10 +418,11 @@ describe('Board', () => {
     expect(screen.queryByText('ao vivo')).not.toBeInTheDocument()
   })
 
-  it('explica que Em andamento exige sessão viva', async () => {
+  it('explica que card em andamento sem agente aparece como manual', async () => {
     mock({ '/api/cards': cards })
     wrap(<Board />)
-    expect(await screen.findByText(/“Em andamento” só aceita card com sessão viva/)).toBeInTheDocument()
+    expect(await screen.findByText('Arrastar um card é permitido; em “Em andamento” sem agente ele aparece como “manual”.')).toBeInTheDocument()
+    expect(screen.getByText('As colunas seguem as sessões dos agentes; trabalho sem agente aparece como manual')).toBeInTheDocument()
     expect(screen.queryByText(/o daemon reconcilia/)).not.toBeInTheDocument()
   })
 
@@ -434,6 +446,11 @@ describe('Board', () => {
 })
 
 describe('CardsList', () => {
+  it('card manual aparece como "Manual" na lista', async () => {
+    mock({ '/api/cards': [{ ...card('NAC-1', 'Revisar contrato'), column: 'em_andamento', manual: true }] })
+    wrap(<CardsList />)
+    expect(await screen.findByText('Manual · Em andamento')).toBeInTheDocument()
+  })
   it('filtra por texto', async () => {
     mock({ '/api/cards': [card('NAC-1', 'Migrar OAuth'), card('NAC-2', 'Cache Redis')] })
     wrap(<CardsList />)

@@ -407,9 +407,11 @@ func TestHandoffEndToEnd(t *testing.T) {
 	if got := e.column("NAC-1"); got != "pausado" {
 		t.Fatalf("após a carência: coluna = %q", got)
 	}
-	// Sem sessão viva, mover à mão para em andamento é recusado.
-	code, body := e.api("PATCH", "/api/cards/NAC-1", map[string]string{"column": "em_andamento"})
-	if code != http.StatusConflict {
-		t.Fatalf("PATCH em_andamento sem sessão viva = %d %s", code, body)
+	// Sem sessão, mover à mão para em andamento é aceito (card manual).
+	if code, body := e.api("PATCH", "/api/cards/NAC-1", map[string]string{"column": "em_andamento"}); code != 200 {
+		t.Fatalf("PATCH em_andamento sem sessão = %d %s", code, body)
+	}
+	if got := e.column("NAC-1"); got != "em_andamento" {
+		t.Fatalf("após PATCH sem sessão: coluna = %q", got)
 	}
 }

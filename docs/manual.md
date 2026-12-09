@@ -71,8 +71,35 @@ card se move sozinho conforme o que acontece de fato:
 - o agente roda `nobre done` → **Revisão**;
 - você aprova na interface → **Concluído**.
 
-Um card só fica "Em andamento" enquanto existe uma sessão viva ligada a ele. Um
-reconciliador encerra as sessões cujo processo sumiu.
+Você também move cards à mão (arrastando, pelo menu "⋯", pelo painel lateral ou
+pela página do card), com ou sem agente. Um card em "Em andamento" sem nenhuma
+sessão de agente aberta leva o selo **manual**, com o nome da pessoa se houver.
+Quando um agente se liga a ele, passam a valer as regras acima. Um reconciliador
+encerra as sessões cujo processo sumiu; enquanto isso não acontece, o card
+aparece como "processo encerrado há N min", não como manual. A coluna do épico
+segue as filhas: à mão, só dá para concluí-lo com todas concluídas ou reabri-lo.
+
+- **Criar:** o **+ Criar** do Backlog (também em cada raia, com o board
+  agrupado) pede título, tipo e épico, e o projeto quando o filtro ou a raia não
+  o definem. O épico já vem preenchido pelo filtro ou pela raia de épico. A
+  **Nova tarefa** abre o formulário completo: título, projeto, tipo, épico,
+  prioridade, pessoa, prazo, objetivo e "Pronto quando".
+- **Editar:** clique no card (ou "⋯" → **Editar**) para abrir o painel lateral,
+  que altera título, objetivo, "Pronto quando", épico, status, prioridade, tipo,
+  pontos, pessoa e prazo.
+- **Arquivar:** pelo menu "⋯" ou pela página do card. O card sai do board e das
+  listas, mas sessões, custo e decisões ficam. Um épico leva as filhas junto.
+  Não dá para arquivar com sessão não encerrada ou terminal aberto. Para
+  reencontrar, marque **Arquivados** na página Cards; a página do card tem
+  **Restaurar**, que o devolve à coluna em que estava. Restaurar um épico traz
+  as filhas arquivadas junto com ele; restaurar uma filha traz também o épico,
+  sem as irmãs.
+- **Excluir:** também pelo menu "⋯" ou pela página do card. Apaga de vez um
+  card criado por engano, só se ele não tem histórico de agente, filhas
+  (arquivadas ou não) nem terminal aberto. A chave excluída nunca é reutilizada.
+
+Arquivar e excluir valem só no seu Cockpit: um card já enviado ao servidor do
+time continua lá com o último estado enviado.
 
 ### Handoff
 

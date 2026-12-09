@@ -25,7 +25,8 @@ O produto falhou — mesmo "funcionando" — se:
 2. **Eu não encontrar tokens gastos por sessão e valor monetário.**
    Teste: para qualquer sessão, card, agente e provider, a UI mostra tokens (entrada/saída/cache) e custo em dinheiro.
 3. **O kanban não funcionar corretamente.**
-   Teste: a coluna de um card sempre reflete o estado real. Card "Em andamento" sem nenhuma sessão viva é bug.
+   Teste: a coluna de um card sempre reflete o estado real. Card "Em andamento" sem nenhuma sessão viva é bug, salvo o card manual (movido por uma
+   pessoa, sem sessão de agente aberta, com o selo "manual"). Card cujo processo do agente morreu não é manual.
 
 ## 3. Objetivos
 
@@ -124,6 +125,8 @@ Colunas (escolha do Claude): **Backlog → Em andamento → Pausado/Handoff → 
 - Movimentos automáticos pelos eventos de sessão: sessão inicia → Em andamento; sessão termina sem
   conclusão → Pausado/Handoff; agente declara pronto → Revisão; humano aprova → Concluído.
 - O humano pode mover manualmente; o sistema reconcilia (ex.: heartbeat ausente → sai de "Em andamento").
+  Em andamento não exige agente: sem sessão aberta o card é "manual". Enquanto a sessão de um processo
+  morto não é encerrada, o card não é manual.
 - Um card pode ter, no máximo, uma sessão "dona" ativa por vez (evitar dois agentes no mesmo card sem querer).
 
 ## 8. Custos e limites

@@ -57,3 +57,16 @@ describe('CardsList · tipo', () => {
     expect(screen.queryByText('Título NAC-3')).toBeNull()
   })
 })
+
+describe('CardsList · arquivados (NAC-168)', () => {
+  it('marcar Arquivados busca /api/cards?archived=1 e mostra só os arquivados', async () => {
+    mock({ ...routes, '/api/cards?archived=1': [card(9, 'NAC-9', 1)] })
+    wrap('/cards')
+    expect(await screen.findByText('Título NAC-1')).toBeInTheDocument()
+    expect(fetch).not.toHaveBeenCalledWith('/api/cards?archived=1', expect.anything())
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Arquivados' }))
+    expect(await screen.findByText('Título NAC-9')).toBeInTheDocument()
+    expect(screen.queryByText('Título NAC-1')).toBeNull()
+    expect(fetch).toHaveBeenCalledWith('/api/cards?archived=1', expect.anything())
+  })
+})

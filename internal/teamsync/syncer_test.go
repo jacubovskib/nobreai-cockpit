@@ -778,3 +778,49 @@ func TestSyncer_CamposChegamAoServidor(t *testing.T) {
 		t.Fatalf("servidor: %+v", got)
 	}
 }
+
+// Card em andamento sem sessão (manual) sobe como qualquer outro, sem "ao vivo".
+func TestPushManualCard(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Manual")
+	must(t, e.local.MoveCard(c.Key, domain.EmAndamento))
+	e.tick()
+	pending, failing, err := e.local.OutboxStats()
+	must(t, err)
+	if pending != 0 || failing != 0 {
+		t.Fatalf("fila = %d pendentes, %d com falha", pending, failing)
+	}
+	keys, err := e.local.TeamKeys()
+	must(t, err)
+	got := e.serverCard(keys[c.ID])
+	if got.Column != domain.EmAndamento || got.Live {
+		t.Fatalf("servidor = coluna %q, live %v", got.Column, got.Live)
+	}
+}
+
+func TestDeleteSyncedCardLeavesQueueClean(t *testing.T) {
+	e := newSyncEnv(t)
+	e.login()
+	c := e.card("Criado por engano")
+	e.tick()
+	_, err := e.local.AddTodo(domain.Todo{CardID: c.ID, Text: "p"})
+	must(t, err)
+	if p, _, err := e.local.OutboxStats(); err != nil || p != 1 {
+		t.Fatalf("fila antes = %d, %v", p, err)
+	}
+	must(t, e.local.DeleteCard(c.Key))
+	e.clock.Add(minGap + time.Second) // um item que sobrasse já estaria vencido
+	e.tick()
+	if p, f, err := e.local.OutboxStats(); err != nil || p != 0 || f != 0 {
+		t.Fatalf("fila = %d, %d, %v", p, f, err)
+	}
+	if st := e.sy.Status(); st.LastError != "" || st.Rejected != 0 {
+		t.Fatalf("status = %+v", st)
+	}
+	srvCards, err := e.st.ListCards(teamstore.CardFilter{})
+	must(t, err)
+	if len(srvCards) != 1 || srvCards[0].Title.Value != "Criado por engano" {
+		t.Fatalf("servidor = %+v", srvCards)
+	}
+}

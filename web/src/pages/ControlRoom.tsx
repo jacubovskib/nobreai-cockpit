@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useOverview, useProjects, useSettings } from '../api/queries'
 import { forCard, isLive, useTerminals, type TerminalInfo } from '../api/terminals'
 import { terminalOfSession } from './terminals/sessionMatch'
-import type { ActiveSession, DomainEvent, Project, Total } from '../api/types'
+import type { ActiveSession, DomainEvent, Project, TodayTotals, Total } from '../api/types'
 import { useProjectFilter, useWithProject } from '../app/project'
 import { ProjectTag } from '../ui/ProjectTag'
 import { agentInfo } from '../ui/agents'
@@ -127,6 +127,15 @@ function terminalFor(s: ActiveSession, terminals: TerminalInfo[] | undefined, se
   return forCard(live, s.card.key).find((t) => !sessionPids.has(t.pid))?.id
 }
 
+// inProgressSummary: dos cards em andamento, os parados sem sessão viva e os manuais.
+function inProgressSummary({ cards_in_progress, cards_without_live_session: dead, cards_manual: manual }: TodayTotals): string {
+  if (cards_in_progress === 0) return 'nenhum'
+  const parts = []
+  if (dead > 0) parts.push(`${dead} sem sessão viva`)
+  if (manual > 0) parts.push(`${manual} ${manual === 1 ? 'manual' : 'manuais'}`)
+  return parts.join(' · ') || 'todos com sessão viva'
+}
+
 export function ControlRoom() {
   const withP = useWithProject()
   const { companyId } = useProjectFilter()
@@ -182,7 +191,7 @@ export function ControlRoom() {
         <Metric
           label="Cards em andamento"
           value={today.cards_in_progress}
-          sub={today.cards_without_live_session > 0 ? `${today.cards_without_live_session} sem sessão viva` : 'todos com sessão viva'}
+          sub={inProgressSummary(today)}
           subColor={today.cards_without_live_session > 0 ? 'var(--warn)' : undefined}
           accent={today.cards_without_live_session > 0 ? 'var(--warn)' : undefined}
         />

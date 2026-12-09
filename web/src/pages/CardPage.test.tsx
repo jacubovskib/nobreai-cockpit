@@ -138,6 +138,13 @@ describe('CardPage', () => {
     expect(screen.queryByText(/ao vivo/i)).not.toBeInTheDocument()
   })
 
+  it('card manual mostra o selo e a pessoa no topo', async () => {
+    mock({ ...base, '/api/cards/NAC-42': { ...detail, column: 'em_andamento', sessions: [], live: null, manual: true, assignee: 'ana' } })
+    wrap(<CardPage />)
+    expect(await screen.findByText('Manual · Em andamento')).toBeInTheDocument()
+    expect(screen.getByText('manual · ana')).toBeInTheDocument()
+  })
+
   it('card inexistente mostra Card não encontrado', async () => {
     mock({ ...base })
     wrap(<CardPage />)
@@ -464,7 +471,7 @@ describe('CardPage · hierarquia', () => {
 
   it('página de épico mostra as filhas, o resumo de custo e Nova filha; sem prontidão', async () => {
     const kid = {
-      key: 'NAC-50', title: 'Filha um', type: 'bug', column: 'em_andamento', project_id: 1, agent: 'claude', live: false,
+      key: 'NAC-50', title: 'Filha um', type: 'bug', column: 'em_andamento', project_id: 1, agent: 'claude', live: false, manual: true,
       totals: tot({ cost_usd: 1.5 }),
     }
     const epic = {
@@ -479,6 +486,7 @@ describe('CardPage · hierarquia', () => {
     expect(within(row).getByText('Bug')).toBeInTheDocument()
     expect(within(row).getByText('portal-api')).toBeInTheDocument()
     expect(within(row).getByText('US$ 1,50')).toBeInTheDocument()
+    expect(within(row).getByText('Manual · Em andamento')).toBeInTheDocument()
     expect(screen.getByText(/custo do épico/)).toHaveTextContent(/custo do épico US\$\s1,00 · das filhas US\$\s1,50 · total US\$\s2,50/)
     expect(screen.getByRole('button', { name: 'Nova filha' })).toBeInTheDocument()
     expect(screen.queryByText('Prontidão')).toBeNull()
@@ -502,5 +510,86 @@ describe('CardPage · âncora (NAC-61)', () => {
     wrap(<CardPage />)
     await screen.findByRole('heading', { name: 'Onde parei' })
     expect(scroll).not.toHaveBeenCalled()
+  })
+})
+
+describe('CardPage · arquivar, restaurar e excluir (NAC-168)', () => {
+  const idle = { ...detail, live: null, archived_at: null, type: 'tarefa', child_cards: null, children: null }
+  const archived = { ...idle, archived_at: '2026-12-08T10:00:00Z' }
+  const writes = (fn: ReturnType<typeof mock>) => fn.mock.calls.filter(([, i]) => i?.method && i.method !== 'GET').map(([u, i]) => `${i?.method} ${u}`)
+  const wrapBoard = () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/cards/NAC-42']}>
+          <Routes><Route path="/cards/:key" element={<CardPage />} /><Route path="/board" element={<p>tela do board</p>} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('card não arquivado tem Arquivar e Excluir', async () => {
+    const fn = mock({ ...base, '/api/cards/NAC-42': idle, 'POST /api/cards/NAC-42/archive': { archived: ['NAC-42'] } })
+    wrap(<CardPage />)
+    expect(await screen.findByRole('button', { name: 'Excluir' })).toBeInTheDocument()
+    expect(screen.queryByText('Este card está arquivado')).toBeNull()
+    expect(screen.getByLabelText('Coluna do card')).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'nobre resume NAC-42' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Arquivar' }))
+    expect(writes(fn)).toEqual([])
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Arquivar NAC-42' })).getByRole('button', { name: 'Arquivar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(writes(fn)).toEqual(['POST /api/cards/NAC-42/archive'])
+  })
+
+  it('excluir volta para o Board', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+      const r = url === '/api/cards/NAC-42' ? idle : (base as Record<string, unknown>)[url]
+      return r === undefined ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(r), { status: 200 })
+    }))
+    wrapBoard()
+    fireEvent.click(await screen.findByRole('button', { name: 'Excluir' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir de vez' }))
+    expect(await screen.findByText('tela do board')).toBeInTheDocument()
+  })
+
+  it('arquivado mostra o aviso e Restaurar, sem continuar nem escrita', async () => {
+    const fn = mock({ ...base, '/api/cards/NAC-42': archived, 'POST /api/cards/NAC-42/restore': { restored: ['NAC-42'] } })
+    wrap(<CardPage />, '/cards/NAC-42#cont-t')
+    expect(await screen.findByText('Este card está arquivado')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Continuar com|painel de execução/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'nobre resume NAC-42' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Continuar com outro agente' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Aprovar e concluir' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Arquivar' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Excluir' })).toBeNull()
+    expect(screen.queryByText(/aguardando sua resposta/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Editar título' })).toBeDisabled()
+    expect(screen.getByLabelText('Coluna do card')).toBeDisabled()
+    expect(screen.getByLabelText('Pessoa responsável')).toBeDisabled()
+    expect(screen.getByLabelText('Prazo do card')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Editar objetivo' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Editar onde parei' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Salvar classificação' })).toBeDisabled()
+    expect(screen.getByLabelText('Bloqueado por')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Salvar bloqueio' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Adicionar item' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Responder' })).toBeDisabled()
+    // Abas e leitura seguem funcionando.
+    const files = screen.getByRole('tab', { name: /Arquivos/ })
+    expect(files).toBeEnabled()
+    fireEvent.click(files)
+    expect(screen.getByRole('button', { name: 'Ver arquivos tocados' })).toBeEnabled()
+    const restore = screen.getByRole('button', { name: 'Restaurar' })
+    expect(restore).toBeEnabled()
+    fireEvent.click(restore)
+    await waitFor(() => expect(writes(fn)).toEqual(['POST /api/cards/NAC-42/restore']))
+  })
+
+  it('épico arquivado não deixa criar filha', async () => {
+    mock({ ...base, '/api/cards/NAC-42': { ...archived, type: 'epico', child_cards: [], children: { total: 0, done: 0 } } })
+    wrap(<CardPage />)
+    expect(await screen.findByRole('button', { name: 'Nova filha' })).toBeDisabled()
   })
 })

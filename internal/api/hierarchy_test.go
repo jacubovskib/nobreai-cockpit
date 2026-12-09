@@ -235,7 +235,7 @@ func TestEpicManualMoveAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.wantErr(t, "PATCH", "/api/cards/"+epic.Key, map[string]any{"column": "concluido"},
-		http.StatusConflict, "a coluna do épico segue as filhas")
+		http.StatusConflict, "a coluna do épico segue as filhas: à mão, só dá para concluir com todas concluídas ou reabrir um épico concluído")
 	// Reenviar a coluna atual não é mudança.
 	if rec := a.do(t, "PATCH", "/api/cards/"+epic.Key, map[string]any{"column": "em_andamento", "title": "E2"}, 0); rec.Code != http.StatusOK {
 		t.Fatalf("mesma coluna = %d %s", rec.Code, rec.Body)
@@ -355,7 +355,7 @@ func TestBecomeEpicNoPartialWrite(t *testing.T) {
 	}
 	c := a.postCard(t, map[string]any{"title": "com branch", "project_id": p.ID, "branch": "feat/x"})
 	a.wantErr(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"type": "epico", "column": "em_andamento"},
-		http.StatusConflict, "a coluna do épico segue as filhas")
+		http.StatusConflict, "a coluna do épico segue as filhas: à mão, só dá para concluir com todas concluídas ou reabrir um épico concluído")
 	a.wantErr(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"type": "epico", "project_id": other.ID},
 		http.StatusBadRequest, "o card só pode ir para um projeto da mesma família")
 	got, err := a.st.GetCard(c.Key)
@@ -424,7 +424,7 @@ func TestOverviewIgnoresEpicWithoutLive(t *testing.T) {
 		t.Fatalf("GET = %d %s", rec.Code, rec.Body)
 	}
 	o := decode[overviewResp](t, rec)
-	if o.Today.CardsInProgress != 2 || o.Today.CardsWithoutLive != 0 {
+	if o.Today.CardsInProgress != 1 || o.Today.CardsWithoutLive != 0 {
 		t.Fatalf("today = %+v", o.Today)
 	}
 	for _, al := range o.Alerts {

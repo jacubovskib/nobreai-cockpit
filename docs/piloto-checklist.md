@@ -107,9 +107,9 @@ explicável (tokens ainda não lidos do transcript).
    há N min" no Board, na Sala de controle e na página do card. Espere a
    carência de 15 min: o card sai de **Em andamento** e vai para
    **Pausado**.
-5. Com o card sem sessão viva, tente arrastá-lo no **Board** para **Em andamento** (ou
-   `curl` com PATCH na API): deve ser recusado, porque Em andamento significa
-   "há uma sessão viva".
+5. Com o card já em **Pausado** (sem sessão aberta), arraste-o no **Board** para
+   **Em andamento**: o movimento é aceito e o card leva o selo **manual** (com o
+   nome da pessoa, se houver).
 
 ## Desfazer
 

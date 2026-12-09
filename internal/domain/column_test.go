@@ -23,3 +23,22 @@ func TestNextColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestIsManual(t *testing.T) {
+	tests := []struct {
+		name string
+		card Card
+		open bool
+		want bool
+	}{
+		{"tarefa em andamento sem sessão", Card{Type: TypeTarefa, Column: EmAndamento}, false, true},
+		{"com sessão aberta", Card{Type: TypeTarefa, Column: EmAndamento}, true, false},
+		{"épico em andamento", Card{Type: TypeEpico, Column: EmAndamento}, false, false},
+		{"tarefa pausada", Card{Type: TypeTarefa, Column: Pausado}, false, false},
+	}
+	for _, tt := range tests {
+		if got := IsManual(tt.card, tt.open); got != tt.want {
+			t.Errorf("%s: IsManual = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}

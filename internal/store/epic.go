@@ -8,17 +8,19 @@ import (
 )
 
 // recalcEpicTx recalcula a coluna do épico a partir das filhas
-// (domain.EpicColumn) e grava se mudou. Card que não é épico fica como está.
+// (domain.EpicColumn) e grava se mudou. Filhas arquivadas não contam. Card que
+// não é épico e épico arquivado ficam como estão.
 func recalcEpicTx(tx *sql.Tx, epicID int64) error {
 	var cur domain.Column
 	var typ domain.CardType
-	if err := tx.QueryRow(`SELECT col, type FROM cards WHERE id=?`, epicID).Scan(&cur, &typ); err != nil {
+	var archived bool
+	if err := tx.QueryRow(`SELECT col, type, archived_at IS NOT NULL FROM cards WHERE id=?`, epicID).Scan(&cur, &typ, &archived); err != nil {
 		return err
 	}
-	if typ != domain.TypeEpico {
+	if typ != domain.TypeEpico || archived {
 		return nil
 	}
-	rows, err := tx.Query(`SELECT col FROM cards WHERE parent_id=?`, epicID)
+	rows, err := tx.Query(`SELECT col FROM cards WHERE parent_id=? AND archived_at IS NULL`, epicID)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,11 @@ Como escrever:
 
 ### Novidades
 
+- **Board para trabalhar com ou sem agente.** Dá para levar um card a Em
+  andamento à mão (selo "manual"), criar já com o épico pelo "+ Criar" e pela
+  "Nova tarefa", editar título, objetivo, "Pronto quando" e épico no painel
+  lateral, arquivar e restaurar (filtro "Arquivados" em Cards) e excluir o card
+  criado por engano. (NAC-168)
 - **Troca de conta do Claude no limite.** Com mais de uma conta na empresa, o Cockpit avisa quando a principal chega no limite (padrão 90%, ajustável na Configuração; 0 desliga) e, ao fim do turno, reabre o card na conta reserva, com Cancelar troca. A grade de Terminais passa a mostrar o terminal novo no lugar do antigo; no terminal do sistema, o aviso traz Reabrir na plataforma. A escolha de terminal no Continuar fica lembrada no navegador. (NAC-162)
 - **Contas do Claude por projeto (versão mínima).** Você liga pastas de
   projeto a contas do Claude em `~/.config/nobreai-cockpit/contas.map`. O
@@ -56,6 +61,9 @@ Como escrever:
 
 ### Atenção ao atualizar
 
+- O Board deixa de recusar Em andamento sem sessão de agente, e o Overview
+  passa a não contar épicos em "Cards em andamento". O Cockpit local roda
+  sozinho a migração 036, do arquivamento de cards. (NAC-168)
 - O Cockpit local roda sozinho a migração 034, que guarda a lista ordenada
   de contas do Claude de cada empresa (a primeira é a principal). (NAC-162)
 - O Continuar não tem mais a opção "Padrão da plataforma" em "Abrir em": a

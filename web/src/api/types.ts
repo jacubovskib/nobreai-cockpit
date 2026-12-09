@@ -53,6 +53,8 @@ export interface Card {
   due_at?: string
   pm_summary?: string
   pm_summary_at?: string | null
+  // archived_at: quando o card foi arquivado; null no card ativo.
+  archived_at: string | null
   created_at: string
   updated_at: string
 }
@@ -275,6 +277,8 @@ export interface CardSummary extends Card {
   live: boolean
   // pid_dead_at: sem sessão viva, quando o processo da sessão dona sumiu (carência).
   pid_dead_at: string | null
+  // manual: em andamento por uma pessoa, sem sessão aberta ligada ao card.
+  manual: boolean
   last_activity_at: string | null
   totals: Total
   readiness: ReadinessResult
@@ -305,6 +309,7 @@ export interface CardDetail extends Card {
   readiness: ReadinessResult
   totals: Total
   live: Session | null
+  manual: boolean
   touched_files: TouchedFile[]
   parent_key: string
   parent_title: string
@@ -341,6 +346,7 @@ export interface TodayTotals {
   active_agents: number
   cards_in_progress: number
   cards_without_live_session: number
+  cards_manual: number
   cost_usd: number
   cost_unpriced: boolean
   credits: number

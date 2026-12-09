@@ -72,6 +72,9 @@ func (s *server) applyHierarchy(c *domain.Card, in hierarchyInput, isNew bool) (
 		if err != nil {
 			return http.StatusInternalServerError, "erro interno: " + err.Error()
 		}
+		if p.Type == domain.TypeEpico && p.ArchivedAt != nil {
+			return http.StatusBadRequest, "o épico " + p.Key + " está arquivado"
+		}
 		parent = &p
 	case in.ParentKey == nil && c.ParentID != nil:
 		p, err := s.st.GetCardByID(*c.ParentID)
@@ -147,8 +150,8 @@ type epicView struct {
 	TreeTotals             *store.Total
 }
 
-// hierarchyView carrega o pai do card e, se for épico, as filhas com o uso
-// delas (de byCard) somado.
+// hierarchyView carrega o pai do card e, se for épico, as filhas visíveis e o
+// uso (de byCard) somado de todas, inclusive as arquivadas.
 func (s *server) hierarchyView(c domain.Card, byCard map[string]store.Total) (epicView, error) {
 	var v epicView
 	if c.ParentID != nil {
@@ -168,11 +171,18 @@ func (s *server) hierarchyView(c domain.Card, byCard map[string]store.Total) (ep
 	}
 	v.Children = children
 	v.Progress = &EpicProgress{Total: len(children)}
-	var sum store.Total
 	for _, ch := range children {
 		if ch.Column == domain.Concluido {
 			v.Progress.Done++
 		}
+	}
+	// Arquivar não tira custo do épico.
+	all, err := s.st.ListAllChildren(c.ID)
+	if err != nil {
+		return v, err
+	}
+	var sum store.Total
+	for _, ch := range all {
 		sum = addTotals(sum, byCard[ch.Key])
 	}
 	tree := addTotals(byCard[c.Key], sum)

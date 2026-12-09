@@ -15,8 +15,7 @@ import (
 )
 
 const (
-	msgCardNotFound        = "card não encontrado"
-	msgInProgressNeedsLive = "Em andamento só com uma sessão viva — use Continuar com… ou nobre resume"
+	msgCardNotFound = "card não encontrado"
 )
 
 func (s *server) cardRoutes(mux *http.ServeMux) {
@@ -24,7 +23,10 @@ func (s *server) cardRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/cards", s.createCard)
 	mux.HandleFunc("GET /api/cards/{key}", s.getCard)
 	mux.HandleFunc("PATCH /api/cards/{key}", s.patchCard)
+	mux.HandleFunc("DELETE /api/cards/{key}", s.deleteCard)
 	mux.HandleFunc("POST /api/cards/{key}/attach", s.attachCard)
+	mux.HandleFunc("POST /api/cards/{key}/archive", s.archiveCard)
+	mux.HandleFunc("POST /api/cards/{key}/restore", s.restoreCard)
 	mux.HandleFunc("POST /api/cards/{key}/continue", s.continueCard)
 	mux.HandleFunc("POST /api/cards/{key}/continue/preview", s.continuePreview)
 	mux.HandleFunc("GET /api/cards/{key}/resume", s.cardResume)
@@ -91,6 +93,7 @@ func (s *server) listCards(w http.ResponseWriter, r *http.Request) {
 		f.ProjectID = id
 	}
 	f.Agent = r.URL.Query().Get("agent")
+	f.Archived = r.URL.Query().Get("archived") == "1"
 	cards, err := s.st.ListCards(f)
 	if err != nil {
 		writeStoreError(w, err, "")
@@ -226,6 +229,9 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, msgCardNotFound)
 		return
 	}
+	if refuseArchived(w, c) {
+		return
+	}
 	oldColumn, oldType, oldBranch := c.Column, c.Type, c.Branch
 	if in.Column != nil && !validColumn(*in.Column) {
 		writeError(w, http.StatusBadRequest, "coluna inválida")
@@ -322,19 +328,6 @@ func (s *server) patchCard(w http.ResponseWriter, r *http.Request) {
 			}
 			c.Column = to
 		} else {
-			// Em andamento é "uma sessão viva é dona do card": mover para lá à mão
-			// sem sessão viva deixaria o card preso, sem nada que o reconcilie.
-			if *in.Column == domain.EmAndamento {
-				live, err := s.st.HasLiveSession(c.ID)
-				if err != nil {
-					writeStoreError(w, err, "")
-					return
-				}
-				if !live {
-					writeError(w, http.StatusConflict, msgInProgressNeedsLive)
-					return
-				}
-			}
 			// Mudar de coluna derruba o motivo da pausa e, saindo de Pausado, a
 			// marca de handoff incompleto (ela só vale enquanto o card está
 			// pausado); entrar em Em andamento derruba o bloqueio, salvo se o
@@ -422,6 +415,10 @@ func (s *server) attachCard(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, busyMessage(key))
 			return
 		}
+		if errors.Is(err, store.ErrArchived) {
+			writeError(w, http.StatusConflict, resumeArchivedMessage(key))
+			return
+		}
 		writeStoreError(w, err, "sessão ou card não encontrado")
 		return
 	}
@@ -447,6 +444,9 @@ func (s *server) summarizeCard(w http.ResponseWriter, r *http.Request) {
 	c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 	if err != nil {
 		writeStoreError(w, err, msgCardNotFound)
+		return
+	}
+	if refuseArchived(w, c) {
 		return
 	}
 	var projectDir, projectName string

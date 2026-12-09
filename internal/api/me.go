@@ -144,7 +144,8 @@ func agentSessionID(v string) (string, bool) {
 func (s *server) withSessionCard(h sessionCardHandler) http.HandlerFunc {
 	return s.withSession(func(w http.ResponseWriter, r *http.Request, sess domain.Session) {
 		c, ok := s.sessionCard(w, sess)
-		if ok {
+		// Só rotas de escrita usam este wrapper.
+		if ok && !refuseArchived(w, c) {
 			h(w, r, sess, c)
 		}
 	})
@@ -607,6 +608,9 @@ func (s *server) meCardSet(w http.ResponseWriter, r *http.Request, sess domain.S
 			return
 		}
 	}
+	if refuseArchived(w, c) {
+		return
+	}
 	oldType, oldBranch := c.Type, c.Branch
 	if code, msg := s.applyHierarchy(&c, in.hierarchyInput, false); code != 0 {
 		writeError(w, code, msg)
@@ -670,6 +674,10 @@ func (s *server) meResume(w http.ResponseWriter, r *http.Request, sess domain.Se
 	if err := s.st.AttachSession(sess.ID, in.Key, in.Force); err != nil {
 		if errors.Is(err, store.ErrCardBusy) {
 			writeError(w, http.StatusConflict, busyMessage(in.Key))
+			return
+		}
+		if errors.Is(err, store.ErrArchived) {
+			writeError(w, http.StatusConflict, resumeArchivedMessage(in.Key))
 			return
 		}
 		writeStoreError(w, err, msgCardNotFound)

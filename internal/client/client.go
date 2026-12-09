@@ -99,6 +99,9 @@ func findAgentPID(root string, start int, names []string) int {
 type APIError struct {
 	Status  int
 	Message string
+	// Code identifica a recusa quando o cliente precisa distingui-la
+	// (ex.: domain.CodeCardArchived); vazio nas demais.
+	Code string
 }
 
 func (e *APIError) Error() string { return e.Message }
@@ -139,12 +142,13 @@ func (c *Client) Do(ctx context.Context, method, path string, in, out any) error
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		var e struct {
 			Error string `json:"error"`
+			Code  string `json:"code"`
 		}
 		msg := http.StatusText(resp.StatusCode)
 		if json.Unmarshal(data, &e) == nil && e.Error != "" {
 			msg = e.Error
 		}
-		return &APIError{Status: resp.StatusCode, Message: msg}
+		return &APIError{Status: resp.StatusCode, Message: msg, Code: e.Code}
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)

@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Board } from './Board'
 
@@ -13,7 +13,7 @@ function wrap(ui: React.ReactNode, at: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}>{ui}</MemoryRouter></QueryClientProvider>)
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 const ago = (h: number) => new Date(Date.now() - h * 3600000).toISOString()
 const card = (o: object) => ({
@@ -58,6 +58,36 @@ describe('Board por projeto', () => {
     expect(rev).toHaveTextContent('aguardando revisão há 3 dias')
     expect(rev).not.toHaveTextContent(/parado/)
     expect(screen.getByRole('article', { name: /NAC-1/ })).not.toHaveTextContent('sem sessão')
+  })
+  it('card manual mostra o selo com a pessoa, sem aviso de sessão', async () => {
+    mock({ ...routes, '/api/cards': [card({ column: 'em_andamento', manual: true, assignee: 'ana', last_activity_at: ago(1) })] })
+    wrap(<Board />, '/board')
+    const art = await screen.findByRole('article', { name: /NAC-1/ })
+    expect(within(art).getByText('manual · ana')).toBeInTheDocument()
+    expect(art).not.toHaveTextContent('sem sessão')
+    expect(within(art).queryByText('@ana')).toBeNull()
+  })
+  it('card manual sem pessoa mostra só "manual"', async () => {
+    mock({ ...routes, '/api/cards': [card({ column: 'em_andamento', manual: true })] })
+    wrap(<Board />, '/board')
+    const art = await screen.findByRole('article', { name: /NAC-1/ })
+    expect(within(art).getByText('manual')).toBeInTheDocument()
+    expect(art).not.toHaveTextContent('sem sessão')
+  })
+  it('processo morto não é manual', async () => {
+    mock({ ...routes, '/api/cards': [card({ column: 'em_andamento', manual: false, live: false, pid_dead_at: ago(1) })] })
+    wrap(<Board />, '/board')
+    const art = await screen.findByRole('article', { name: /NAC-1/ })
+    expect(art).toHaveTextContent('processo encerrado há 60 min')
+    expect(within(art).queryByText(/^manual/)).toBeNull()
+  })
+  it('o painel do card manual mostra o selo com a pessoa', async () => {
+    mock({ ...routes, '/api/cards': [card({ column: 'em_andamento', manual: true, assignee: 'ana' })] })
+    wrap(<Board />, '/board')
+    const art = await screen.findByRole('article', { name: /NAC-1/ })
+    fireEvent.click(art)
+    const drawer = screen.getByRole('complementary', { name: 'Detalhes do card NAC-1' })
+    expect(within(drawer).getByText('manual · ana')).toBeInTheDocument()
   })
   it('ignora ?projeto= da sidebar e filtra pelo listbox de Projeto no Board', async () => {
     mock(routes)
@@ -280,13 +310,13 @@ describe('Board enxuto (NAC-61)', () => {
     expect(where.style.webkitLineClamp ?? where.style.getPropertyValue('-webkit-line-clamp')).toBe('2')
   })
 
-  it('não há seletor "Mover para…" no card; o botão ⋯ abre as colunas e move', async () => {
+  it('não há seletor "Mover para…" no card; o botão ⋯ abre as ações e move', async () => {
     mock({ ...lean, '/api/cards/NAC-4': {} })
     wrap(<Board />, '/board')
     const art = await screen.findByRole('article', { name: /NAC-4/ })
     expect(screen.queryByRole('combobox', { name: /Mover NAC-/ })).toBeNull()
     expect(art).not.toHaveTextContent('Mover para')
-    const btn = within(art).getByRole('button', { name: 'Mover NAC-4' })
+    const btn = within(art).getByRole('button', { name: 'Ações de NAC-4' })
     expect(btn).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(btn)
     expect(btn).toHaveAttribute('aria-expanded', 'true')
@@ -301,7 +331,7 @@ describe('Board enxuto (NAC-61)', () => {
     mock(lean)
     wrap(<Board />, '/board')
     const art = await screen.findByRole('article', { name: /NAC-4/ })
-    const btn = within(art).getByRole('button', { name: 'Mover NAC-4' })
+    const btn = within(art).getByRole('button', { name: 'Ações de NAC-4' })
     fireEvent.click(btn)
     const opt = within(art).getByRole('button', { name: 'Backlog' })
     opt.focus()
@@ -459,7 +489,7 @@ describe('Board estilo Jira (drawer, raias e criação inline)', () => {
     const art = await screen.findByRole('article', { name: 'NAC-1 Ajustar drawer' })
     fireEvent.click(art)
     const drawer = await screen.findByRole('complementary', { name: 'Detalhes do card NAC-1' })
-    expect(await within(drawer).findByText('Abrir sem sair do board')).toBeInTheDocument()
+    await waitFor(() => expect(within(drawer).getByLabelText('Objetivo do card')).toHaveValue('Abrir sem sair do board'))
     expect(within(drawer).getByText('○ Testar Esc')).toBeInTheDocument()
     fireEvent.change(within(drawer).getByLabelText('Prioridade do card'), { target: { value: 'alta' } })
     await waitFor(() => expect(fn.mock.calls.some(([u, i]) => u === '/api/cards/NAC-1' && i?.method === 'PATCH' && i.body === JSON.stringify({ priority: 'alta' }))).toBe(true))
@@ -478,7 +508,7 @@ describe('Board estilo Jira (drawer, raias e criação inline)', () => {
     wrap(<Board />, '/board')
     await screen.findByText('Crítico')
     fireEvent.change(screen.getByLabelText('Agrupar por raia'), { target: { value: 'priority' } })
-    const laneBtn = await screen.findByRole('button', { name: /Mais alta/ })
+    const laneBtn = await screen.findByRole('button', { name: /^Mais alta/ })
     expect(laneBtn).toHaveAttribute('aria-expanded', 'true')
     fireEvent.click(laneBtn)
     expect(laneBtn).toHaveAttribute('aria-expanded', 'false')
@@ -524,5 +554,454 @@ describe('Board estilo Jira (drawer, raias e criação inline)', () => {
     fireEvent.click(screen.getByRole('option', { name: 'Atrasados' }))
     expect(screen.getByText('Card Breno atrasado')).toBeInTheDocument()
     expect(screen.queryByText('Card Ana sem prazo')).toBeNull()
+  })
+})
+
+describe('Board criar nas raias (NAC-168)', () => {
+  const data = [
+    card({ id: 1, key: 'NAC-1', title: 'Plataforma', type: 'epico', project_id: 2, priority: 'media' }),
+    card({ id: 2, key: 'NAC-2', title: 'Filha', project_id: 2, parent_key: 'NAC-1', parent_title: 'Plataforma', priority: 'media' }),
+    card({ id: 3, key: 'NAC-3', title: 'Solta', project_id: 1, priority: 'alta' }),
+  ]
+  function stub() {
+    const fn = vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      if (init?.method === 'POST') return new Response('{}', { status: 201 })
+      const r = url === '/api/projects' ? routes['/api/projects'] : url === '/api/cards' ? data : undefined
+      return r === undefined ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(r), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fn)
+    return fn
+  }
+  async function group(mode: string) {
+    await screen.findByText('Solta')
+    fireEvent.change(screen.getByLabelText('Agrupar por raia'), { target: { value: mode } })
+  }
+  async function create(fn: ReturnType<typeof stub>, button: string) {
+    fireEvent.click(screen.getByRole('button', { name: button }))
+    fireEvent.change(screen.getByLabelText('Título do novo card'), { target: { value: 'Algo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Criar' }))
+    const posts = () => fn.mock.calls.filter(([, i]) => i?.method === 'POST')
+    await waitFor(() => expect(posts()).toHaveLength(1))
+    return JSON.parse(posts()[0][1]!.body!)
+  }
+
+  it('filtrado por épico, o + Criar vem com ele escolhido', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board?epico=NAC-1')
+    await screen.findByText('Filha')
+    fireEvent.click(await screen.findByRole('button', { name: '+ Criar' }))
+    expect((screen.getByLabelText('Épico do novo card') as HTMLSelectElement).value).toBe('NAC-1')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(await create(fn, '+ Criar')).toMatchObject({ parent_key: 'NAC-1', project_id: 2 })
+  })
+
+  it('agrupado por épico: cada raia tem o seu, com o épico dela', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    await group('epic')
+    expect(screen.getByRole('button', { name: '+ Criar em Sem épico' })).toBeInTheDocument()
+    expect(await create(fn, '+ Criar em NAC-1 · Plataforma')).toMatchObject({ parent_key: 'NAC-1', project_id: 2 })
+  })
+
+  it('na raia Sem épico, o épico vem vazio', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    await group('epic')
+    expect(await create(fn, '+ Criar em Sem épico')).not.toHaveProperty('parent_key')
+  })
+
+  it('raia de prioridade envia priority', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    await group('priority')
+    expect(await create(fn, '+ Criar em Alta')).toMatchObject({ priority: 'alta' })
+  })
+
+  it('raia de projeto envia project_id', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    await group('project')
+    expect(await create(fn, '+ Criar em web')).toMatchObject({ project_id: 2 })
+  })
+})
+
+describe('Board menu ⋯ (NAC-168)', () => {
+  const epic = card({ id: 7, key: 'NAC-7', title: 'Plataforma', type: 'epico', children: { total: 3, done: 1 } })
+  const data = { '/api/projects': routes['/api/projects'], '/api/cards': [card({ id: 1, key: 'NAC-1', title: 'Solto' }), epic] }
+  function stub(refusal?: string) {
+    const fn = vi.fn(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'DELETE' && refusal) return new Response(JSON.stringify({ error: refusal }), { status: 409 })
+      if (init?.method !== 'GET') return new Response('{}', { status: 200 })
+      const r = (data as Record<string, unknown>)[url]
+      return r === undefined ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(r), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fn)
+    return fn
+  }
+  const posts = (fn: ReturnType<typeof stub>) => fn.mock.calls.filter(([, i]) => i?.method !== 'GET').map(([u, i]) => `${i?.method} ${u}`)
+  async function openMenu(key: string) {
+    const art = await screen.findByRole('article', { name: new RegExp(`${key} `) })
+    const btn = within(art).getByRole('button', { name: `Ações de ${key}` })
+    fireEvent.click(btn)
+    return { art, btn, menu: within(art).getByRole('group', { name: `Ações de ${key}` }) }
+  }
+
+  it('tem Editar, Mover para, Arquivar e Excluir', async () => {
+    stub()
+    wrap(<Board />, '/board')
+    const { menu } = await openMenu('NAC-1')
+    expect(within(menu).getByRole('button', { name: 'Editar' })).toBeInTheDocument()
+    expect(within(menu).getByText('Mover para')).toBeInTheDocument()
+    expect(within(menu).getByRole('button', { name: 'Arquivar' })).toBeInTheDocument()
+    expect(within(menu).getByRole('button', { name: 'Excluir' })).toBeInTheDocument()
+  })
+
+  it('Editar abre o painel do card', async () => {
+    stub()
+    wrap(<Board />, '/board')
+    const { menu } = await openMenu('NAC-1')
+    fireEvent.click(within(menu).getByRole('button', { name: 'Editar' }))
+    expect(screen.getByRole('complementary', { name: 'Detalhes do card NAC-1' })).toBeInTheDocument()
+  })
+
+  it('arquivar épico avisa das filhas e só chama o servidor após confirmar', async () => {
+    const fn = stub()
+    wrap(<Board />, '/board')
+    const { menu, btn } = await openMenu('NAC-7')
+    fireEvent.click(within(menu).getByRole('button', { name: 'Arquivar' }))
+    const dialog = screen.getByRole('dialog', { name: 'Arquivar NAC-7' })
+    expect(dialog).toHaveTextContent('As 3 filhas vão junto.')
+    expect(posts(fn)).toEqual([])
+    // Clicar no diálogo não abre o painel do card.
+    fireEvent.click(within(dialog).getByText('As 3 filhas vão junto.'))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Arquivar' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posts(fn)).toEqual(['POST /api/cards/NAC-7/archive'])
+    expect(btn).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('exclusão recusada mostra a mensagem e Arquivar em vez disso', async () => {
+    const msg = 'NAC-1 tem histórico de agente e não pode ser excluído. Arquive-o: o histórico e o custo ficam.'
+    stub(msg)
+    wrap(<Board />, '/board')
+    const { menu, btn } = await openMenu('NAC-1')
+    fireEvent.click(within(menu).getByRole('button', { name: 'Excluir' }))
+    const dialog = screen.getByRole('dialog', { name: 'Excluir NAC-1' })
+    expect(dialog).toHaveTextContent('NAC-1 · Solto')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Excluir de vez' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(msg)
+    expect(within(dialog).getByRole('button', { name: 'Arquivar em vez disso' })).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(btn).toHaveFocus()
+  })
+})
+
+describe('Board editar no painel (NAC-168)', () => {
+  type Row = ReturnType<typeof card> & Record<string, unknown>
+  function server() {
+    const db: Row[] = [
+      card({ id: 1, key: 'NAC-1', title: 'Solto', goal: 'meta', done_when: 'critério', assignee: 'ana' }) as Row,
+      card({ id: 2, key: 'NAC-2', title: 'Outro', goal: 'outra meta' }) as Row,
+      card({ id: 7, key: 'NAC-7', title: 'Plataforma', type: 'epico' }) as Row,
+      card({ id: 8, key: 'NAC-8', title: 'Antigo', type: 'epico', column: 'concluido' }) as Row,
+    ]
+    const sent: { url: string; body: Record<string, unknown>; open: boolean }[] = []
+    const state = { refusal: '', hold: null as Promise<void> | null }
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      const ok = (v: unknown) => new Response(JSON.stringify(v), { status: 200 })
+      const key = url.replace('/api/cards/', '')
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(init.body!) as Record<string, unknown>
+        sent.push({ url, body, open: !!document.querySelector('.board-drawer') })
+        if (state.hold) await state.hold
+        if (state.refusal) return new Response(JSON.stringify({ error: state.refusal }), { status: 409 })
+        Object.assign(db.find((c) => c.key === key)!, body)
+        return ok({})
+      }
+      if (url === '/api/projects') return ok(routes['/api/projects'])
+      if (url === '/api/cards') return ok(db)
+      const found = db.find((c) => c.key === key)
+      if (found) return ok({ ...found, content: { decisions: [], files: [], todos: [], questions: [], plan: null }, readiness: { met: 0, total: 5, ready: false, items: [] } })
+      return new Response('{}', { status: 404 })
+    }))
+    return { db, sent, state, bodies: () => sent.map((s) => s.body) }
+  }
+  function Where() {
+    return <output data-testid="where">{useLocation().pathname}</output>
+  }
+  function mount() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/board']}><Board /><Where /></MemoryRouter></QueryClientProvider>)
+    return qc
+  }
+  async function open(key = 'NAC-1') {
+    fireEvent.click(await screen.findByRole('article', { name: new RegExp(`${key} `) }))
+    return screen.getByRole('complementary', { name: `Detalhes do card ${key}` })
+  }
+  const drawerGone = () => expect(screen.queryByRole('complementary')).toBeNull()
+  const field = (d: HTMLElement, label: string) => within(d).getByLabelText(label)
+  const type = (d: HTMLElement, label: string, value: string) => fireEvent.change(field(d, label), { target: { value } })
+  // Dá tempo a um PATCH que não deveria sair.
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)))
+
+  it.each([
+    ['Título do card', 'Novo título', { title: 'Novo título' }],
+    ['Objetivo do card', 'Nova meta', { goal: 'Nova meta' }],
+    ['Pronto quando', 'Testes verdes', { done_when: 'Testes verdes' }],
+  ])('%s grava ao sair do campo', async (label, value, body) => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, label, value)
+    expect(s.sent).toEqual([])
+    fireEvent.blur(field(d, label))
+    await waitFor(() => expect(s.bodies()).toEqual([body]))
+    expect(s.sent[0].url).toBe('/api/cards/NAC-1')
+  })
+
+  it('Épico do card grava e "sem épico" envia parent_key vazio', async () => {
+    const s = server()
+    mount()
+    const d = await open()
+    const select = field(d, 'Épico do card')
+    expect(within(select).queryByRole('option', { name: /Antigo/ })).toBeNull()
+    fireEvent.change(select, { target: { value: 'NAC-7' } })
+    await waitFor(() => expect(s.bodies()).toEqual([{ parent_key: 'NAC-7' }]))
+    await waitFor(() => expect(select).toHaveValue('NAC-7'))
+    await waitFor(() => expect(select).toBeEnabled())
+    fireEvent.change(select, { target: { value: '' } })
+    await waitFor(() => expect(s.bodies()).toEqual([{ parent_key: 'NAC-7' }, { parent_key: '' }]))
+  })
+
+  it('o épico atual aparece no seletor mesmo concluído', async () => {
+    const s = server()
+    Object.assign(s.db[0], { parent_key: 'NAC-8', parent_title: 'Antigo' })
+    mount()
+    const d = await open()
+    expect(field(d, 'Épico do card')).toHaveValue('NAC-8')
+  })
+
+  it('num épico o seletor de épico não aparece', async () => {
+    server()
+    mount()
+    const d = await open('NAC-7')
+    expect(within(d).queryByLabelText('Épico do card')).toBeNull()
+  })
+
+  it('título vazio não grava e volta ao anterior', async () => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, 'Título do card', '   ')
+    fireEvent.blur(field(d, 'Título do card'))
+    expect(field(d, 'Título do card')).toHaveValue('Solto')
+    type(d, 'Título do card', '')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(drawerGone)
+    await settle()
+    expect(s.sent).toEqual([])
+  })
+
+  const exits: [string, (d: HTMLElement) => void][] = [
+    ['Esc', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['clique fora', () => fireEvent.mouseDown(document.querySelector('.board-drawer-backdrop')!)],
+    ['Fechar', (d) => fireEvent.click(within(d).getByRole('button', { name: 'Fechar' }))],
+  ]
+  it.each(exits)('%s grava o que foi digitado antes de fechar', async (_, leave) => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'digitado agora')
+    type(d, 'Pessoa responsável', 'bia')
+    leave(d)
+    await waitFor(drawerGone)
+    expect(s.bodies()).toEqual([{ goal: 'digitado agora' }, { assignee: 'bia' }])
+    expect(s.sent.every((p) => p.open)).toBe(true)
+  })
+
+  it('sair do campo e fechar em seguida envia uma vez só', async () => {
+    const s = server()
+    let release = () => {}
+    s.state.hold = new Promise<void>((r) => { release = r })
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'uma vez')
+    fireEvent.blur(field(d, 'Objetivo do card'))
+    fireEvent.click(within(d).getByRole('button', { name: 'Fechar' }))
+    expect(screen.getByRole('complementary')).toBeInTheDocument()
+    await act(async () => release())
+    await waitFor(drawerGone)
+    expect(s.bodies()).toEqual([{ goal: 'uma vez' }])
+  })
+
+  it.each(exits)('gravação recusada: %s mantém o painel, o texto e o motivo', async (_, leave) => {
+    const s = server()
+    s.state.refusal = 'recusado pelo servidor'
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'não pode sumir')
+    leave(d)
+    expect(await within(d).findByRole('alert')).toHaveTextContent('Objetivo não foi salvo: recusado pelo servidor')
+    expect(field(d, 'Objetivo do card')).toHaveValue('não pode sumir')
+    // Só um gesto explícito descarta, e sem tentar gravar de novo.
+    const before = s.sent.length
+    fireEvent.click(within(d).getByRole('button', { name: 'Fechar sem salvar' }))
+    drawerGone()
+    await settle()
+    expect(s.sent).toHaveLength(before)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each(['Abrir página ↗', 'Abrir card completo'])('o link "%s" grava antes de navegar', async (name) => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'antes de sair')
+    fireEvent.click(within(d).getByRole('link', { name }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cards/NAC-1'))
+    expect(s.bodies()).toEqual([{ goal: 'antes de sair' }])
+  })
+
+  it('link com gravação recusada não navega', async () => {
+    const s = server()
+    s.state.refusal = 'recusado pelo servidor'
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'fico aqui')
+    fireEvent.click(within(d).getByRole('link', { name: 'Abrir card completo' }))
+    expect(await within(d).findByRole('alert')).toHaveTextContent('recusado pelo servidor')
+    expect(screen.getByTestId('where')).toHaveTextContent('/board')
+    expect(field(d, 'Objetivo do card')).toHaveValue('fico aqui')
+  })
+
+  async function editOther() {
+    const art = screen.getByRole('article', { name: /NAC-2 / })
+    fireEvent.click(within(art).getByRole('button', { name: 'Ações de NAC-2' }))
+    fireEvent.click(within(art).getByRole('button', { name: 'Editar' }))
+    return screen.getByRole('complementary', { name: 'Detalhes do card NAC-2' })
+  }
+
+  it('trocar de card grava no card certo', async () => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'é do NAC-1')
+    const other = await editOther()
+    expect(field(other, 'Objetivo do card')).toHaveValue('outra meta')
+    await waitFor(() => expect(s.sent.map((p) => [p.url, p.body])).toEqual([['/api/cards/NAC-1', { goal: 'é do NAC-1' }]]))
+  })
+
+  it('card que some do board: recusa vira aviso no Board com o texto', async () => {
+    const s = server()
+    const qc = mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'texto para copiar')
+    s.state.refusal = 'NAC-1 está arquivado'
+    s.db.splice(0, 1)
+    await act(() => qc.invalidateQueries({ queryKey: ['cards'] }))
+    await waitFor(drawerGone)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('NAC-1: Objetivo não foi salvo: NAC-1 está arquivado')
+    expect(alert).toHaveTextContent('texto para copiar')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dispensar' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('fechar a aba com texto não gravado pede confirmação', async () => {
+    server()
+    mount()
+    const d = await open()
+    // returnValue próprio no evento: navegadores antigos pedem '' além do preventDefault.
+    const unload = () => {
+      const e = new Event('beforeunload', { cancelable: true })
+      Object.defineProperty(e, 'returnValue', { value: 'intocado', writable: true })
+      window.dispatchEvent(e)
+      return [e.defaultPrevented, e.returnValue as unknown]
+    }
+    expect(unload()).toEqual([false, 'intocado'])
+    type(d, 'Objetivo do card', 'ainda não gravado')
+    expect(unload()).toEqual([true, ''])
+  })
+
+  it('o eco de uma gravação anterior não apaga o texto mais novo, ainda a caminho', async () => {
+    const s = server()
+    const holds: (() => void)[] = []
+    const hold = () => { s.state.hold = new Promise<void>((r) => { holds.push(r) }) }
+    hold()
+    mount()
+    const d = await open()
+    await waitFor(() => expect(within(d).queryByText('Carregando detalhes…')).toBeNull())
+    type(d, 'Objetivo do card', 'X')
+    fireEvent.blur(field(d, 'Objetivo do card'))
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    type(d, 'Objetivo do card', 'XY')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    hold() // o segundo PATCH fica preso
+    s.db[0].done_when = 'chegou o eco'
+    await act(async () => holds[0]())
+    await waitFor(() => expect(field(d, 'Pronto quando')).toHaveValue('chegou o eco'))
+    expect(field(d, 'Objetivo do card')).toHaveValue('XY')
+    await act(async () => holds[1]())
+    await waitFor(drawerGone)
+    expect(s.bodies()).toEqual([{ goal: 'X' }, { goal: 'XY' }])
+  })
+
+  it('atualização do servidor não apaga o que está sendo digitado', async () => {
+    const s = server()
+    const qc = mount()
+    const d = await open()
+    await waitFor(() => expect(within(d).queryByText('Carregando detalhes…')).toBeNull())
+    type(d, 'Objetivo do card', 'estou digitando')
+    Object.assign(s.db[0], { goal: 'meta do agente', done_when: 'critério novo' })
+    await act(() => qc.invalidateQueries({ queryKey: ['card', 'NAC-1'] }))
+    await waitFor(() => expect(field(d, 'Pronto quando')).toHaveValue('critério novo'))
+    expect(field(d, 'Objetivo do card')).toHaveValue('estou digitando')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(drawerGone)
+    expect(s.bodies()).toEqual([{ goal: 'estou digitando' }])
+  })
+})
+
+describe('Board aviso de erro (NAC-168)', () => {
+  const msg = 'a coluna do épico segue as filhas'
+  function stub() {
+    const state = { refuse: true }
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'PATCH') {
+        return state.refuse ? new Response(JSON.stringify({ error: msg }), { status: 409 }) : new Response('{}', { status: 200 })
+      }
+      const r = (routes as Record<string, unknown>)[url]
+      return r === undefined ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(r), { status: 200 })
+    }))
+    return state
+  }
+  async function move() {
+    const art = await screen.findByRole('article', { name: /NAC-3 / })
+    fireEvent.click(within(art).getByRole('button', { name: 'Ações de NAC-3' }))
+    fireEvent.click(within(art).getByRole('button', { name: 'Concluído' }))
+  }
+
+  it('some sozinho depois de 8 s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    stub()
+    wrap(<Board />, '/board')
+    await move()
+    expect(await screen.findByRole('alert')).toHaveTextContent(msg)
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(1100))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('some no próximo movimento aceito', async () => {
+    const state = stub()
+    wrap(<Board />, '/board')
+    await move()
+    expect(await screen.findByRole('alert')).toHaveTextContent(msg)
+    state.refuse = false
+    await move()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 })

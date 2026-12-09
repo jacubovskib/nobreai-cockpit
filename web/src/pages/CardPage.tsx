@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Link, useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ApiError, patch } from '../api/client'
-import { useCard, useCompanies, useLimits, useProjects, useSettings } from '../api/queries'
+import { ApiError, patch, post } from '../api/client'
+import { useCard, useCompanies, useLimits, useProjects, useRefreshCards, useSettings } from '../api/queries'
 import { companyOfProject } from '../app/companyPolicy'
 import { agentInfo } from '../ui/agents'
 import { Credits, Money } from '../ui/Money'
@@ -10,7 +10,7 @@ import { ReadinessPips } from '../ui/ReadinessPips'
 import { StatusBadge } from '../ui/StatusBadge'
 import { formatTokens } from '../ui/Tokens'
 import { WorktreeTag } from '../ui/WorktreeTag'
-import { COLUMNS, cardMarks, minutesSince, plural } from './boardModel'
+import { COLUMNS, cardMarks, manualLabel, minutesSince, plural } from './boardModel'
 import { AccountSwitchBanner } from './terminals/AccountSwitchBanner'
 import { BlockedBy } from './card/BlockedBy'
 import { CardTerminal } from './card/CardTerminal'
@@ -23,6 +23,7 @@ import { Hierarchy } from './card/Hierarchy'
 import { LimitPanel } from './card/LimitPanel'
 import { Plan } from './card/Plan'
 import { Questions } from './card/Questions'
+import { ArchiveDialog, DeleteDialog } from './card/RemoveDialogs'
 import { ReadinessPanel } from './card/ReadinessPanel'
 import { ResumePreview } from './card/ResumePreview'
 import { Sessions } from './card/Sessions'
@@ -72,6 +73,12 @@ function CopyCliButton({ cardKey }: { cardKey: string }) {
   )
 }
 
+// Card arquivado não aceita escrita: o fieldset desabilita de uma vez os
+// controles de dentro. Fica sempre montado, para arquivar não zerar rascunhos.
+function Lock({ locked, children }: { locked: boolean; children: React.ReactNode }) {
+  return <fieldset disabled={locked} style={{ display: 'contents' }}>{children}</fieldset>
+}
+
 export function CardPage() {
   const withP = useWithProject()
   const { key = '' } = useParams()
@@ -90,6 +97,9 @@ export function CardPage() {
   const [editingTitle, setEditingTitle] = useState(false)
   const [titleDraft, setTitleDraft] = useState('')
   const [assigneeDraft, setAssigneeDraft] = useState('')
+  const [removal, setRemoval] = useState<'archive' | 'delete' | null>(null)
+  const navigate = useNavigate()
+  const refreshCards = useRefreshCards()
 
   const invalidateCard = () => Promise.all([
     qc.invalidateQueries({ queryKey: ['card', key] }),
@@ -110,6 +120,11 @@ export function CardPage() {
       setEditingTitle(false)
       invalidateCard()
     },
+  })
+
+  const restore = useMutation({
+    mutationFn: () => post(`/api/cards/${key}/restore`),
+    onSuccess: refreshCards,
   })
 
   // Âncora na URL (ex.: #cont-t, vinda de "Continuar" no board): abre o painel de execução e rola até ele.
@@ -140,6 +155,7 @@ export function CardPage() {
   if (card.error || !card.data) return <ErrorLine error={card.error ?? new Error('Não foi possível carregar o card.')} />
 
   const c = card.data
+  const archived = !!c.archived_at
   const currency = settings.data?.currency
   const rate = settings.data?.brl_rate
   const project = projects.data?.find((p) => p.id === c.project_id)
@@ -186,51 +202,67 @@ export function CardPage() {
             <span className="mono" style={muted}>{c.team_key ?? c.key}</span>
             {c.team_key && <span style={{ ...muted, opacity: 0.7 }}>· {c.key}</span>}
             {c.team_key && <span className="badge">do time</span>}
-            <StatusBadge column={c.column} live={!!c.live} />
+            <StatusBadge column={c.column} live={!!c.live} manual={c.manual} />
+            {c.manual && c.assignee && <span style={muted}>{manualLabel(c.assignee)}</span>}
             {cardMarks(c, c.readiness.ready).map((m) => <span key={m} className="badge">{m}</span>)}
             {c.branch_merged_at && c.column !== 'concluido' && <span className="badge">branch integrada</span>}
             {c.live && <span style={muted}>{agentInfo(c.live.agent).name} ao vivo</span>}
             {stale && <span style={{ color: 'var(--warn)' }}>{agentInfo(stale.agent).name} · processo encerrado há {minutesSince(stale.pid_dead_at)} min</span>}
           </div>
-          {c.column === 'revisao' && (
-            <button type="button" style={btnPrimary} disabled={approve.isPending} onClick={() => approve.mutate()}>
-              Aprovar e concluir
-            </button>
+          {!archived && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {c.column === 'revisao' && (
+                <button type="button" style={btnPrimary} disabled={approve.isPending} onClick={() => approve.mutate()}>
+                  Aprovar e concluir
+                </button>
+              )}
+              <button type="button" style={btn} onClick={() => setRemoval('archive')}>Arquivar</button>
+              <button type="button" style={{ ...btn, color: 'var(--err)' }} onClick={() => setRemoval('delete')}>Excluir</button>
+            </div>
           )}
         </div>
 
-        {editingTitle ? (
-          <form
-            onSubmit={(e) => { e.preventDefault(); saveTitle() }}
-            style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
-          >
-            <input
-              aria-label="Editar título do card"
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Escape') { setEditingTitle(false); setTitleDraft(c.title) } }}
-              autoFocus
-              style={{ ...input, flex: '1 1 320px', fontSize: 20, fontWeight: 600, minHeight: 42 }}
-            />
-            <button type="submit" style={btnPrimary} disabled={updateField.isPending}>Salvar</button>
-            <button type="button" style={btn} onClick={() => { setEditingTitle(false); setTitleDraft(c.title) }}>Cancelar</button>
-          </form>
-        ) : (
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
-            <h1 style={{ fontSize: 25, fontWeight: 600, letterSpacing: '-0.02em' }}>{c.title}</h1>
-            <button
-              type="button"
-              aria-label="Editar título"
-              onClick={() => setEditingTitle(true)}
-              style={{ background: 'none', border: 0, color: 'var(--text-2)', font: 'inherit', fontSize: 12, cursor: 'pointer', padding: '2px 6px' }}
-            >
-              Editar
-            </button>
+        {archived && (
+          <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, padding: '10px 14px', borderRadius: 10, background: '#1E1A12', border: '1px solid #4A3B17' }}>
+            <strong style={{ color: 'var(--warn)' }}>Este card está arquivado</strong>
+            <button type="button" style={btnPrimary} disabled={restore.isPending} onClick={() => restore.mutate()}>Restaurar</button>
           </div>
         )}
 
-        <ErrorLine error={approve.error ?? move.error ?? updateField.error} />
-        <AccountSwitchBanner cardKey={c.key} />
+        <Lock locked={archived}>
+          {editingTitle ? (
+            <form
+              onSubmit={(e) => { e.preventDefault(); saveTitle() }}
+              style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}
+            >
+              <input
+                aria-label="Editar título do card"
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') { setEditingTitle(false); setTitleDraft(c.title) } }}
+                autoFocus
+                style={{ ...input, flex: '1 1 320px', fontSize: 20, fontWeight: 600, minHeight: 42 }}
+              />
+              <button type="submit" style={btnPrimary} disabled={updateField.isPending}>Salvar</button>
+              <button type="button" style={btn} onClick={() => { setEditingTitle(false); setTitleDraft(c.title) }}>Cancelar</button>
+            </form>
+          ) : (
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+              <h1 style={{ fontSize: 25, fontWeight: 600, letterSpacing: '-0.02em' }}>{c.title}</h1>
+              <button
+                type="button"
+                aria-label="Editar título"
+                onClick={() => setEditingTitle(true)}
+                style={{ background: 'none', border: 0, color: 'var(--text-2)', font: 'inherit', fontSize: 12, cursor: 'pointer', padding: '2px 6px' }}
+              >
+                Editar
+              </button>
+            </div>
+          )}
+        </Lock>
+
+        <ErrorLine error={approve.error ?? move.error ?? updateField.error ?? restore.error} />
+        {!archived && <AccountSwitchBanner cardKey={c.key} />}
       </header>
 
       {/* Barra de ações rápidas do agente (sob demanda) */}
@@ -241,15 +273,17 @@ export function CardPage() {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            style={launcherOpen ? btn : btnPrimary}
-            aria-expanded={launcherOpen}
-            onClick={() => setLauncherOpen((v) => !v)}
-          >
-            {launcherOpen ? 'Fechar painel de execução' : `▶ Continuar com ${lastAgent ? agentInfo(lastAgent).name : 'agente'}`}
-          </button>
-          <CopyCliButton cardKey={c.key} />
+          {!archived && (
+            <button
+              type="button"
+              style={launcherOpen ? btn : btnPrimary}
+              aria-expanded={launcherOpen}
+              onClick={() => setLauncherOpen((v) => !v)}
+            >
+              {launcherOpen ? 'Fechar painel de execução' : `▶ Continuar com ${lastAgent ? agentInfo(lastAgent).name : 'agente'}`}
+            </button>
+          )}
+          {!archived && <CopyCliButton cardKey={c.key} />}
           <button
             type="button"
             style={{ ...btn, minHeight: 32, padding: '0 10px', fontSize: 12 }}
@@ -278,7 +312,7 @@ export function CardPage() {
         )}
       </div>
 
-      {launcherOpen && (
+      {launcherOpen && !archived && (
         <ContinuePanel cardKey={c.key} enabled onTerminal={setFocusTerminal} lastAgent={lastAgent} company={companyOfProject(project, companies.data ?? [])} />
       )}
       {readinessOpen && c.type !== 'epico' && (
@@ -289,7 +323,7 @@ export function CardPage() {
       )}
       {preview && <ResumePreview cardKey={c.key} />}
 
-      {openQuestions.length > 0 && (
+      {openQuestions.length > 0 && !archived && (
         <div
           role="status"
           style={{
@@ -314,10 +348,14 @@ export function CardPage() {
       {/* Grid Linear/Jira Clean: Conteúdo principal (70%) + Detalhes (30%) */}
       <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div style={{ flex: '2 1 560px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <TeamSummaryPanel card={c} />
-          {c.type === 'epico' && <EpicChildren card={c} />}
+          <Lock locked={archived}>
+            <TeamSummaryPanel card={c} />
+            {c.type === 'epico' && <EpicChildren card={c} />}
+          </Lock>
           <CardTerminal cardKey={c.key} focusId={focusTerminal} />
-          <WhereStopped card={c} />
+          <Lock locked={archived}>
+            <WhereStopped card={c} />
+          </Lock>
 
           <div role="tablist" aria-label="Abas do card" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>
             {([
@@ -350,17 +388,19 @@ export function CardPage() {
           </div>
 
           {subTab === 'resumo' && (
-            <>
+            <Lock locked={archived}>
               <Goal card={c} />
               <Plan card={c} />
               <Todos card={c} />
               <Questions card={c} />
-            </>
+            </Lock>
           )}
           {subTab === 'decisoes' && <Decisions card={c} />}
           {subTab === 'sessoes' && (
             <>
-              <CardContext card={c} />
+              <Lock locked={archived}>
+                <CardContext card={c} />
+              </Lock>
               <Sessions card={c} currency={currency} rate={rate} />
             </>
           )}
@@ -368,110 +408,115 @@ export function CardPage() {
         </div>
 
         {/* Lateral direita: Formulário de Detalhes estilo Jira */}
-        <aside aria-label="Detalhes do card" style={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <section aria-labelledby="detalhes-card-t" style={{ ...panel, gap: 16, padding: 16 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <h2 id="detalhes-card-t" style={h2}>Detalhes</h2>
-              <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-2)' }}>{c.key}</span>
-            </div>
-
-            {/* Bloco 1: Status, Pessoa & Prazo */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h3 style={sectionHeading}>Status e atribuição</h3>
-              <label style={fieldLabel}>
-                Coluna
-                <select
-                  aria-label="Coluna do card"
-                  value={c.column}
-                  disabled={updateField.isPending}
-                  onChange={(e) => updateField.mutate({ column: e.target.value })}
-                  style={fieldControl}
-                >
-                  {COLUMNS.map((col) => <option key={col.id} value={col.id}>{col.label}</option>)}
-                </select>
-              </label>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-                <label style={fieldLabel}>
-                  Pessoa
-                  <input
-                    aria-label="Pessoa responsável"
-                    value={assigneeDraft}
-                    disabled={updateField.isPending}
-                    onChange={(e) => setAssigneeDraft(e.target.value)}
-                    onBlur={saveAssignee}
-                    onKeyDown={(e) => { if (e.key === 'Enter') saveAssignee() }}
-                    placeholder="Sem responsável"
-                    style={fieldControl}
-                  />
-                </label>
-                <label style={fieldLabel}>
-                  Prazo
-                  <input
-                    aria-label="Prazo do card"
-                    type="date"
-                    value={c.due_at ?? ''}
-                    disabled={updateField.isPending}
-                    onChange={(e) => updateField.mutate({ due_at: e.target.value })}
-                    style={fieldControl}
-                  />
-                </label>
+        <Lock locked={archived}>
+          <aside aria-label="Detalhes do card" style={{ flex: '1 1 320px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <section aria-labelledby="detalhes-card-t" style={{ ...panel, gap: 16, padding: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <h2 id="detalhes-card-t" style={h2}>Detalhes</h2>
+                <span className="mono" style={{ fontSize: 11.5, color: 'var(--text-2)' }}>{c.key}</span>
               </div>
-            </div>
 
-            {/* Bloco 2: Classificação & Dependências */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
-              <h3 style={sectionHeading}>Classificação</h3>
-              <Hierarchy key={`${c.key}:${c.type}:${c.parent_key}:${c.priority}:${(c.labels ?? []).join(',')}:${c.points}`} card={c} />
-              <div style={{ paddingTop: 8, borderTop: '1px solid #1E222C' }}>
-                <BlockedBy key={`${c.key}:${c.blocked_by}`} card={c} />
-              </div>
-            </div>
-
-            {/* Bloco 3: Repositório, Branch & Métricas */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 12, borderTop: '1px solid var(--border)', fontSize: 12.5 }}>
-              <h3 style={sectionHeading}>Contexto técnico</h3>
-              {project && family.length > 1 ? (
+              {/* Bloco 1: Status, Pessoa & Prazo */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <h3 style={sectionHeading}>Status e atribuição</h3>
                 <label style={fieldLabel}>
-                  Projeto
-                  <select style={fieldControl} value={project.id} disabled={move.isPending} onChange={(e) => move.mutate(Number(e.target.value))}>
-                    {family.map((id) => {
-                      const p = projects.data?.find((x) => x.id === id)
-                      return p && (!isGroup(p) || p.path !== '') && <option key={id} value={id}>{displayName(p, projects.data ?? [])}</option>
-                    })}
+                  Coluna
+                  <select
+                    aria-label="Coluna do card"
+                    value={c.column}
+                    disabled={updateField.isPending}
+                    onChange={(e) => updateField.mutate({ column: e.target.value })}
+                    style={fieldControl}
+                  >
+                    {COLUMNS.map((col) => <option key={col.id} value={col.id}>{col.label}</option>)}
                   </select>
                 </label>
-              ) : project && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={muted}>Repositório</span>
-                  <span className="mono" style={{ color: 'var(--text)' }}>{project.name}</span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+                  <label style={fieldLabel}>
+                    Pessoa
+                    <input
+                      aria-label="Pessoa responsável"
+                      value={assigneeDraft}
+                      disabled={updateField.isPending}
+                      onChange={(e) => setAssigneeDraft(e.target.value)}
+                      onBlur={saveAssignee}
+                      onKeyDown={(e) => { if (e.key === 'Enter') saveAssignee() }}
+                      placeholder="Sem responsável"
+                      style={fieldControl}
+                    />
+                  </label>
+                  <label style={fieldLabel}>
+                    Prazo
+                    <input
+                      aria-label="Prazo do card"
+                      type="date"
+                      value={c.due_at ?? ''}
+                      disabled={updateField.isPending}
+                      onChange={(e) => updateField.mutate({ due_at: e.target.value })}
+                      style={fieldControl}
+                    />
+                  </label>
                 </div>
-              )}
-              {c.branch && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={muted}>Branch</span>
-                  <span className="mono" style={{ color: 'var(--text)', overflowWrap: 'anywhere', textAlign: 'right' }}>{c.branch}</span>
-                </div>
-              )}
-              {where && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <span style={muted}>Worktree</span>
-                  <WorktreeTag path={where.worktree} linked={where.worktree_linked} />
-                </div>
-              )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid #1E222C' }}>
-                <span style={muted}>{plural(c.sessions.length, 'sessão', 'sessões')} · {plural(agents, 'agente', 'agentes')}</span>
-                <span className="mono" style={muted}>{formatTokens(tokens)} tokens</span>
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                <span style={muted}>Total do card</span>
-                <strong style={{ color: 'var(--text)' }}>
-                  <Money usd={t.cost_usd} unpriced={t.unpriced} currency={currency} rate={rate} /><Credits credits={t.credits} />
-                </strong>
+
+              {/* Bloco 2: Classificação & Dependências */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+                <h3 style={sectionHeading}>Classificação</h3>
+                <Hierarchy key={`${c.key}:${c.type}:${c.parent_key}:${c.priority}:${(c.labels ?? []).join(',')}:${c.points}`} card={c} />
+                <div style={{ paddingTop: 8, borderTop: '1px solid #1E222C' }}>
+                  <BlockedBy key={`${c.key}:${c.blocked_by}`} card={c} />
+                </div>
               </div>
-            </div>
-          </section>
-        </aside>
+
+              {/* Bloco 3: Repositório, Branch & Métricas */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 12, borderTop: '1px solid var(--border)', fontSize: 12.5 }}>
+                <h3 style={sectionHeading}>Contexto técnico</h3>
+                {project && family.length > 1 ? (
+                  <label style={fieldLabel}>
+                    Projeto
+                    <select style={fieldControl} value={project.id} disabled={move.isPending} onChange={(e) => move.mutate(Number(e.target.value))}>
+                      {family.map((id) => {
+                        const p = projects.data?.find((x) => x.id === id)
+                        return p && (!isGroup(p) || p.path !== '') && <option key={id} value={id}>{displayName(p, projects.data ?? [])}</option>
+                      })}
+                    </select>
+                  </label>
+                ) : project && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={muted}>Repositório</span>
+                    <span className="mono" style={{ color: 'var(--text)' }}>{project.name}</span>
+                  </div>
+                )}
+                {c.branch && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                    <span style={muted}>Branch</span>
+                    <span className="mono" style={{ color: 'var(--text)', overflowWrap: 'anywhere', textAlign: 'right' }}>{c.branch}</span>
+                  </div>
+                )}
+                {where && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span style={muted}>Worktree</span>
+                    <WorktreeTag path={where.worktree} linked={where.worktree_linked} />
+                  </div>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, paddingTop: 6, borderTop: '1px solid #1E222C' }}>
+                  <span style={muted}>{plural(c.sessions.length, 'sessão', 'sessões')} · {plural(agents, 'agente', 'agentes')}</span>
+                  <span className="mono" style={muted}>{formatTokens(tokens)} tokens</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                  <span style={muted}>Total do card</span>
+                  <strong style={{ color: 'var(--text)' }}>
+                    <Money usd={t.cost_usd} unpriced={t.unpriced} currency={currency} rate={rate} /><Credits credits={t.credits} />
+                  </strong>
+                </div>
+              </div>
+            </section>
+          </aside>
+        </Lock>
       </div>
+
+      {removal === 'archive' && <ArchiveDialog card={c} onClose={() => setRemoval(null)} onDone={() => setRemoval(null)} />}
+      {removal === 'delete' && <DeleteDialog card={c} onClose={() => setRemoval(null)} onDone={() => navigate(withP('/board'))} />}
     </div>
   )
 }

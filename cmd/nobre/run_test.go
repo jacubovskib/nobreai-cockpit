@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -205,6 +206,56 @@ func TestRunFallsBackOnCreateError(t *testing.T) {
 	if h.execPath == "" || strings.Contains(h.err.String(), "fora do ar") ||
 		!strings.Contains(h.err.String(), "Não consegui abrir na plataforma (limite de terminais atingido): rodando sem ela") {
 		t.Fatalf("exec=%q stderr=%q", h.execPath, h.err.String())
+	}
+}
+
+const archivedRefusalMsg = "NAC-42 está arquivado. Restaure-o na página do card antes de retomar."
+
+func refuseArchivedCard(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusConflict)
+	w.Write([]byte(`{"error":"` + archivedRefusalMsg + `","code":"card_arquivado"}`))
+}
+
+func TestRunStopsOnArchivedCard(t *testing.T) {
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) { refuseArchivedCard(w) })
+	h := newHarness(t, addr, strings.NewReader(""), true, map[string]string{"NOBRE_RESUME": "NAC-42"})
+	code := h.c.run([]string{"run", "claude"})
+	if code == 0 || h.execPath != "" {
+		t.Fatalf("code=%d exec=%q", code, h.execPath)
+	}
+	if got := h.err.String(); got != archivedRefusalMsg+"\n" {
+		t.Fatalf("stderr = %q", got)
+	}
+}
+
+func TestRunStopsReconnectingToArchivedCard(t *testing.T) {
+	var posts atomic.Int32
+	addr := fake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" && r.URL.Path == "/api/terminals" {
+			if posts.Add(1) > 1 {
+				refuseArchivedCard(w)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(`{"id":"t-1"}`))
+			return
+		}
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"exit","code":143,"reason":"daemon","card_key":"NAC-42"}`))
+	})
+	h := newHarness(t, addr, strings.NewReader(""), true, nil)
+	h.c.rd.reconnectWait = 2 * time.Second
+	h.c.rd.reconnectPoll = 15 * time.Millisecond
+	code := h.c.run([]string{"run", "claude"})
+	if code != 1 || h.execPath != "" || posts.Load() != 2 {
+		t.Fatalf("code=%d exec=%q posts=%d", code, h.execPath, posts.Load())
+	}
+	if got := h.err.String(); !strings.Contains(got, archivedRefusalMsg) || strings.Contains(got, msgDaemonEnded) {
+		t.Fatalf("stderr = %q", got)
 	}
 }
 

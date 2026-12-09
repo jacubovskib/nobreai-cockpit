@@ -86,6 +86,16 @@ func (s *Store) AnswerQuestion(id int64, answer string, at time.Time) error {
 	return requireAffected(res)
 }
 
+// TodoCard devolve o card da pendência (ErrNotFound se ela não existe).
+func (s *Store) TodoCard(id int64) (domain.Card, error) {
+	return s.cardWhere(`id = (SELECT card_id FROM todos WHERE id = ?)`, id)
+}
+
+// QuestionCard devolve o card da pergunta (ErrNotFound se ela não existe).
+func (s *Store) QuestionCard(id int64) (domain.Card, error) {
+	return s.cardWhere(`id = (SELECT card_id FROM questions WHERE id = ?)`, id)
+}
+
 // CardContent devolve decisões, arquivos essenciais, pendências e perguntas do card, em ordem de criação.
 func (s *Store) CardContent(cardID int64) (domain.Content, error) {
 	var ct domain.Content

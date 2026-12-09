@@ -21,6 +21,13 @@ export function isGroup(p: Project): boolean {
   return p.kind === 'group'
 }
 
+// projectOrChild: o próprio projeto, se estiver entre as escolhas; senão o primeiro
+// sub-projeto dele (um grupo sem pasta não recebe tarefa).
+export function projectOrChild(choices: Project[], id: number | null | undefined): number | undefined {
+  if (id == null) return undefined
+  return (choices.find((p) => p.id === id) ?? choices.find((p) => p.parent_id === id))?.id
+}
+
 // familyIds: o projeto e, se for pai, os filhos. Um filho é só ele mesmo.
 export function familyIds(projects: Project[], id: number): number[] {
   return [id, ...projects.filter((p) => p.parent_id === id).map((p) => p.id)]

@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
 // Conteúdo do card (decisões, arquivos essenciais, pendências, perguntas).
@@ -20,12 +22,16 @@ func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-// withCardKey resolve {key} e chama h com o card.
+// withCardKey resolve {key} e chama h com o card (só rotas de inclusão: card
+// arquivado é recusado).
 func (s *server) withCardKey(h func(http.ResponseWriter, *http.Request, domain.Card, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		c, err := s.st.GetCard(s.localKey(r.PathValue("key")))
 		if err != nil {
 			writeStoreError(w, err, msgCardNotFound)
+			return
+		}
+		if refuseArchived(w, c) {
 			return
 		}
 		h(w, r, c, "")
@@ -130,6 +136,14 @@ func (s *server) patchTodo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "campo done obrigatório")
 		return
 	}
+	if c, err := s.st.TodoCard(id); err == nil {
+		if refuseArchived(w, c) {
+			return
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		writeStoreError(w, err, "")
+		return
+	}
 	if err := s.st.SetTodoDone(id, *in.Done); err != nil {
 		writeStoreError(w, err, "pendência não encontrada")
 		return
@@ -147,6 +161,14 @@ func (s *server) patchQuestion(w http.ResponseWriter, r *http.Request) {
 		Answer string `json:"answer"`
 	}
 	if !readJSON(w, r, &in) {
+		return
+	}
+	if c, err := s.st.QuestionCard(id); err == nil {
+		if refuseArchived(w, c) {
+			return
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		writeStoreError(w, err, "")
 		return
 	}
 	if err := s.st.AnswerQuestion(id, in.Answer, s.now()); err != nil {

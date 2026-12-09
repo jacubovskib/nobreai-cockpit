@@ -239,6 +239,12 @@ func (r *continueReply) result() (terminalID string, code int, msg string) {
 // árvore suja e vaga no gerenciador de terminais). Em erro já respondeu e devolve false.
 func (s *server) prepareContinue(w http.ResponseWriter, key string, in continueInput, checkLive bool) (continuePlan, bool) {
 	var none continuePlan
+	// Antes do resto: a recusa que importa é a do arquivamento, não a do
+	// terminal ou do CLI.
+	if c, err := s.st.GetCard(key); err == nil && c.ArchivedAt != nil {
+		writeError(w, http.StatusConflict, resumeArchivedMessage(c.Key))
+		return none, false
+	}
 	if in.Agent == "" {
 		if all := s.deps.Agents.All(); len(all) > 0 {
 			in.Agent = all[0].Name()

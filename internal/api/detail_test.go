@@ -98,37 +98,77 @@ func TestCardWithDeadProcessIsNotLive(t *testing.T) {
 	}
 }
 
-// Em andamento só com sessão viva: sem ela o PATCH responde 409.
-func TestPatchInProgressNeedsLiveSession(t *testing.T) {
+// manualState lê o card no detalhe e no board; os dois têm de concordar em
+// coluna e "manual".
+func manualState(t *testing.T, a *testAPI, key string) (d CardDetail) {
+	t.Helper()
+	d = decode[CardDetail](t, a.do(t, "GET", "/api/cards/"+key, nil, 0))
+	for _, c := range decode[[]CardSummary](t, a.do(t, "GET", "/api/cards", nil, 0)) {
+		if c.Key == key {
+			if c.Column != d.Column || c.Manual != d.Manual {
+				t.Fatalf("board = %s/%v, detalhe = %s/%v", c.Column, c.Manual, d.Column, d.Manual)
+			}
+			return d
+		}
+	}
+	t.Fatalf("%s fora do board", key)
+	return d
+}
+
+// Em andamento manual: o PATCH aceita o card sem sessão e ele fica "manual"
+// enquanto não houver sessão aberta (viva ou na carência).
+func TestPatchInProgressManual(t *testing.T) {
 	a := newTestAPI(t)
 	c := a.card(t)
-	rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andamento"}, 0)
-	if rec.Code != http.StatusConflict || decode[map[string]string](t, rec)["error"] != msgInProgressNeedsLive {
-		t.Fatalf("sem sessão = %d %s", rec.Code, rec.Body)
-	}
-	if got, _ := a.st.GetCard(c.Key); got.Column != domain.Backlog {
-		t.Fatalf("column = %s", got.Column)
-	}
-	if err := a.st.StartSession(domain.Session{ID: "claude:x", Agent: "claude", PID: 1, StartedAt: testNow}); err != nil {
+	c.Column, c.PauseReason, c.HandoffIncomplete, c.BlockedBy = domain.Pausado, "motivo", true, "NAC-99"
+	if err := a.st.UpdateCard(c); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.st.AttachSession("claude:x", c.Key, false); err != nil {
+	move := func(col string) {
+		t.Helper()
+		if rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": col}, 0); rec.Code != http.StatusOK {
+			t.Fatalf("mover para %s = %d %s", col, rec.Code, rec.Body)
+		}
+	}
+	move("em_andamento")
+	d := manualState(t, a, c.Key)
+	if d.Column != domain.EmAndamento || !d.Manual || d.Live != nil {
+		t.Fatalf("manual = %s/%v live=%+v", d.Column, d.Manual, d.Live)
+	}
+	if d.PauseReason != "" || d.HandoffIncomplete || d.BlockedBy != "" {
+		t.Fatalf("pausa = %q, handoff incompleto = %v, bloqueio = %q", d.PauseReason, d.HandoffIncomplete, d.BlockedBy)
+	}
+
+	a.liveSession(t, "claude:x", 1, c.Key)
+	if d = manualState(t, a, c.Key); d.Manual || d.Live == nil {
+		t.Fatalf("com sessão: manual = %v live=%+v", d.Manual, d.Live)
+	}
+	if err := a.st.EndSession("claude:x", "fim", testNow); err != nil {
 		t.Fatal(err)
 	}
-	if rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "pausado"}, 0); rec.Code != http.StatusOK {
-		t.Fatalf("pausar = %d %s", rec.Code, rec.Body)
+	if d = manualState(t, a, c.Key); d.Column != domain.Pausado || d.Manual {
+		t.Fatalf("sessão encerrada = %s/%v", d.Column, d.Manual)
 	}
+
+	a.liveSession(t, "claude:y", 2, c.Key)
+	if err := a.st.MarkPIDDead("claude:y", testNow); err != nil {
+		t.Fatal(err)
+	}
+	if d = manualState(t, a, c.Key); d.Column != domain.EmAndamento || d.Manual || d.Live != nil {
+		t.Fatalf("na carência = %s/%v live=%+v", d.Column, d.Manual, d.Live)
+	}
+}
+
+// Card manual parado há mais de 24 h recebe o sinal "parado".
+func TestManualCardGetsStaleSignal(t *testing.T) {
+	a := newTestAPI(t)
+	c := a.card(t)
 	if rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andamento"}, 0); rec.Code != http.StatusOK {
-		t.Fatalf("com sessão viva = %d %s", rec.Code, rec.Body)
+		t.Fatalf("mover = %d %s", rec.Code, rec.Body)
 	}
-	if err := a.st.MarkPIDDead("claude:x", testNow); err != nil {
-		t.Fatal(err)
-	}
-	if rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "pausado"}, 0); rec.Code != http.StatusOK {
-		t.Fatalf("pausar = %d %s", rec.Code, rec.Body)
-	}
-	if rec := a.do(t, "PATCH", "/api/cards/"+c.Key, map[string]any{"column": "em_andamento"}, 0); rec.Code != http.StatusConflict {
-		t.Fatalf("processo morto = %d %s", rec.Code, rec.Body)
+	a.setCard(t, c.Key, domain.EmAndamento, testNow.Add(-25*time.Hour))
+	if got := a.boardCard(t, c.Key); got.Signal != "parado" {
+		t.Fatalf("signal = %q, want parado", got.Signal)
 	}
 }
 

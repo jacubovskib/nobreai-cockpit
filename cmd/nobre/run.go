@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nobretech/nobreai-cockpit/internal/client"
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 )
 
@@ -161,6 +162,10 @@ func (c *cli) runAgent(args []string) (code int) {
 	}
 	cl := c.client()
 	termID, err := c.createRunTerminal(rd, cl, agent, dir, rest, resumeKey, "")
+	if msg, ok := archivedRefusal(err); ok { // rodar por fora abriria o agente sem o card
+		fmt.Fprintln(c.err, msg)
+		return 1
+	}
 	if err != nil {
 		return c.runDirect(rd, agent, rest, platformWarning(err))
 	}
@@ -211,9 +216,9 @@ func (c *cli) runAgent(args []string) (code int) {
 			curArgs = nil
 		}
 		fmt.Fprintf(c.err, "\n%s\n", msgReconnecting)
-		nextID, sigCode, ok := c.waitReconnect(rd, cl, agent, dir, curArgs, resumeKey, resumeSessionID, sigs)
-		if sigCode != 0 {
-			return sigCode
+		nextID, stopCode, ok := c.waitReconnect(rd, cl, agent, dir, curArgs, resumeKey, resumeSessionID, sigs)
+		if stopCode != 0 {
+			return stopCode
 		}
 		if !ok {
 			fmt.Fprintf(c.err, "\n%s\n", msgDaemonEnded)
@@ -223,7 +228,9 @@ func (c *cli) runAgent(args []string) (code int) {
 	}
 }
 
-func (c *cli) waitReconnect(rd *runDeps, cl *client.Client, agent, dir string, args []string, resumeKey, resumeSessionID string, sigs <-chan os.Signal) (termID string, sigCode int, ok bool) {
+// waitReconnect tenta recriar o terminal até o prazo. stopCode != 0 manda sair
+// já com esse código: sinal recebido ou card arquivado.
+func (c *cli) waitReconnect(rd *runDeps, cl *client.Client, agent, dir string, args []string, resumeKey, resumeSessionID string, sigs <-chan os.Signal) (termID string, stopCode int, ok bool) {
 	wait := rd.reconnectWait
 	if wait <= 0 {
 		wait = defaultReconnectWait
@@ -246,8 +253,13 @@ func (c *cli) waitReconnect(rd *runDeps, cl *client.Client, agent, dir string, a
 			return "", 128 + n, false
 		case <-timer.C:
 		}
-		if id, err := c.createRunTerminal(rd, cl, agent, dir, args, resumeKey, resumeSessionID); err == nil {
+		id, err := c.createRunTerminal(rd, cl, agent, dir, args, resumeKey, resumeSessionID)
+		if err == nil {
 			return id, 0, true
+		}
+		if msg, ok := archivedRefusal(err); ok { // não adianta insistir
+			fmt.Fprintln(c.err, msg)
+			return "", 1, false
 		}
 		if time.Now().After(deadline) {
 			return "", 0, false
@@ -418,6 +430,16 @@ func (c *cli) attachRunTerminal(rd *runDeps, cl *client.Client, termID string, s
 			return 1, nil, nil
 		}
 	}
+}
+
+// archivedRefusal diz se o daemon recusou porque o card está arquivado e
+// devolve a mensagem dele.
+func archivedRefusal(err error) (string, bool) {
+	var ae *client.APIError
+	if errors.As(err, &ae) && ae.Code == domain.CodeCardArchived {
+		return ae.Message, true
+	}
+	return "", false
 }
 
 // platformWarning: "fora do ar" só quando não houve resposta do daemon; se
