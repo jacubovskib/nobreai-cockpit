@@ -34,9 +34,11 @@ function fromState(s: TrelloState): Edit {
 // Seção "Trello" da Configuração (fatia 1): liga um projeto a um quadro,
 // mapeia listas e membros e importa os cartões abertos como cards.
 export function TrelloSettings({ projects }: { projects: Project[] }) {
-  const [projectId, setProjectId] = useState<number | null>(projects[0]?.id ?? null)
+  // Grupo sem pasta não recebe cards comuns (o servidor também recusa).
+  const choices = projects.filter((p) => !(p.kind === 'group' && !p.path))
+  const [projectId, setProjectId] = useState<number | null>(choices[0]?.id ?? null)
   const state = useTrelloState(projectId)
-  const project = projects.find((p) => p.id === projectId)
+  const project = choices.find((p) => p.id === projectId)
   return (
     <section id="trello" aria-labelledby="trello-t" style={panel}>
       <div>
@@ -45,7 +47,7 @@ export function TrelloSettings({ projects }: { projects: Project[] }) {
       </div>
       <label style={{ ...field, width: 'fit-content' }}>Projeto
         <select style={{ ...sel, minHeight: 40 }} value={projectId ?? ''} onChange={(e) => setProjectId(Number(e.target.value))}>
-          {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {choices.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
       </label>
       {state.isError && <ErrorLine error={state.error} />}
@@ -124,7 +126,7 @@ function Linked({ projectId, state }: { projectId: number; state: TrelloState })
     return { ...e, primary: next }
   })
   const save = () => saveMap.mutate({
-    lists: state.lists.map((l) => ({ list_id: l.list_id, column: edit.columns[l.list_id] || null, primary: edit.primary[l.list_id] })),
+    lists: state.lists.map((l) => ({ list_id: l.list_id, column: edit.columns[l.list_id] || null, primary: edit.primary[l.list_id] ?? false })),
     members: state.members.map((m) => ({ member_id: m.member_id, assignee: edit.assignees[m.member_id] ?? '' })),
     conflict: edit.conflict,
   }, { onSuccess: () => setDirty(false) })
@@ -153,13 +155,13 @@ function Linked({ projectId, state }: { projectId: number; state: TrelloState })
             <tr key={l.list_id} aria-label={l.name} style={{ borderTop: '1px solid var(--border)' }}>
               <td style={td}>{l.name}{l.closed && <span style={muted}> (arquivada)</span>}</td>
               <td style={td}>
-                <select style={sel} aria-label={`Coluna de ${l.name}`} value={edit.columns[l.list_id]} onChange={(e) => setColumn(l.list_id, e.target.value as Column | '')}>
+                <select style={sel} aria-label={`Coluna de ${l.name}`} value={edit.columns[l.list_id] ?? ''} onChange={(e) => setColumn(l.list_id, e.target.value as Column | '')}>
                   <option value="">Sem destino</option>
                   {COLUMNS.map((c) => <option key={c} value={c}>{COLUMN_LABELS[c]}</option>)}
                 </select>
               </td>
               <td style={td}>
-                <button type="button" style={edit.primary[l.list_id] ? btnPrimary : btn} aria-pressed={edit.primary[l.list_id]}
+                <button type="button" style={edit.primary[l.list_id] ? btnPrimary : btn} aria-pressed={edit.primary[l.list_id] ?? false}
                   aria-label={`Principal de ${l.name}`} disabled={!edit.columns[l.list_id]} onClick={() => setPrimary(l.list_id)}>
                   {edit.primary[l.list_id] ? 'Principal' : 'Tornar principal'}
                 </button>

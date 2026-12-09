@@ -384,13 +384,11 @@ export const useTrelloBoards = (accountId: number | null) =>
     retry: false,
   })
 
-function useTrelloMutation<V, R>(fn: (v: V) => Promise<R>, refresh = true) {
+function useTrelloMutation<V, R>(fn: (v: V) => Promise<R>, refresh = ['trello', 'cards', 'overview', 'config-log']) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => (refresh
-      ? Promise.all(['trello', 'cards', 'overview', 'config-log'].map((k) => qc.invalidateQueries({ queryKey: [k] })))
-      : undefined),
+    onSuccess: () => Promise.all(refresh.map((k) => qc.invalidateQueries({ queryKey: [k] }))),
   })
 }
 
@@ -400,9 +398,9 @@ export const useTrelloConnect = (projectId: number) =>
 export const useTrelloSaveMap = (projectId: number) =>
   useTrelloMutation((body: TrelloMapBody) => put<TrelloState>(`/api/projects/${projectId}/trello/map`, body))
 
-// A pré-visualização não grava nada: não invalida o estado.
+// A pré-visualização relê o quadro e grava listas e membros novos: invalida só o estado do Trello.
 export const useTrelloPreview = (projectId: number) =>
-  useTrelloMutation(() => post<TrelloPlan>(`/api/projects/${projectId}/trello/preview`), false)
+  useTrelloMutation(() => post<TrelloPlan>(`/api/projects/${projectId}/trello/preview`), ['trello'])
 
 export const useTrelloImport = (projectId: number) =>
   useTrelloMutation(() => post<TrelloImportResult>(`/api/projects/${projectId}/trello/import`))

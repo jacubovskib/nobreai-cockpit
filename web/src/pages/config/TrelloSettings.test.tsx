@@ -57,9 +57,9 @@ const plan: TrelloPlan = {
   by_column: { backlog: 3, em_andamento: 1 },
 }
 
-function show() {
+function show(list: Project[] = projects) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={qc}><TrelloSettings projects={projects} /></QueryClientProvider>)
+  render(<QueryClientProvider client={qc}><TrelloSettings projects={list} /></QueryClientProvider>)
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -192,5 +192,33 @@ describe('TrelloSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Desconectar' }))
     fireEvent.click(within(screen.getByRole('group', { name: /Confirmar remoção/ })).getByRole('button', { name: 'Confirmar remoção' }))
     await waitFor(() => expect(calls(fn, 'DELETE', STATE)).toHaveLength(1))
+  })
+
+  it('lista nova trazida pela pré-visualização aparece como Sem destino e entra no Salvar mapa', async () => {
+    let previewed = false
+    const nova = { project_id: 10, list_id: 'l9', name: 'Lista nova', column: null, primary: false, closed: false }
+    const fn = mock({
+      [ACCOUNTS]: [acc()],
+      [STATE]: () => (previewed ? linked({ lists: [...linked().lists, nova] }) : linked()),
+      [`POST ${STATE}/preview`]: () => { previewed = true; return plan },
+      [`PUT ${STATE}/map`]: linked(),
+    })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pré-visualizar' }))
+    const row = await screen.findByRole('row', { name: /Lista nova/ })
+    expect(within(row).getByLabelText('Coluna de Lista nova')).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('Texto'), { target: { value: 'trello' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapa' }))
+    await waitFor(() => expect(calls(fn, 'PUT', `${STATE}/map`)).toHaveLength(1))
+    expect(calls(fn, 'PUT', `${STATE}/map`)[0].lists).toContainEqual({ list_id: 'l9', column: null, primary: false })
+  })
+
+  it('não oferece grupo sem pasta no seletor de projeto', async () => {
+    mock({ [ACCOUNTS]: [acc()], [STATE]: unlinked })
+    const grupo: Project = { id: 11, name: 'loja', path: '', capture: true, base_branch: '', parent_id: null, kind: 'group' }
+    const grupoComPasta: Project = { id: 12, name: 'oficina', path: '/w/oficina', capture: true, base_branch: '', parent_id: null, kind: 'group' }
+    show([grupo, ...projects, grupoComPasta])
+    const sel = await screen.findByLabelText('Projeto')
+    expect(within(sel).getAllByRole('option').map((o) => o.textContent)).toEqual(['turing-back', 'oficina'])
   })
 })
