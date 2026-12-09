@@ -179,3 +179,17 @@ func (c *Client) UpdateTriage(ctx context.Context, triageID int64, upd syncproto
 	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/triages/"+strconv.FormatInt(triageID, 10), upd, nil)
 	return err
 }
+
+// PullInbox busca os avisos da caixa de entrada do membro com seq > after.
+// O servidor já deixa de fora as triagens, que o nobred recebe pelo caminho próprio.
+func (c *Client) PullInbox(ctx context.Context, after int64) ([]syncproto.InboxItem, error) {
+	var out []syncproto.InboxItem
+	_, err := c.do(ctx, http.MethodGet, "/api/sync/v1/inbox?after="+strconv.FormatInt(after, 10), nil, &out)
+	return out, err
+}
+
+// MarkInboxRead avisa o servidor que o aviso foi lido neste dispositivo.
+func (c *Client) MarkInboxRead(ctx context.Context, serverID int64) error {
+	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/inbox/"+strconv.FormatInt(serverID, 10)+"/read", nil, nil)
+	return err
+}
