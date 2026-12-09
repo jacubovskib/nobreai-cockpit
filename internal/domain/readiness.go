@@ -65,6 +65,13 @@ type Settings struct {
 	KnowledgeModel string `json:"knowledge_model"`
 	// KnowledgeMaxUSD é o limite de custo por pergunta, só no Claude.
 	KnowledgeMaxUSD float64 `json:"knowledge_max_usd"`
+	// TerminalSound liga o som das mudanças de estado dos terminais; o volume vai de 0 a 100 e cada
+	// estado (implementando, aguardando, concluído) liga e desliga separado.
+	TerminalSound        bool `json:"terminal_sound"`
+	TerminalSoundVolume  int  `json:"terminal_sound_volume"`
+	TerminalSoundWorking bool `json:"terminal_sound_working"`
+	TerminalSoundWaiting bool `json:"terminal_sound_waiting"`
+	TerminalSoundDone    bool `json:"terminal_sound_done"`
 }
 
 // DefaultSettings devolve os padrões do piloto.
@@ -97,6 +104,12 @@ func DefaultSettings() Settings {
 		KnowledgeMaxPages:     2000,
 		KnowledgeGoToSource:   true,
 		KnowledgeMaxUSD:       0.50,
+		// Implementando é o estado mais frequente: começa mudo e liga com um clique.
+		TerminalSound:        true,
+		TerminalSoundVolume:  60,
+		TerminalSoundWorking: false,
+		TerminalSoundWaiting: true,
+		TerminalSoundDone:    true,
 	}
 }
 

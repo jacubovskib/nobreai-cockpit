@@ -601,3 +601,29 @@ func TestSettingsAccountSwitchPct(t *testing.T) {
 		}
 	}
 }
+
+func TestPutSettingsSomValida(t *testing.T) {
+	a := newTestAPI(t)
+	for _, v := range []int{101, -1} {
+		rec := a.do(t, "PUT", "/api/settings", map[string]any{"terminal_sound_volume": v}, 0)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "terminal_sound_volume deve ficar entre 0 e 100") {
+			t.Errorf("volume %d = %d %s, quer 400 com a mensagem em português", v, rec.Code, rec.Body)
+		}
+	}
+	for _, v := range []int{0, 100} {
+		if rec := a.do(t, "PUT", "/api/settings", map[string]any{"terminal_sound_volume": v}, 0); rec.Code != http.StatusOK {
+			t.Errorf("volume %d = %d %s, quer 200", v, rec.Code, rec.Body)
+		}
+	}
+	// Um PUT sem os campos do som mantém o que foi salvo.
+	if rec := a.do(t, "PUT", "/api/settings", map[string]any{"terminal_sound_working": true, "terminal_sound_done": false}, 0); rec.Code != http.StatusOK {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+	}
+	if rec := a.do(t, "PUT", "/api/settings", map[string]any{"grace_min": 20}, 0); rec.Code != http.StatusOK {
+		t.Fatalf("PUT = %d %s", rec.Code, rec.Body)
+	}
+	got := decode[domain.Settings](t, a.do(t, "GET", "/api/settings", nil, 0))
+	if got.TerminalSoundVolume != 100 || !got.TerminalSoundWorking || got.TerminalSoundDone || !got.TerminalSoundWaiting || !got.TerminalSound {
+		t.Fatalf("som depois = %+v", got)
+	}
+}

@@ -140,3 +140,10 @@ func TestReadinessOpenTaskSatisfiesTodo(t *testing.T) {
 		t.Fatal("tudo concluído deveria deixar pendente")
 	}
 }
+
+func TestDefaultSettingsSom(t *testing.T) {
+	s := DefaultSettings()
+	if !s.TerminalSound || s.TerminalSoundVolume != 60 || s.TerminalSoundWorking || !s.TerminalSoundWaiting || !s.TerminalSoundDone {
+		t.Fatalf("padrões do som = %+v", s)
+	}
+}
