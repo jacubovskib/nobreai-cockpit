@@ -141,6 +141,9 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/chat/dispatch", s.member(s.chatDispatch))
 	mux.HandleFunc("GET /api/triages", s.member(s.listTriages))
 	mux.HandleFunc("POST /api/triages/{id}/seen", s.member(s.markTriageSeen))
+	mux.HandleFunc("GET /api/inbox", s.member(s.listInbox))
+	mux.HandleFunc("POST /api/inbox/read-all", s.member(s.readAllInbox))
+	mux.HandleFunc("POST /api/inbox/{id}/read", s.member(s.readInbox))
 
 	// Dispositivo (nobred): só Authorization: Bearer, nunca cookie.
 	mux.HandleFunc("GET /api/sync/v1/projects", s.device(s.syncProjects))
@@ -150,6 +153,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("POST /api/sync/v1/logout", s.device(s.syncLogout))
 	mux.HandleFunc("GET /api/sync/v1/triages", s.device(s.syncTriages))
 	mux.HandleFunc("POST /api/sync/v1/triages/{id}", s.device(s.syncTriageUpdate))
+	mux.HandleFunc("GET /api/sync/v1/inbox", s.device(s.syncInbox))
+	mux.HandleFunc("POST /api/sync/v1/inbox/{id}/read", s.device(s.syncInboxRead))
 
 	// Admin.
 	mux.HandleFunc("POST /api/invites", s.admin(s.invite))

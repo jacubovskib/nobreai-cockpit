@@ -65,7 +65,18 @@ func addQuestion(tx querier, cardID, author int64, text, origin, askedBySide, ad
 
 // AddQuestion acrescenta uma pergunta ao card.
 func (s *Store) AddQuestion(cardID, author int64, text, origin, askedBySide, addressedTo string, at time.Time) (Question, error) {
-	return addQuestion(s.DB, cardID, author, text, origin, askedBySide, addressedTo, at)
+	var q Question
+	err := s.tx(func(tx *sql.Tx) error {
+		var err error
+		if q, err = addQuestion(tx, cardID, author, text, origin, askedBySide, addressedTo, at); err != nil {
+			return err
+		}
+		return notifyQuestion(tx, q, at)
+	})
+	if err != nil {
+		return Question{}, err
+	}
+	return q, nil
 }
 
 // AnswerQuestion registra a primeira resposta; já respondida → ErrConflict.
@@ -90,8 +101,10 @@ func (s *Store) AnswerQuestion(id, by int64, answer, origin string, at time.Time
 			answer, by, fmtTime(at), origin, id); err != nil {
 			return err
 		}
-		q, err = scanQuestion(tx.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, id))
-		return err
+		if q, err = scanQuestion(tx.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, id)); err != nil {
+			return err
+		}
+		return notifyAnswer(tx, q, by, at)
 	})
 	return q, err
 }
