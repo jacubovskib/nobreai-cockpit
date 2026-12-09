@@ -132,6 +132,21 @@ describe('TrelloSettings', () => {
     expect(screen.getByRole('button', { name: 'Principal de Arquivo morto' })).toBeDisabled()
   })
 
+  it('mover a lista principal para uma coluna que já tem principal não duplica', async () => {
+    const fn = mock({ [ACCOUNTS]: [acc()], [STATE]: linked(), [`PUT ${STATE}/map`]: linked() })
+    show()
+    fireEvent.change(await screen.findByLabelText('Coluna de Arquivo morto'), { target: { value: 'revisao' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Principal de Arquivo morto' }))
+    fireEvent.change(screen.getByLabelText('Coluna de A fazer'), { target: { value: 'revisao' } })
+    expect(screen.getByRole('button', { name: 'Principal de A fazer' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('button', { name: 'Principal de Arquivo morto' })).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mapa' }))
+    await waitFor(() => expect(calls(fn, 'PUT', `${STATE}/map`)).toHaveLength(1))
+    const lists = (calls(fn, 'PUT', `${STATE}/map`)[0] as { lists: { list_id: string; column: string; primary: boolean }[] }).lists
+    expect(lists.filter((l) => l.column === 'revisao' && l.primary).map((l) => l.list_id)).toEqual(['l3'])
+    expect(lists.find((l) => l.list_id === 'l1')).toEqual({ list_id: 'l1', column: 'revisao', primary: false })
+  })
+
   it('importar só habilita depois de pré-visualizar', async () => {
     const fn = mock({ [ACCOUNTS]: [acc()], [STATE]: linked(), [`POST ${STATE}/preview`]: plan, [`POST ${STATE}/import`]: { created: 4, skipped: 1 } })
     show()

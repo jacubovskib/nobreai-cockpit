@@ -110,8 +110,9 @@ function Linked({ projectId, state }: { projectId: number; state: TrelloState })
   const disconnect = useTrelloDisconnect(projectId)
   const change = (fn: (e: Edit) => Edit) => { setEdit(fn); setDirty(true); setPlan(null); setResult(null) }
 
+  // Trocar a coluna tira o "principal" da lista: ele só vale quando pedido na coluna nova.
   const setColumn = (id: string, c: Column | '') => change((e) => ({
-    ...e, columns: { ...e.columns, [id]: c }, primary: { ...e.primary, [id]: c === '' ? false : e.primary[id] },
+    ...e, columns: { ...e.columns, [id]: c }, primary: { ...e.primary, [id]: false },
   }))
   // Uma principal por coluna: marcar uma desmarca as outras da mesma coluna.
   const setPrimary = (id: string) => change((e) => {
