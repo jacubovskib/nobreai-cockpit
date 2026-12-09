@@ -608,7 +608,8 @@ func TestOpenTerminalBlocksDeleteAndArchive(t *testing.T) {
 }
 
 func TestExitedTerminalDoesNotBlock(t *testing.T) {
-	e := newTermEnv(t, writeScript(t, "#!/bin/sh\nexit 0\n"))
+	// Um echo só: é o que o agente falso do Windows sabe imitar.
+	e := newTermEnv(t, writeScript(t, "#!/bin/sh\necho fim\n"))
 	epic, child := e.epicAndChild(t)
 	resp, info := e.create(t, map[string]any{"card_key": child.Key})
 	if resp.StatusCode != http.StatusCreated {
