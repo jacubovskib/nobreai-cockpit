@@ -110,6 +110,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux := http.NewServeMux()
 
 	// Públicas.
+	mux.HandleFunc("GET /api/setup/status", s.setupStatus)
+	mux.HandleFunc("POST /api/setup", s.setupPost)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("POST /api/device/start", s.deviceStart)

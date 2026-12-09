@@ -691,7 +691,17 @@ ou link de redefinição usado de lá); os outros recebem "muitas tentativas". P
 num IP novo, a saída é um link de redefinição: `nobre-team reset-password --public-url ... --email
 x@y` no servidor, que abre a sessão e torna aquele IP conhecido.
 
-O primeiro admin nasce de um convite criado na linha de comando:
+O primeiro admin nasce na web, em `/setup`. No primeiro `serve` com o banco sem nenhum admin, o
+log imprime uma linha como:
+
+```
+Primeiro acesso: abra https://time.exemplo.com/setup com o token <token> (vale 30 min)
+```
+
+Abra o endereço, informe o token, o nome, o e-mail e a senha (mínimo de 10 caracteres). O token
+aparece só nesse log, uma vez: não vai para arquivo nem banco. Se vencer (30 min) ou se perder, reinicie
+o `serve` para gerar outro. Com um admin ativo, `/setup` e `/api/setup/*` respondem 404. Os demais
+membros entram por convite (link de uso único), que também pode ser criado na linha de comando:
 
 ```bash
 nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin

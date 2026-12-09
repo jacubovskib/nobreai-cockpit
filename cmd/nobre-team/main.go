@@ -111,7 +111,7 @@ func serve(ctx context.Context, args []string) error {
 
 	// A API não tem stream (SSE/WebSocket), então todos os timeouts valem.
 	srv := &http.Server{
-		Addr: *addr, Handler: buildHandler(st, pub, *staleAfter, trusted...),
+		Addr: *addr, Handler: buildHandler(st, pub, *addr, *staleAfter, trusted...),
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 120 * time.Second,
 	}
@@ -144,13 +144,34 @@ func serve(ctx context.Context, args []string) error {
 }
 
 // buildHandler monta a API e a web embutida; o cookie é Secure com URL https.
-func buildHandler(st *store.Store, pub string, staleAfter time.Duration, trusted ...netip.Prefix) http.Handler {
+// Sem admin ativo, gera o token de boot do /setup e o imprime no log (única
+// saída dele; addr só serve para montar a URL quando pub é vazia).
+func buildHandler(st *store.Store, pub, addr string, staleAfter time.Duration, trusted ...netip.Prefix) http.Handler {
 	var static fs.FS
 	if sub, err := fs.Sub(web.Dist, "dist"); err == nil {
 		static = sub
 	}
 	a := auth.NewAuth(st, time.Now, strings.HasPrefix(pub, "https://"))
+	logSetupToken(a, pub, addr)
 	return api.New(st, a, api.Deps{Now: time.Now, PublicURL: pub, Static: static, TrustedProxies: trusted, StaleAfter: staleAfter})
+}
+
+// logSetupToken imprime o token de boot do primeiro admin, se o setup está
+// aberto. O token só existe na memória e neste log.
+func logSetupToken(a *auth.Auth, pub, addr string) {
+	tok, err := a.StartSetup()
+	if err != nil {
+		log.Printf("aviso: não foi possível preparar o setup do primeiro admin: %v", err)
+		return
+	}
+	if tok == "" {
+		return
+	}
+	base := strings.TrimRight(pub, "/")
+	if base == "" {
+		base = "http://" + addr
+	}
+	log.Printf("Primeiro acesso: abra %s/setup com o token %s (vale 30 min)", base, tok)
 }
 
 // checkServePublicURL recusa --public-url sem https fora do loopback: o cookie

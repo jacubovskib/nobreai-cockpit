@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -162,7 +163,7 @@ func TestSecureCookieComHTTPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	h := buildHandler(st, "https://time.exemplo.com", 10*time.Minute)
+	h := buildHandler(st, "https://time.exemplo.com", "127.0.0.1:7430", 10*time.Minute)
 	body, _ := json.Marshal(map[string]string{"name": "Ana", "password": "senha-bem-longa-1"})
 	req := httptest.NewRequest("POST", "/api/invites/"+tok+"/accept", bytes.NewReader(body))
 	req.Header.Set("X-Nobre-Team", "1")
@@ -462,7 +463,7 @@ func TestBuildHandler_StaleAfterPadrao(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	h := buildHandler(st, "https://t.x", 10*time.Minute)
+	h := buildHandler(st, "https://t.x", "127.0.0.1:7430", 10*time.Minute)
 	body, _ := json.Marshal(map[string]string{"name": "Ana", "password": "senha-bem-longa-1"})
 	req := httptest.NewRequest("POST", "/api/invites/"+tok+"/accept", bytes.NewReader(body))
 	req.Header.Set("X-Nobre-Team", "1")
@@ -478,5 +479,52 @@ func TestBuildHandler_StaleAfterPadrao(t *testing.T) {
 	h.ServeHTTP(rr2, req)
 	if !strings.Contains(rr2.Body.String(), `"stale_after_min":10`) {
 		t.Fatalf("settings = %s", rr2.Body)
+	}
+}
+
+func TestBuildHandlerImprimeTokenDeBoot(t *testing.T) {
+	capturaLog := func() (*bytes.Buffer, func()) {
+		var buf bytes.Buffer
+		log.SetOutput(&buf)
+		return &buf, func() { log.SetOutput(os.Stderr) }
+	}
+	db := filepath.Join(t.TempDir(), "team.db")
+	st, err := openDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	buf, restaura := capturaLog()
+	buildHandler(st, "", "127.0.0.1:7430", 10*time.Minute)
+	restaura()
+	saida := buf.String()
+	if !strings.Contains(saida, "http://127.0.0.1:7430/setup") || !strings.Contains(saida, "vale 30 min") {
+		t.Fatalf("log sem a URL do setup: %q", saida)
+	}
+	i := strings.Index(saida, "com o token ")
+	if i < 0 {
+		t.Fatalf("log sem token: %q", saida)
+	}
+	tok := strings.Fields(saida[i+len("com o token "):])[0]
+	if len(tok) != 64 || strings.Count(saida, tok) != 1 {
+		t.Fatalf("token %q deveria aparecer uma vez: %q", tok, saida)
+	}
+
+	buf, restaura = capturaLog()
+	buildHandler(st, "https://time.exemplo.com/", "127.0.0.1:7430", 10*time.Minute)
+	restaura()
+	if !strings.Contains(buf.String(), "https://time.exemplo.com/setup com o token") {
+		t.Fatalf("log com public-url: %q", buf.String())
+	}
+
+	if _, err := st.CreateFirstAdmin("a@x.com", "Ana", "hash", "127.0.0.1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	buf, restaura = capturaLog()
+	buildHandler(st, "", "127.0.0.1:7430", 10*time.Minute)
+	restaura()
+	if strings.Contains(buf.String(), "token") || strings.Contains(buf.String(), "/setup") {
+		t.Fatalf("com admin o log não deveria ter token: %q", buf.String())
 	}
 }
