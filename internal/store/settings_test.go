@@ -27,3 +27,21 @@ func TestKVRoundTripDoesNotLeakIntoSettings(t *testing.T) {
 		t.Fatalf("settings = %+v err=%v", st, err)
 	}
 }
+
+// Banco de antes do som: só chaves antigas. Os padrões do som valem sem migração.
+func TestGetSettingsSemCamposDeSomUsaPadrao(t *testing.T) {
+	s := newTestStore(t)
+	if _, err := s.DB.Exec(`INSERT INTO settings(key, value) VALUES ('currency', '"BRL"'), ('grace_min', '7')`); err != nil {
+		t.Fatal(err)
+	}
+	st, err := s.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Currency != "BRL" || st.GraceMin != 7 {
+		t.Fatalf("chaves antigas = %+v", st)
+	}
+	if !st.TerminalSound || st.TerminalSoundVolume != 60 || st.TerminalSoundWorking || !st.TerminalSoundWaiting || !st.TerminalSoundDone {
+		t.Fatalf("padrões do som = %+v", st)
+	}
+}

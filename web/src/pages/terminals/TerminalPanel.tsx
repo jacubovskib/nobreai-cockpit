@@ -15,6 +15,8 @@ import { CtxChip } from './TileContext'
 import { TileInput } from './TileInput'
 import { inputFor } from './inputRegistry'
 import { RUN_MAX_FONT, isRun } from './panelModel'
+import { ActivityBadge } from './ActivityBadge'
+import { markSeen } from './activity'
 
 export interface PanelTab { t: TerminalInfo; label: string; project: Project | null; cardKey: string; ctxPct: number | null }
 export interface TerminalPanelProps {
@@ -135,6 +137,8 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   const staleErrors = tabs.filter((x) => x.t.id !== closingTab?.t.id && errors.has(x.t.id))
   const activeId = useRef(t.id)
   activeId.current = t.id
+  // A aba ativa está à vista: um concluído que chega nela já nasce visto.
+  useEffect(() => { markSeen(t.id) }, [t.id, t.activity_at])
   const focusActiveTab = () => strip.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
   // O foco está em algo da aba que vai sair (aba, × ou confirmação) ou já caiu no body.
   const focusLeaving = (id: string) => {
@@ -325,6 +329,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
             : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
           {t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {t.account}</span>}
           <span role="status" style={{ color: stateColor }}>{stateText}</span>
+          <ActivityBadge t={t} />
           {!ended && cur.ctxPct !== null && <CtxChip pct={cur.ctxPct} limit={ctxLimit} />}
 
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
@@ -380,6 +385,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
                 >
                   <AgentIcon agent={x.t.agent} size={12} />
                   <span style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.label}</span>
+                  <ActivityBadge t={x.t} label={x.label} compact />
                   {off && <>{' '}<span style={{ fontSize: 12 }}>encerrado</span></>}
                 </button>
                 <button

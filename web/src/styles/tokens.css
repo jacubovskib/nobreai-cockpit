@@ -408,3 +408,13 @@ button:disabled { opacity: 0.5; cursor: not-allowed !important; }
 .md-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .md-table th, .md-table td { padding: 6px 10px; border: 1px solid var(--border); text-align: left; }
 .md-table th { background: #151822; font-weight: 600; color: #D8DEE9; }
+
+/* Selo de estado dos terminais: o ícone de "implementando" gira, e quem pede
+   menos movimento recebe o ícone parado. */
+@keyframes activitySpin {
+  to { transform: rotate(360deg); }
+}
+.activity-spin { animation: activitySpin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .activity-spin { animation: none; }
+}

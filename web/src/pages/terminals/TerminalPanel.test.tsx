@@ -8,6 +8,7 @@ import type { TerminalInfo } from '../../api/terminals'
 import type { TerminalHandle, TerminalViewProps } from '../../ui/TerminalView'
 import { TerminalPanel, type PanelTab, type TerminalPanelProps } from './TerminalPanel'
 import { resetDrafts, saveText } from './inputDrafts'
+import { resetSeen } from './activity'
 
 let last: TerminalViewProps | null = null
 // Montagens e desmontagens da view, por id, na ordem.
@@ -53,8 +54,41 @@ const dels = () => (vi.mocked(fetch).mock.calls as unknown as [string, RequestIn
 beforeEach(() => {
   last = null
   life = []
+  resetSeen()
   resetDrafts()
   vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200 })))
+})
+
+describe('TerminalPanel estado', () => {
+  it('mostra o selo de estado no cabeçalho e na aba; sem estado e encerrado, nenhum', () => {
+    setup({ t: term({ activity: 'aguardando' }) })
+    const dialog = screen.getByRole('dialog')
+    const header = dialog.querySelector('header') as HTMLElement
+    expect(within(header).getByText('Aguardando você')).toBeInTheDocument()
+    expect(within(screen.getByRole('tab')).getByText('Aguardando você')).toBeInTheDocument()
+  })
+
+  it('terminal sem estado ou encerrado não mostra selo', () => {
+    const a = setup()
+    expect(screen.queryByText(/Aguardando você|Implementando|Concluído/)).toBeNull()
+    a.unmount()
+    setup({ t: term({ activity: 'implementando', ...ENDED }) })
+    expect(screen.queryByText('Implementando')).toBeNull()
+  })
+
+  it('o prefixo só para leitor de tela leva o rótulo da aba', () => {
+    setup({ t: term({ activity: 'concluido', activity_at: new Date(Date.now() + 60000).toISOString() }) })
+    expect(within(screen.getByRole('tab')).getByRole('status')).toHaveTextContent('Terminal Claude Code · NAC-7: Concluído')
+  })
+
+  it('a aba ativa com terminal concluído é marcada como vista', () => {
+    const t2 = term({ id: 't2', card_key: 'NAC-8', activity: 'concluido', activity_at: new Date(Date.now() - 1000).toISOString() })
+    const { rerenderWith } = setup({ tabs: [tab(term()), tab(t2)], active: 't1' })
+    const badge = () => within(screen.getAllByRole('tab')[1]).getByText('Concluído').closest('[role="status"]')!
+    expect(badge()).not.toHaveStyle({ opacity: '0.55' })
+    rerenderWith({ tabs: [tab(term()), tab(t2)], active: 't2' })
+    expect(badge()).toHaveStyle({ opacity: '0.55' })
+  })
 })
 
 describe('TerminalPanel', () => {

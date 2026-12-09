@@ -254,3 +254,37 @@ func TestAnswerQuestion_GuardaPrimeiraHora(t *testing.T) {
 		t.Fatalf("question = %+v", got)
 	}
 }
+
+func TestOpenQuestionCardKeys(t *testing.T) {
+	s := newTestStore(t)
+	p, err := s.CreateProject("api", "/w/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(title string) domain.Card {
+		c, err := s.CreateCard(domain.Card{Title: title, ProjectID: p.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	aberta, respondida, branca, produto := mk("a"), mk("b"), mk("c"), mk("d")
+	// Resposta só de espaços é pergunta sem resposta (OpenForYou).
+	ask := func(c domain.Card, to, answer string) {
+		t.Helper()
+		if _, err := s.AddQuestion(domain.Question{CardID: c.ID, Text: "p?", AddressedTo: to, Answer: answer}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask(aberta, "dev", "")
+	ask(respondida, "dev", "sim")
+	ask(branca, "dev", " \n\t ")
+	ask(produto, "product", "")
+	got, err := s.OpenQuestionCardKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !got[aberta.Key] || !got[branca.Key] || got[respondida.Key] || got[produto.Key] {
+		t.Fatalf("chaves = %v; só %s e %s têm pergunta aberta para dev", got, aberta.Key, branca.Key)
+	}
+}

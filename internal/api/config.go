@@ -120,6 +120,10 @@ func (s *server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
+	if msg := validateSoundSettings(st); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
 	switch {
 	case st.IncompleteAction != "ask_agent" && st.IncompleteAction != "mark":
 		writeError(w, http.StatusBadRequest, "incomplete_action inválida (use ask_agent ou mark)")
@@ -694,6 +698,14 @@ func validateKnowledgeSettings(st domain.Settings) string {
 	}
 	if st.KnowledgeModel != "" && !knowledgeModel.MatchString(st.KnowledgeModel) {
 		return "knowledge_model inválido (letras, números e . _ : [ ] -, sem espaço e sem começar com -)"
+	}
+	return ""
+}
+
+// validateSoundSettings confere o som dos terminais; "" = válido.
+func validateSoundSettings(st domain.Settings) string {
+	if st.TerminalSoundVolume < 0 || st.TerminalSoundVolume > 100 {
+		return "terminal_sound_volume deve ficar entre 0 e 100"
 	}
 	return ""
 }

@@ -32,6 +32,10 @@ const (
 	Ended
 	// Compacted é a compactação do contexto: só toca a sessão.
 	Compacted
+	// Attention é o aviso do agente de que parou esperando você (permissão,
+	// espera parada): só toca a sessão e marca o estado do terminal. Fica
+	// depois de Compacted para não mudar os valores existentes.
+	Attention
 )
 
 // ToolKind é o que a ferramenta faz, para o Cockpit.
@@ -99,6 +103,9 @@ type Event struct {
 	// StopActive diz que o fim de turno já é a continuação de um turno
 	// segurado (TurnEnd).
 	StopActive bool
+	// Notice é o tipo do aviso do agente (Attention; no Claude, o
+	// notification_type). Vazio = o agente não informou.
+	Notice string
 }
 
 // Reply é a resposta normalizada ao hook; a vazia é "nada a dizer".

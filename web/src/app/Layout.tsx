@@ -4,6 +4,7 @@ import { useCompanies, useHealth, useMarkTeamNotificationRead, useProjects, useS
 import type { Company, Project } from '../api/types'
 import { useProjectFilter, withProject } from './project'
 import { useStream } from '../api/useStream'
+import { useTerminalSound } from '../sound/useTerminalSound'
 import { CurrencyContext } from '../ui/currency'
 import { Markdown } from '../ui/Markdown'
 import { HeaderBar } from './HeaderBar'
@@ -112,6 +113,7 @@ const selectStyle = { width: '100%', minHeight: 44, padding: '0 10px', borderRad
 
 export function Layout() {
   useStream()
+  useTerminalSound()
   const settings = useSettings()
   const notificationsQ = useTeamNotifications()
   const markNotifRead = useMarkTeamNotificationRead()
