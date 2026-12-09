@@ -207,8 +207,8 @@ func TestServidorSimuladoExigeCredencialEGuardaChamadas(t *testing.T) {
 }
 
 func TestBaseVaziaUsaOTrelloReal(t *testing.T) {
-	if c := trello.NewClient(nil, "", cred); c.Base != "https://api.trello.com" || c.HTTP == nil {
-		t.Errorf("Base = %q, HTTP nil = %v", c.Base, c.HTTP == nil)
+	if c := trello.NewClient(nil, "", cred); c.Base != "https://api.trello.com" {
+		t.Errorf("Base = %q", c.Base)
 	}
 }
 
@@ -232,5 +232,35 @@ func TestCortaChamadaLentaNoPrazo(t *testing.T) {
 	semSegredo(t, err)
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("o prazo não cortou a chamada: %v", d)
+	}
+}
+
+// HTTP nil (por NewClient ou por Client{} montado direto) não segue
+// redirecionamento e não entra em pânico.
+func TestHTTPNilNaoSegueRedirecionamento(t *testing.T) {
+	var destino atomic.Int32
+	alvo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		destino.Add(1)
+		_, _ = w.Write([]byte("[]"))
+	}))
+	defer alvo.Close()
+	origem := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, alvo.URL+"/roubado", http.StatusFound)
+	}))
+	defer origem.Close()
+
+	clientes := map[string]*trello.Client{
+		"NewClient(nil)": trello.NewClient(nil, origem.URL, cred),
+		"Client{}":       {Base: origem.URL, Cred: cred},
+	}
+	for nome, c := range clientes {
+		_, err := c.Boards(context.Background())
+		if err == nil || err.Error() != "o Trello respondeu 302" {
+			t.Errorf("%s: erro = %v", nome, err)
+		}
+		semSegredo(t, err)
+	}
+	if destino.Load() != 0 {
+		t.Error("o destino do redirecionamento foi chamado")
 	}
 }

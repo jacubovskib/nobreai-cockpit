@@ -52,9 +52,16 @@ type Card struct {
 	LastActivity                           string
 }
 
+// clienteSemRedirecionamento é o padrão quando HTTP é nil: nunca segue
+// redirecionamento, para que key e token não vão parar em outro host.
+var clienteSemRedirecionamento = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // Client fala com a API do Trello. O HTTP deve ser o cliente sem
-// redirecionamento (api.PlatformHTTPClient) e o ctx de quem chama traz o
-// tempo limite.
+// redirecionamento (api.PlatformHTTPClient); se for nil, usa um cliente
+// equivalente. O tempo limite de cada chamada é o campo Prazo (padrão 10 s),
+// somado ao cancelamento do ctx de quem chama.
 type Client struct {
 	HTTP *http.Client
 	Base string
@@ -65,9 +72,6 @@ type Client struct {
 
 // NewClient monta o cliente; base vazia usa a API real.
 func NewClient(h *http.Client, base string, c platform.Cred) *Client {
-	if h == nil {
-		h = http.DefaultClient
-	}
 	if base == "" {
 		base = baseReal
 	}
@@ -173,7 +177,11 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, dst any) er
 	if err != nil {
 		return errRede
 	}
-	resp, err := c.HTTP.Do(req)
+	h := c.HTTP
+	if h == nil {
+		h = clienteSemRedirecionamento
+	}
+	resp, err := h.Do(req)
 	if err != nil {
 		return errRede
 	}
