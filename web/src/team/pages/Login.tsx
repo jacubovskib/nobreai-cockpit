@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, errText, teamApi } from '../api'
 import { ErrorLine, btnPrimary, input, label, panel, voltaPara } from '../ui'
 
@@ -12,6 +12,13 @@ export function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // Servidor sem admin: só o 200 leva ao /setup; 404, erro ou lentidão deixam o formulário normal.
+  const setup = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: () => teamApi<{ open: boolean }>('/api/setup/status', { noRedirect: true }),
+    retry: false,
+  })
+  useEffect(() => { if (setup.isSuccess) nav('/setup', { replace: true }) }, [setup.isSuccess, nav])
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()

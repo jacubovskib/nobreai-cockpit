@@ -4,10 +4,39 @@ import { errText, teamApi } from '../api'
 import { copyText } from '../clipboard'
 import { useMe, useMembers, useProjects, useSettings } from '../queries'
 import type { TeamSettings } from '../queries'
-import type { Device, Member, Project } from '../types'
+import type { Device, Member, PendingInvite, Project } from '../types'
 import { ErrorLine, btn, btnPrimary, input, label, panel, pode, when } from '../ui'
 
 const row = { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } as const
+
+// Convites ainda não aceitos; o link só aparece na criação, aqui só dá para revogar.
+function PendingInvites() {
+  const qc = useQueryClient()
+  const invites = useQuery({ queryKey: ['invites'], queryFn: () => teamApi<PendingInvite[]>('/api/invites') })
+  const revoke = useMutation({
+    mutationFn: (id: number) => teamApi(`/api/invites/${id}`, { method: 'DELETE' }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['invites'] }) },
+  })
+  const list = invites.data ?? []
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} role="group" aria-label="Convites pendentes">
+      <h3 style={{ fontSize: 14, margin: 0 }}>Convites pendentes</h3>
+      {invites.isError && <ErrorLine text={errText(invites.error)} />}
+      {invites.isSuccess && list.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum convite pendente</p>}
+      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {list.map((i) => (
+          <li key={i.id} style={{ ...row, listStyle: 'none' }}>
+            <span>{i.email}</span>
+            <span className="badge">{i.role}</span>
+            <span style={{ color: 'var(--text-2)' }}>vale até {when(i.expires_at)}</span>
+            <button type="button" style={btn} aria-label={`Revogar convite de ${i.email}`} disabled={revoke.isPending} onClick={() => revoke.mutate(i.id)}>Revogar</button>
+          </li>
+        ))}
+      </ul>
+      <ErrorLine text={revoke.isError ? errText(revoke.error) : ''} />
+    </div>
+  )
+}
 
 function Members({ meId }: { meId: number }) {
   const qc = useQueryClient()
@@ -20,7 +49,7 @@ function Members({ meId }: { meId: number }) {
   const [removing, setRemoving] = useState<number | null>(null)
   const invite = useMutation({
     mutationFn: () => teamApi<{ link: string }>('/api/invites', { method: 'POST', body: { email, role } }),
-    onSuccess: (r) => { setLink(r.link); setCopy(''); setError(''); setEmail('') },
+    onSuccess: (r) => { setLink(r.link); setCopy(''); setError(''); setEmail(''); qc.invalidateQueries({ queryKey: ['invites'] }) },
     onError: (e) => { setLink(''); setError(errText(e)) },
   })
   const remove = useMutation({
@@ -77,6 +106,7 @@ function Members({ meId }: { meId: number }) {
           </div>
         </div>
       )}
+      <PendingInvites />
     </section>
   )
 }

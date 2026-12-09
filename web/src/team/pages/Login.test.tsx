@@ -13,6 +13,18 @@ async function enter() {
 }
 
 describe('Login', () => {
+  it('status do setup 200 redireciona para /setup', async () => {
+    mockFetch({ 'GET /api/setup/status': { open: true } })
+    wrap(<Login />, '/login')
+    await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent(/^\/setup$/))
+  })
+  it('status do setup 404 mostra o formulário normal', async () => {
+    mockFetch({ 'GET /api/setup/status': () => ({ status: 404, body: { error: 'setup já concluído' } }) })
+    wrap(<Login />, '/login')
+    expect(screen.getByRole('button', { name: 'Entrar' })).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/login$/)
+  })
   it('401 mostra e-mail ou senha incorretos', async () => {
     mockFetch({ 'POST /api/login': () => ({ status: 401, body: { error: 'e-mail ou senha incorretos' } }) })
     wrap(<Login />, '/login')
@@ -30,7 +42,7 @@ describe('Login', () => {
     wrap(<Login />, '/login')
     await enter()
     await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/))
-    const init = (f.mock.calls[0] as unknown as [string, RequestInit])[1]
+    const init = (f.mock.calls.find((c) => c[0] === '/api/login') as unknown as [string, RequestInit])[1]
     expect(JSON.parse(init.body as string)).toEqual({ email: 'ana@x.com', password: 'segredo123' })
   })
   it('com ?volta= navega de volta para a página', async () => {
