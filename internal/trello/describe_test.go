@@ -44,3 +44,14 @@ func TestParseDescriptionTiraRodape(t *testing.T) {
 		t.Errorf("goal=%q", g)
 	}
 }
+
+func TestParseDescriptionPreambuloVaiParaOInicioDoObjetivo(t *testing.T) {
+	g, d := ParseDescription("Contexto da tarefa\n\n**Pronto quando**\nX")
+	if g != "Contexto da tarefa" || d != "X" {
+		t.Errorf("goal=%q done=%q", g, d)
+	}
+	g, d = ParseDescription("Contexto\n\n**Objetivo**\nFazer\n\n**Pronto quando**\nX")
+	if g != "Contexto\n\nFazer" || d != "X" {
+		t.Errorf("com objetivo: goal=%q done=%q", g, d)
+	}
+}
