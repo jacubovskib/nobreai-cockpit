@@ -230,6 +230,9 @@ export const useSessionContext = (id: string) =>
 export interface TeamNotification {
   id: number
   triage_id: number
+  // 'triage' (resumo do agente) ou um aviso da caixa de entrada do time:
+  // card_assigned, question_answered, blocked, scope_changed...
+  kind: string
   card_key: string
   project_path: string
   project_name: string
