@@ -157,12 +157,47 @@ func (c *Core) Handle(_ context.Context, h adapter.HookCall) (adapter.HookReply,
 		o.Observe(sess, ev)
 	}
 	reply, err := c.apply(sess, ev)
+	c.markActivity(ev, reply)
 	out, rerr := c.d.Render(ev, reply)
 	if rerr != nil {
 		// O erro da regra, se houve, não some atrás do da formatação.
 		return adapter.HookReply{}, errors.Join(err, rerr)
 	}
 	return out, err
+}
+
+// markActivity grava o estado do terminal do agente (só memória, nunca rede).
+// Prompt, ToolBefore e ToolAfter são trabalho em andamento (um Prompt
+// barrado pela política não conta); TurnEnd conclui, menos quando o Cockpit
+// segura o turno (o agente continua). O fim da sessão esquece o PID. Sem PID
+// ou sem gravador, nada acontece.
+func (c *Core) markActivity(ev Event, r Reply) {
+	rec := c.deps.Activity
+	if rec == nil || ev.PID <= 0 {
+		return
+	}
+	state := ""
+	switch ev.Kind {
+	case Prompt:
+		if r.HoldTurn == nil && r.Block == nil {
+			state = domain.ActivityWorking
+		}
+	case ToolBefore, ToolAfter:
+		state = domain.ActivityWorking
+	case TurnEnd:
+		if r.HoldTurn == nil {
+			state = domain.ActivityDone
+		} else {
+			state = domain.ActivityWorking
+		}
+	case Ended:
+		rec.Forget(ev.PID)
+		c.publish("terminals")
+		return
+	}
+	if state != "" && rec.Mark(ev.PID, state, ev.At) {
+		c.publish("terminals")
+	}
 }
 
 // ignored diz se o hook ev é de deps.IgnoreDir: o cwd é a pasta ou fica

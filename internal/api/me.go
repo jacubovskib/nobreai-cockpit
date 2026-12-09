@@ -976,7 +976,7 @@ func (s *server) meAnswer(w http.ResponseWriter, r *http.Request, sess domain.Se
 		return
 	}
 	s.recordEvent(sess.ID, domain.EvAnswer, map[string]any{"id": in.ID, "answer": in.Answer})
-	s.publish("cards")
+	s.publish("cards", "terminals")
 	writeJSON(w, http.StatusOK, map[string]any{"id": in.ID, "answer": in.Answer, "addressed_to": alvo.AddressedTo})
 }
 

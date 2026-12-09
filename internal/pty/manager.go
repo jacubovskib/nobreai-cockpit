@@ -98,6 +98,11 @@ type Info struct {
 	// Account: conta do Claude com que o terminal abriu; vazia (sem o campo)
 	// em outros agentes ou se não deu para saber.
 	Account string `json:"account,omitempty"`
+	// Activity e ActivityAt: estado do agente (implementando, aguardando,
+	// concluido) e a hora da última mudança. Só a API preenche; ausente = sem
+	// sinal.
+	Activity   string     `json:"activity,omitempty"`
+	ActivityAt *time.Time `json:"activity_at,omitempty"`
 }
 
 // Manager mantém os terminais vivos e os recém-encerrados.

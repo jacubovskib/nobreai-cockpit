@@ -86,6 +86,30 @@ func (s *Store) AnswerQuestion(id int64, answer string, at time.Time) error {
 	return requireAffected(res)
 }
 
+// OpenQuestionCardKeys devolve as chaves dos cards com pergunta sem resposta
+// que não é para produto (a regra de domain.Question.OpenForYou: resposta só
+// de espaços ou quebras de linha conta como em branco).
+func (s *Store) OpenQuestionCardKeys() (map[string]bool, error) {
+	rows, err := s.DB.Query(`SELECT c.key, q.answer, q.addressed_to FROM questions q JOIN cards c ON c.id = q.card_id
+		WHERE q.addressed_to <> 'product'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var k string
+		q := domain.Question{}
+		if err := rows.Scan(&k, &q.Answer, &q.AddressedTo); err != nil {
+			return nil, err
+		}
+		if q.OpenForYou() {
+			out[k] = true
+		}
+	}
+	return out, rows.Err()
+}
+
 // TodoCard devolve o card da pendência (ErrNotFound se ela não existe).
 func (s *Store) TodoCard(id int64) (domain.Card, error) {
 	return s.cardWhere(`id = (SELECT card_id FROM todos WHERE id = ?)`, id)
