@@ -18,6 +18,26 @@ Como escrever:
 
 ## Ainda não lançado
 
+### Novidades
+
+- **Primeiro admin pela web, com token de boot.** Num servidor do time sem
+  nenhum admin, o `nobre-team serve` imprime no log o endereço `/setup` e um
+  token de uso único (vale 30 min, só aparece no log). Abra o endereço, informe
+  o token, nome, e-mail e senha e o admin nasce já logado. Com um admin ativo,
+  `/setup` e `/api/setup/*` respondem 404. (NAC-152)
+- **Convites pela web.** Na página Admin o admin cria, lista os pendentes
+  (e-mail, papel, validade) e revoga convites sem usar a linha de comando; um
+  convite revogado deixa de poder ser aceito. (NAC-152)
+
+### Atenção ao atualizar
+
+- O banco do servidor do time passa por uma migração automática (006) no
+  primeiro `serve`: a senha do membro vira opcional e nasce a tabela de
+  identidades de login (`user_identities`), base para entrar por outros
+  provedores nas próximas fatias. Membros, senhas, sessões e dispositivos
+  atuais continuam valendo. Faça uma cópia do `team.db` antes de atualizar, se
+  quiser poder voltar atrás. (NAC-152)
+
 ## v0.5.0 — 2026-12-08
 
 ### Novidades
