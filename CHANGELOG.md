@@ -18,6 +18,20 @@ Como escrever:
 
 ## Ainda não lançado
 
+### Novidades
+
+- **Importar o quadro do Trello.** Ligue um projeto a um quadro em
+  Configuração › Trello, ajuste o de:para de listas para colunas e de membros
+  para responsáveis, pré-visualize e importe os cartões abertos como cards
+  (também há `nobre trello status` e `nobre trello map`). Só lê o Trello: nada
+  é enviado ainda. (NAC-170)
+
+### Atenção ao atualizar
+
+- Desconectar e religar o mesmo quadro e importar de novo pode duplicar cards,
+  e uma conta do Trello usada por um quadro só pode ser excluída depois de
+  desconectá-lo. (NAC-170)
+
 ## v0.5.0 — 2026-12-08
 
 ### Novidades
