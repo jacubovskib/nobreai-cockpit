@@ -13,11 +13,15 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/platform"
 )
 
 const baseReal = "https://api.trello.com"
+
+// prazoPadrao é o tempo limite de cada chamada ao Trello.
+const prazoPadrao = 10 * time.Second
 
 // maxCorpo limita o que lemos de uma resposta.
 const maxCorpo = 4 << 20
@@ -55,6 +59,8 @@ type Client struct {
 	HTTP *http.Client
 	Base string
 	Cred platform.Cred
+	// Prazo é o tempo limite de cada chamada; zero usa 10 s. Os testes o encurtam.
+	Prazo time.Duration
 }
 
 // NewClient monta o cliente; base vazia usa a API real.
@@ -157,6 +163,12 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, dst any) er
 	q.Set("key", c.Cred.Key)
 	q.Set("token", c.Cred.Token)
 	endpoint := strings.TrimRight(c.Base, "/") + path + "?" + q.Encode()
+	prazo := c.Prazo
+	if prazo <= 0 {
+		prazo = prazoPadrao
+	}
+	ctx, cancel := context.WithTimeout(ctx, prazo)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return errRede
@@ -168,7 +180,7 @@ func (c *Client) get(ctx context.Context, path string, q url.Values, dst any) er
 	defer resp.Body.Close()
 
 	switch {
-	case resp.StatusCode == http.StatusUnauthorized:
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return ErrUnauthorized
 	case resp.StatusCode == http.StatusNotFound:
 		return ErrNotFound

@@ -100,6 +100,7 @@ func TestErroNaoCitaTokenNemChave(t *testing.T) {
 		quero string
 	}{
 		{"401", 401, "token recusado pelo Trello"},
+		{"403", 403, "token recusado pelo Trello"},
 		{"404", 404, "quadro não encontrado no Trello"},
 		{"429", 429, "o Trello pediu para esperar; tente de novo em instantes"},
 		{"500", 500, "o Trello respondeu 500"},
@@ -208,5 +209,28 @@ func TestServidorSimuladoExigeCredencialEGuardaChamadas(t *testing.T) {
 func TestBaseVaziaUsaOTrelloReal(t *testing.T) {
 	if c := trello.NewClient(nil, "", cred); c.Base != "https://api.trello.com" || c.HTTP == nil {
 		t.Errorf("Base = %q, HTTP nil = %v", c.Base, c.HTTP == nil)
+	}
+}
+
+func TestCortaChamadaLentaNoPrazo(t *testing.T) {
+	liberar := make(chan struct{})
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-liberar:
+		case <-r.Context().Done():
+		}
+	}))
+	defer h.Close()
+	defer close(liberar)
+	c := trello.NewClient(http.DefaultClient, h.URL, cred)
+	c.Prazo = 100 * time.Millisecond
+	start := time.Now()
+	_, err := c.Boards(context.Background())
+	if err == nil || err.Error() != "não consegui falar com o Trello" {
+		t.Fatalf("erro = %v", err)
+	}
+	semSegredo(t, err)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("o prazo não cortou a chamada: %v", d)
 	}
 }
