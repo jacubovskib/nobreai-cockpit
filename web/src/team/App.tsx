@@ -8,6 +8,7 @@ import { AcceptInvite } from './pages/AcceptInvite'
 import { Backlog } from './pages/Backlog'
 import { Board } from './pages/Board'
 import { CardPage } from './pages/CardPage'
+import { InboxBell } from './pages/InboxBell'
 import { Device } from './pages/Device'
 import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
@@ -51,6 +52,7 @@ function Shell() {
           <strong>NobreAI Cockpit</strong>
           <span className="team-sub">time · servidor do time</span>
           {settings.data && <span className="team-name">{settings.data.name}</span>}
+          <InboxBell />
         </div>
         <nav className="team-nav" aria-label="Principal">
           <div className="team-section">

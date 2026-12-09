@@ -359,3 +359,33 @@ export interface CardTriage {
 
 // Limites de texto aplicados pelo servidor.
 export const LIMITS = { title: 200, long: 4000, question: 2000 }
+
+// Caixa de entrada do membro (GET /api/inbox).
+export type InboxKind =
+  | 'card_assigned' | 'card_unassigned' | 'card_canceled' | 'scope_changed'
+  | 'question_to_dev' | 'question_answered' | 'question_to_product'
+  | 'ready_for_review' | 'blocked' | 'triage_done' | 'triage_error'
+
+export interface InboxItem {
+  id: number
+  seq: number
+  kind: InboxKind
+  card_key: string
+  title: string
+  created_at: string
+  read_at: string | null
+}
+
+export const INBOX_TEXT: Record<InboxKind, string> = {
+  card_assigned: 'Card atribuído a você',
+  card_unassigned: 'Você deixou de ser o responsável',
+  card_canceled: 'Card cancelado',
+  scope_changed: 'Escopo alterado',
+  question_to_dev: 'Pergunta para o dev',
+  question_answered: 'Pergunta respondida',
+  question_to_product: 'Pergunta para o produto',
+  ready_for_review: 'Pronto para revisão',
+  blocked: 'Card bloqueado',
+  triage_done: 'Resumo da triagem pronto',
+  triage_error: 'Erro na triagem',
+}
