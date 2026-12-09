@@ -3,6 +3,7 @@ package trello
 import (
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 )
@@ -178,9 +179,43 @@ func aplicarEtiquetas(pc *PlannedCard, labels []Label) {
 		if nome == "" || vistas[nome] {
 			continue
 		}
-		vistas[nome] = true
-		pc.Labels = append(pc.Labels, nome)
+		limpo := saneiarEtiqueta(nome)
+		if limpo == "" {
+			pc.Warnings = append(pc.Warnings, "etiqueta ignorada, ficou vazia: "+nome)
+			continue
+		}
+		if limpo != nome {
+			pc.Warnings = append(pc.Warnings, "etiqueta ajustada: "+nome+" → "+limpo)
+		}
+		if vistas[limpo] {
+			continue
+		}
+		vistas[limpo] = true
+		pc.Labels = append(pc.Labels, limpo)
 	}
+}
+
+// maxEtiquetaRuna espelha o limite de domain.NormalizeLabels.
+const maxEtiquetaRuna = 50
+
+// saneiarEtiqueta aplica as regras de domain.NormalizeLabels: espaço vira "-",
+// vírgula e caractere de controle saem, e o texto é cortado em 50 runas.
+func saneiarEtiqueta(nome string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(nome) {
+		switch {
+		case unicode.IsSpace(r):
+			b.WriteRune('-')
+		case r == ',' || unicode.IsControl(r):
+		default:
+			b.WriteRune(r)
+		}
+	}
+	s := b.String()
+	if rs := []rune(s); len(rs) > maxEtiquetaRuna {
+		s = string(rs[:maxEtiquetaRuna])
+	}
+	return s
 }
 
 // tipoDe aceita o valor do domínio ou o nome da interface. Épico nunca é

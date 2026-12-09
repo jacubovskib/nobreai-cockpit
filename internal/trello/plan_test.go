@@ -174,3 +174,27 @@ func TestBuildPlanQuadroVazio(t *testing.T) {
 		t.Errorf("plano: %+v", p)
 	}
 }
+
+func TestBuildPlanSaneiaEtiquetasLivres(t *testing.T) {
+	longa := strings.Repeat("é", 60)
+	p := BuildPlan(PlanInput{
+		Lists: listasPadrao(),
+		Cards: []Card{{ID: "c1", Name: "A", ListID: "l1", Labels: []Label{
+			{Name: "Front end"}, {Name: longa}, {Name: ",,,"}, {Name: "a,b"},
+		}}},
+	})
+	a := p.Cards[0]
+	want := []string{"Front-end", strings.Repeat("é", 50), "ab"}
+	if !reflect.DeepEqual(a.Labels, want) {
+		t.Fatalf("labels = %v", a.Labels)
+	}
+	juntos := strings.Join(a.Warnings, "|")
+	for _, trecho := range []string{"etiqueta ajustada: Front end", "etiqueta ajustada: " + longa, "etiqueta ignorada, ficou vazia: ,,,", "etiqueta ajustada: a,b"} {
+		if !strings.Contains(juntos, trecho) {
+			t.Errorf("faltou aviso %q em %v", trecho, a.Warnings)
+		}
+	}
+	if len(a.Warnings) != 4 {
+		t.Errorf("avisos = %v", a.Warnings)
+	}
+}
