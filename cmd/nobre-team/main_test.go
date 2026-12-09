@@ -528,3 +528,19 @@ func TestBuildHandlerImprimeTokenDeBoot(t *testing.T) {
 		t.Fatalf("com admin o log não deveria ter token: %q", buf.String())
 	}
 }
+
+func TestUrlDeEscuta(t *testing.T) {
+	for addr, want := range map[string]string{
+		":7430":          "http://localhost:7430",
+		"0.0.0.0:7430":   "http://localhost:7430",
+		"[::]:7430":      "http://localhost:7430",
+		"127.0.0.1:7430": "http://127.0.0.1:7430",
+		"[::1]:7430":     "http://[::1]:7430",
+		"sem-porta":      "http://sem-porta",
+		"":               "http://",
+	} {
+		if got := urlDeEscuta(addr); got != want {
+			t.Errorf("urlDeEscuta(%q) = %q, quer %q", addr, got, want)
+		}
+	}
+}
