@@ -186,3 +186,42 @@ func TestTrelloSemSubcomandoMostraUso(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestTrelloMapPrincipalSoComPedido(t *testing.T) {
+	var got client_mapBody
+	addr := trelloFake(t, trelloEstado, func(r *http.Request) (int, string) {
+		json.NewDecoder(r.Body).Decode(&got)
+		return 200, trelloEstado
+	})
+	primary := func(id string) bool {
+		for _, l := range got.Lists {
+			if l.ListID == id {
+				return l.Primary
+			}
+		}
+		t.Fatalf("lista %s ausente", id)
+		return false
+	}
+	// A fazer (l1) é principal de backlog; remapear sem --principal não a leva principal para a coluna nova.
+	if r := runCLI(t, addr, "", nil, "trello", "map", "--projeto", "7", "--lista", "A fazer", "--coluna", "pausado"); r.code != 0 || primary("l1") {
+		t.Fatalf("%+v corpo=%+v", r, got)
+	}
+	// Com --principal, passa a ser.
+	if r := runCLI(t, addr, "", nil, "trello", "map", "--projeto", "7", "--lista", "A fazer", "--coluna", "pausado", "--principal"); r.code != 0 || !primary("l1") {
+		t.Fatalf("%+v corpo=%+v", r, got)
+	}
+	// Mantendo a coluna e sem --principal, tira o principal.
+	if r := runCLI(t, addr, "", nil, "trello", "map", "--projeto", "7", "--lista", "A fazer", "--coluna", "backlog"); r.code != 0 || primary("l1") {
+		t.Fatalf("%+v corpo=%+v", r, got)
+	}
+}
+
+func TestTrelloMapAjusteSemVinculoSaiComErro(t *testing.T) {
+	addr := trelloFake(t, `{"connected":false,"board":null,"lists":[],"members":[],"linked":0}`, nil)
+	for _, a := range [][]string{{"--lista", "x", "--coluna", "backlog"}, {"--membro", "ana", "--responsavel", "Ana"}} {
+		r := runCLI(t, addr, "", nil, append([]string{"trello", "map", "--projeto", "7"}, a...)...)
+		if r.code != 1 || !strings.Contains(r.err, "ainda não está ligado") {
+			t.Fatalf("%+v", r)
+		}
+	}
+}

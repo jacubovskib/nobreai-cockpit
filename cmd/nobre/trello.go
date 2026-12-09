@@ -135,6 +135,9 @@ func (c *cli) trelloMap(args []string) error {
 		return err
 	}
 	if !st.Connected || st.Board == nil {
+		if setList || setMember {
+			return fmt.Errorf("%s", trelloSemVinculo)
+		}
 		fmt.Fprintln(c.out, trelloSemVinculo)
 		return nil
 	}
@@ -196,10 +199,10 @@ func trelloSetList(st *client.TrelloState, body *client.TrelloMapBody, nome, col
 		body.Lists[idx].Primary = false
 		return nil
 	}
+	// O "principal" vale só para a coluna pedida: sem --principal, a lista
+	// deixa de ser principal (inclusive ao manter a coluna).
 	body.Lists[idx].Column = &coluna
-	if principal {
-		body.Lists[idx].Primary = true
-	}
+	body.Lists[idx].Primary = principal
 	return nil
 }
 
