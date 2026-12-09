@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -13,6 +13,7 @@ import { ProjectTag } from '../ui/ProjectTag'
 import { useWithProject } from '../app/project'
 import { NewTask } from './NewTask'
 import { CardDrawer } from './board/CardDrawer'
+import type { Lost } from './board/useDrafts'
 import { ArchiveDialog, DeleteDialog } from './card/RemoveDialogs'
 import { FilterListbox } from './board/FilterListbox'
 import { InlineCreate } from './board/InlineCreate'
@@ -42,6 +43,9 @@ const DUE_OPTIONS: { value: DueFilter; label: string }[] = [
   { value: 'com_prazo', label: 'Com prazo' },
   { value: 'sem_prazo', label: 'Sem prazo' },
 ]
+
+// Tempo que a recusa de um movimento fica na tela.
+const ERROR_MS = 8000
 
 const nowrap: CSSProperties = { whiteSpace: 'nowrap', flex: 'none' }
 // "Onde parei" no board: no máximo 2 linhas; o texto completo fica na página do card ou drawer.
@@ -333,6 +337,13 @@ export function Board() {
   }, { replace: true })
   const [error, setError] = useState('')
   const [over, setOver] = useState<string | null>(null)
+  useEffect(() => {
+    if (!error) return
+    const t = setTimeout(() => setError(''), ERROR_MS)
+    return () => clearTimeout(t)
+  }, [error])
+  // Texto recusado depois que o painel saiu da tela: fica até ser dispensado.
+  const [lost, setLost] = useState<(Lost & { key: string })[]>([])
 
   const move = useMutation({
     mutationFn: ({ key, column }: { key: string; column: Column }) => patch(`/api/cards/${key}`, { column }),
@@ -609,6 +620,17 @@ export function Board() {
       </div>
 
       {error && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>{error}</p>}
+      {lost.length > 0 && (
+        <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, color: 'var(--err)' }}>
+          {lost.map((l, i) => (
+            <div key={i}>
+              <span>{l.key}: {l.label} não foi salvo: {l.message}</span>
+              <div style={{ color: 'var(--text)', whiteSpace: 'pre-wrap' }}>{l.text}</div>
+            </div>
+          ))}
+          <button type="button" style={smallBtn} onClick={() => setLost([])}>Dispensar</button>
+        </div>
+      )}
       {isError && <p role="alert" style={{ margin: 0, color: 'var(--err)' }}>Não foi possível carregar os cards.</p>}
       {isPending && !isError && <p className="placeholder">Carregando…</p>}
 
@@ -678,9 +700,12 @@ export function Board() {
 
       {selectedCard && (
         <CardDrawer
+          // Outro card é outro painel: os rascunhos do anterior são gravados nele.
+          key={selectedCard.key}
           summary={selectedCard}
           projects={projects}
           onClose={() => setSelectedKey(null)}
+          onLost={(l) => setLost((prev) => [...prev, { ...l, key: selectedCard.key }])}
         />
       )}
     </div>

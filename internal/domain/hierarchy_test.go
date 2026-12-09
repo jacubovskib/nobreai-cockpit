@@ -53,7 +53,7 @@ func TestEpicManualMove(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			got, err := EpicManualMove(c.cur, c.to, c.children)
 			if c.wantErr {
-				if err == nil || err.Error() != "a coluna do épico segue as filhas" {
+				if err == nil || err.Error() != "a coluna do épico segue as filhas: à mão, só dá para concluir com todas concluídas ou reabrir um épico concluído" {
 					t.Fatalf("erro = %v", err)
 				}
 				return

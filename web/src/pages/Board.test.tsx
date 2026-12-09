@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Board } from './Board'
 
@@ -13,7 +13,7 @@ function wrap(ui: React.ReactNode, at: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={[at]}>{ui}</MemoryRouter></QueryClientProvider>)
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 const ago = (h: number) => new Date(Date.now() - h * 3600000).toISOString()
 const card = (o: object) => ({
@@ -489,7 +489,7 @@ describe('Board estilo Jira (drawer, raias e criação inline)', () => {
     const art = await screen.findByRole('article', { name: 'NAC-1 Ajustar drawer' })
     fireEvent.click(art)
     const drawer = await screen.findByRole('complementary', { name: 'Detalhes do card NAC-1' })
-    expect(await within(drawer).findByText('Abrir sem sair do board')).toBeInTheDocument()
+    await waitFor(() => expect(within(drawer).getByLabelText('Objetivo do card')).toHaveValue('Abrir sem sair do board'))
     expect(within(drawer).getByText('○ Testar Esc')).toBeInTheDocument()
     fireEvent.change(within(drawer).getByLabelText('Prioridade do card'), { target: { value: 'alta' } })
     await waitFor(() => expect(fn.mock.calls.some(([u, i]) => u === '/api/cards/NAC-1' && i?.method === 'PATCH' && i.body === JSON.stringify({ priority: 'alta' }))).toBe(true))
@@ -695,5 +695,307 @@ describe('Board menu ⋯ (NAC-168)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(btn).toHaveFocus()
+  })
+})
+
+describe('Board editar no painel (NAC-168)', () => {
+  type Row = ReturnType<typeof card> & Record<string, unknown>
+  function server() {
+    const db: Row[] = [
+      card({ id: 1, key: 'NAC-1', title: 'Solto', goal: 'meta', done_when: 'critério', assignee: 'ana' }) as Row,
+      card({ id: 2, key: 'NAC-2', title: 'Outro', goal: 'outra meta' }) as Row,
+      card({ id: 7, key: 'NAC-7', title: 'Plataforma', type: 'epico' }) as Row,
+      card({ id: 8, key: 'NAC-8', title: 'Antigo', type: 'epico', column: 'concluido' }) as Row,
+    ]
+    const sent: { url: string; body: Record<string, unknown>; open: boolean }[] = []
+    const state = { refusal: '', hold: null as Promise<void> | null }
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      const ok = (v: unknown) => new Response(JSON.stringify(v), { status: 200 })
+      const key = url.replace('/api/cards/', '')
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(init.body!) as Record<string, unknown>
+        sent.push({ url, body, open: !!document.querySelector('.board-drawer') })
+        if (state.hold) await state.hold
+        if (state.refusal) return new Response(JSON.stringify({ error: state.refusal }), { status: 409 })
+        Object.assign(db.find((c) => c.key === key)!, body)
+        return ok({})
+      }
+      if (url === '/api/projects') return ok(routes['/api/projects'])
+      if (url === '/api/cards') return ok(db)
+      const found = db.find((c) => c.key === key)
+      if (found) return ok({ ...found, content: { decisions: [], files: [], todos: [], questions: [], plan: null }, readiness: { met: 0, total: 5, ready: false, items: [] } })
+      return new Response('{}', { status: 404 })
+    }))
+    return { db, sent, state, bodies: () => sent.map((s) => s.body) }
+  }
+  function Where() {
+    return <output data-testid="where">{useLocation().pathname}</output>
+  }
+  function mount() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/board']}><Board /><Where /></MemoryRouter></QueryClientProvider>)
+    return qc
+  }
+  async function open(key = 'NAC-1') {
+    fireEvent.click(await screen.findByRole('article', { name: new RegExp(`${key} `) }))
+    return screen.getByRole('complementary', { name: `Detalhes do card ${key}` })
+  }
+  const drawerGone = () => expect(screen.queryByRole('complementary')).toBeNull()
+  const field = (d: HTMLElement, label: string) => within(d).getByLabelText(label)
+  const type = (d: HTMLElement, label: string, value: string) => fireEvent.change(field(d, label), { target: { value } })
+  // Dá tempo a um PATCH que não deveria sair.
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 20)))
+
+  it.each([
+    ['Título do card', 'Novo título', { title: 'Novo título' }],
+    ['Objetivo do card', 'Nova meta', { goal: 'Nova meta' }],
+    ['Pronto quando', 'Testes verdes', { done_when: 'Testes verdes' }],
+  ])('%s grava ao sair do campo', async (label, value, body) => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, label, value)
+    expect(s.sent).toEqual([])
+    fireEvent.blur(field(d, label))
+    await waitFor(() => expect(s.bodies()).toEqual([body]))
+    expect(s.sent[0].url).toBe('/api/cards/NAC-1')
+  })
+
+  it('Épico do card grava e "sem épico" envia parent_key vazio', async () => {
+    const s = server()
+    mount()
+    const d = await open()
+    const select = field(d, 'Épico do card')
+    expect(within(select).queryByRole('option', { name: /Antigo/ })).toBeNull()
+    fireEvent.change(select, { target: { value: 'NAC-7' } })
+    await waitFor(() => expect(s.bodies()).toEqual([{ parent_key: 'NAC-7' }]))
+    await waitFor(() => expect(select).toHaveValue('NAC-7'))
+    await waitFor(() => expect(select).toBeEnabled())
+    fireEvent.change(select, { target: { value: '' } })
+    await waitFor(() => expect(s.bodies()).toEqual([{ parent_key: 'NAC-7' }, { parent_key: '' }]))
+  })
+
+  it('o épico atual aparece no seletor mesmo concluído', async () => {
+    const s = server()
+    Object.assign(s.db[0], { parent_key: 'NAC-8', parent_title: 'Antigo' })
+    mount()
+    const d = await open()
+    expect(field(d, 'Épico do card')).toHaveValue('NAC-8')
+  })
+
+  it('num épico o seletor de épico não aparece', async () => {
+    server()
+    mount()
+    const d = await open('NAC-7')
+    expect(within(d).queryByLabelText('Épico do card')).toBeNull()
+  })
+
+  it('título vazio não grava e volta ao anterior', async () => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, 'Título do card', '   ')
+    fireEvent.blur(field(d, 'Título do card'))
+    expect(field(d, 'Título do card')).toHaveValue('Solto')
+    type(d, 'Título do card', '')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(drawerGone)
+    await settle()
+    expect(s.sent).toEqual([])
+  })
+
+  const exits: [string, (d: HTMLElement) => void][] = [
+    ['Esc', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['clique fora', () => fireEvent.mouseDown(document.querySelector('.board-drawer-backdrop')!)],
+    ['Fechar', (d) => fireEvent.click(within(d).getByRole('button', { name: 'Fechar' }))],
+  ]
+  it.each(exits)('%s grava o que foi digitado antes de fechar', async (_, leave) => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'digitado agora')
+    type(d, 'Pessoa responsável', 'bia')
+    leave(d)
+    await waitFor(drawerGone)
+    expect(s.bodies()).toEqual([{ goal: 'digitado agora' }, { assignee: 'bia' }])
+    expect(s.sent.every((p) => p.open)).toBe(true)
+  })
+
+  it('sair do campo e fechar em seguida envia uma vez só', async () => {
+    const s = server()
+    let release = () => {}
+    s.state.hold = new Promise<void>((r) => { release = r })
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'uma vez')
+    fireEvent.blur(field(d, 'Objetivo do card'))
+    fireEvent.click(within(d).getByRole('button', { name: 'Fechar' }))
+    expect(screen.getByRole('complementary')).toBeInTheDocument()
+    await act(async () => release())
+    await waitFor(drawerGone)
+    expect(s.bodies()).toEqual([{ goal: 'uma vez' }])
+  })
+
+  it.each(exits)('gravação recusada: %s mantém o painel, o texto e o motivo', async (_, leave) => {
+    const s = server()
+    s.state.refusal = 'recusado pelo servidor'
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'não pode sumir')
+    leave(d)
+    expect(await within(d).findByRole('alert')).toHaveTextContent('Objetivo não foi salvo: recusado pelo servidor')
+    expect(field(d, 'Objetivo do card')).toHaveValue('não pode sumir')
+    // Só um gesto explícito descarta, e sem tentar gravar de novo.
+    const before = s.sent.length
+    fireEvent.click(within(d).getByRole('button', { name: 'Fechar sem salvar' }))
+    drawerGone()
+    await settle()
+    expect(s.sent).toHaveLength(before)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it.each(['Abrir página ↗', 'Abrir card completo'])('o link "%s" grava antes de navegar', async (name) => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'antes de sair')
+    fireEvent.click(within(d).getByRole('link', { name }))
+    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/cards/NAC-1'))
+    expect(s.bodies()).toEqual([{ goal: 'antes de sair' }])
+  })
+
+  it('link com gravação recusada não navega', async () => {
+    const s = server()
+    s.state.refusal = 'recusado pelo servidor'
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'fico aqui')
+    fireEvent.click(within(d).getByRole('link', { name: 'Abrir card completo' }))
+    expect(await within(d).findByRole('alert')).toHaveTextContent('recusado pelo servidor')
+    expect(screen.getByTestId('where')).toHaveTextContent('/board')
+    expect(field(d, 'Objetivo do card')).toHaveValue('fico aqui')
+  })
+
+  async function editOther() {
+    const art = screen.getByRole('article', { name: /NAC-2 / })
+    fireEvent.click(within(art).getByRole('button', { name: 'Ações de NAC-2' }))
+    fireEvent.click(within(art).getByRole('button', { name: 'Editar' }))
+    return screen.getByRole('complementary', { name: 'Detalhes do card NAC-2' })
+  }
+
+  it('trocar de card grava no card certo', async () => {
+    const s = server()
+    mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'é do NAC-1')
+    const other = await editOther()
+    expect(field(other, 'Objetivo do card')).toHaveValue('outra meta')
+    await waitFor(() => expect(s.sent.map((p) => [p.url, p.body])).toEqual([['/api/cards/NAC-1', { goal: 'é do NAC-1' }]]))
+  })
+
+  it('card que some do board: recusa vira aviso no Board com o texto', async () => {
+    const s = server()
+    const qc = mount()
+    const d = await open()
+    type(d, 'Objetivo do card', 'texto para copiar')
+    s.state.refusal = 'NAC-1 está arquivado'
+    s.db.splice(0, 1)
+    await act(() => qc.invalidateQueries({ queryKey: ['cards'] }))
+    await waitFor(drawerGone)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('NAC-1: Objetivo não foi salvo: NAC-1 está arquivado')
+    expect(alert).toHaveTextContent('texto para copiar')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dispensar' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('fechar a aba com texto não gravado pede confirmação', async () => {
+    server()
+    mount()
+    const d = await open()
+    const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented }
+    expect(unload()).toBe(false)
+    type(d, 'Objetivo do card', 'ainda não gravado')
+    expect(unload()).toBe(true)
+  })
+
+  it('o eco de uma gravação anterior não apaga o texto mais novo, ainda a caminho', async () => {
+    const s = server()
+    const holds: (() => void)[] = []
+    const hold = () => { s.state.hold = new Promise<void>((r) => { holds.push(r) }) }
+    hold()
+    mount()
+    const d = await open()
+    await waitFor(() => expect(within(d).queryByText('Carregando detalhes…')).toBeNull())
+    type(d, 'Objetivo do card', 'X')
+    fireEvent.blur(field(d, 'Objetivo do card'))
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    type(d, 'Objetivo do card', 'XY')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    hold() // o segundo PATCH fica preso
+    s.db[0].done_when = 'chegou o eco'
+    await act(async () => holds[0]())
+    await waitFor(() => expect(field(d, 'Pronto quando')).toHaveValue('chegou o eco'))
+    expect(field(d, 'Objetivo do card')).toHaveValue('XY')
+    await act(async () => holds[1]())
+    await waitFor(drawerGone)
+    expect(s.bodies()).toEqual([{ goal: 'X' }, { goal: 'XY' }])
+  })
+
+  it('atualização do servidor não apaga o que está sendo digitado', async () => {
+    const s = server()
+    const qc = mount()
+    const d = await open()
+    await waitFor(() => expect(within(d).queryByText('Carregando detalhes…')).toBeNull())
+    type(d, 'Objetivo do card', 'estou digitando')
+    Object.assign(s.db[0], { goal: 'meta do agente', done_when: 'critério novo' })
+    await act(() => qc.invalidateQueries({ queryKey: ['card', 'NAC-1'] }))
+    await waitFor(() => expect(field(d, 'Pronto quando')).toHaveValue('critério novo'))
+    expect(field(d, 'Objetivo do card')).toHaveValue('estou digitando')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(drawerGone)
+    expect(s.bodies()).toEqual([{ goal: 'estou digitando' }])
+  })
+})
+
+describe('Board aviso de erro (NAC-168)', () => {
+  const msg = 'a coluna do épico segue as filhas'
+  function stub() {
+    const state = { refuse: true }
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'PATCH') {
+        return state.refuse ? new Response(JSON.stringify({ error: msg }), { status: 409 }) : new Response('{}', { status: 200 })
+      }
+      const r = (routes as Record<string, unknown>)[url]
+      return r === undefined ? new Response('{}', { status: 404 }) : new Response(JSON.stringify(r), { status: 200 })
+    }))
+    return state
+  }
+  async function move() {
+    const art = await screen.findByRole('article', { name: /NAC-3 / })
+    fireEvent.click(within(art).getByRole('button', { name: 'Ações de NAC-3' }))
+    fireEvent.click(within(art).getByRole('button', { name: 'Concluído' }))
+  }
+
+  it('some sozinho depois de 8 s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    stub()
+    wrap(<Board />, '/board')
+    await move()
+    expect(await screen.findByRole('alert')).toHaveTextContent(msg)
+    await act(() => vi.advanceTimersByTimeAsync(7000))
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    await act(() => vi.advanceTimersByTimeAsync(1100))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('some no próximo movimento aceito', async () => {
+    const state = stub()
+    wrap(<Board />, '/board')
+    await move()
+    expect(await screen.findByRole('alert')).toHaveTextContent(msg)
+    state.refuse = false
+    await move()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   })
 })

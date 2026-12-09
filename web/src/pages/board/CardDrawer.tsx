@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { patch } from '../../api/client'
-import { useCard } from '../../api/queries'
+import { useCard, useCards } from '../../api/queries'
 import type { CardSummary, CardType, Column, Priority, Project } from '../../api/types'
 import { useWithProject } from '../../app/project'
 import { AgentSwatch } from '../../ui/AgentSwatch'
@@ -10,6 +10,7 @@ import { Credits, Money } from '../../ui/Money'
 import { ProjectTag } from '../../ui/ProjectTag'
 import { ReadinessPips } from '../../ui/ReadinessPips'
 import { COLUMNS, PRIORITY_COLOR, PRIORITY_LABEL, PRIORITY_ORDER, TYPE_COLOR, TYPE_ICON, TYPE_LABEL, manualLabel } from '../boardModel'
+import { FIELD_LABEL, useDrafts, type Field, type Lost } from './useDrafts'
 
 const TYPES = Object.keys(TYPE_LABEL) as CardType[]
 
@@ -27,6 +28,9 @@ const sectionTitle: React.CSSProperties = {
   fontSize: 11.5, fontWeight: 600, color: 'var(--text-2)', textTransform: 'uppercase', letterSpacing: '0.06em', margin: 0,
 }
 
+const textArea: React.CSSProperties = { ...fieldSelect, padding: '8px 10px', fontSize: 13, lineHeight: 1.45, resize: 'vertical' }
+const fieldLabel: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: 'var(--text-2)' }
+
 const TASK_STATUS_LABEL: Record<string, string> = {
   a_fazer: 'A fazer',
   em_andamento: 'Andamento',
@@ -35,39 +39,82 @@ const TASK_STATUS_LABEL: Record<string, string> = {
 }
 
 export function CardDrawer({
-  summary, projects, onClose,
+  summary, projects, onClose, onLost,
 }: {
-  summary: CardSummary; projects: Project[]; onClose: () => void
+  summary: CardSummary; projects: Project[]; onClose: () => void; onLost: (lost: Lost) => void
 }) {
   const withP = useWithProject()
+  const navigate = useNavigate()
   const qc = useQueryClient()
   const detailQ = useCard(summary.key)
   const detail = detailQ.data
   const c = detail ?? summary
   const [error, setError] = useState('')
-  const [pointsDraft, setPointsDraft] = useState(c.points != null ? String(c.points) : '')
-  const [assigneeDraft, setAssigneeDraft] = useState(c.assignee ?? '')
+  const allCards = useCards().data
 
-  useEffect(() => {
-    setPointsDraft(c.points != null ? String(c.points) : '')
-    setAssigneeDraft(c.assignee ?? '')
-  }, [c.key, c.points, c.assignee])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
-
-  const update = useMutation({
-    mutationFn: (body: Record<string, unknown>) => patch(`/api/cards/${summary.key}`, body),
-    onSuccess: () => {
-      setError('')
+  // Um PATCH por vez: o servidor regrava o card inteiro, e dois juntos se apagariam.
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const send = (body: Record<string, unknown>) => {
+    const sent = queue.current.then(() => patch(`/api/cards/${summary.key}`, body)).then((r) => {
       qc.invalidateQueries({ queryKey: ['cards'] })
       qc.invalidateQueries({ queryKey: ['card', summary.key] })
       qc.invalidateQueries({ queryKey: ['overview'] })
-    },
+      return r
+    })
+    queue.current = sent.catch(() => {})
+    return sent
+  }
+
+  const update = useMutation({
+    mutationFn: send,
+    onSuccess: () => setError(''),
     onError: (e: Error) => setError(e.message),
+  })
+
+  const drafts = useDrafts({
+    title: c.title,
+    goal: c.goal ?? '',
+    done_when: c.done_when ?? '',
+    assignee: c.assignee ?? '',
+    points: c.points != null ? String(c.points) : '',
+  }, send, onLost)
+  const refused = Object.entries(drafts.refused) as [Field, string][]
+  const bind = (f: Field) => ({
+    value: drafts.value[f],
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => drafts.set(f, e.target.value),
+    onBlur: () => { void drafts.commit(f) },
+  })
+  const onEnter = (f: Field) => (e: React.KeyboardEvent) => { if (e.key === 'Enter') void drafts.commit(f) }
+
+  // Toda saída pelo painel passa aqui: grava o que foi digitado e só então sai.
+  // Se o servidor recusar, o painel fica, com o texto e o motivo.
+  const leaving = useRef(false)
+  const leave = async (then: () => void) => {
+    if (leaving.current) return
+    leaving.current = true
+    let ok = true
+    while (ok && drafts.dirty()) ok = await drafts.flush()
+    leaving.current = false
+    // Outro card pode ter tomado o lugar enquanto gravava: não fecha o dele.
+    if (ok && drafts.alive.current) then()
+  }
+  const close = () => { void leave(onClose) }
+  const linkOut = (to: string) => (e: React.MouseEvent) => {
+    // Abrir em outra aba não tira o painel da tela.
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !drafts.dirty()) return
+    e.preventDefault()
+    void leave(() => navigate(to))
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
+    const onUnload = (e: BeforeUnloadEvent) => { if (drafts.dirty()) e.preventDefault() }
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('beforeunload', onUnload)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('beforeunload', onUnload)
+    }
   })
 
   const project = projects.find((p) => p.id === c.project_id) ?? null
@@ -78,26 +125,16 @@ export function CardDrawer({
   const content = detail?.content
   const typeColor = TYPE_COLOR[c.type] ?? 'var(--text-2)'
 
-  const commitPoints = () => {
-    const raw = pointsDraft.trim()
-    if (raw === '') {
-      if (c.points != null) update.mutate({ points: null })
-      return
-    }
-    const n = Number(raw.replace(',', '.'))
-    if (!Number.isNaN(n) && n >= 0 && n !== c.points) update.mutate({ points: n })
-  }
-
-  const commitAssignee = () => {
-    const next = assigneeDraft.trim()
-    if (next !== (c.assignee ?? '')) update.mutate({ assignee: next })
-  }
+  const parentKey = c.parent_key ?? ''
+  const epics = (allCards ?? []).filter((e) => e.type === 'epico' && e.key !== summary.key && (e.column !== 'concluido' || e.key === parentKey))
+  // Épico arquivado (ou lista ainda não carregada): o atual aparece assim mesmo.
+  const missingParent = parentKey !== '' && !epics.some((e) => e.key === parentKey)
 
   return (
     <div
       className="board-drawer-backdrop"
       role="presentation"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget) close() }}
     >
       <aside className="board-drawer" aria-label={`Detalhes do card ${summary.key}`}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '14px 18px', borderBottom: '1px solid var(--border)' }}>
@@ -107,22 +144,36 @@ export function CardDrawer({
             {project && <ProjectTag project={project} projects={projects} />}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <Link to={cardTo} style={{ ...btn, minHeight: 30, padding: '0 10px', fontSize: 12 }}>Abrir página ↗</Link>
-            <button type="button" style={{ ...btn, minHeight: 30, padding: '0 10px', fontSize: 12 }} onClick={onClose}>Fechar</button>
+            <Link to={cardTo} onClick={linkOut(cardTo)} style={{ ...btn, minHeight: 30, padding: '0 10px', fontSize: 12 }}>Abrir página ↗</Link>
+            <button type="button" style={{ ...btn, minHeight: 30, padding: '0 10px', fontSize: 12 }} onClick={close}>Fechar</button>
           </div>
         </div>
 
+        {(error || refused.length > 0) && (
+          <div role="alert" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6, padding: '10px 18px', borderBottom: '1px solid var(--border)', fontSize: 13, color: 'var(--err)' }}>
+            {error && <span>{error}</span>}
+            {refused.map(([f, message]) => <span key={f}>{FIELD_LABEL[f]} não foi salvo: {message}</span>)}
+            {refused.length > 0 && (
+              <button type="button" style={{ ...btn, minHeight: 28, fontSize: 12 }} onClick={() => { drafts.discard(); onClose() }}>Fechar sem salvar</button>
+            )}
+          </div>
+        )}
+
         <div className="scroll-list" style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <h2 style={{ fontSize: 18, fontWeight: 600, lineHeight: 1.3 }}>{c.title}</h2>
+            <input
+              aria-label="Título do card"
+              type="text"
+              {...bind('title')}
+              onKeyDown={onEnter('title')}
+              style={{ ...fieldSelect, fontSize: 18, fontWeight: 600 }}
+            />
             {summary.parent_key && (
-              <Link to={withP(`/cards/${summary.parent_key}`)} style={{ alignSelf: 'flex-start', fontSize: 12, padding: '2px 8px', borderRadius: 6, background: 'rgba(167, 139, 250, 0.14)', border: '1px solid rgba(167, 139, 250, 0.35)', color: '#D8CCFF', textDecoration: 'none' }}>
+              <Link to={withP(`/cards/${summary.parent_key}`)} onClick={linkOut(withP(`/cards/${summary.parent_key}`))} style={{ alignSelf: 'flex-start', fontSize: 12, padding: '2px 8px', borderRadius: 6, background: 'rgba(167, 139, 250, 0.14)', border: '1px solid rgba(167, 139, 250, 0.35)', color: '#D8CCFF', textDecoration: 'none' }}>
                 ◆ {summary.parent_title || summary.parent_key}
               </Link>
             )}
           </div>
-
-          {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--err)' }}>{error}</p>}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, padding: 12, borderRadius: 10, background: '#111318', border: '1px solid var(--border)' }}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: 'var(--text-2)' }}>
@@ -168,11 +219,8 @@ export function CardDrawer({
                 type="number"
                 min={0}
                 step="0.5"
-                value={pointsDraft}
-                disabled={update.isPending}
-                onChange={(e) => setPointsDraft(e.target.value)}
-                onBlur={commitPoints}
-                onKeyDown={(e) => { if (e.key === 'Enter') commitPoints() }}
+                {...bind('points')}
+                onKeyDown={onEnter('points')}
                 placeholder="—"
                 style={fieldSelect}
               />
@@ -182,11 +230,8 @@ export function CardDrawer({
               <input
                 aria-label="Pessoa responsável"
                 type="text"
-                value={assigneeDraft}
-                disabled={update.isPending}
-                onChange={(e) => setAssigneeDraft(e.target.value)}
-                onBlur={commitAssignee}
-                onKeyDown={(e) => { if (e.key === 'Enter') commitAssignee() }}
+                {...bind('assignee')}
+                onKeyDown={onEnter('assignee')}
                 placeholder="Sem responsável"
                 style={fieldSelect}
               />
@@ -202,6 +247,22 @@ export function CardDrawer({
                 style={fieldSelect}
               />
             </label>
+            {!isEpic && (
+              <label style={{ ...fieldLabel, gridColumn: '1 / -1' }}>
+                Épico
+                <select
+                  aria-label="Épico do card"
+                  value={parentKey}
+                  disabled={update.isPending}
+                  onChange={(e) => update.mutate({ parent_key: e.target.value })}
+                  style={fieldSelect}
+                >
+                  <option value="">sem épico</option>
+                  {missingParent && <option value={parentKey}>{parentKey}{summary.parent_title ? ` · ${summary.parent_title}` : ''}</option>}
+                  {epics.map((e) => <option key={e.key} value={e.key}>{e.key} · {e.title}</option>)}
+                </select>
+              </label>
+            )}
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', fontSize: 12.5, color: 'var(--text-2)', padding: '10px 12px', borderRadius: 10, background: '#111318', border: '1px solid var(--border)' }}>
@@ -226,19 +287,15 @@ export function CardDrawer({
             </div>
           )}
 
-          {c.goal && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <h3 style={sectionTitle}>Objetivo</h3>
-              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45, color: 'var(--text)' }}>{c.goal}</p>
-            </div>
-          )}
+          <label style={fieldLabel}>
+            <span style={sectionTitle}>Objetivo</span>
+            <textarea aria-label="Objetivo do card" rows={3} {...bind('goal')} style={textArea} />
+          </label>
 
-          {c.done_when && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <h3 style={sectionTitle}>Critério de pronto</h3>
-              <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45, color: 'var(--text-2)' }}>{c.done_when}</p>
-            </div>
-          )}
+          <label style={fieldLabel}>
+            <span style={sectionTitle}>Pronto quando</span>
+            <textarea aria-label="Pronto quando" rows={3} {...bind('done_when')} style={textArea} />
+          </label>
 
           {content?.plan && content.plan.tasks.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -287,12 +344,12 @@ export function CardDrawer({
 
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '12px 18px', borderTop: '1px solid var(--border)', background: '#111318' }}>
           {c.column === 'pausado' && !isEpic && (
-            <Link to={`${cardTo}#cont-t`} style={btnPrimary}>Continuar</Link>
+            <Link to={`${cardTo}#cont-t`} onClick={linkOut(`${cardTo}#cont-t`)} style={btnPrimary}>Continuar</Link>
           )}
           {c.column === 'revisao' && (
-            <Link to={cardTo} style={btnPrimary}>Revisar e aprovar</Link>
+            <Link to={cardTo} onClick={linkOut(cardTo)} style={btnPrimary}>Revisar e aprovar</Link>
           )}
-          <Link to={cardTo} style={btn}>Abrir card completo</Link>
+          <Link to={cardTo} onClick={linkOut(cardTo)} style={btn}>Abrir card completo</Link>
         </div>
       </aside>
     </div>
