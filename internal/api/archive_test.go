@@ -141,6 +141,27 @@ func TestArchiveRefusesOpenSession(t *testing.T) {
 	}
 }
 
+// Só sessões de processo morto: a pessoa não tem o que encerrar, é esperar.
+func TestArchiveRefusesDeadSessionInGrace(t *testing.T) {
+	a := newTestAPI(t)
+	p := a.project(t)
+	epic := a.epic(t, p)
+	dead := a.newCard(t, domain.Card{ProjectID: p.ID, ParentID: &epic.ID})
+	alive := a.newCard(t, domain.Card{ProjectID: p.ID, ParentID: &epic.ID})
+	a.liveSession(t, "claude:morta", 4242, dead.Key)
+	if err := a.st.MarkPIDDead("claude:morta", testNow); err != nil {
+		t.Fatal(err)
+	}
+	const wait = ": o processo do agente encerrou há pouco; a sessão fecha sozinha em alguns minutos. Tente arquivar de novo depois."
+	for _, key := range []string{dead.Key, epic.Key} {
+		a.wantErr(t, "POST", "/api/cards/"+key+"/archive", nil, http.StatusConflict, dead.Key+wait)
+	}
+	// Com uma irmã ainda viva, esperar não basta: a mensagem aponta para ela.
+	a.liveSession(t, "claude:viva", 4343, alive.Key)
+	a.wantErr(t, "POST", "/api/cards/"+epic.Key+"/archive", nil, http.StatusConflict,
+		alive.Key+" tem uma sessão aberta; encerre-a antes de arquivar.")
+}
+
 func TestArchivedCardRefusesWrites(t *testing.T) {
 	a := newTestAPI(t)
 	c := a.card(t)

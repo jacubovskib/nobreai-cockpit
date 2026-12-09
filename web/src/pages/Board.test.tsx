@@ -913,10 +913,16 @@ describe('Board editar no painel (NAC-168)', () => {
     server()
     mount()
     const d = await open()
-    const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented }
-    expect(unload()).toBe(false)
+    // returnValue próprio no evento: navegadores antigos pedem '' além do preventDefault.
+    const unload = () => {
+      const e = new Event('beforeunload', { cancelable: true })
+      Object.defineProperty(e, 'returnValue', { value: 'intocado', writable: true })
+      window.dispatchEvent(e)
+      return [e.defaultPrevented, e.returnValue as unknown]
+    }
+    expect(unload()).toEqual([false, 'intocado'])
     type(d, 'Objetivo do card', 'ainda não gravado')
-    expect(unload()).toBe(true)
+    expect(unload()).toEqual([true, ''])
   })
 
   it('o eco de uma gravação anterior não apaga o texto mais novo, ainda a caminho', async () => {

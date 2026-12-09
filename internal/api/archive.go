@@ -35,7 +35,11 @@ func (s *server) archiveCard(w http.ResponseWriter, r *http.Request) {
 	keys, err := s.st.ArchiveCard(c.Key, s.now())
 	var open *store.OpenSessionError
 	if errors.As(err, &open) {
-		writeError(w, http.StatusConflict, open.Key+" tem uma sessão aberta; encerre-a antes de arquivar.")
+		msg := open.Key + " tem uma sessão aberta; encerre-a antes de arquivar."
+		if open.Dead { // não há o que a pessoa encerrar
+			msg = open.Key + ": o processo do agente encerrou há pouco; a sessão fecha sozinha em alguns minutos. Tente arquivar de novo depois."
+		}
+		writeError(w, http.StatusConflict, msg)
 		return
 	}
 	if err != nil {

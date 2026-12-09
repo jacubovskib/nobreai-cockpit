@@ -108,7 +108,11 @@ export function CardDrawer({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close() }
-    const onUnload = (e: BeforeUnloadEvent) => { if (drafts.dirty()) e.preventDefault() }
+    const onUnload = (e: BeforeUnloadEvent) => {
+      if (!drafts.dirty()) return
+      e.preventDefault()
+      e.returnValue = '' // navegadores antigos só pedem confirmação com isto
+    }
     document.addEventListener('keydown', onKey)
     window.addEventListener('beforeunload', onUnload)
     return () => {

@@ -403,3 +403,25 @@ func TestRecordIntegrationSkipsArchivedCard(t *testing.T) {
 		t.Fatalf("restaurado: gravou=%v err=%v", ok, err)
 	}
 }
+
+func TestArchiveOpenSessionDead(t *testing.T) {
+	s := newTestStore(t)
+	c := seedCard(t, s, domain.Backlog)
+	startSession(t, s, "claude:a")
+	must(t, s.AttachSession("claude:a", c.Key, false))
+	must(t, s.MarkPIDDead("claude:a", time.Now()))
+	wantDead := func(want bool, step string) {
+		t.Helper()
+		var open *OpenSessionError
+		if _, err := s.ArchiveCard(c.Key, time.Now()); !errors.As(err, &open) || open.Key != c.Key || open.Dead != want {
+			t.Fatalf("%s: erro = %#v, quero Dead=%v", step, err, want)
+		}
+	}
+	wantDead(true, "só a morta")
+	startSession(t, s, "claude:b")
+	// Direto no banco: AttachSession soltaria a sessão morta do card.
+	if _, err := s.DB.Exec(`UPDATE sessions SET card_id=? WHERE id='claude:b'`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantDead(false, "morta e viva no mesmo card")
+}

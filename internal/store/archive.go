@@ -12,8 +12,12 @@ import (
 var ErrArchived = errors.New("card arquivado")
 
 // OpenSessionError recusa o arquivamento: o card Key (o pedido ou uma filha do
-// épico) tem sessão não encerrada.
-type OpenSessionError struct{ Key string }
+// épico) tem sessão não encerrada. Dead: todas as que bloqueiam são de processo
+// morto, na carência, e fecham sozinhas.
+type OpenSessionError struct {
+	Key  string
+	Dead bool
+}
 
 func (e *OpenSessionError) Error() string {
 	return "o card " + e.Key + " tem sessão não encerrada"
@@ -58,7 +62,7 @@ func keysTx(tx *sql.Tx, q string, args ...any) ([]string, error) {
 // ArchiveCard arquiva o card sem mudar a coluna; o épico leva junto as filhas
 // ainda não arquivadas (archived_via guarda essa origem). Sessão não encerrada,
 // mesmo de processo morto, no card ou numa dessas filhas recusa tudo com
-// *OpenSessionError. Devolve as chaves arquivadas agora, a do card primeiro;
+// *OpenSessionError, que prefere citar um card com processo vivo. Devolve as chaves arquivadas agora, a do card primeiro;
 // card já arquivado devolve nil.
 func (s *Store) ArchiveCard(key string, at time.Time) ([]string, error) {
 	tx, err := s.DB.Begin()
@@ -78,14 +82,22 @@ func (s *Store) ArchiveCard(key string, at time.Time) ([]string, error) {
 		}
 	}
 	keys := append([]string{key}, children...)
+	var blocked *OpenSessionError
 	for _, k := range keys {
-		var open bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE card_id=(SELECT id FROM cards WHERE key=?) AND ended_at IS NULL)`, k).Scan(&open); err != nil {
+		var open, live bool
+		if err := tx.QueryRow(`SELECT count(*) > 0, COALESCE(SUM(pid_dead_at IS NULL), 0) > 0 FROM sessions
+			WHERE card_id=(SELECT id FROM cards WHERE key=?) AND ended_at IS NULL`, k).Scan(&open, &live); err != nil {
 			return nil, err
 		}
-		if open {
+		if live {
 			return nil, &OpenSessionError{Key: k}
 		}
+		if open && blocked == nil {
+			blocked = &OpenSessionError{Key: k, Dead: true}
+		}
+	}
+	if blocked != nil {
+		return nil, blocked
 	}
 	if _, err := tx.Exec(`UPDATE cards SET archived_at=?, archived_via=NULL WHERE id=?`, fmtTime(at), c.id); err != nil {
 		return nil, err

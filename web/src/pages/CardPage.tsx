@@ -283,7 +283,7 @@ export function CardPage() {
               {launcherOpen ? 'Fechar painel de execução' : `▶ Continuar com ${lastAgent ? agentInfo(lastAgent).name : 'agente'}`}
             </button>
           )}
-          <CopyCliButton cardKey={c.key} />
+          {!archived && <CopyCliButton cardKey={c.key} />}
           <button
             type="button"
             style={{ ...btn, minHeight: 32, padding: '0 10px', fontSize: 12 }}
