@@ -130,6 +130,25 @@ describe('InlineCreate · padrões', () => {
     expect(field('Projeto do novo card').value).toBe('2')
   })
 
+  it.each([['Cancelar', cancel], ['Esc', escape]])('%s volta o tipo para Tarefa', (_, close) => {
+    wrap()
+    open()
+    set('Tipo do novo card', 'epico')
+    close()
+    open()
+    expect(field('Tipo do novo card').value).toBe('tarefa')
+  })
+
+  it('criar volta o tipo para Tarefa', async () => {
+    wrap()
+    open()
+    set('Tipo do novo card', 'epico')
+    await send()
+    await waitFor(() => expect(screen.getByRole('button', { name: '+ Criar' })).toBeInTheDocument())
+    open()
+    expect(field('Tipo do novo card').value).toBe('tarefa')
+  })
+
   it('criar esquece o projeto escolhido à mão', async () => {
     wrap({ defaultEpic: 'NAC-1' })
     open()

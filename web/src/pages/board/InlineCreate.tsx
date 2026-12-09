@@ -62,6 +62,7 @@ export function InlineCreate({
     }),
     onSuccess: () => {
       setTitle('')
+      setType('tarefa')
       forgetPicks()
       setError('')
       setOpen(false)
@@ -71,7 +72,7 @@ export function InlineCreate({
     onSettled: () => { sending.current = false },
   })
 
-  const close = () => { setOpen(false); setError(''); forgetPicks() }
+  const close = () => { setOpen(false); setType('tarefa'); setError(''); forgetPicks() }
 
   if (!open) {
     return (
