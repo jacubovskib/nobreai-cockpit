@@ -146,6 +146,9 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		if err := addDevActivity(tx, cur.ID, member.ID, prevDev, snap.Dev, at); err != nil {
 			return err
 		}
+		if err := notifyBlocked(tx, cur.ID, member.ID, prevDev.BlockedBy, snap.Dev.BlockedBy, at); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE cards SET dev_json = ?, live = ?, local_key = ?, synced_at = ?, sync_stopped_at = NULL WHERE id = ?`,
 			string(devJSON), live, snap.LocalKey, fmtTime(at), cur.ID); err != nil {
 			return err
@@ -471,21 +474,41 @@ func upsertDeviceQuestion(tx *sql.Tx, dev Device, member Member, cardID int64, q
 		if q.AddressedTo == "product" {
 			to = "product"
 		}
-		_, err := tx.Exec(`INSERT INTO questions(card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, asked_at,
+		res, err := tx.Exec(`INSERT INTO questions(card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, asked_at,
  answer, answered_by, answered_at, answer_origin, device_id, local_id)
  VALUES (?,?,?,?,?,?,?,?, ?,?,?,?, ?,?)`,
 			cardID, member.ID, strings.TrimSpace(q.Text), "agent", "dev", to, fmtTime(at), fmtTime(askedAt),
 			q.Answer, ansBy, ansAt, origin, dev.ID, q.LocalID)
-		return mapErr(err)
+		if err != nil {
+			return mapErr(err)
+		}
+		newID, _ := res.LastInsertId()
+		qn, err := scanQuestion(tx.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, newID))
+		if err != nil {
+			return err
+		}
+		if err := notifyQuestion(tx, qn, at); err != nil {
+			return err
+		}
+		if q.Answer != "" {
+			return notifyAnswer(tx, qn, member.ID, at)
+		}
+		return nil
 	case err != nil:
 		return err
 	case qCard != cardID:
 		return fmt.Errorf("%w: pergunta %d pertence a outro card", ErrInvalid, q.LocalID)
 	}
 	if q.Answer != "" && !answered.Valid {
-		_, err := tx.Exec(`UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, answer_origin = 'agent' WHERE id = ?`,
-			q.Answer, member.ID, fmtTime(answerAt(q.AnsweredAt, parseTime(asked), at)), id)
-		return err
+		if _, err := tx.Exec(`UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, answer_origin = 'agent' WHERE id = ?`,
+			q.Answer, member.ID, fmtTime(answerAt(q.AnsweredAt, parseTime(asked), at)), id); err != nil {
+			return err
+		}
+		qn, err := scanQuestion(tx.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		return notifyAnswer(tx, qn, member.ID, at)
 	}
 	return nil
 }

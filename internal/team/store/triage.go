@@ -207,16 +207,25 @@ func (s *Store) UpdateTriageStatus(triageID, assigneeID int64, status, summary, 
 		return CardTriage{}, fmt.Errorf("%w: triagem pertence a outro membro", ErrConflict)
 	}
 	ts := now.UTC().Format(time.RFC3339Nano)
-	switch status {
-	case "summarizing":
-		_, err = s.DB.Exec(`UPDATE card_triages SET status = 'summarizing', started_at = COALESCE(started_at, ?) WHERE id = ?`, ts, triageID)
-	case "done":
-		_, err = s.DB.Exec(`UPDATE card_triages SET status = 'done', summary = ?, error = '', completed_at = ?, seen_by_product_at = NULL WHERE id = ?`,
-			strings.TrimSpace(summary), ts, triageID)
-	case "error":
-		_, err = s.DB.Exec(`UPDATE card_triages SET status = 'error', error = ?, completed_at = ?, seen_by_product_at = NULL WHERE id = ?`,
-			strings.TrimSpace(errMsg), ts, triageID)
-	}
+	err = s.tx(func(tx *sql.Tx) error {
+		switch status {
+		case "summarizing":
+			_, err := tx.Exec(`UPDATE card_triages SET status = 'summarizing', started_at = COALESCE(started_at, ?) WHERE id = ?`, ts, triageID)
+			return err
+		case "done":
+			if _, err := tx.Exec(`UPDATE card_triages SET status = 'done', summary = ?, error = '', completed_at = ?, seen_by_product_at = NULL WHERE id = ?`,
+				strings.TrimSpace(summary), ts, triageID); err != nil {
+				return err
+			}
+		case "error":
+			if _, err := tx.Exec(`UPDATE card_triages SET status = 'error', error = ?, completed_at = ?, seen_by_product_at = NULL WHERE id = ?`,
+				strings.TrimSpace(errMsg), ts, triageID); err != nil {
+				return err
+			}
+		}
+		cur.Status = status
+		return notifyTriage(tx, cur, now)
+	})
 	if err != nil {
 		return CardTriage{}, err
 	}
@@ -225,12 +234,14 @@ func (s *Store) UpdateTriageStatus(triageID, assigneeID int64, status, summary, 
 
 // MarkTriageSeen marca a triagem como vista na UI de produto.
 func (s *Store) MarkTriageSeen(triageID int64, now time.Time) error {
-	res, err := s.DB.Exec(`UPDATE card_triages SET seen_by_product_at = ? WHERE id = ?`, now.UTC().Format(time.RFC3339Nano), triageID)
+	cur, err := s.TriageByID(triageID)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.tx(func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE card_triages SET seen_by_product_at = ? WHERE id = ?`, now.UTC().Format(time.RFC3339Nano), triageID); err != nil {
+			return err
+		}
+		return s.InboxMarkReadByRef(tx, cur.RequestedBy, []string{kindTriageDone, kindTriageError}, triageID, now)
+	})
 }

@@ -373,6 +373,11 @@ func (s *Store) CreateCard(in NewCard, by int64, origin string, at time.Time) (C
 		if err := setLabelsTx(tx, id, labels); err != nil {
 			return err
 		}
+		if in.AssigneeID != nil {
+			if err := notifyChange(tx, id, by, "assignee_id", "", fmt.Sprint(*in.AssigneeID), at); err != nil {
+				return err
+			}
+		}
 		if isItem {
 			if err := intoBacklogTx(tx, id, by, at); err != nil {
 				return err
@@ -579,6 +584,9 @@ func addChange(tx querier, cardID, member int64, field, old, new, origin string,
 		return Change{}, err
 	}
 	id, _ := res.LastInsertId()
+	if err := notifyChange(tx, cardID, member, field, old, new, at); err != nil {
+		return Change{}, err
+	}
 	return Change{ID: id, CardID: cardID, MemberID: member, Field: field, Old: old, New: new, Origin: origin, At: at.UTC()}, nil
 }
 
