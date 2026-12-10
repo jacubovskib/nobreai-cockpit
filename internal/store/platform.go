@@ -222,3 +222,20 @@ func (s *Store) RecordPlatformCheck(id int64, login string, checkedAt *time.Time
 	}
 	return nil
 }
+
+// PlatformAccountAllowed diz se a conta está atribuída ao projeto, à empresa
+// dele, ao projeto-pai ou à empresa do pai (sub-projetos herdam, como nos
+// demais lugares).
+func (s *Store) PlatformAccountAllowed(accountID, projectID int64) (bool, error) {
+	var n int
+	err := s.DB.QueryRow(`
+		SELECT COUNT(*) FROM platform_account_links l
+		WHERE l.account_id = ?1 AND (
+		  l.project_id IN (SELECT id FROM projects WHERE id = ?2
+		                   UNION SELECT parent_id FROM projects WHERE id = ?2 AND parent_id IS NOT NULL)
+		  OR l.company_id IN (SELECT company_id FROM projects WHERE id = ?2 AND company_id IS NOT NULL
+		                      UNION SELECT c.company_id FROM projects p JOIN projects c ON c.id = p.parent_id
+		                            WHERE p.id = ?2 AND c.company_id IS NOT NULL))`,
+		accountID, projectID).Scan(&n)
+	return n > 0, err
+}

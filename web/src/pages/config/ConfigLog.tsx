@@ -86,6 +86,14 @@ export function logPhrase(e: ConfigLogEntry, projects: Project[]): string {
       return `Atribuições da conta do ${platformName(d)} ‘${str(d.name)}’ mudaram`
     case 'platform_account_deleted':
       return `Conta do ${platformName(d)} ‘${str(d.name)}’ removida`
+    case 'trello_connected':
+      return 'Quadro do Trello ligado'
+    case 'trello_mapped':
+      return 'Mapa do Trello salvo'
+    case 'trello_imported':
+      return 'Cartões do Trello importados'
+    case 'trello_disconnected':
+      return 'Quadro do Trello desligado'
     default:
       return e.kind
   }

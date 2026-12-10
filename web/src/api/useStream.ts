@@ -29,6 +29,8 @@ const KIND_KEYS: Record<string, string[]> = {
   accounts: ['accounts', 'plan', 'overview', 'platform-accounts'],
   switches: ['account-switches', 'overview'],
   companies: ['companies', 'projects', 'overview', 'plan'],
+  // 'trello': só o estado do quadro; cards e visão geral mudam por seus próprios eventos.
+  trello: ['trello'],
 }
 
 export function invalidateForKind(qc: QueryClient, kind: string) {
