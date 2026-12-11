@@ -140,3 +140,11 @@ describe('kind knowledge', () => {
     expect(await keysFor('config')).toContain('knowledge')
   })
 })
+
+it('kind trello invalida só o estado do Trello', async () => {
+  const { invalidateForKind } = await import('./useStream')
+  const qc = new QueryClient()
+  const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+  invalidateForKind(qc, 'trello')
+  expect(spy.mock.calls.map((c) => c[0])).toEqual([{ queryKey: ['trello'] }])
+})

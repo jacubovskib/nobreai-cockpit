@@ -13,6 +13,7 @@ no [README](../README.md).
 - [Monorepo e sub-projetos](#monorepo-e-sub-projetos)
 - [Contas do Claude por projeto](#contas-do-claude-por-projeto)
   - [Várias contas por empresa e troca no limite](#várias-contas-por-empresa-e-troca-no-limite)
+- [Trello (importar o quadro, fatia 1)](#trello-importar-o-quadro-fatia-1)
 - [Second Brain (Confluence)](#second-brain-confluence)
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
 - [Atualizar](#atualizar)
@@ -472,6 +473,64 @@ Quando a empresa tem mais de uma conta do Claude (por exemplo, a principal e uma
 
 **Onde abrir o Continuar.** No card, o Continuar pergunta "Abrir em": **Terminal da plataforma** ou **Terminal do sistema**. A escolha fica lembrada no navegador e vale mais que o padrão da Configuração.
 
+## Trello (importar o quadro, fatia 1)
+
+Um projeto liga a **um** quadro do Trello, e um quadro liga a **um** projeto. Na fatia 1 o Cockpit **só lê** o Trello: ele traz os cartões do quadro para o board como cards. **Nada é enviado ao Trello** (nenhum cartão, comentário ou movimento é criado ou alterado lá), e nada é apagado, nem no Trello nem no Cockpit. O token fica no chaveiro do sistema, como nas outras plataformas.
+
+**Conectar (Configuração › Trello).**
+
+1. Cadastre a conta do Trello em Configuração › Contas (**+ Adicionar conta**, provider Trello, com a chave e o token) e **atribua-a** ao projeto, ou à empresa dele, no cartão da conta. Sem isso, a seção Trello só mostra o aviso e o link para Contas.
+2. Na seção Trello, escolha o projeto (grupo sem pasta não aparece: ele não recebe cards comuns), a conta e o quadro, e clique em **Conectar**. Os sub-projetos herdam a conta do grupo.
+3. Ao conectar, o Cockpit lê as listas e os membros do quadro e já propõe o de:para abaixo. Trocar de quadro num projeto já ligado apaga os mapas antigos; os cards já importados ficam, mas perdem o vínculo com a lista.
+
+**De:para de listas para colunas.** Cada lista do Trello vai para uma coluna do Cockpit (ou fica **sem destino**).
+
+- Só os cartões **abertos** de listas **abertas e mapeadas** são importados. Lista sem destino fica **pendente** e os cartões dela não entram.
+- Uma coluna pode receber várias listas, mas só uma é a **principal** da coluna. Marcar uma como principal desmarca as outras da mesma coluna, e trocar a coluna de uma lista tira o "principal" dela. A principal é a lista que receberá os cards novos criados no Cockpit (isso só passa a valer em fatia futura).
+- **Remapear não move cards já ligados.** Mudar a coluna de uma lista afeta só as próximas importações; os cards que já vieram ficam onde estão.
+
+**De:para de membros.** Cada membro do quadro pode ser ligado a um responsável do Cockpit (texto livre, o mesmo nome usado no campo de responsável do card). Membro sem responsável simplesmente não gera responsável no card.
+
+**Quando os dois lados mudam.** A tela guarda a regra de conflito (Cockpit, Trello ou o mais recente), com um padrão do projeto e ajustes por coluna, texto e pessoas/prazo. Ela fica **salva, mas só passa a valer em fatias futuras**, quando houver sincronização nos dois sentidos.
+
+**Pré-visualizar e importar.**
+
+1. **Salvar mapa.** Alterações no mapa precisam ser salvas antes de pré-visualizar.
+2. **Pré-visualizar** lê o quadro e mostra o que seria criado (por coluna), o que seria pulado e os avisos de cada cartão. Nenhum card é criado, mas a leitura atualiza a lista de listas e de membros do mapa: lista nova do Trello aparece na tabela como **Sem destino**. Se o quadro mudar entre abrir a tela e salvar o mapa, o Cockpit avisa que o quadro mudou e pede para recarregar o mapa.
+3. **Importar** relê o quadro na hora e cria os cards do que está nele agora (não do que foi pré-visualizado, que pode ter mudado) e mostra "N cards criados, M pulados". Importar de novo não duplica os cards que já vieram: o vínculo cartão↔card é guardado, e os cartões já ligados são pulados.
+4. Dos cartões vêm: título, descrição (objetivo e "pronto quando", quando a descrição tem esses blocos), data de entrega, responsável (pelo de:para de membros) e etiquetas.
+5. **Tipo e prioridade** vêm de etiquetas com o nome `Tipo: <valor>` e `Prioridade: <valor>` (por exemplo, `Tipo: Bug` e `Prioridade: Alta`). Valor inválido é ignorado e aparece como aviso na pré-visualização. Etiquetas `Épico: …` são **ignoradas**, e **nenhum épico é importado**: importar nunca cria card do tipo épico. As demais etiquetas viram etiquetas do card, ajustadas às regras do Cockpit (espaço vira `-`, vírgula sai, no máximo 50 caracteres), com aviso na pré-visualização.
+6. Ao fim da importação o vínculo fica com **envio desligado** e **ensaio ligado**. Os dois interruptores aparecem na tela, desabilitados: só passam a ter efeito em fatias futuras.
+
+**Desconectar** tira o vínculo e o mapa. Os cards já importados ficam.
+
+**Pelo terminal.** O `nobre trello` lê e ajusta o vínculo; quem fala com o Trello é o `nobred`.
+
+```sh
+nobre trello status [--projeto <id|nome>]      # quadro, listas mapeadas/pendentes, cards ligados, envio e ensaio
+nobre trello map [--projeto <id|nome>]         # mostra as tabelas de listas e de membros
+nobre trello map --lista "Fazendo" --coluna em_andamento --principal
+nobre trello map --lista "Ideias" --coluna -   # "-" deixa a lista pendente
+nobre trello map --membro ana --responsavel "Ana Souza"   # "-" limpa o responsável
+```
+
+- `--projeto` aceita o id ou o nome; sem ele vale o projeto do card da sessão.
+- `--lista` e `--coluna` andam juntas (a lista pode ser dada pelo nome ou pelo id; o nome não diferencia maiúsculas); `--principal` torna a lista a principal da coluna e, sem ele, a lista deixa de ser principal. `--membro` e `--responsavel` também andam juntos.
+- O quadro é conectado, pré-visualizado e importado só pela tela.
+
+**O que a fatia 1 não faz.**
+
+- Não envia nada ao Trello. As chaves "envio" e "ensaio" e a regra de prioridade em conflito ficam **guardadas, mas só passam a valer nas próximas fatias**.
+- Não sincroniza mudanças depois da importação: é uma importação sob demanda, e importar de novo só traz cartões novos.
+
+**Limites conhecidos (fatia 1).**
+
+- **Desconectar e ligar de novo o mesmo quadro, e importar outra vez, pode duplicar cards.** A tabela que liga cartão a card é apagada ao desconectar, então o Cockpit não reconhece os cartões já importados. Se precisar religar, evite reimportar, ou arquive os cards repetidos.
+- **Card excluído no Cockpit volta na próxima importação.** A ligação cartão↔card cai junto com o card, então o cartão, ainda aberto no Trello, é importado de novo.
+- **Quadro muito grande pode falhar.** Se a resposta de cartões do Trello passar de 4 MiB, a leitura falha com "não consegui falar com o Trello".
+- **Conta do Trello usada por um quadro não pode ser excluída.** O Cockpit recusa e pede para desconectar o quadro antes.
+- Tipo e prioridade só vêm das etiquetas `Tipo: …` e `Prioridade: …`; `Épico: …` é ignorada e nenhum épico é importado.
+
 ## Second Brain (Confluence)
 
 A página **Second Brain** (`/conhecimento`) guarda no seu computador uma
@@ -540,6 +599,7 @@ Comandos para o agente (dentro de uma sessão):
 | `nobre ask "<pergunta>" [--produto]` / `nobre answer <id> "<resposta>"` | Abre ou responde uma pergunta para você; com `--produto`, a pergunta vai para produto no servidor do time, a resposta vem de lá e ela não segura o `nobre done` |
 | `nobre block <KEY> [--why …]` / `nobre block --clear` | Marca que o card depende de outro |
 | `nobre branch <nome>` | Informa o branch de trabalho do card |
+| `nobre trello status` / `nobre trello map [--lista … --coluna … [--principal]] [--membro … --responsavel …]` | Mostra e ajusta o vínculo do projeto com o quadro do Trello (veja a seção Trello) |
 | `nobre test "<como testar>"` | Registra como testar |
 | `nobre done [--force]` | Marca o card como pronto para revisão |
 | `nobre blocos <termos>` / `nobre blocos <id>` / `nobre blocos --pagina <id>` | Lista os blocos Verificados do Second Brain que valem para esta sessão; com o id (com ou sem `#`, como a lista mostra), imprime o bloco no formato que o agente lê; com `--pagina`, a página inteira do bloco |
