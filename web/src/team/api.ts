@@ -12,7 +12,7 @@ type Init = RequestInit & { noRedirect?: boolean }
 // Telas públicas não redirecionam para o login em 401.
 function isPublicPath() {
   const p = window.location.pathname
-  return p === '/login' || p.startsWith('/convite/') || p.startsWith('/redefinir/')
+  return p === '/login' || p === '/setup' || p.startsWith('/convite/') || p.startsWith('/redefinir/')
 }
 
 // A aprovação de dispositivo volta à página (com o código) depois do login.
