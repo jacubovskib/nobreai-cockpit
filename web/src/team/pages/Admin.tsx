@@ -17,6 +17,9 @@ function PendingInvites() {
     mutationFn: (id: number) => teamApi(`/api/invites/${id}`, { method: 'DELETE' }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['invites'] }) },
   })
+  // Mesmo padrão dos dispositivos: erro da mutação, reset() ao trocar, nada troca com a revogação pendente.
+  const [revoking, setRevoking] = useState<number | null>(null)
+  const pick = (id: number | null) => { revoke.reset(); setRevoking(id) }
   const list = invites.data ?? []
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} role="group" aria-label="Convites pendentes">
@@ -29,7 +32,15 @@ function PendingInvites() {
             <span>{i.email}</span>
             <span className="badge">{i.role}</span>
             <span style={{ color: 'var(--text-2)' }}>vale até {when(i.expires_at)}</span>
-            <button type="button" style={btn} aria-label={`Revogar convite de ${i.email}`} disabled={revoke.isPending} onClick={() => revoke.mutate(i.id)}>Revogar</button>
+            {revoking === i.id ? (
+              <>
+                <span>Revogar convite de {i.email}?</span>
+                <button type="button" style={btnPrimary} disabled={revoke.isPending} onClick={() => revoke.mutate(i.id, { onSuccess: () => setRevoking(null) })}>Confirmar revogação</button>
+                <button type="button" style={btn} disabled={revoke.isPending} onClick={() => pick(null)}>Voltar</button>
+              </>
+            ) : (
+              <button type="button" style={btn} aria-label={`Revogar convite de ${i.email}`} disabled={revoke.isPending} onClick={() => pick(i.id)}>Revogar</button>
+            )}
           </li>
         ))}
       </ul>

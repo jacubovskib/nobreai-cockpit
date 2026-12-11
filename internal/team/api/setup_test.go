@@ -117,3 +117,19 @@ func TestSetupPost429(t *testing.T) {
 	}
 	t.Fatalf("nunca chegou a 429 (último %d)", cod)
 }
+
+// Erro de preenchimento com o token certo responde 400 e não queima o token:
+// o operador corrige e o mesmo token cria o admin.
+func TestSetupPostCorrigeEReenvia(t *testing.T) {
+	e, tok, _ := envSetup(t)
+	for campo, valor := range map[string]string{"name": "  ", "email": "sem-arroba", "password": "curta"} {
+		c := corpoSetup(tok)
+		c[campo] = valor
+		if rr := e.do("POST", "/api/setup", c, nil, true); rr.Code != 400 {
+			t.Fatalf("%s inválido = %d %s", campo, rr.Code, rr.Body)
+		}
+	}
+	if rr := e.do("POST", "/api/setup", corpoSetup(tok), nil, true); rr.Code != 200 {
+		t.Fatalf("reenvio = %d %s", rr.Code, rr.Body)
+	}
+}

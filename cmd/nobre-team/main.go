@@ -174,15 +174,15 @@ func logSetupToken(a *auth.Auth, pub, addr string) {
 	log.Printf("Primeiro acesso: abra %s/setup com o token %s (vale 30 min)", base, tok)
 }
 
-// urlDeEscuta monta a URL http do endereço de escuta. Host vazio, 0.0.0.0 ou
-// :: (escuta em todas as interfaces) vira localhost, que é o que se abre no
+// urlDeEscuta monta a URL http do endereço de escuta. Host vazio ou o endereço
+// zero em qualquer grafia (escuta em todas as interfaces) vira localhost, que é o que se abre no
 // navegador; addr sem porta ou inválido cai no texto cru.
 func urlDeEscuta(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return "http://" + addr
 	}
-	if host == "" || host == "0.0.0.0" || host == "::" {
+	if ip, err := netip.ParseAddr(host); host == "" || (err == nil && ip.Unmap().IsUnspecified()) {
 		host = "localhost"
 	}
 	return "http://" + net.JoinHostPort(host, port)

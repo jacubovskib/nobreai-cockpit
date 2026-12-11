@@ -1,8 +1,10 @@
-import { screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router-dom'
 import userEvent from '@testing-library/user-event'
 import { Login } from './Login'
 import { voltaPara } from '../ui'
-import { mockFetch, wrap } from '../testutil'
+import { Probe, mockFetch, wrap } from '../testutil'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -20,10 +22,25 @@ describe('Login', () => {
   })
   it('status do setup 404 mostra o formulário normal', async () => {
     mockFetch({ 'GET /api/setup/status': () => ({ status: 404, body: { error: 'setup já concluído' } }) })
-    wrap(<Login />, '/login')
+    const { qc } = wrap(<Login />, '/login')
     expect(screen.getByRole('button', { name: 'Entrar' })).toBeInTheDocument()
-    await new Promise((r) => setTimeout(r, 20))
+    await waitFor(() => expect(qc.getQueryState(['setup-status'])?.status).toBe('error'))
     expect(screen.getByTestId('loc')).toHaveTextContent(/^\/login$/)
+  })
+  it('resposta antiga do cache não leva ao /setup depois de concluído', async () => {
+    mockFetch({ 'GET /api/setup/status': () => ({ status: 404, body: { error: 'setup já concluído' } }) })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    qc.setQueryData(['setup-status'], { open: true })
+    render(<QueryClientProvider client={qc}><MemoryRouter initialEntries={['/login']}><Login /><Probe /></MemoryRouter></QueryClientProvider>)
+    await waitFor(() => expect(qc.getQueryState(['setup-status'])?.status).toBe('error'))
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/login$/)
+  })
+  it('com ?entrar o formulário fica, mesmo com o setup aberto', async () => {
+    mockFetch({ 'GET /api/setup/status': { open: true } })
+    const { qc } = wrap(<Login />, '/login?entrar=1')
+    await waitFor(() => expect(qc.getQueryState(['setup-status'])?.status).toBe('success'))
+    expect(screen.getByRole('button', { name: 'Entrar' })).toBeInTheDocument()
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/login\?entrar=1$/)
   })
   it('401 mostra e-mail ou senha incorretos', async () => {
     mockFetch({ 'POST /api/login': () => ({ status: 401, body: { error: 'e-mail ou senha incorretos' } }) })

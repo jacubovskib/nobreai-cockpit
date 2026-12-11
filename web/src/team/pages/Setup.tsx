@@ -62,6 +62,7 @@ export function Setup() {
           <span style={{ color: 'var(--text-2)', fontSize: 12 }}>Mínimo de 10 caracteres.</span>
           <ErrorLine text={error} />
           <button type="submit" style={btnPrimary} disabled={busy}>Criar administrador</button>
+          <Link to="/login?entrar=1">Já tenho conta</Link>
         </form>
       )}
     </main>

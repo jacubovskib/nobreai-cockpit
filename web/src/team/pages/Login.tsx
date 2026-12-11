@@ -12,13 +12,15 @@ export function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  // Servidor sem admin: só o 200 leva ao /setup; 404, erro ou lentidão deixam o formulário normal.
+  // Servidor sem admin: só um 200 pedido por esta tela leva ao /setup (o do cache pode ser de antes do
+  // setup); 404, erro, lentidão ou ?entrar (o "Já tenho conta" do /setup) deixam o formulário normal.
   const setup = useQuery({
     queryKey: ['setup-status'],
     queryFn: () => teamApi<{ open: boolean }>('/api/setup/status', { noRedirect: true }),
     retry: false,
   })
-  useEffect(() => { if (setup.isSuccess) nav('/setup', { replace: true }) }, [setup.isSuccess, nav])
+  const irAoSetup = setup.isSuccess && setup.isFetchedAfterMount && !params.has('entrar')
+  useEffect(() => { if (irAoSetup) nav('/setup', { replace: true }) }, [irAoSetup, nav])
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()

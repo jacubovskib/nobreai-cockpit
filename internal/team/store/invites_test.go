@@ -75,3 +75,24 @@ func TestRevokeInvite(t *testing.T) {
 		t.Fatalf("expirado: err = %v, quero ErrNotFound", err)
 	}
 }
+
+func TestRevokeInvitePreservaOsOutros(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	exp := t0.Add(7 * 24 * time.Hour)
+	for _, h := range []string{"h-a", "h-b"} {
+		if err := s.CreateInvite(h+"@x.com", "membro", h, m.ID, t0, exp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a, err := s.InviteByHash("h-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeInvite(a.ID, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.InviteByHash("h-b"); err != nil {
+		t.Fatalf("o outro convite deveria continuar valendo: %v", err)
+	}
+}

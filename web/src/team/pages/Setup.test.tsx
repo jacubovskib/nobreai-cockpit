@@ -35,6 +35,21 @@ describe('Setup', () => {
     await fill()
     expect(await screen.findByRole('alert')).toHaveTextContent('a senha deve ter pelo menos 10 caracteres')
   })
+  it('oferece Já tenho conta, que abre o login sem voltar ao setup', async () => {
+    mockFetch({ 'GET /api/setup/status': { open: true } })
+    wrap(ui, '/setup')
+    expect(await screen.findByRole('link', { name: 'Já tenho conta' })).toHaveAttribute('href', '/login?entrar=1')
+  })
+  it.each([
+    [410, 'token de boot expirado; reinicie o serviço para gerar outro'],
+    [429, 'muitas tentativas; tente de novo em alguns minutos'],
+  ])('%i mostra a mensagem do servidor e mantém o formulário', async (status, error) => {
+    mockFetch({ 'GET /api/setup/status': { open: true }, 'POST /api/setup': () => ({ status, body: { error } }) })
+    wrap(ui, '/setup')
+    await fill()
+    expect(await screen.findByRole('alert')).toHaveTextContent(error)
+    expect(screen.getByLabelText('Token de boot')).toBeInTheDocument()
+  })
   it('status 404 mostra configuração já concluída com link ao login', async () => {
     mockFetch({ 'GET /api/setup/status': () => ({ status: 404, body: { error: 'setup já concluído' } }) })
     wrap(ui, '/setup')
