@@ -61,17 +61,24 @@ resultados de ferramenta são cerca de 85% do conteúdo de mensagens.
   contas da lista da empresa do projeto, com o uso de cada uma. Conta sem login
   aparece desabilitada; conta acima do limite pode ser escolhida, com aviso.
 - Sem seletor: projeto com ligação própria, empresa com uma conta só, outro
-  agente, terminal do sistema (esse segue só com o "Reabrir na plataforma").
+  agente, terminal do sistema (esse segue só com o "Reabrir na plataforma") e
+  terminal aberto com `nobre run` (a troca encerraria o agente na janela do
+  usuário; reconectar o CLI ao terminal novo fica para depois).
 - Vale **só para aquele terminal**. A conta ativa da empresa e o `contas.map`
   não mudam, então o novo terminal precisa receber a conta por fora do mapa.
 - Terminal sem card também pode trocar (sem a parte do card).
 
 ### Quando acontece
 - Sem turno aberto: na hora. Com turno aberto: ao fim do turno, com faixa para
-  cancelar (Esc já encerra o turno).
+  cancelar. Esc já encerra o turno em terminal com card; estender isso ao
+  terminal sem card (`terminal_esc.go` o ignora hoje).
+- A confirmação avisa que comandos e subagentes em segundo plano são
+  encerrados junto com o terminal antigo.
 - A troca manual não depende do limite configurado, funciona com a troca
   automática desligada e não é descartada por a origem estar abaixo do limite.
 - Se há troca automática pendente na sessão, a escolha manual a substitui.
+- Quem escolhe à mão uma conta acima do limite não é tirado dela pela troca
+  automática até ela chegar a 100% (mesma regra da troca cancelada).
 
 ### Levar a conversa
 - Copiar da pasta da conta de origem para a de destino o `.jsonl` da sessão e a
@@ -98,7 +105,10 @@ resultados de ferramenta são cerca de 85% do conteúdo de mensagens.
   `nobre note` com onde parou, gravar na memória o que vale guardar e continuar.
   Assim funciona mesmo com a conta antiga em 100%.
 - A memória do projeto (`projects/<slug>/memory/` de cada conta) passa a ser uma
-  só entre as contas envolvidas. Na primeira vez, juntar sem sobrescrever: nomes
+  só entre as contas que já participaram de uma troca naquele projeto. Conta que
+  sai da lista da empresa fica com uma cópia e deixa de ser atualizada. O slug da
+  memória é o do **repositório principal**, mesmo quando a conversa roda num
+  worktree (o slug da conversa é o do diretório). Na primeira vez, juntar sem sobrescrever: nomes
   iguais com conteúdo diferente ficam os dois, e o índice `MEMORY.md` recebe as
   linhas dos dois. Guardar cópia do que existia antes.
 
@@ -106,11 +116,15 @@ resultados de ferramenta são cerca de 85% do conteúdo de mensagens.
 - Antes de fechar o terminal antigo: copiar e tratar. Se falhar, nada muda e o
   motivo aparece.
 - Se a retomada não abrir (o processo sai logo), cair no caminho atual: conversa
-  nova com o pacote de retomada, com aviso de que o histórico não foi.
+  nova com o pacote de retomada, com aviso de que o histórico não foi. Sem card,
+  reabrir na conta de origem com a conversa original.
 
 ### Troca automática
 A troca por limite passa a levar a conversa do mesmo jeito, com a mesma reserva.
 Quando e para onde ela troca não muda. O "Onde parei" antes de fechar continua.
+O "Reabrir na plataforma" do terminal do sistema **não** leva a conversa (a
+janela antiga segue viva e o mesmo id ficaria em duas contas): continua com o
+pacote de retomada.
 
 ## Restrições
 
