@@ -82,6 +82,45 @@ func (s *server) accountForEnv(agent string, env []string) string {
 	return ""
 }
 
+// withAccount aplica a conta escolhida por fora do contas.map ao ambiente env:
+// conta nomeada define CLAUDE_CONFIG_DIR; a padrão remove qualquer valor
+// herdado; nome vazio, cadastro não gerenciado ou conta desconhecida devolvem env.
+func withAccount(env []string, reg accounts.Registry, name string) []string {
+	if name == "" || !reg.Managed() {
+		return env
+	}
+	if name == reg.DefaultName {
+		out := make([]string, 0, len(env))
+		for _, kv := range env {
+			if !envIs(kv, accounts.EnvVar) {
+				out = append(out, kv)
+			}
+		}
+		return out
+	}
+	if acc, ok := reg.Find(name); ok && acc.ConfigDir != "" {
+		out := make([]string, 0, len(env)+1)
+		for _, kv := range env {
+			if !envIs(kv, accounts.EnvVar) {
+				out = append(out, kv)
+			}
+		}
+		return append(out, accounts.EnvVar+"="+acc.ConfigDir)
+	}
+	return env
+}
+
+func (s *server) applyAccountOverride(env []string, name string) []string {
+	if name == "" {
+		return env
+	}
+	reg, err := s.loadRegistry()
+	if err != nil {
+		return env
+	}
+	return withAccount(env, reg, name)
+}
+
 // saveRegistry grava o cadastro, regera o mapa e avisa a tela.
 func (s *server) saveRegistry(r accounts.Registry) error {
 	if err := s.st.PutKV(accounts.RegistryKey, r); err != nil {
