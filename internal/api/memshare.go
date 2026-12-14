@@ -166,6 +166,8 @@ func (s *server) pruneSharedMemory() {
 			if dir != "" {
 				if err := accounts.DetachMemory(canonical, dir); err != nil {
 					log.Printf("memória compartilhada: soltar %s (%s): %v", acc, slug, err)
+					kept = append(kept, acc)
+					continue
 				}
 			}
 			delete(entry.Dirs, acc)

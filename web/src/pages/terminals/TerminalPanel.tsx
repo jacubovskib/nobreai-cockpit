@@ -17,7 +17,7 @@ import { TileInput } from './TileInput'
 import { inputFor } from './inputRegistry'
 import { RUN_MAX_FONT, isRun } from './panelModel'
 
-export interface PanelTab { t: TerminalInfo; label: string; project: Project | null; cardKey: string; ctxPct: number | null }
+export interface PanelTab { t: TerminalInfo; label: string; project: Project | null; cardKey: string; sessionId?: string; ctxPct: number | null }
 export interface TerminalPanelProps {
   tabs: PanelTab[]; active: string; projects: Project[]; ctxLimit: number
   escCloses: boolean // false enquanto a paleta Ctrl+K está aberta
@@ -581,7 +581,7 @@ function PanelBody({ tab, fallback, autoFocus, onState }: {
   autoFocus: boolean
   onState(s: BodyState): void
 }) {
-  const { t, project, cardKey } = tab
+  const { t, project, cardKey, sessionId } = tab
   const [status, setStatus] = useState<Status>('conectando')
   const [endedHere, setEndedHere] = useState(false)
   // Encerrado já ao abrir: só assiste, como o nobre run. Fixado na montagem:
@@ -606,7 +606,7 @@ function PanelBody({ tab, fallback, autoFocus, onState }: {
 
   return (
     <div style={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-      <AccountSwitchBanner terminalId={t.id} cardKey={cardKey} />
+      <AccountSwitchBanner terminalId={t.id} sessionId={sessionId} cardKey={cardKey} />
       <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
         <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
           <LazyTerminalView

@@ -437,6 +437,8 @@ func (s *server) fallbackAfterResume(
 	}
 	subID := tmBack.Info().ID
 	if s.deps.Switches != nil {
+		// Terminal voltou para a conta original: não fixar Pinned na conta de destino.
+		s.deps.Switches.ClearOverLimit(sw.SessionID)
 		if failedTerm != "" {
 			s.deps.Switches.SetStarted(sw.SessionID, failedTerm, subID)
 		}

@@ -123,6 +123,24 @@ func TestAccountOptionsSemSeletor(t *testing.T) {
 			t.Fatalf("esperava vazio para encerrado, veio %+v", opts)
 		}
 	})
+
+	t.Run("sem conta conhecida", func(t *testing.T) {
+		e := newExecEnv(t, true)
+		tm, err := e.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: t.TempDir(), Agent: "claude", Origin: termOriginPlatform})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.st.DB.Exec(`UPDATE sessions SET pid=? WHERE id='s1'`, tm.Info().PID); err != nil {
+			t.Fatal(err)
+		}
+		if opts := e.getOptions(t); len(opts) != 0 {
+			t.Fatalf("esperava vazio sem conta conhecida, veio %+v", opts)
+		}
+		rec := e.post(t, "/api/account-switches", map[string]any{"terminal_id": tm.Info().ID, "to": "nobretech"})
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "este terminal não permite trocar de conta") {
+			t.Fatalf("POST sem conta: %d %s", rec.Code, rec.Body)
+		}
+	})
 }
 
 func TestManualSemTurnoTrocaNaHora(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -257,11 +258,29 @@ func (b *SwitchBook) SetStarted(sessionID, oldTerminalID, newTerminalID string) 
 }
 
 // SetNotice registra um aviso informativo na troca (ex.: memória ou reserva).
+// Se já houver aviso diferente, junta os dois para não perder informação.
 func (b *SwitchBook) SetNotice(sessionID, notice string) {
+	if notice == "" {
+		return
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur, ok := b.m[sessionID]; ok {
-		cur.Notice = notice
+		if cur.Notice == "" {
+			cur.Notice = notice
+		} else if !strings.Contains(cur.Notice, notice) {
+			cur.Notice = cur.Notice + " " + notice
+		}
+	}
+}
+
+// ClearOverLimit remove a marca de conta acima do limite numa troca running
+// (usado quando a reserva devolve um terminal sem card para a conta original).
+func (b *SwitchBook) ClearOverLimit(sessionID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRunning {
+		cur.OverLimit = false
 	}
 }
 

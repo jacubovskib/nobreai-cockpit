@@ -236,13 +236,16 @@ func TestResumeFalhaSemCardVoltaParaAOrigem(t *testing.T) {
 	}
 
 	if _, err := e.s.deps.Switches.Request(accounts.Switch{
-		SessionID: "s1", From: "bravonix", To: "nobretech", TerminalID: e.oldTerm,
+		SessionID: "s1", From: "bravonix", To: "nobretech", TerminalID: e.oldTerm, OverLimit: true,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	sw := e.run(t)
 	if sw.State != accounts.SwitchDone {
 		t.Fatalf("estado = %s erro=%q", sw.State, sw.Error)
+	}
+	if sw.Pinned {
+		t.Fatalf("reserva voltando para a origem não deveria fixar Pinned: %+v", sw)
 	}
 	tm, ok := e.mgr.Get(sw.NewTerminalID)
 	if !ok || tm.Info().EndedAt != nil {

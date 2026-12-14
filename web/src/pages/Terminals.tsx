@@ -313,7 +313,11 @@ export function Terminals() {
   })
 
   useEffect(() => {
-    for (const w of swapped) dispatch({ type: 'replace', from: w.from, to: w.to })
+    for (const w of swapped) {
+      dispatch({ type: 'replace', from: w.from, to: w.to })
+      setOpen((cur) => (cur === w.from ? w.to : cur))
+      setFocused((cur) => (cur === w.from ? w.to : cur))
+    }
   }, [swapped])
   // Espera as trocas chegarem: sem elas, a vaga do terminal antigo sairia da
   // ordem antes de o novo ocupá-la.
@@ -425,7 +429,7 @@ export function Terminals() {
     const project = pid === null ? null : projectById.get(pid) ?? null
     const m = meters.get(t.id)
     const cardKey = m?.cardKey ?? ''
-    return { t, label: tabLabel(t, cardKey, project?.name ?? ''), project, cardKey, ctxPct: m?.ctxPct ?? null }
+    return { t, label: tabLabel(t, cardKey, project?.name ?? ''), project, cardKey, sessionId: m?.sessionId, ctxPct: m?.ctxPct ?? null }
   }) : []
   // Ordem da faixa deste render: a próxima recarga escolhe o vizinho por ela.
   // Só com `open` já em dia: até o vizinho assumir, vale a faixa de antes.

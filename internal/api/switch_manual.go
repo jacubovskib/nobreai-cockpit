@@ -94,6 +94,9 @@ func (s *server) listAccountOptions(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		current := t.Account
+		if current == "" || s.configDirForAccount(reg, current) == "" {
+			continue
+		}
 		opts := make([]AccountOption, 0, len(list)-1)
 		for _, name := range list {
 			if name == current {
@@ -176,7 +179,16 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if in.To == "" || in.To == t.Account || !slices.Contains(list, in.To) {
+	srcCfg := s.configDirForAccount(reg, t.Account)
+	if t.Account == "" || srcCfg == "" {
+		writeError(w, http.StatusConflict, "este terminal não permite trocar de conta")
+		return
+	}
+	if in.To == t.Account {
+		writeError(w, http.StatusConflict, fmt.Sprintf("este terminal já está na conta %s", in.To))
+		return
+	}
+	if in.To == "" || !slices.Contains(list, in.To) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("a conta %s não está na lista da empresa do projeto", in.To))
 		return
 	}
@@ -188,7 +200,6 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "esta conversa está aberta em outra janela")
 		return
 	}
-	srcCfg := s.configDirForAccount(reg, t.Account)
 	if sess.ProviderSessionID == "" {
 		writeError(w, http.StatusConflict, accounts.ErrNoConversation.Error())
 		return

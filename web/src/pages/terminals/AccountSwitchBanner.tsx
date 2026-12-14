@@ -23,7 +23,6 @@ export function latestSwitch(list: AccountSwitch[] | undefined, sessionId?: stri
     if (sessionId && s.session_id === sessionId) return true
     if (matchesTerminal(s)) return true
     if (!sessionId && !terminalId && !!cardKey && s.card_key === cardKey) return true
-    if (!sessionId && !!cardKey && s.card_key === cardKey) return true
     return false
   })
   return mine.reduce<AccountSwitch | undefined>((a, s) => (!a || Date.parse(s.created_at) >= Date.parse(a.created_at) ? s : a), undefined)

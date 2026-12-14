@@ -165,8 +165,8 @@ function GridTileView(p: GridTileProps) {
           p.onDragStart()
         }}
         onDragEnd={p.onDragEnd}
-        // Duplo clique em botão ou link do cabeçalho é desses controles, não abre.
-        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a')) p.onOpen?.() }}
+        // Duplo clique em botão, link ou seletor do cabeçalho é desses controles, não abre.
+        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a, select')) p.onOpen?.() }}
         style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: 13 }}
       >
         <span aria-hidden="true" title="Arrastar para reordenar" style={{ cursor: 'grab', color: 'var(--text-2)' }}>⠿</span>

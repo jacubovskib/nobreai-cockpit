@@ -170,4 +170,12 @@ describe('AccountSwitchBanner', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dispensar' }))
     await waitFor(() => expect(fn).toHaveBeenCalledWith('/api/account-switches/s1/dismiss', expect.objectContaining({ method: 'POST' })))
   })
+
+  it('com terminalId não vaza troca de outro terminal do mesmo card', async () => {
+    api([sw({ session_id: 's-antiga', card_key: 'NAC-162', terminal_id: 't-antigo', old_terminal_id: 't-antigo', state: 'failed', error: 'falha antiga' })])
+    const r = renderBanner({ terminalId: 't-novo', cardKey: 'NAC-162' })
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
+    await new Promise((res) => setTimeout(res, 20))
+    expect(r.container.querySelector('[role=status]')).toBeNull()
+  })
 })

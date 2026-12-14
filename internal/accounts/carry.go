@@ -72,6 +72,9 @@ func ProjectSlug(dir string) (string, bool) {
 // FindConversation procura <configDir>/projects/*/<sessionID>.jsonl e devolve
 // o de mtime mais recente.
 func FindConversation(configDir, sessionID string) (string, bool, error) {
+	if configDir == "" {
+		return "", false, errors.New("pasta da conta vazia")
+	}
 	if err := validateSessionID(sessionID); err != nil {
 		return "", false, err
 	}
@@ -271,11 +274,11 @@ func (c *Carry) Commit() error {
 	}
 
 	if hasSrcAux {
+		c.committedAux = true
 		if err := copyCarryDir(c.srcAuxDir, c.dstAuxDir); err != nil {
 			_ = c.Undo()
 			return fmt.Errorf("copiar pasta auxiliar da conversa: %w", err)
 		}
-		c.committedAux = true
 	}
 
 	files := []CarryFile{{

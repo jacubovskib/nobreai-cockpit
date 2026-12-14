@@ -223,16 +223,18 @@ func (s *server) offerSwitch(sess domain.Session, accountKey string, rd domain.P
 		return
 	}
 	platform := false
+	termID := ""
 	if s.deps.Terminals != nil && sess.PID > 0 {
 		for _, t := range s.deps.Terminals.List() {
 			if t.PID == sess.PID && t.EndedAt == nil {
 				platform = true
+				termID = t.ID
 				break
 			}
 		}
 	}
 	if s.deps.Switches.Offer(accounts.Switch{SessionID: sess.ID, CardKey: card.Key, From: from, To: to,
-		Window: window, WindowResetsAt: resetsAt, Pct: pct, Platform: platform}) {
+		Window: window, WindowResetsAt: resetsAt, Pct: pct, Platform: platform, TerminalID: termID}) {
 		s.publish("switches")
 	}
 }

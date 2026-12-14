@@ -325,6 +325,9 @@ func TestFindConversationEscolheAMaisNova(t *testing.T) {
 	if _, _, err := FindConversation(cfg, ""); err == nil {
 		t.Fatalf("id vazio deveria dar erro")
 	}
+	if _, _, err := FindConversation("", sessID); err == nil {
+		t.Fatalf("configDir vazio deveria dar erro")
+	}
 }
 
 func TestConversationDir(t *testing.T) {

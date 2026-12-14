@@ -73,7 +73,7 @@ export function AccountPicker({
       parts.push('A troca acontece ao fim do turno.')
     }
     return (
-      <span style={confirmBox} onClick={stop} onMouseDown={stop}>
+      <span style={confirmBox} onClick={stop} onMouseDown={stop} onDoubleClick={stop}>
         <span>{parts.join(' ')}</span>
         <button
           type="button"
@@ -108,6 +108,7 @@ export function AccountPicker({
       style={{ ...selectStyle, ...style }}
       onClick={stop}
       onMouseDown={stop}
+      onDoubleClick={stop}
       onChange={(e) => {
         const found = opts.find((o) => o.name === e.target.value) ?? null
         req.reset()
