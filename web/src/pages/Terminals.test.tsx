@@ -1034,4 +1034,14 @@ describe('Terminais em grade', () => {
     await waitFor(() => expect(tileIds()).toEqual(['t2', 'tn']))
     expect(saved().order).toEqual(['t2', 'tn'])
   })
+
+  it('a grade troca o tile já com a troca em running e o novo terminal na lista', async () => {
+    localStorage.setItem(KEY, JSON.stringify({ order: ['t2', 't1'], sizes: {}, cols: 2, simple: false, tab: 'all', sub: 'all' }))
+    api([T2, TN], PROJECTS, [], {
+      '/api/account-switches': () => json([sw({ state: 'running', old_terminal_id: 't1', new_terminal_id: 'tn' })]),
+    })
+    renderAt()
+    await waitFor(() => expect(tileIds()).toEqual(['t2', 'tn']))
+    await waitFor(() => expect(saved().order).toEqual(['t2', 'tn']))
+  })
 })

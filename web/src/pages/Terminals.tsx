@@ -248,7 +248,7 @@ export function Terminals() {
     if (!Array.isArray(switchesQ.data)) return { swapped, held }
     for (const s of switchesQ.data) {
       if (!s.old_terminal_id) continue
-      if (s.state === 'done' && s.new_terminal_id && ids.has(s.new_terminal_id)) swapped.push({ from: s.old_terminal_id, to: s.new_terminal_id })
+      if ((s.state === 'done' || s.state === 'running') && s.new_terminal_id && ids.has(s.new_terminal_id)) swapped.push({ from: s.old_terminal_id, to: s.new_terminal_id })
       else if (s.state === 'running' || (s.state === 'done' && s.new_terminal_id)) held.push(s.old_terminal_id)
     }
     return { swapped, held }

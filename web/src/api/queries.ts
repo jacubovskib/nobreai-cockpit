@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { del, get, post, put } from './client'
-import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo, AccountSwitch, AccountsResp, ClaudeAssignments, NewPlatformAccount, PlatformAccount, PlatformLinks, PlatformSecret, TrelloState, TrelloBoardChoice, TrelloConnect, TrelloMapBody, TrelloPlan, TrelloImportResult } from './types'
+import type { AgentDetection, CardDetail, CardSummary, Company, Limit, Price, Project, Prompt, PromptHistoryPage, Health, Overview, ProjectWorktrees, PromptEvent, WorktreeDetail, Settings, SessionWithUsage, Total, PlanLimits, ContextTop, ContextDetail, ContextLive, LiveContextSummary, RtkStatus, RtkApplied, RtkSavings, Memory, MemoryPreview, TeamInfo, AccountSwitch, TerminalAccounts, AccountsResp, ClaudeAssignments, NewPlatformAccount, PlatformAccount, PlatformLinks, PlatformSecret, TrelloState, TrelloBoardChoice, TrelloConnect, TrelloMapBody, TrelloPlan, TrelloImportResult } from './types'
 
 export const useHealth = () =>
   useQuery({ queryKey: ['health'], queryFn: () => get<Health>('/api/health'), refetchInterval: 15000, retry: false })
@@ -311,6 +311,25 @@ export const useAccountSwitches = () =>
     queryFn: () => get<AccountSwitch[]>('/api/account-switches'),
     retry: false,
   })
+
+export const useAccountOptions = () =>
+  useQuery({
+    queryKey: ['account-options'],
+    queryFn: () => get<Record<string, TerminalAccounts>>('/api/account-options'),
+    retry: false,
+  })
+
+export function useRequestAccountSwitch() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { terminal_id: string; to: string }) => post<AccountSwitch>('/api/account-switches', body),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['account-switches'] })
+      void qc.invalidateQueries({ queryKey: ['account-options'] })
+      void qc.invalidateQueries({ queryKey: ['overview'] })
+    },
+  })
+}
 
 export function useCancelAccountSwitch() {
   const qc = useQueryClient()

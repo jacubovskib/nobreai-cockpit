@@ -11,6 +11,8 @@ import { LazyTerminalView } from '../../ui/LazyTerminalView'
 import { Markdown } from '../../ui/Markdown'
 import { ProjectTag } from '../../ui/ProjectTag'
 import { CtxChip } from './TileContext'
+import { AccountPicker } from './AccountPicker'
+import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { TileInput } from './TileInput'
 import { EFFORT_OPTIONS, modelsForAgent, resolveLiveModel, supportsLiveModelSwitch } from './agentModels'
 import { isRun } from './panelModel'
@@ -426,7 +428,7 @@ export function TerminalFocusLayout({
               </Link>
             )}
             {cur.project && <ProjectTag project={cur.project} projects={projects} />}
-            {cur.t.account && <span style={{ fontSize: 11.5, color: 'var(--text-2)' }}>Conta: {cur.t.account}</span>}
+            <AccountPicker terminalId={cur.t.id} account={cur.t.account} style={{ fontSize: 11.5 }} />
             <span className="badge" style={{ color: live ? 'var(--ok)' : 'var(--text-2)' }}>
               {live ? (mode === 'chat' && sseLive ? 'SSE ao vivo' : 'ao vivo') : 'encerrado'}
             </span>
@@ -478,6 +480,8 @@ export function TerminalFocusLayout({
             </button>
           </div>
         </header>
+
+        <AccountSwitchBanner terminalId={cur.t.id} sessionId={cur.sessionId} cardKey={cur.cardKey} />
 
         {mode === 'chat' ? (
           <ChatStream item={cur} live={live} onSwitchTerminal={() => setMode('terminal')} onStreamState={setSseLive} />

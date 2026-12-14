@@ -9,6 +9,7 @@ import { AgentIcon } from '../../ui/AgentIcon'
 import { LazyTerminalView } from '../../ui/LazyTerminalView'
 import type { Status } from '../../ui/TerminalView'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
+import { AccountPicker } from './AccountPicker'
 import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { PanelColumn } from './PanelColumn'
 import { CtxChip } from './TileContext'
@@ -323,7 +324,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
           {cur.cardKey
             ? <Link to={withP(`/cards/${cur.cardKey}`)} className="mono">{cur.cardKey}</Link>
             : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
-          {t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {t.account}</span>}
+          <AccountPicker terminalId={t.id} account={t.account} />
           <span role="status" style={{ color: stateColor }}>{stateText}</span>
           {!ended && cur.ctxPct !== null && <CtxChip pct={cur.ctxPct} limit={ctxLimit} />}
 
@@ -509,7 +510,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
                       </select>
                       <span style={{ color: secEnded ? 'var(--text-2)' : 'var(--ok)' }}>{secStateText}</span>
                       {secondaryTab.cardKey && <Link to={withP(`/cards/${secondaryTab.cardKey}`)} className="mono">{secondaryTab.cardKey}</Link>}
-                      {secondaryTab.t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {secondaryTab.t.account}</span>}
+                      <AccountPicker terminalId={secondaryTab.t.id} account={secondaryTab.t.account} />
                     </>
                   ) : (
                     <span style={{ color: 'var(--text-2)' }}>Segundo terminal</span>
@@ -605,7 +606,7 @@ function PanelBody({ tab, fallback, autoFocus, onState }: {
 
   return (
     <div style={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-      {cardKey && <AccountSwitchBanner cardKey={cardKey} />}
+      <AccountSwitchBanner terminalId={t.id} cardKey={cardKey} />
       <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
         <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
           <LazyTerminalView

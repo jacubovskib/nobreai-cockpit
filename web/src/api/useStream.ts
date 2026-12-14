@@ -7,7 +7,7 @@ const KIND_KEYS: Record<string, string[]> = {
   cards: ['cards', 'card', 'continue-preview', 'overview', 'events', 'worktrees'],
   // Sem 'context': sessions sai a cada hook, e o contexto medido sempre
   // publica usage.
-  sessions: ['sessions', 'card', 'cards', 'overview', 'usage', 'events', 'worktrees', 'context-live', 'session-context'],
+  sessions: ['sessions', 'card', 'cards', 'overview', 'usage', 'events', 'worktrees', 'context-live', 'session-context', 'account-options'],
   // 'memories': o limite das memórias muda a prévia. O medidor de contexto
   // depende das janelas por modelo e das faixas de aviso. 'knowledge': o
   // agente que responde ao Second Brain sai da configuração.
@@ -16,9 +16,9 @@ const KIND_KEYS: Record<string, string[]> = {
   usage: ['usage', 'context', 'overview', 'cards', 'card', 'rtk-savings', 'context-live', 'session-context'],
   prompts: ['prompts', 'continue-preview'],
   memories: ['memories'],
-  terminals: ['terminals'],
+  terminals: ['terminals', 'account-options'],
   // 'companies' e 'accounts': a conta ativa da empresa sai das leituras do plano.
-  plan: ['plan', 'overview', 'companies', 'accounts'],
+  plan: ['plan', 'overview', 'companies', 'accounts', 'account-options'],
   // 'rtk': o hook pode ter saído do settings.json fora do Cockpit.
   integration: ['overview', 'config-log', 'agents', 'rtk'],
   config_log: ['config-log'],
@@ -26,9 +26,9 @@ const KIND_KEYS: Record<string, string[]> = {
   notifications: ['team-notifications'],
   knowledge: ['knowledge'],
   // 'platform-accounts': as contas do GitHub e do Trello publicam no mesmo tópico.
-  accounts: ['accounts', 'plan', 'overview', 'platform-accounts'],
-  switches: ['account-switches', 'overview'],
-  companies: ['companies', 'projects', 'overview', 'plan'],
+  accounts: ['accounts', 'plan', 'overview', 'platform-accounts', 'account-options'],
+  switches: ['account-switches', 'overview', 'account-options'],
+  companies: ['companies', 'projects', 'overview', 'plan', 'account-options'],
   // 'trello': só o estado do quadro; cards e visão geral mudam por seus próprios eventos.
   trello: ['trello'],
 }

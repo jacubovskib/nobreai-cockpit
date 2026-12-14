@@ -651,6 +651,10 @@ export interface AccountSwitch {
   pct: number
   // platform: a sessão roda num terminal da plataforma (o Cockpit reabre sozinho).
   platform: boolean
+  manual?: boolean
+  terminal_id?: string
+  pinned?: boolean
+  notice?: string
   // refused: falhou antes de qualquer efeito; o motivo vem em error.
   state: 'pending' | 'held' | 'cancelled' | 'running' | 'done' | 'failed' | 'refused'
   forced: boolean
@@ -658,6 +662,20 @@ export interface AccountSwitch {
   new_terminal_id: string
   error: string
   created_at: string
+}
+
+export interface AccountOption {
+  name: string
+  pct: number
+  logged_in: boolean
+  over_limit: boolean
+}
+
+export interface TerminalAccounts {
+  session_id: string
+  current: string
+  turn_open: boolean
+  options: AccountOption[]
 }
 
 // GET /api/accounts (contas do Claude). active_by_company: id da empresa
