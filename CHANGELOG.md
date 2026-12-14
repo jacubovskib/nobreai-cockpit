@@ -20,6 +20,15 @@ Como escrever:
 
 ### Novidades
 
+- **Trocar a conta de um terminal levando a conversa.** Em projetos cuja
+  empresa tem mais de uma conta do Claude, o cabeçalho do terminal (grade,
+  painel e modo foco) agora traz um seletor para mudar de conta à mão, com ou
+  sem card, respeitando o fim do turno (e Esc). A conta nova continua a mesma
+  conversa (`--resume`) com histórico tratado (corte na última compactação e
+  omissão de saídas antigas > 2 KB), sem duplicar custo nem medição de contexto,
+  e a memória do projeto passa a ser compartilhada entre as contas que
+  participaram da troca. A troca automática no limite passa a usar o mesmo
+  mecanismo, com reserva caso a retomada falhe. (NAC-191)
 - **Importar o quadro do Trello.** Ligue um projeto a um quadro em
   Configuração › Trello, ajuste o de:para de listas para colunas e de membros
   para responsáveis, pré-visualize e importe os cartões abertos como cards
