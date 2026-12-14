@@ -80,14 +80,17 @@ func TestSwitchNotHandledKeepsBehavior(t *testing.T) {
 	}
 }
 
-func TestSwitchNoCardNotCalled(t *testing.T) {
+func TestSwitchSemCardConsultaOLivro(t *testing.T) {
 	sw := &fakeSwitcher{handled: true}
 	e, d := newClaudeEnv(t, sw)
 	e.project(t)
 	e.handle(t, &d.fakeDriver, Event{Kind: Started})
 	e.handle(t, &d.fakeDriver, Event{Kind: TurnEnd})
-	if len(sw.calls) != 0 {
-		t.Fatalf("chamou sem card: %v", sw.calls)
+	if len(sw.calls) != 1 || len(sw.needs) != 1 || sw.needs[0] {
+		t.Fatalf("esperava chamada com needs=false: calls=%v needs=%v", sw.calls, sw.needs)
+	}
+	if r := lastReply(t, &d.fakeDriver); r.HoldTurn != nil || len(r.Context) != 0 {
+		t.Fatalf("handled=true deveria suprimir lembretes: %+v", r)
 	}
 }
 

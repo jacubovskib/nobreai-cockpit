@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
@@ -621,5 +622,79 @@ func TestContinueBackgroundTitle(t *testing.T) {
 	}
 	if l := mgr.List(); len(l) != 1 || l[0].Title != "X" {
 		t.Fatalf("terminais = %+v", l)
+	}
+}
+
+func TestWithAccount(t *testing.T) {
+	reg := accounts.Registry{
+		DefaultName: "pessoal",
+		Accounts:    []accounts.Account{{Name: "bravonix", ConfigDir: "/cfg/brav"}},
+	}
+	base := []string{"PATH=/usr/bin", accounts.EnvVar + "=/cfg/herdado"}
+
+	// Nomeada define CLAUDE_CONFIG_DIR
+	got := withAccount(base, reg, "bravonix")
+	if v := envVal(got, accounts.EnvVar); v != "/cfg/brav" {
+		t.Fatalf("nomeada: %s=%q, quero /cfg/brav", accounts.EnvVar, v)
+	}
+
+	// Padrão remove um valor herdado
+	got = withAccount(base, reg, "pessoal")
+	if v := envVal(got, accounts.EnvVar); v != "" {
+		t.Fatalf("padrão deveria remover %s, veio %q", accounts.EnvVar, v)
+	}
+
+	// Vazio ou desconhecido não muda
+	got = withAccount(base, reg, "")
+	if v := envVal(got, accounts.EnvVar); v != "/cfg/herdado" {
+		t.Fatalf("vazio alterou env: %q", v)
+	}
+	got = withAccount(base, reg, "nao-existe")
+	if v := envVal(got, accounts.EnvVar); v != "/cfg/herdado" {
+		t.Fatalf("desconhecido alterou env: %q", v)
+	}
+}
+
+func envVal(env []string, key string) string {
+	val := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, key+"="); ok {
+			val = v
+		}
+	}
+	return val
+}
+
+func TestContinueComContaForaDoMapa(t *testing.T) {
+	e := newRotEnv(t)
+	if err := os.MkdirAll(e.projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Mapa aponta nobretech para o projeto
+	if err := accounts.WriteMap(e.mapPath, []accounts.MapEntry{{ProjectDir: e.projDir, ConfigDir: e.nobre}}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := e.st.CreateCard(domain.Card{ProjectID: e.proj.ID, Title: "fora do mapa"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mgr := pty.NewManager(pty.Options{})
+	t.Cleanup(mgr.Close)
+	e.s.deps.Terminals = mgr
+	e.s.deps.Agents = agents.New(&resumerAdapter{binAdapter: binAdapter{bin: writeFakeAgent(t, `sleep 10`)}})
+
+	tid, code, msg := e.s.continueStart(c.Key, continueInput{
+		Agent: "claude", Mode: "background", PromptSlug: "nenhum", Account: "bravonix",
+	})
+	if code != http.StatusOK || tid == "" {
+		t.Fatalf("continueStart = (%q, %d, %q)", tid, code, msg)
+	}
+	tm, ok := mgr.Get(tid)
+	if !ok {
+		t.Fatal("terminal não encontrado")
+	}
+	if tm.Info().Account != "bravonix" {
+		t.Fatalf("Account = %q, quero bravonix", tm.Info().Account)
 	}
 }

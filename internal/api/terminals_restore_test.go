@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
@@ -319,5 +320,51 @@ func readTermUntil(t *testing.T, tm *pty.Terminal, needle string) string {
 		case <-timer.C:
 			t.Fatalf("timeout esperando %q; saída até agora: %q", needle, buf.String())
 		}
+	}
+}
+
+func TestRestoreReabreNaContaDoTerminal(t *testing.T) {
+	e := newRotEnv(t)
+	if err := os.MkdirAll(e.projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Mapa diz nobretech, mas o terminal salvo estava em bravonix
+	if err := accounts.WriteMap(e.mapPath, []accounts.MapEntry{{ProjectDir: e.projDir, ConfigDir: e.nobre}}); err != nil {
+		t.Fatal(err)
+	}
+
+	bin := writeFakeAgent(t, `sleep 30`)
+	ad := &resumerAdapter{binAdapter: binAdapter{bin: bin}}
+	reg := agents.New(ad)
+
+	mgr1 := pty.NewManager(pty.Options{})
+	t.Cleanup(mgr1.Close)
+	_, err := mgr1.Start(pty.StartSpec{
+		Argv: []string{bin}, Dir: e.projDir, Agent: "claude", Origin: termOriginPlatform, Account: "bravonix",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snapPath := filepath.Join(t.TempDir(), "terminals-restore.json")
+	if err := SaveTerminalsSnapshot(e.st, mgr1, snapPath, e.now); err != nil {
+		t.Fatalf("SaveTerminalsSnapshot: %v", err)
+	}
+	mgr1.Close()
+
+	mgr2 := pty.NewManager(pty.Options{})
+	t.Cleanup(mgr2.Close)
+	deps := e.s.deps
+	deps.Agents = reg
+	deps.Terminals = mgr2
+	deps.Now = func() time.Time { return e.now.Add(5 * time.Second) }
+
+	n := RestoreTerminalsSnapshot(e.st, deps, snapPath, DefaultRestoreMaxAge, t.Logf)
+	if n != 1 {
+		t.Fatalf("restored = %d, quero 1", n)
+	}
+	list := mgr2.List()
+	if len(list) != 1 || list[0].Account != "bravonix" {
+		t.Fatalf("terminais restaurados = %+v, quero Account=bravonix", list)
 	}
 }

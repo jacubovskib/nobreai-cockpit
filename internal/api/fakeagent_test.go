@@ -35,7 +35,7 @@ func TestMain(m *testing.M) {
 }
 
 type fakeSpec struct {
-	Mode, Format, Out, Fail, Settings, Hook, Gain string
+	Mode, Format, Out, ArgsOut, FailResume, Fail, Settings, Hook, Gain string
 }
 
 // installFake copia o agente falso para path (com .exe no Windows) e grava o

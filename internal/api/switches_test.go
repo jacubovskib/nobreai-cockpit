@@ -278,25 +278,38 @@ func TestSwitchAlertaJanelaSemanal(t *testing.T) {
 // terminal da plataforma onde a sessão s1 roda.
 type execEnv struct {
 	*switchEnv
-	mgr     *pty.Manager
-	envOut  string
-	oldTerm string
-	cardKey string
-	cardID  int64
+	mgr        *pty.Manager
+	envOut     string
+	argsOut    string
+	failResume string
+	oldTerm    string
+	cardKey    string
+	cardID     int64
 }
 
 func newExecEnv(t *testing.T, platform bool) *execEnv {
 	t.Helper()
 	e := &execEnv{switchEnv: newSwitchEnv(t, false, true)}
+	e.s.deps.DataDir = t.TempDir()
 	if err := os.MkdirAll(e.projDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e.envOut = filepath.Join(t.TempDir(), "env.out")
+	tmpDir := t.TempDir()
+	e.envOut = filepath.Join(tmpDir, "env.out")
+	e.argsOut = filepath.Join(tmpDir, "args.out")
+	e.failResume = filepath.Join(tmpDir, "fail-resume")
 	bin := filepath.Join(t.TempDir(), "claude")
 	if fakeExes {
-		bin = installFake(t, bin, fakeSpec{Mode: "envout", Out: e.envOut})
+		bin = installFake(t, bin, fakeSpec{Mode: "envout", Out: e.envOut, ArgsOut: e.argsOut, FailResume: e.failResume})
 	} else {
-		script := "#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR|$NOBRE_RESUME\" > " + e.envOut + "\nsleep 30\n"
+		script := "#!/bin/sh\n" +
+			"if [ -f " + e.failResume + " ] && [ \"$1\" = \"--resume\" ]; then\n" +
+			"  want=$(cat " + e.failResume + ")\n" +
+			"  if [ -z \"$want\" ] || [ \"$want\" = \"1\" ] || [ \"$want\" = \"$CLAUDE_CONFIG_DIR\" ]; then exit 1; fi\n" +
+			"fi\n" +
+			"echo \"$CLAUDE_CONFIG_DIR|$NOBRE_RESUME\" > " + e.envOut + "\n" +
+			"printf '%s\\n' \"$@\" > " + e.argsOut + "\n" +
+			"sleep 30\n"
 		if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -308,7 +321,7 @@ func newExecEnv(t *testing.T, platform bool) *execEnv {
 	t.Cleanup(e.mgr.Close)
 	e.s.deps.Terminals = e.mgr
 	if platform {
-		term, err := e.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: t.TempDir()})
+		term, err := e.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: t.TempDir(), Agent: "claude", Origin: termOriginPlatform, Account: "bravonix"})
 		if err != nil {
 			t.Fatal(err)
 		}

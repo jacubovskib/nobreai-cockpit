@@ -274,7 +274,12 @@ func run(dbPath string, seedDemo bool) error {
 			return err
 		}
 	}
+	var dataDir string
+	if !seedDemo {
+		dataDir = filepath.Dir(dbPath)
+	}
 	deps := api.Deps{
+		DataDir:      dataDir,
 		Team:         apiTeam,
 		Integration:  integ,
 		Now:          time.Now,

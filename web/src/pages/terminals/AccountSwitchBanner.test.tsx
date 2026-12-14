@@ -20,7 +20,7 @@ function api(list: object[], extra: Record<string, () => Response> = {}) {
   return fn
 }
 const Where = () => <output data-testid="where">{useLocation().pathname + useLocation().search}</output>
-function renderBanner(props: { sessionId?: string; cardKey?: string }) {
+function renderBanner(props: { sessionId?: string; cardKey?: string; terminalId?: string; simple?: boolean }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(<QueryClientProvider client={qc}><MemoryRouter><AccountSwitchBanner {...props} /><Where /></MemoryRouter></QueryClientProvider>)
 }
@@ -153,5 +153,29 @@ describe('AccountSwitchBanner', () => {
     await qc.invalidateQueries({ queryKey: ['account-switches'] })
     await waitFor(() => expect(screen.queryByLabelText('Troca de conta')).toBeNull())
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/terminals?id=tn'))
+  })
+
+  it('manual pendente em terminal sem card: texto e Cancelar troca', async () => {
+    const fn = api([sw({ card_key: '', manual: true, terminal_id: 't1', old_terminal_id: '' })])
+    renderBanner({ terminalId: 't1', simple: true })
+    expect(await screen.findByText('Ao fim do turno, este terminal passa para a conta nobretech.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar troca' }))
+    await waitFor(() => expect(fn).toHaveBeenCalledWith('/api/account-switches/s1/cancel', expect.objectContaining({ method: 'POST' })))
+  })
+
+  it('done com notice mostra o aviso e Dispensar', async () => {
+    const fn = api([sw({ state: 'done', terminal_id: 'tn', notice: 'A retomada não abriu: a conversa nova na conta nobretech não leva o histórico.' })])
+    renderBanner({ terminalId: 'tn', simple: true })
+    expect(await screen.findByText('A retomada não abriu: a conversa nova na conta nobretech não leva o histórico.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Dispensar' }))
+    await waitFor(() => expect(fn).toHaveBeenCalledWith('/api/account-switches/s1/dismiss', expect.objectContaining({ method: 'POST' })))
+  })
+
+  it('com terminalId não vaza troca de outro terminal do mesmo card', async () => {
+    api([sw({ session_id: 's-antiga', card_key: 'NAC-162', terminal_id: 't-antigo', old_terminal_id: 't-antigo', state: 'failed', error: 'falha antiga' })])
+    const r = renderBanner({ terminalId: 't-novo', cardKey: 'NAC-162' })
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled())
+    await new Promise((res) => setTimeout(res, 20))
+    expect(r.container.querySelector('[role=status]')).toBeNull()
   })
 })

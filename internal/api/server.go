@@ -92,6 +92,9 @@ type Deps struct {
 	// TrelloBase é a URL base da API do Trello; vazio = o Trello real (só os
 	// testes apontam para o trellotest).
 	TrelloBase string
+	// DataDir é a pasta de dados do Cockpit (onde fica a memória compartilhada
+	// entre contas); vazio no modo demo.
+	DataDir string
 }
 
 type server struct {
@@ -108,6 +111,10 @@ type server struct {
 	// trelloMu guarda um *sync.Mutex por projeto: conectar, ver o plano e
 	// importar do Trello não rodam ao mesmo tempo no mesmo projeto.
 	trelloMu sync.Map
+
+	// resumeWait é quanto a troca de conta espera o novo processo confirmar a
+	// retomada da conversa (0 = 15 s).
+	resumeWait time.Duration
 }
 
 // New monta o roteador da API.
@@ -175,6 +182,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 			for range t.C {
 				s.recheckRotation()
 				s.sweepSwitches(s.now())
+				s.pruneSharedMemory()
 			}
 		}()
 	}

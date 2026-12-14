@@ -17,13 +17,15 @@ import (
 )
 
 type spec struct {
-	Mode     string // args, cat, sh, echo, exit, claudeauth, writearg, envout, rtk
-	Format   string // echo
-	Out      string // writearg, envout
-	Fail     string // rtk: se o arquivo existir, init falha
-	Settings string // rtk
-	Hook     string // rtk: settings.json depois de ativar
-	Gain     string // rtk: saída do gain; "" = gain falha
+	Mode       string // args, cat, sh, echo, exit, claudeauth, writearg, envout, rtk
+	Format     string // echo
+	Out        string // writearg, envout
+	ArgsOut    string // envout: grava os argumentos (um por linha)
+	FailResume string // envout: se o arquivo existir e receber --resume, sai com 1
+	Fail       string // rtk: se o arquivo existir, init falha
+	Settings   string // rtk
+	Hook       string // rtk: settings.json depois de ativar
+	Gain       string // rtk: saída do gain; "" = gain falha
 }
 
 func main() {
@@ -48,7 +50,18 @@ func main() {
 	case "writearg":
 		check(os.WriteFile(s.Out, []byte(args[1]), 0o644))
 	case "envout": // grava "$CLAUDE_CONFIG_DIR|$NOBRE_RESUME" e espera
+		if s.FailResume != "" && len(args) > 0 && args[0] == "--resume" {
+			if b, err := os.ReadFile(s.FailResume); err == nil {
+				want := strings.TrimSpace(string(b))
+				if want == "" || want == "1" || want == os.Getenv("CLAUDE_CONFIG_DIR") {
+					os.Exit(1)
+				}
+			}
+		}
 		check(os.WriteFile(s.Out, []byte(os.Getenv("CLAUDE_CONFIG_DIR")+"|"+os.Getenv("NOBRE_RESUME")+"\n"), 0o644))
+		if s.ArgsOut != "" {
+			check(os.WriteFile(s.ArgsOut, []byte(strings.Join(args, "\n")+"\n"), 0o644))
+		}
 		time.Sleep(30 * time.Second)
 	case "claudeauth":
 		claudeAuth(args)

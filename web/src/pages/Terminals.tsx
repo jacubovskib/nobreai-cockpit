@@ -248,7 +248,7 @@ export function Terminals() {
     if (!Array.isArray(switchesQ.data)) return { swapped, held }
     for (const s of switchesQ.data) {
       if (!s.old_terminal_id) continue
-      if (s.state === 'done' && s.new_terminal_id && ids.has(s.new_terminal_id)) swapped.push({ from: s.old_terminal_id, to: s.new_terminal_id })
+      if ((s.state === 'done' || s.state === 'running') && s.new_terminal_id && ids.has(s.new_terminal_id)) swapped.push({ from: s.old_terminal_id, to: s.new_terminal_id })
       else if (s.state === 'running' || (s.state === 'done' && s.new_terminal_id)) held.push(s.old_terminal_id)
     }
     return { swapped, held }
@@ -313,7 +313,11 @@ export function Terminals() {
   })
 
   useEffect(() => {
-    for (const w of swapped) dispatch({ type: 'replace', from: w.from, to: w.to })
+    for (const w of swapped) {
+      dispatch({ type: 'replace', from: w.from, to: w.to })
+      setOpen((cur) => (cur === w.from ? w.to : cur))
+      setFocused((cur) => (cur === w.from ? w.to : cur))
+    }
   }, [swapped])
   // Espera as trocas chegarem: sem elas, a vaga do terminal antigo sairia da
   // ordem antes de o novo ocupá-la.
@@ -425,7 +429,7 @@ export function Terminals() {
     const project = pid === null ? null : projectById.get(pid) ?? null
     const m = meters.get(t.id)
     const cardKey = m?.cardKey ?? ''
-    return { t, label: tabLabel(t, cardKey, project?.name ?? ''), project, cardKey, ctxPct: m?.ctxPct ?? null }
+    return { t, label: tabLabel(t, cardKey, project?.name ?? ''), project, cardKey, sessionId: m?.sessionId, ctxPct: m?.ctxPct ?? null }
   }) : []
   // Ordem da faixa deste render: a próxima recarga escolhe o vizinho por ela.
   // Só com `open` já em dia: até o vizinho assumir, vale a faixa de antes.
