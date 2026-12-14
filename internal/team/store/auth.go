@@ -12,7 +12,8 @@ type Invite struct {
 	ID        int64
 	Email     string
 	Role      string
-	CreatedBy int64 // 0 quando o convite veio da linha de comando (NULL no banco)
+	CreatedBy int64     // 0 quando o convite veio da linha de comando (NULL no banco)
+	CreatedAt time.Time // só preenchido por ListPendingInvites
 	ExpiresAt time.Time
 	UsedAt    *time.Time
 }
@@ -44,6 +45,42 @@ func (s *Store) InviteByHash(tokenHash string) (Invite, error) {
 	i.ExpiresAt = parseTime(exp)
 	i.UsedAt = parseTimePtr(used)
 	return i, nil
+}
+
+// ListPendingInvites lista os convites não usados e não expirados em `now`,
+// os mais novos primeiro.
+func (s *Store) ListPendingInvites(now time.Time) ([]Invite, error) {
+	rows, err := s.DB.Query(`SELECT id, email, role, created_at, expires_at FROM invites
+		WHERE used_at IS NULL AND expires_at > ? ORDER BY created_at DESC, id DESC`, fmtTime(now))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Invite{}
+	for rows.Next() {
+		var i Invite
+		var created, exp string
+		if err := rows.Scan(&i.ID, &i.Email, &i.Role, &created, &exp); err != nil {
+			return nil, err
+		}
+		i.CreatedAt = parseTime(created)
+		i.ExpiresAt = parseTime(exp)
+		out = append(out, i)
+	}
+	return out, rows.Err()
+}
+
+// RevokeInvite apaga um convite ainda pendente em `now`. Inexistente, já usado
+// ou expirado → ErrNotFound.
+func (s *Store) RevokeInvite(id int64, now time.Time) error {
+	res, err := s.DB.Exec(`DELETE FROM invites WHERE id = ? AND used_at IS NULL AND expires_at > ?`, id, fmtTime(now))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // AcceptInvite consome o convite e cria o membro numa só transação. Se o
@@ -91,6 +128,9 @@ func (s *Store) AcceptInvite(tokenHash, name, passwordHash, ip string, at time.T
 				name, role, passwordHash, id); err != nil {
 				return err
 			}
+		}
+		if err := insertLocalIdentity(tx, id, email, at); err != nil {
+			return err
 		}
 		return marcaConhecido(tx, id, ip, at)
 	})
@@ -324,6 +364,9 @@ func (s *Store) ResetPassword(tokenHash, passwordHash, sessionHash, ip string, a
 			return ErrConflict
 		}
 		if _, err := tx.Exec(`UPDATE members SET password_hash = ? WHERE id = ?`, passwordHash, id); err != nil {
+			return err
+		}
+		if err := insertLocalIdentity(tx, id, email, at); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM login_sessions WHERE member_id = ?`, id); err != nil {

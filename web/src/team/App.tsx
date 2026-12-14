@@ -13,6 +13,7 @@ import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
 import { ProductChat } from './pages/ProductChat'
 import { ResetPassword } from './pages/ResetPassword'
+import { Setup } from './pages/Setup'
 import { Sprint } from './pages/Sprint'
 import { Story } from './pages/Story'
 import { btn, pode, voltaPara } from './ui'
@@ -139,6 +140,7 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginRoute />} />
+      <Route path="/setup" element={<Setup />} />
       <Route path="/convite/:token" element={<AcceptInvite />} />
       <Route path="/redefinir/:token" element={<ResetPassword />} />
       <Route element={<Shell />}>

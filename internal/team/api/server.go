@@ -110,6 +110,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux := http.NewServeMux()
 
 	// Públicas.
+	mux.HandleFunc("GET /api/setup/status", s.setupStatus)
+	mux.HandleFunc("POST /api/setup", s.setupPost)
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.HandleFunc("POST /api/logout", s.logout)
 	mux.HandleFunc("POST /api/device/start", s.deviceStart)
@@ -153,6 +155,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 
 	// Admin.
 	mux.HandleFunc("POST /api/invites", s.admin(s.invite))
+	mux.HandleFunc("GET /api/invites", s.admin(s.listInvites))
+	mux.HandleFunc("DELETE /api/invites/{id}", s.admin(s.revokeInvite))
 	mux.HandleFunc("DELETE /api/members/{id}", s.admin(s.removeMember))
 	mux.HandleFunc("POST /api/projects", s.admin(s.createProject))
 	mux.HandleFunc("PATCH /api/projects/{id}", s.admin(s.patchProject))

@@ -435,3 +435,21 @@ func TestLoginKnownIP(t *testing.T) {
 		}
 	}
 }
+
+// Quem redefine a senha sem identidade local passa a ter uma.
+func TestResetPassword_GaranteIdentidadeLocal(t *testing.T) {
+	s := novo(t)
+	m, _ := base(t, s)
+	if _, err := s.DB.Exec(`DELETE FROM user_identities WHERE member_id = ?`, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreatePasswordReset("r1", m.ID, t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ResetPassword("r1", "h2", "s2", "", t0, t0.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := contaLinhas(t, s, `SELECT COUNT(*) FROM user_identities WHERE member_id = ? AND provider = 'local'`, m.ID); n != 1 {
+		t.Fatalf("identidades locais = %d, quer 1", n)
+	}
+}

@@ -306,20 +306,13 @@ func TestLogin_EmailImplausivelNaoGrava(t *testing.T) {
 func TestLogin_SemaforoLimitaBcrypt(t *testing.T) {
 	e := novo(t)
 	e.a.MaxConcurrent = 2
-	e.a.BusyTimeout = 10 * time.Second
-	var mu sync.Mutex
-	ativos, maximo := 0, 0
+	e.a.BusyTimeout = time.Minute
+	// Cada bcrypt fica preso até solta: o teste não depende de dois deles
+	// coincidirem por tempo (o banco antes do bcrypt é lento no CI do Windows).
+	entrou, solta := make(chan struct{}, 8), make(chan struct{})
 	e.a.compare = func(hash, pw []byte) error {
-		mu.Lock()
-		ativos++
-		if ativos > maximo {
-			maximo = ativos
-		}
-		mu.Unlock()
-		time.Sleep(30 * time.Millisecond)
-		mu.Lock()
-		ativos--
-		mu.Unlock()
+		entrou <- struct{}{}
+		<-solta
 		return bcrypt.ErrMismatchedHashAndPassword
 	}
 	var wg sync.WaitGroup
@@ -335,9 +328,19 @@ func TestLogin_SemaforoLimitaBcrypt(t *testing.T) {
 			e.a.Login(email, "errada", "203.0.113."+strconv.Itoa(i))
 		}(i)
 	}
-	wg.Wait()
-	if maximo != 2 {
-		t.Fatalf("bcrypts simultâneos = %d, quero 2", maximo)
+	defer wg.Wait()
+	defer close(solta)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-entrou:
+		case <-time.After(time.Minute):
+			t.Fatalf("só %d bcrypt(s) entraram, quero 2", i)
+		}
+	}
+	select {
+	case <-entrou:
+		t.Fatal("um terceiro bcrypt entrou com as 2 vagas ocupadas")
+	case <-time.After(500 * time.Millisecond):
 	}
 }
 

@@ -359,3 +359,12 @@ export interface CardTriage {
 
 // Limites de texto aplicados pelo servidor.
 export const LIMITS = { title: 200, long: 4000, question: 2000 }
+
+// Convite pendente (GET /api/invites); o link só aparece na criação.
+export interface PendingInvite {
+  id: number
+  email: string
+  role: string
+  created_at: string
+  expires_at: string
+}
