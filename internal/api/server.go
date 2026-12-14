@@ -111,6 +111,10 @@ type server struct {
 	// trelloMu guarda um *sync.Mutex por projeto: conectar, ver o plano e
 	// importar do Trello não rodam ao mesmo tempo no mesmo projeto.
 	trelloMu sync.Map
+
+	// resumeWait é quanto a troca de conta espera o novo processo confirmar a
+	// retomada da conversa (0 = 15 s).
+	resumeWait time.Duration
 }
 
 // New monta o roteador da API.
