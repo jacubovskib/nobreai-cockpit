@@ -42,7 +42,7 @@ func (s *server) interruptTurn(termID string) {
 		log.Printf("esc no terminal %s: %v", termID, err)
 		return
 	}
-	if sess == nil || sess.Agent != "claude" || sess.CardID == nil {
+	if sess == nil || sess.Agent != "claude" {
 		return
 	}
 	open, err := s.st.TurnOpen(sess.ID)
@@ -54,4 +54,11 @@ func (s *server) interruptTurn(termID string) {
 		return
 	}
 	s.recordEvent(sess.ID, domain.EvTurnInterrupted, map[string]any{"terminal": termID})
+	if s.deps.Switches != nil {
+		if sw, ok := s.deps.Switches.Get(sess.ID); ok && sw.Manual {
+			if s.deps.Switches.Start(sess.ID) {
+				s.publish("switches")
+			}
+		}
+	}
 }

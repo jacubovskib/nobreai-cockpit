@@ -32,7 +32,9 @@ const (
 )
 
 func (s *server) switchRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/account-options", s.listAccountOptions)
 	mux.HandleFunc("GET /api/account-switches", s.listSwitches)
+	mux.HandleFunc("POST /api/account-switches", s.requestSwitch)
 	mux.HandleFunc("POST /api/account-switches/{session}/cancel", s.cancelSwitch)
 	mux.HandleFunc("POST /api/account-switches/{session}/reopen", s.reopenSwitch)
 	mux.HandleFunc("POST /api/account-switches/{session}/retry", s.retrySwitch)
@@ -244,11 +246,23 @@ func (s *server) switchAlerts() []Alert {
 	var out []Alert
 	for _, sw := range s.deps.Switches.List() {
 		if sw.State == accounts.SwitchRefused {
-			out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: "claude", Account: sw.From,
-				Text: fmt.Sprintf("Troca de conta de %s recusada: %s", sw.CardKey, sw.Error)})
+			text := fmt.Sprintf("Troca de conta de %s recusada: %s", sw.CardKey, sw.Error)
+			if sw.Manual {
+				text = fmt.Sprintf("Troca de conta recusada: %s", sw.Error)
+			}
+			out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: "claude", Account: sw.From, Text: text})
 			continue
 		}
 		if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld {
+			continue
+		}
+		if sw.Manual {
+			target := sw.CardKey
+			if target == "" {
+				target = "terminal sem card"
+			}
+			text := fmt.Sprintf("Troca de conta de %s para %s ao fim do turno.", target, sw.To)
+			out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: "claude", Account: sw.From, Text: text})
 			continue
 		}
 		head := fmt.Sprintf("Conta %s em %.0f%% do limite %s: ", sw.From, sw.Pct, switchWindowText(sw.Window))
@@ -712,8 +726,25 @@ func (s *server) sweepSwitches(now time.Time) {
 		return originsOK
 	}
 	for _, sw := range s.deps.Switches.List() {
-		if off {
-			// Troca desligada: nada do que ainda não rodou executa.
+		if sw.State == accounts.SwitchDone && sw.Pinned {
+			sess, err := s.st.GetSession(sw.SessionID)
+			if errors.Is(err, store.ErrNotFound) || (err == nil && sess.EndedAt != nil) {
+				if s.deps.Switches.DropBelowLimit(sw.SessionID) {
+					dropped = true
+				}
+				continue
+			}
+			lim := set.AccountSwitchPct
+			if lim == 0 {
+				lim = 100
+			}
+			if setErr == nil && s.switchSettledAccount(sw.To, sw.Window, sw.WindowResetsAt, lim, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
+				dropped = true
+			}
+			continue
+		}
+		if off && !sw.Manual {
+			// Troca automática desligada: nada automático do que ainda não rodou executa.
 			if s.deps.Switches.DropWaiting(sw.SessionID) {
 				dropped = true
 			}
@@ -733,17 +764,27 @@ func (s *server) sweepSwitches(now time.Time) {
 		var project *int64
 		if err == nil {
 			project = sess.ProjectID
+			if project == nil && sess.Cwd != "" {
+				if p, perr := s.st.ProjectForPath(sess.Cwd); perr == nil && p != nil {
+					id := p.ID
+					project = &id
+				}
+			}
 		}
 		if origins() {
-			if why := switchOriginGone(sw.From, project, reg, byID); why != "" && s.deps.Switches.DropWaiting(sw.SessionID) {
-				log.Printf("troca de conta da sessão %s descartada: a conta %q %s", sw.SessionID, sw.From, why)
+			checkAcc := sw.From
+			if sw.Manual {
+				checkAcc = sw.To
+			}
+			if why := switchOriginGone(checkAcc, project, reg, byID); why != "" && s.deps.Switches.DropWaiting(sw.SessionID) {
+				log.Printf("troca de conta da sessão %s descartada: a conta %q %s", sw.SessionID, checkAcc, why)
 				dropped = true
 				continue
 			}
 		}
 		if sw.State == accounts.SwitchRefused || sw.State == accounts.SwitchCancelled {
-			// A recusada espera Tentar de novo ou Dispensar; a cancelada, o fim da janela.
-			if setErr == nil && s.switchSettled(sw, set.AccountSwitchPct, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
+			// Manual recusada fica até Tentar de novo ou Dispensar.
+			if !sw.Manual && setErr == nil && s.switchSettled(sw, set.AccountSwitchPct, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
 				dropped = true
 			}
 			continue
@@ -793,15 +834,19 @@ func switchOriginGone(from string, project *int64, reg accounts.Registry, byID m
 // sempre reinicia depois da de 5h. Sem leitura da origem não é "abaixo do
 // limite": a troca fica até chegar leitura ou o reset.
 func (s *server) switchSettled(sw accounts.Switch, threshold int, now time.Time) bool {
-	u, ok := s.accountUsage(sw.From, now)
-	if (ok && u.UsedPct(now) < float64(threshold)) || u.WindowReset(sw.Window, now) {
+	return s.switchSettledAccount(sw.From, sw.Window, sw.WindowResetsAt, threshold, now)
+}
+
+func (s *server) switchSettledAccount(account, window string, resetsAt *time.Time, threshold int, now time.Time) bool {
+	u, ok := s.accountUsage(account, now)
+	if (ok && u.UsedPct(now) < float64(threshold)) || (window != "" && u.WindowReset(window, now)) {
 		return true
 	}
-	if r := sw.WindowResetsAt; r != nil {
-		if !now.Before(*r) {
+	if resetsAt != nil {
+		if !now.Before(*resetsAt) {
 			return true
 		}
-		if w, ok := u[sw.Window]; ok && w.ResetsAt != nil && w.ResetsAt.After(*r) {
+		if w, ok := u[window]; ok && w.ResetsAt != nil && w.ResetsAt.After(*resetsAt) {
 			return true
 		}
 	}

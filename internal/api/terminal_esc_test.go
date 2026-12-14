@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 )
@@ -79,9 +80,8 @@ func TestEscNaoFechaComOutrasEntradas(t *testing.T) {
 	}
 }
 
-func TestEscNaoMudaNadaSemCardSemTurnoOuAgy(t *testing.T) {
+func TestEscNaoMudaNadaSemTurnoOuAgy(t *testing.T) {
 	cases := map[string][3]any{
-		"sem card":  {"claude", false, true},
 		"sem turno": {"claude", true, false},
 		"agy":       {"agy", true, true},
 	}
@@ -97,5 +97,35 @@ func TestEscNaoMudaNadaSemCardSemTurnoOuAgy(t *testing.T) {
 				t.Fatalf("estado mudou: open=%v", open)
 			}
 		})
+	}
+}
+
+func TestEscSemCardFechaOTurnoEIniciaATrocaManual(t *testing.T) {
+	e, term := escEnv(t, "claude", false, true)
+	ran := make(chan accounts.Switch, 1)
+	e.s.deps.Switches.SetExecutor(func(sw accounts.Switch) { ran <- sw })
+	if _, err := e.s.deps.Switches.Request(accounts.Switch{
+		SessionID: "s2", From: "bravonix", To: "nobretech", TerminalID: term.Info().ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := term.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.escWG.Wait()
+	if open, _ := e.st.TurnOpen("s2"); open {
+		t.Fatal("turno sem card seguiu aberto após Esc")
+	}
+	if !e.interrupted(t) {
+		t.Fatal("sem evento turn_interrupted")
+	}
+	select {
+	case sw := <-ran:
+		if sw.SessionID != "s2" || !sw.Manual {
+			t.Fatalf("executor recebeu %+v", sw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("troca manual não iniciou após Esc")
 	}
 }
