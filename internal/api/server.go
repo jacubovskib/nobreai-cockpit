@@ -92,6 +92,9 @@ type Deps struct {
 	// TrelloBase é a URL base da API do Trello; vazio = o Trello real (só os
 	// testes apontam para o trellotest).
 	TrelloBase string
+	// DataDir é a pasta de dados do Cockpit (onde fica a memória compartilhada
+	// entre contas); vazio no modo demo.
+	DataDir string
 }
 
 type server struct {
@@ -175,6 +178,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 			for range t.C {
 				s.recheckRotation()
 				s.sweepSwitches(s.now())
+				s.pruneSharedMemory()
 			}
 		}()
 	}
