@@ -54,6 +54,27 @@ func (a *Adapter) readLocked(sessionID, path string, now time.Time) (changed boo
 	return a.readTranscripts(sessionID, path, now)
 }
 
+// RehomeTranscript lê o que faltava do arquivo de origem com o mutex da sessão
+// e move a medição de contexto e os cursores para o arquivo da conta nova.
+// Chamar com From e To invertidos desfaz a mudança.
+func (a *Adapter) RehomeTranscript(sessionID string, files []store.TranscriptFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	a.readerMu.RLock()
+	defer a.readerMu.RUnlock()
+	mu, _ := a.ingest.LoadOrStore(sessionID, &sync.Mutex{})
+	mu.(*sync.Mutex).Lock()
+	defer mu.(*sync.Mutex).Unlock()
+
+	if files[0].From != "" {
+		if _, err := a.readTranscripts(sessionID, files[0].From, a.deps.Now()); err != nil {
+			return err
+		}
+	}
+	return a.st.MoveTranscript(sessionID, files)
+}
+
 // readTranscripts grava o uso novo do transcript principal e dos subagentes.
 // O offset de cada arquivo fica em transcript_offsets, por (sessão, caminho):
 // se o transcript_path da sessão muda, o arquivo novo é lido do começo. As
