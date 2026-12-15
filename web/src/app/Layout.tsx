@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { NavLink, Outlet } from 'react-router-dom'
-import { useCompanies, useHealth, useMarkTeamNotificationRead, useProjects, useSettings, useTeamNotifications } from '../api/queries'
+import { Link, NavLink, Outlet } from 'react-router-dom'
+import { useCompanies, useHealth, useMarkTeamNotificationRead, useProjects, useSettings, useTeam, useTeamNotifications } from '../api/queries'
 import type { Company, Project } from '../api/types'
 import { useProjectFilter, withProject } from './project'
 import { useStream } from '../api/useStream'
@@ -81,6 +81,13 @@ function versionLabel(v: string): string {
 
 function DaemonStatus() {
   const { data, isError, isPending } = useHealth()
+  const team = useTeam()
+  const ts = team.data?.status
+  const teamLine = ts?.connected && !ts.revoked && ts.member?.name
+    ? <Link to="/config#time" style={{ fontSize: 12, color: 'var(--text-2)', textDecoration: 'none' }}>Time: {ts.member.name}</Link>
+    : ts?.revoked
+      ? <Link to="/config#time" style={{ fontSize: 12, color: 'var(--warn)', textDecoration: 'none' }}>Time: reconectar</Link>
+      : null
   if (isPending) return <div className="daemon" aria-live="polite"><span className="daemon-status">verificando…</span></div>
   if (isError || !data?.ok) {
     return (
@@ -99,6 +106,7 @@ function DaemonStatus() {
         nobred ativo
       </div>
       <span className="mono">127.0.0.1:7420 · {versionLabel(data.version)}</span>
+      {teamLine}
     </div>
   )
 }
