@@ -86,8 +86,12 @@ func TestAccountOptionsSemSeletor(t *testing.T) {
 		}
 	})
 
-	t.Run("agente agy", func(t *testing.T) {
+	t.Run("agente agy sem outro agente liberado", func(t *testing.T) {
 		e := newExecEnv(t, true)
+		e.company.AllowedProviders = []string{"agy"}
+		if _, err := e.st.UpdateCompany(e.company); err != nil {
+			t.Fatal(err)
+		}
 		tm, err := e.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: t.TempDir(), Agent: "agy", Origin: termOriginPlatform})
 		if err != nil {
 			t.Fatal(err)
@@ -96,7 +100,7 @@ func TestAccountOptionsSemSeletor(t *testing.T) {
 			t.Fatal(err)
 		}
 		if opts := e.getOptions(t); len(opts) != 0 {
-			t.Fatalf("esperava vazio para agy, veio %+v", opts)
+			t.Fatalf("esperava vazio quando empresa só libera agy, veio %+v", opts)
 		}
 	})
 
