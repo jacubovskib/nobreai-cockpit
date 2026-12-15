@@ -1,9 +1,11 @@
 package accounts
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -25,18 +27,28 @@ const (
 	SwitchRefused SwitchState = "refused"
 )
 
+// ErrSwitchRunning indica que a sessão já está no meio de uma troca de conta.
+var ErrSwitchRunning = errors.New("a troca já começou")
+
 // Switch descreve a troca de conta de uma sessão.
 type Switch struct {
 	SessionID string `json:"session_id"`
 	CardKey   string `json:"card_key"`
 	From      string `json:"from"`
 	To        string `json:"to"`
+	FromAgent string `json:"from_agent,omitempty"`
+	ToAgent   string `json:"to_agent,omitempty"`
 	Window    string `json:"window"` // "five_hour" | "seven_day"
 	// WindowResetsAt é o resets_at da janela que disparou a oferta (nil = a
 	// leitura não trazia): a recusada ou cancelada não atravessa essa janela.
 	WindowResetsAt *time.Time  `json:"window_resets_at,omitempty"`
 	Pct            float64     `json:"pct"`
 	Platform       bool        `json:"platform"` // sessão num terminal da plataforma
+	Manual         bool        `json:"manual"`
+	TerminalID     string      `json:"terminal_id"`
+	Pinned         bool        `json:"pinned"`
+	Notice         string      `json:"notice"`
+	OverLimit      bool        `json:"-"`
 	State          SwitchState `json:"state"`
 	Forced         bool        `json:"forced"` // cancelada e forçada ao chegar em 100%
 	OldTerminalID  string      `json:"old_terminal_id"`
@@ -63,15 +75,36 @@ func (b *SwitchBook) SetExecutor(f func(Switch)) {
 	b.mu.Unlock()
 }
 
-// Offer cria a troca da sessão. Se já existe: pending/held/running/done/failed
-// → false; com sw.Pct >= 100, cancelled ou refused ainda não forçada → volta
-// a pending com Forced=true (e sem o motivo da recusa). Uma cancelled ou
-// refused que já foi forçada não volta: força só uma vez, sem repetir a cada
-// leitura em 100% (nem depois de Dispensar a recusada forçada).
+// Offer cria a troca da sessão. Entradas done/failed sem Pinned são
+// substituídas. done com Pinned só aceita oferta em 100% da conta escolhida
+// (cur.To), virando oferta nova pending com Forced=true. Com sw.Pct >= 100,
+// cancelled ou refused ainda não forçada → volta a pending com Forced=true.
 func (b *SwitchBook) Offer(sw Switch) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if cur, ok := b.m[sw.SessionID]; ok {
+		if cur.State == SwitchDone && cur.Pinned {
+			if sw.Pct >= 100 && sw.From == cur.To {
+				sw.State = SwitchPending
+				sw.Forced = true
+				sw.Manual = false
+				sw.Pinned = false
+				if sw.CreatedAt.IsZero() {
+					sw.CreatedAt = time.Now()
+				}
+				b.m[sw.SessionID] = &sw
+				return true
+			}
+			return false
+		}
+		if (cur.State == SwitchDone || cur.State == SwitchFailed) && !cur.Pinned {
+			sw.State = SwitchPending
+			if sw.CreatedAt.IsZero() {
+				sw.CreatedAt = time.Now()
+			}
+			b.m[sw.SessionID] = &sw
+			return true
+		}
 		if sw.Pct >= 100 && !cur.Forced && (cur.State == SwitchCancelled || cur.State == SwitchRefused) {
 			cur.State = SwitchPending
 			cur.Forced = true
@@ -81,6 +114,27 @@ func (b *SwitchBook) Offer(sw Switch) bool {
 		}
 		return false
 	}
+	// Troca de provider (ex.: agy -> claude) cria um novo session_id no mesmo
+	// terminal: respeita o Pinned gravado para esse terminal_id até 100%.
+	if sw.TerminalID != "" {
+		for oldID, pin := range b.m {
+			if pin.State == SwitchDone && pin.Pinned && pin.TerminalID == sw.TerminalID && pin.To == sw.From {
+				if sw.Pct < 100 {
+					return false
+				}
+				delete(b.m, oldID)
+				sw.State = SwitchPending
+				sw.Forced = true
+				sw.Manual = false
+				sw.Pinned = false
+				if sw.CreatedAt.IsZero() {
+					sw.CreatedAt = time.Now()
+				}
+				b.m[sw.SessionID] = &sw
+				return true
+			}
+		}
+	}
 	sw.State = SwitchPending
 	if sw.CreatedAt.IsZero() {
 		sw.CreatedAt = time.Now()
@@ -89,13 +143,41 @@ func (b *SwitchBook) Offer(sw Switch) bool {
 	return true
 }
 
-// Cancel cancela uma troca pending/held/refused.
+// Request registra um pedido manual de troca para a sessão, substituindo
+// qualquer entrada que não esteja running.
+func (b *SwitchBook) Request(sw Switch) (Switch, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sw.SessionID]; ok && cur.State == SwitchRunning {
+		return Switch{}, ErrSwitchRunning
+	}
+	sw.Manual = true
+	sw.Platform = true
+	sw.State = SwitchPending
+	sw.Forced = false
+	sw.Pinned = false
+	sw.Notice = ""
+	sw.Error = ""
+	sw.OldTerminalID = ""
+	sw.NewTerminalID = ""
+	if sw.CreatedAt.IsZero() {
+		sw.CreatedAt = time.Now()
+	}
+	b.m[sw.SessionID] = &sw
+	return sw, nil
+}
+
+// Cancel cancela uma troca pending/held/refused. Entradas manuais saem do livro.
 func (b *SwitchBook) Cancel(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cur, ok := b.m[sessionID]
 	if !ok || (cur.State != SwitchPending && cur.State != SwitchHeld && cur.State != SwitchRefused) {
 		return false
+	}
+	if cur.Manual {
+		delete(b.m, sessionID)
+		return true
 	}
 	cur.State = SwitchCancelled
 	return true
@@ -184,6 +266,47 @@ func (b *SwitchBook) SetTarget(sessionID, to, oldTerminalID string) {
 	}
 }
 
+// SetStarted registra o terminal antigo e o novo numa troca running e atualiza
+// TerminalID para o novo terminal.
+func (b *SwitchBook) SetStarted(sessionID, oldTerminalID, newTerminalID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRunning {
+		cur.OldTerminalID = oldTerminalID
+		cur.NewTerminalID = newTerminalID
+		if newTerminalID != "" {
+			cur.TerminalID = newTerminalID
+		}
+	}
+}
+
+// SetNotice registra um aviso informativo na troca (ex.: memória ou reserva).
+// Se já houver aviso diferente, junta os dois para não perder informação.
+func (b *SwitchBook) SetNotice(sessionID, notice string) {
+	if notice == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok {
+		if cur.Notice == "" {
+			cur.Notice = notice
+		} else if !strings.Contains(cur.Notice, notice) {
+			cur.Notice = cur.Notice + " " + notice
+		}
+	}
+}
+
+// ClearOverLimit remove a marca de conta acima do limite numa troca running
+// (usado quando a reserva devolve um terminal sem card para a conta original).
+func (b *SwitchBook) ClearOverLimit(sessionID string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cur, ok := b.m[sessionID]; ok && cur.State == SwitchRunning {
+		cur.OverLimit = false
+	}
+}
+
 // Drop tira do livro, sem aviso, uma troca running que deixou de fazer sentido
 // antes de qualquer efeito (a conta de origem voltou abaixo do limite): a
 // sessão segue como estava e uma nova oferta volta a valer. As outras falhas
@@ -240,24 +363,32 @@ func (b *SwitchBook) Dismiss(sessionID string) bool {
 	}
 	switch cur.State {
 	case SwitchRefused:
+		if cur.Manual {
+			delete(b.m, sessionID)
+			return true
+		}
 		cur.State = SwitchCancelled
 		return true
-	case SwitchCancelled, SwitchFailed, SwitchDone:
+	case SwitchDone:
+		if cur.Pinned {
+			cur.Notice = ""
+			return true
+		}
+		delete(b.m, sessionID)
+		return true
+	case SwitchCancelled, SwitchFailed:
 		delete(b.m, sessionID)
 		return true
 	}
 	return false
 }
 
-// DropBelowLimit tira do livro uma troca refused ou cancelled porque a conta de
-// origem voltou abaixo do limite ou a janela da oferta reiniciou: a recusada
-// não tem mais o que fazer e a cancelada (pelo usuário ou recusada dispensada)
-// valia só pela janela; uma nova oferta volta a valer. false nos outros
-// estados ou sem troca.
+// DropBelowLimit tira do livro uma troca refused, cancelled ou done Pinned
+// porque a conta voltou abaixo do limite ou a janela reiniciou.
 func (b *SwitchBook) DropBelowLimit(sessionID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if cur, ok := b.m[sessionID]; ok && (cur.State == SwitchRefused || cur.State == SwitchCancelled) {
+	if cur, ok := b.m[sessionID]; ok && (cur.State == SwitchRefused || cur.State == SwitchCancelled || (cur.State == SwitchDone && cur.Pinned)) {
 		delete(b.m, sessionID)
 		return true
 	}
@@ -290,6 +421,9 @@ func (b *SwitchBook) Finish(sessionID, newTerminalID, errMsg string) {
 		return
 	}
 	cur.NewTerminalID = newTerminalID
+	if newTerminalID != "" {
+		cur.TerminalID = newTerminalID
+	}
 	if errMsg != "" {
 		cur.State = SwitchFailed
 		cur.Error = errMsg
@@ -297,6 +431,30 @@ func (b *SwitchBook) Finish(sessionID, newTerminalID, errMsg string) {
 	}
 	cur.State = SwitchDone
 	cur.Error = ""
+	if cur.OverLimit {
+		cur.Pinned = true
+	}
+}
+
+// EffectiveFromAgent devolve o agente de origem (vazio = "claude").
+func (s Switch) EffectiveFromAgent() string {
+	if s.FromAgent != "" {
+		return s.FromAgent
+	}
+	return "claude"
+}
+
+// EffectiveToAgent devolve o agente de destino (vazio = "claude").
+func (s Switch) EffectiveToAgent() string {
+	if s.ToAgent != "" {
+		return s.ToAgent
+	}
+	return "claude"
+}
+
+// IsProviderChange diz se a troca muda o agente/provider do terminal.
+func (s Switch) IsProviderChange() bool {
+	return s.EffectiveFromAgent() != s.EffectiveToAgent()
 }
 
 // TurnEnd decide o que fazer no fim de um turno da sessão.
@@ -306,6 +464,14 @@ func (b *SwitchBook) TurnEnd(sessionID string, stopActive, needsWhereStopped boo
 	cur, ok := b.m[sessionID]
 	if !ok || !cur.Platform || (cur.State != SwitchPending && cur.State != SwitchHeld) {
 		return "", false
+	}
+	if cur.Manual {
+		if cur.IsProviderChange() && cur.State == SwitchPending && !stopActive && needsWhereStopped && cur.CardKey != "" {
+			cur.State = SwitchHeld
+			return HoldProviderText(*cur), true
+		}
+		b.startLocked(sessionID)
+		return "", true
 	}
 	if cur.State == SwitchPending && !stopActive && needsWhereStopped {
 		cur.State = SwitchHeld
@@ -323,4 +489,23 @@ func HoldText(sw Switch) string {
 	}
 	return fmt.Sprintf(`NobreAI Cockpit: a conta do Claude "%s" chegou a %d%% do limite %s. Ao fim deste turno o card %s reabre na conta "%s". Registre agora onde parou com nobre note "<onde parei>" e encerre o turno sem começar outra tarefa.`,
 		sw.From, int(math.Round(sw.Pct)), win, sw.CardKey, sw.To)
+}
+
+// HoldProviderText é a instrução dada à sessão antes de trocar para outro agente.
+func HoldProviderText(sw Switch) string {
+	target := sw.EffectiveToAgent()
+	switch target {
+	case "claude":
+		if sw.To != "" {
+			target = fmt.Sprintf(`Claude (%s)`, sw.To)
+		} else {
+			target = "Claude"
+		}
+	case "agy":
+		target = "Antigravity"
+	case "kiro":
+		target = "Kiro"
+	}
+	return fmt.Sprintf(`NobreAI Cockpit: a troca deste terminal para %s foi pedida. Ao fim deste turno o card %s reabre no novo agente. Registre agora onde parou com nobre note "<onde parei>" e encerre o turno sem começar outra tarefa.`,
+		target, sw.CardKey)
 }

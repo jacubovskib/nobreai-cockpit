@@ -92,6 +92,12 @@ type Deps struct {
 	// PlatformHTTP é o cliente da validação dos tokens; nil = PlatformHTTPClient(),
 	// que não segue redirecionamento.
 	PlatformHTTP *http.Client
+	// TrelloBase é a URL base da API do Trello; vazio = o Trello real (só os
+	// testes apontam para o trellotest).
+	TrelloBase string
+	// DataDir é a pasta de dados do Cockpit (onde fica a memória compartilhada
+	// entre contas); vazio no modo demo.
+	DataDir string
 }
 
 type server struct {
@@ -104,6 +110,14 @@ type server struct {
 	escWG      sync.WaitGroup
 	rotMu      sync.Mutex
 	lastActive map[int64]string
+
+	// trelloMu guarda um *sync.Mutex por projeto: conectar, ver o plano e
+	// importar do Trello não rodam ao mesmo tempo no mesmo projeto.
+	trelloMu sync.Map
+
+	// resumeWait é quanto a troca de conta espera o novo processo confirmar a
+	// retomada da conversa (0 = 15 s).
+	resumeWait time.Duration
 }
 
 // New monta o roteador da API.
@@ -137,6 +151,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.companyRoutes(mux)
 	s.accountRoutes(mux)
 	s.platformRoutes(mux)
+	s.trelloRoutes(mux)
 	s.meRoutes(mux)
 	s.memoryRoutes(mux)
 	s.configRoutes(mux)
@@ -170,6 +185,7 @@ func New(st *store.Store, deps Deps) http.Handler {
 			for range t.C {
 				s.recheckRotation()
 				s.sweepSwitches(s.now())
+				s.pruneSharedMemory()
 			}
 		}()
 	}

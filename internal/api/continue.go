@@ -132,9 +132,10 @@ type continueInput struct {
 	PromptSlug string `json:"prompt_slug"`
 	Force      bool   `json:"force"`
 	// Title só vale no modo background (título do terminal); vazio = automático.
-	Title  string `json:"title"`
-	Model  string `json:"model"`
-	Effort string `json:"effort"`
+	Title   string `json:"title"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort"`
+	Account string `json:"-"`
 }
 
 // continuePlan é tudo o que o Continuar decide antes de abrir o agente.
@@ -397,8 +398,12 @@ func (s *server) runContinue(w http.ResponseWriter, pl continuePlan, errSuffix s
 	}
 	terminalID := ""
 	if background {
+		env := accounts.Apply(setEnv(s.terminalEnv(path), "NOBRE_RESUME", c.Key), s.deps.AccountMap, dir, p.Path)
+		if in.Agent == "claude" && in.Account != "" {
+			env = s.applyAccountOverride(env, in.Account)
+		}
 		tm, err := s.startTerminal(pty.StartSpec{
-			Argv: argv, Dir: dir, Env: accounts.Apply(setEnv(s.terminalEnv(path), "NOBRE_RESUME", c.Key), s.deps.AccountMap, dir, p.Path),
+			Argv: argv, Dir: dir, Env: env,
 			CardKey: c.Key, Agent: in.Agent, Origin: termOriginPlatform, Title: in.Title,
 		})
 		switch {

@@ -248,7 +248,7 @@ export function Terminals() {
     if (!Array.isArray(switchesQ.data)) return { swapped, held }
     for (const s of switchesQ.data) {
       if (!s.old_terminal_id) continue
-      if (s.state === 'done' && s.new_terminal_id && ids.has(s.new_terminal_id)) swapped.push({ from: s.old_terminal_id, to: s.new_terminal_id })
+      if ((s.state === 'done' || s.state === 'running') && s.new_terminal_id && ids.has(s.new_terminal_id)) swapped.push({ from: s.old_terminal_id, to: s.new_terminal_id })
       else if (s.state === 'running' || (s.state === 'done' && s.new_terminal_id)) held.push(s.old_terminal_id)
     }
     return { swapped, held }
@@ -313,7 +313,11 @@ export function Terminals() {
   })
 
   useEffect(() => {
-    for (const w of swapped) dispatch({ type: 'replace', from: w.from, to: w.to })
+    for (const w of swapped) {
+      dispatch({ type: 'replace', from: w.from, to: w.to })
+      setOpen((cur) => (cur === w.from ? w.to : cur))
+      setFocused((cur) => (cur === w.from ? w.to : cur))
+    }
   }, [swapped])
   // Espera as trocas chegarem: sem elas, a vaga do terminal antigo sairia da
   // ordem antes de o novo ocupá-la.
@@ -378,11 +382,13 @@ export function Terminals() {
   }, [pendingOpen, data, actions])
   // Terminal ativo que sai de `data` (sair só de `shown` não conta) passa a
   // vez ao vizinho da faixa de antes da recarga; sem vizinho, o painel fecha.
-  // Calculado no render: o painel não some por um quadro esperando o efeito.
+  // Se o terminal aberto foi substituído numa troca de conta/agente (swapped),
+  // acompanha imediatamente o novo id sem desmontar o painel.
   const prevStrip = useRef<string[]>([])
-  const active = open === null || !data || data.some((t) => t.id === open)
-    ? open
-    : nextActive(prevStrip.current, open, new Set(data.map((t) => t.id)))
+  const openSwapped = open === null ? null : (swapped.find((w) => w.from === open)?.to ?? open)
+  const active = openSwapped === null || !data || data.some((t) => t.id === openSwapped)
+    ? openSwapped
+    : nextActive(prevStrip.current, openSwapped, new Set(data.map((t) => t.id)))
   useEffect(() => {
     if (active === open) return
     if (active === null) setOpen(null)
@@ -425,7 +431,7 @@ export function Terminals() {
     const project = pid === null ? null : projectById.get(pid) ?? null
     const m = meters.get(t.id)
     const cardKey = m?.cardKey ?? ''
-    return { t, label: tabLabel(t, cardKey, project?.name ?? ''), project, cardKey, ctxPct: m?.ctxPct ?? null }
+    return { t, label: tabLabel(t, cardKey, project?.name ?? ''), project, cardKey, sessionId: m?.sessionId, ctxPct: m?.ctxPct ?? null }
   }) : []
   // Ordem da faixa deste render: a próxima recarga escolhe o vizinho por ela.
   // Só com `open` já em dia: até o vizinho assumir, vale a faixa de antes.
@@ -592,6 +598,7 @@ export function Terminals() {
         <TerminalPanel
           tabs={panelTabs}
           active={openT.id}
+          swapped={swapped}
           projects={projects}
           ctxLimit={limit}
           escCloses={!palette && !creating}

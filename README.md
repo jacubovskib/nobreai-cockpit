@@ -44,9 +44,10 @@ Para times, o **servidor do time** (`nobre-team`) roda à parte: o `nobred` de
 cada dev sobe os cards dos projetos ligados, e o time acompanha o board dos
 agentes, o backlog e o planejamento do sprint pela web.
 
-Próximos passos: integração com o **Jira** (em construção), depois e-mail,
-Slack, Teams e Trello, e o resto do lado de produto (sprint ativo, roadmap e
-relatórios).
+Próximos passos: a importação do quadro do **Trello** já existe (só leitura); o
+espelho nos dois sentidos vem a seguir, junto da integração com o **Jira** (em
+construção), depois e-mail, Slack e Teams, e o resto do lado de produto
+(sprint ativo, roadmap e relatórios).
 
 ## Instalação
 

@@ -304,7 +304,7 @@ func (c *Core) apply(sess domain.Session, ev Event) (Reply, error) {
 		return r, err
 	case Ended:
 		c.outsideSwitch.Delete(sess.ID)
-		if c.d.Name() == "claude" && c.deps.AccountSwitch != nil {
+		if c.deps.AccountSwitch != nil {
 			c.deps.AccountSwitch.SessionEnded(sess.ID)
 		}
 		return Reply{}, c.end(sess, ev)
@@ -312,16 +312,16 @@ func (c *Core) apply(sess domain.Session, ev Event) (Reply, error) {
 	return Reply{}, nil
 }
 
-// accountSwitch consulta o livro de trocas de conta no fim de turno do Claude
-// (só sessões com card). handled=true: o turno é segurado com o texto do livro
-// ou, sem texto, a troca já foi disparada e as demais retenções não rodam.
+// accountSwitch consulta o livro de trocas no fim de turno de qualquer agente.
+// handled=true: o turno é segurado com o texto do livro ou, sem texto, a troca
+// já foi disparada e as demais retenções não rodam.
 func (c *Core) accountSwitch(sess domain.Session, ev Event) (Reply, bool) {
 	sw := c.deps.AccountSwitch
-	if sw == nil || c.d.Name() != "claude" || sess.CardID == nil {
+	if sw == nil {
 		return Reply{}, false
 	}
 	needs := false
-	if !ev.StopActive {
+	if !ev.StopActive && sess.CardID != nil {
 		card, err := c.st.GetCardByID(*sess.CardID)
 		if err != nil {
 			log.Printf("sessão %s: card da troca de conta: %v", sess.ID, err)

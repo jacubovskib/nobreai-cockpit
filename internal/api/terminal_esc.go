@@ -10,8 +10,9 @@ import (
 var escOnly = []byte{0x1b}
 
 // terminalInputHook é o gancho de entrada dos terminais da plataforma. Um Esc
-// sozinho (um único byte 0x1b) interrompe o turno do Claude: o agente não manda
-// fim de turno nesse caso, então o Cockpit fecha o turno aberto. Setas e outras
+// sozinho (um único byte 0x1b) interrompe o turno do agente (Claude,
+// Antigravity ou Kiro): quando o agente não manda fim de turno, o Cockpit fecha
+// o turno aberto e inicia eventual troca manual pendente. Setas e outras
 // sequências de escape chegam com mais bytes e não contam. A checagem é barata;
 // o banco é consultado numa goroutine para não atrasar a digitação.
 func (s *server) terminalInputHook(id string, p []byte) {
@@ -42,7 +43,7 @@ func (s *server) interruptTurn(termID string) {
 		log.Printf("esc no terminal %s: %v", termID, err)
 		return
 	}
-	if sess == nil || sess.Agent != "claude" || sess.CardID == nil {
+	if sess == nil || sess.Agent == "" {
 		return
 	}
 	open, err := s.st.TurnOpen(sess.ID)
@@ -54,4 +55,11 @@ func (s *server) interruptTurn(termID string) {
 		return
 	}
 	s.recordEvent(sess.ID, domain.EvTurnInterrupted, map[string]any{"terminal": termID})
+	if s.deps.Switches != nil {
+		if sw, ok := s.deps.Switches.Get(sess.ID); ok && sw.Manual {
+			if s.deps.Switches.Start(sess.ID) {
+				s.publish("switches")
+			}
+		}
+	}
 }

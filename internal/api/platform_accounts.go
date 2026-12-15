@@ -399,6 +399,18 @@ func (s *server) deletePlatformAccount(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, msgPlatformNotFound)
 		return
 	}
+	// Conta usada por um quadro do Trello não sai: nada é apagado antes.
+	if used, err := s.st.TrelloBoardsByAccount(id); err != nil {
+		writeStoreError(w, err, "")
+		return
+	} else if len(used) > 0 {
+		name := fmt.Sprintf("#%d", used[0])
+		if p, _ := s.projectByID(used[0]); p != nil {
+			name = p.Name
+		}
+		writeError(w, http.StatusConflict, fmt.Sprintf("a conta está em uso pelo quadro do Trello do projeto %s; desconecte o quadro antes de apagar a conta", name))
+		return
+	}
 	if err := s.deps.Secrets.Delete(platformKey(id), secrets.Kind(acc.Storage)); err != nil && !errors.Is(err, secrets.ErrNotFound) {
 		writeError(w, http.StatusInternalServerError, msgKeyringDelete)
 		return

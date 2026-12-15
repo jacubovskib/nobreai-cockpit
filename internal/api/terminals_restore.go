@@ -39,6 +39,7 @@ type SavedTerminal struct {
 	Title     string `json:"title,omitempty"`
 	Cols      uint16 `json:"cols,omitempty"`
 	Rows      uint16 `json:"rows,omitempty"`
+	Account   string `json:"account,omitempty"`
 }
 
 // SaveTerminalsSnapshot anota em cada terminal vivo o card e a conversa atuais
@@ -72,6 +73,7 @@ func SaveTerminalsSnapshot(st *store.Store, mgr *pty.Manager, path string, now t
 			Title:     title,
 			Cols:      info.Cols,
 			Rows:      info.Rows,
+			Account:   info.Account,
 		})
 	}
 	if len(saved) == 0 {
@@ -176,6 +178,9 @@ func RestoreTerminalsSnapshot(st *store.Store, deps Deps, path string, maxAge ti
 		env := s.terminalEnv(sessionPath)
 		if deps.AccountMap != "" {
 			env = accounts.Apply(env, deps.AccountMap, item.Dir, s.cardProjectPath(item.CardKey))
+		}
+		if item.Agent == "claude" && item.Account != "" {
+			env = s.applyAccountOverride(env, item.Account)
 		}
 		if item.CardKey != "" {
 			env = setEnv(env, "NOBRE_RESUME", item.CardKey)

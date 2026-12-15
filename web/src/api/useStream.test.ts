@@ -49,7 +49,7 @@ describe('kind plan', () => {
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
     invalidateForKind(qc, 'plan')
-    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['plan', 'overview', 'companies', 'accounts'])
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['plan', 'overview', 'companies', 'accounts', 'account-options'])
   })
 
   it('kind accounts também invalida plan e overview', async () => {
@@ -57,7 +57,7 @@ describe('kind plan', () => {
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
     invalidateForKind(qc, 'accounts')
-    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['accounts', 'plan', 'overview', 'platform-accounts'])
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['accounts', 'plan', 'overview', 'platform-accounts', 'account-options'])
   })
 })
 
@@ -142,7 +142,7 @@ describe('kind knowledge', () => {
 })
 
 describe('kind cards e terminals', () => {
-  it('cards invalida também os terminais (pergunta respondida pelo sync do time); terminals só os terminais', async () => {
+  it('cards invalida também os terminais (pergunta respondida pelo sync do time); terminals invalida terminais e opções de conta', async () => {
     const { invalidateForKind } = await import('./useStream')
     const qc = new QueryClient()
     const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
@@ -150,6 +150,14 @@ describe('kind cards e terminals', () => {
     expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toContain('terminals')
     spy.mockClear()
     invalidateForKind(qc, 'terminals')
-    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['terminals'])
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['terminals', 'account-options'])
   })
+})
+
+it('kind trello invalida só o estado do Trello', async () => {
+  const { invalidateForKind } = await import('./useStream')
+  const qc = new QueryClient()
+  const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+  invalidateForKind(qc, 'trello')
+  expect(spy.mock.calls.map((c) => c[0])).toEqual([{ queryKey: ['trello'] }])
 })

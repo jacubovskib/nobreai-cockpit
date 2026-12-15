@@ -32,7 +32,9 @@ const (
 )
 
 func (s *server) switchRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/account-options", s.listAccountOptions)
 	mux.HandleFunc("GET /api/account-switches", s.listSwitches)
+	mux.HandleFunc("POST /api/account-switches", s.requestSwitch)
 	mux.HandleFunc("POST /api/account-switches/{session}/cancel", s.cancelSwitch)
 	mux.HandleFunc("POST /api/account-switches/{session}/reopen", s.reopenSwitch)
 	mux.HandleFunc("POST /api/account-switches/{session}/retry", s.retrySwitch)
@@ -221,16 +223,18 @@ func (s *server) offerSwitch(sess domain.Session, accountKey string, rd domain.P
 		return
 	}
 	platform := false
+	termID := ""
 	if s.deps.Terminals != nil && sess.PID > 0 {
 		for _, t := range s.deps.Terminals.List() {
 			if t.PID == sess.PID && t.EndedAt == nil {
 				platform = true
+				termID = t.ID
 				break
 			}
 		}
 	}
 	if s.deps.Switches.Offer(accounts.Switch{SessionID: sess.ID, CardKey: card.Key, From: from, To: to,
-		Window: window, WindowResetsAt: resetsAt, Pct: pct, Platform: platform}) {
+		Window: window, WindowResetsAt: resetsAt, Pct: pct, Platform: platform, TerminalID: termID}) {
 		s.publish("switches")
 	}
 }
@@ -244,11 +248,34 @@ func (s *server) switchAlerts() []Alert {
 	var out []Alert
 	for _, sw := range s.deps.Switches.List() {
 		if sw.State == accounts.SwitchRefused {
-			out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: "claude", Account: sw.From,
-				Text: fmt.Sprintf("Troca de conta de %s recusada: %s", sw.CardKey, sw.Error)})
+			text := fmt.Sprintf("Troca de conta de %s recusada: %s", sw.CardKey, sw.Error)
+			if sw.Manual {
+				if sw.IsProviderChange() {
+					text = fmt.Sprintf("Troca de agente recusada: %s", sw.Error)
+				} else {
+					text = fmt.Sprintf("Troca de conta recusada: %s", sw.Error)
+				}
+			}
+			out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: sw.EffectiveFromAgent(), Account: sw.From, Text: text})
 			continue
 		}
 		if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld {
+			continue
+		}
+		if sw.Manual {
+			target := sw.CardKey
+			if target == "" {
+				target = "terminal sem card"
+			}
+			dest := sw.To
+			if sw.IsProviderChange() {
+				dest = providerTargetLabel(sw.EffectiveToAgent(), sw.To)
+			}
+			text := fmt.Sprintf("Troca de conta de %s para %s ao fim do turno.", target, dest)
+			if sw.IsProviderChange() {
+				text = fmt.Sprintf("Troca de agente de %s para %s ao fim do turno.", target, dest)
+			}
+			out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: sw.EffectiveFromAgent(), Account: sw.From, Text: text})
 			continue
 		}
 		head := fmt.Sprintf("Conta %s em %.0f%% do limite %s: ", sw.From, sw.Pct, switchWindowText(sw.Window))
@@ -399,53 +426,144 @@ func (s *server) runSwitch(sw accounts.Switch, closeOld bool) (term string, code
 // run.moot marca a origem de volta abaixo do limite ou a troca desligada
 // (conferida antes de qualquer efeito).
 func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun) (string, int, string) {
-	// Desligada depois da oferta (o fim de turno ou a varredura a iniciaram
-	// antes da limpeza): não há o que trocar.
-	if set, err := s.st.GetSettings(); err == nil && set.AccountSwitchPct == 0 {
-		run.moot = true
-		return "", http.StatusConflict, msgSwitchOff
-	}
 	sess, err := s.st.GetSession(sw.SessionID)
 	if err != nil {
 		return "", http.StatusNotFound, "sessão não encontrada"
 	}
-	if sess.CardID == nil || sess.ProjectID == nil {
-		return "", http.StatusConflict, "a sessão não tem mais card"
-	}
-	c, err := s.st.GetCardByID(*sess.CardID)
-	if err != nil {
-		return "", http.StatusNotFound, msgCardNotFound
-	}
-	// Sessão que já terminou deixou o card pausado; se outra sessão já o
-	// pegou, reabrir duplicaria o agente.
-	if !sess.Live() {
-		if live, err := s.st.HasLiveSession(c.ID); err == nil && live {
-			return "", http.StatusConflict, c.Key + " já está aberto em outra sessão."
+
+	var (
+		c         domain.Card
+		hasCard   bool
+		projectID int64
+		to        string
+		oldTerm   string
+		oldInfo   pty.Info
+	)
+
+	if closeOld && s.deps.Terminals != nil {
+		if sw.TerminalID != "" {
+			if tm, ok := s.deps.Terminals.Get(sw.TerminalID); ok && tm.Info().EndedAt == nil {
+				oldInfo = tm.Info()
+				oldTerm = oldInfo.ID
+			}
 		}
-	}
-	s.recheckRotation()
-	s.RefreshAccountMap()
-	to, msg, moot := s.switchTarget(*sess.ProjectID, sw.From)
-	if msg != "" {
-		run.moot = moot
-		return "", http.StatusConflict, msg
-	}
-	oldTerm := ""
-	if closeOld && s.deps.Terminals != nil && sess.PID > 0 {
-		for _, t := range s.deps.Terminals.List() {
-			if t.PID == sess.PID && t.EndedAt == nil {
-				oldTerm = t.ID
-				break
+		if oldTerm == "" && sess.PID > 0 {
+			for _, t := range s.deps.Terminals.List() {
+				if t.PID == sess.PID && t.EndedAt == nil {
+					oldInfo = t
+					oldTerm = t.ID
+					break
+				}
 			}
 		}
 	}
+
+	if sw.Manual && sw.IsProviderChange() {
+		return s.performProviderSwitch(sw, sess, oldTerm, oldInfo, run)
+	}
+
+	if sw.Manual {
+		if sess.CardID != nil {
+			if card, err := s.st.GetCardByID(*sess.CardID); err == nil {
+				c = card
+				hasCard = true
+			}
+		}
+		if sess.ProjectID != nil {
+			projectID = *sess.ProjectID
+		} else {
+			dir := oldInfo.Dir
+			if dir == "" {
+				dir = sess.Cwd
+			}
+			if dir != "" {
+				if p, err := s.st.ProjectForPath(dir); err == nil && p != nil {
+					projectID = p.ID
+				}
+			}
+		}
+		to = sw.To
+		reg, _ := s.loadRegistry()
+		ps, err := s.st.ListProjects()
+		if err != nil {
+			return "", http.StatusInternalServerError, "erro interno: " + err.Error()
+		}
+		byID := map[int64]accounts.ProjectRef{}
+		for _, r := range s.projectAccountRefs(ps) {
+			byID[r.ID] = r
+		}
+		if projectID == 0 || !slices.Contains(accounts.CompanyAccountsOf(projectID, byID), to) {
+			return "", http.StatusConflict, fmt.Sprintf("a conta %s não está na lista da empresa do projeto", to)
+		}
+		if !s.loginFunc(reg)(to) {
+			return "", http.StatusConflict, fmt.Sprintf("a conta %s está sem login", to)
+		}
+		if oldTerm == "" {
+			return "", http.StatusConflict, "o terminal já foi encerrado"
+		}
+	} else {
+		// Desligada depois da oferta (o fim de turno ou a varredura a iniciaram
+		// antes da limpeza): não há o que trocar.
+		if set, err := s.st.GetSettings(); err == nil && set.AccountSwitchPct == 0 {
+			run.moot = true
+			return "", http.StatusConflict, msgSwitchOff
+		}
+		if sess.CardID == nil || sess.ProjectID == nil {
+			return "", http.StatusConflict, "a sessão não tem mais card"
+		}
+		c, err = s.st.GetCardByID(*sess.CardID)
+		if err != nil {
+			return "", http.StatusNotFound, msgCardNotFound
+		}
+		hasCard = true
+		projectID = *sess.ProjectID
+		// Sessão que já terminou deixou o card pausado; se outra sessão já o
+		// pegou, reabrir duplicaria o agente.
+		if !sess.Live() {
+			if live, err := s.st.HasLiveSession(c.ID); err == nil && live {
+				return "", http.StatusConflict, c.Key + " já está aberto em outra sessão."
+			}
+		}
+		s.recheckRotation()
+		s.RefreshAccountMap()
+		var msg string
+		var moot bool
+		to, msg, moot = s.switchTarget(projectID, sw.From)
+		if msg != "" {
+			run.moot = moot
+			return "", http.StatusConflict, msg
+		}
+	}
+
 	if s.deps.Switches != nil {
 		s.deps.Switches.SetTarget(sw.SessionID, to, oldTerm)
 		// A grade precisa do terminal antigo antes de ele sair da lista: é a
 		// vaga que o novo vai ocupar.
 		s.publish("switches")
 	}
-	in := continueInput{Agent: "claude", Mode: "background", Force: true}
+
+	shared := s.sharedConversation(sess)
+	if sw.Manual && shared {
+		return "", http.StatusConflict, "esta conversa está aberta em outra janela"
+	}
+
+	var rp *resumePlan
+	if oldTerm != "" && !shared {
+		rp, err = s.planResume(sess, oldInfo, sw.From, to)
+		if err != nil {
+			if !sw.Manual && errors.Is(err, accounts.ErrNoConversation) {
+				rp = nil
+			} else {
+				return "", http.StatusConflict, err.Error()
+			}
+		}
+	}
+
+	if rp != nil {
+		return s.runResumeSwitch(sw, sess, hasCard, c, projectID, to, oldTerm, rp, run)
+	}
+
+	in := continueInput{Agent: "claude", Mode: "background", Force: true, Account: to}
 	// O terminal antigo ainda ocupa uma vaga que fechá-lo libera.
 	if code, msg := s.continueCheck(c.Key, in); msg != "" &&
 		!(oldTerm != "" && code == http.StatusConflict && msg == pty.ErrTooMany.Error()) {
@@ -491,22 +609,24 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun
 
 // endOldTerminal encerra o terminal antigo da troca sem tirá-lo da lista e
 // espera o fim (até switchKillWait): só encerrado ele deixa de contar no
-// limite de terminais, e o novo precisa da vaga. Se não encerrar a tempo, sai
-// da lista já, o que libera a vaga do mesmo jeito.
-func (s *server) endOldTerminal(cardKey, id string) {
+// limite de terminais, e o novo precisa da vaga. Devolve true se o processo
+// encerrou a tempo. Se não encerrar a tempo, sai da lista já.
+func (s *server) endOldTerminal(cardKey, id string) bool {
 	tm, ok := s.deps.Terminals.Get(id)
 	if !ok {
-		return
+		return false
 	}
 	if err := s.deps.Terminals.Kill(id); err != nil {
 		log.Printf("troca de conta de %s: encerrar o terminal %s: %v", cardKey, id, err)
-		return
+		return false
 	}
 	select {
 	case <-tm.Done():
+		return true
 	case <-time.After(switchKillWait):
 		log.Printf("troca de conta de %s: o terminal %s não encerrou em %s; tirando da lista", cardKey, id, switchKillWait)
 		_ = s.deps.Terminals.Remove(id)
+		return false
 	}
 }
 
@@ -515,7 +635,7 @@ func (s *server) endOldTerminal(cardKey, id string) {
 // (sem aninhar); sem nota, "nenhuma".
 func lastNote(where string) string {
 	last := strings.TrimSpace(where)
-	if strings.HasPrefix(last, autoWherePrefix) {
+	if strings.HasPrefix(last, autoWherePrefix) || strings.HasPrefix(last, manualWherePrefix) || strings.HasPrefix(last, providerWherePrefix) {
 		_, after, ok := strings.Cut(last, autoWhereLast)
 		if !ok {
 			after = ""
@@ -604,6 +724,8 @@ func (s *server) sweepSwitches(now time.Time) {
 		originsRead, originsOK bool
 		reg                    accounts.Registry
 		byID                   map[int64]accounts.ProjectRef
+		allProjects            []domain.Project
+		allCompanies           []domain.Company
 	)
 	origins := func() bool {
 		if !originsRead {
@@ -613,6 +735,7 @@ func (s *server) sweepSwitches(now time.Time) {
 			ps, perr := s.st.ListProjects()
 			cs, cerr := s.st.ListCompanies()
 			if err == nil && perr == nil && cerr == nil {
+				allProjects, allCompanies = ps, cs
 				byID = map[int64]accounts.ProjectRef{}
 				for _, r := range s.projectAccountRefsWith(ps, cs) {
 					byID[r.ID] = r
@@ -623,8 +746,37 @@ func (s *server) sweepSwitches(now time.Time) {
 		return originsOK
 	}
 	for _, sw := range s.deps.Switches.List() {
-		if off {
-			// Troca desligada: nada do que ainda não rodou executa.
+		if sw.State == accounts.SwitchDone && sw.Pinned {
+			alive := false
+			if sw.IsProviderChange() {
+				// Troca de provider encerra a sessão antiga e abre um terminal novo:
+				// a trava Pinned vale enquanto o terminal novo estiver vivo.
+				if sw.TerminalID != "" && s.deps.Terminals != nil {
+					if tm, ok := s.deps.Terminals.Get(sw.TerminalID); ok && tm.Info().EndedAt == nil {
+						alive = true
+					}
+				}
+			} else {
+				sess, err := s.st.GetSession(sw.SessionID)
+				alive = err == nil && sess.EndedAt == nil
+			}
+			if !alive {
+				if s.deps.Switches.DropBelowLimit(sw.SessionID) {
+					dropped = true
+				}
+				continue
+			}
+			lim := set.AccountSwitchPct
+			if lim == 0 {
+				lim = 100
+			}
+			if setErr == nil && s.switchSettledAccount(sw.To, sw.Window, sw.WindowResetsAt, lim, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
+				dropped = true
+			}
+			continue
+		}
+		if off && !sw.Manual {
+			// Troca automática desligada: nada automático do que ainda não rodou executa.
 			if s.deps.Switches.DropWaiting(sw.SessionID) {
 				dropped = true
 			}
@@ -644,17 +796,53 @@ func (s *server) sweepSwitches(now time.Time) {
 		var project *int64
 		if err == nil {
 			project = sess.ProjectID
+			if project == nil && sess.Cwd != "" {
+				if p, perr := s.st.ProjectForPath(sess.Cwd); perr == nil && p != nil {
+					id := p.ID
+					project = &id
+				}
+			}
 		}
 		if origins() {
-			if why := switchOriginGone(sw.From, project, reg, byID); why != "" && s.deps.Switches.DropWaiting(sw.SessionID) {
-				log.Printf("troca de conta da sessão %s descartada: a conta %q %s", sw.SessionID, sw.From, why)
-				dropped = true
-				continue
+			if sw.Manual && sw.IsProviderChange() {
+				toAgent := sw.EffectiveToAgent()
+				projID := int64(0)
+				if project != nil {
+					projID = *project
+				}
+				dropReason := ""
+				if comp := companyOfProject(projID, allProjects, allCompanies); comp != nil && !comp.AllowsProvider(toAgent) {
+					dropReason = "não está mais liberado na empresa"
+				} else if s.deps.Agents != nil {
+					if ad, ok := s.deps.Agents.Get(toAgent); !ok || ad.Binary() == "" {
+						dropReason = "não está mais instalado"
+					}
+				}
+				if dropReason == "" && toAgent == "claude" && sw.To != "" && reg.Managed() {
+					if !slices.Contains(claudeTargetsForProject(projID, reg, byID), sw.To) {
+						dropReason = fmt.Sprintf("a conta %q não está mais liberada para o projeto", sw.To)
+					}
+				}
+				if dropReason != "" && s.deps.Switches.DropWaiting(sw.SessionID) {
+					log.Printf("troca de agente da sessão %s descartada: %s %s", sw.SessionID, toAgent, dropReason)
+					dropped = true
+					continue
+				}
+			} else {
+				checkAcc := sw.From
+				if sw.Manual {
+					checkAcc = sw.To
+				}
+				if why := switchOriginGone(checkAcc, project, reg, byID); why != "" && s.deps.Switches.DropWaiting(sw.SessionID) {
+					log.Printf("troca de conta da sessão %s descartada: a conta %q %s", sw.SessionID, checkAcc, why)
+					dropped = true
+					continue
+				}
 			}
 		}
 		if sw.State == accounts.SwitchRefused || sw.State == accounts.SwitchCancelled {
-			// A recusada espera Tentar de novo ou Dispensar; a cancelada, o fim da janela.
-			if setErr == nil && s.switchSettled(sw, set.AccountSwitchPct, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
+			// Manual recusada fica até Tentar de novo ou Dispensar.
+			if !sw.Manual && setErr == nil && s.switchSettled(sw, set.AccountSwitchPct, now) && s.deps.Switches.DropBelowLimit(sw.SessionID) {
 				dropped = true
 			}
 			continue
@@ -669,7 +857,7 @@ func (s *server) sweepSwitches(now time.Time) {
 		if err != nil {
 			continue
 		}
-		if open && !sw.Forced && s.accountPct(sw.From, now) < 100 {
+		if open && (sw.IsProviderChange() || (!sw.Forced && s.accountPct(sw.From, now) < 100)) {
 			continue // o turno segue: a troca espera o fim dele
 		}
 		s.deps.Switches.Start(sw.SessionID)
@@ -704,15 +892,19 @@ func switchOriginGone(from string, project *int64, reg accounts.Registry, byID m
 // sempre reinicia depois da de 5h. Sem leitura da origem não é "abaixo do
 // limite": a troca fica até chegar leitura ou o reset.
 func (s *server) switchSettled(sw accounts.Switch, threshold int, now time.Time) bool {
-	u, ok := s.accountUsage(sw.From, now)
-	if (ok && u.UsedPct(now) < float64(threshold)) || u.WindowReset(sw.Window, now) {
+	return s.switchSettledAccount(sw.From, sw.Window, sw.WindowResetsAt, threshold, now)
+}
+
+func (s *server) switchSettledAccount(account, window string, resetsAt *time.Time, threshold int, now time.Time) bool {
+	u, ok := s.accountUsage(account, now)
+	if (ok && u.UsedPct(now) < float64(threshold)) || (window != "" && u.WindowReset(window, now)) {
 		return true
 	}
-	if r := sw.WindowResetsAt; r != nil {
-		if !now.Before(*r) {
+	if resetsAt != nil {
+		if !now.Before(*resetsAt) {
 			return true
 		}
-		if w, ok := u[sw.Window]; ok && w.ResetsAt != nil && w.ResetsAt.After(*r) {
+		if w, ok := u[window]; ok && w.ResetsAt != nil && w.ResetsAt.After(*resetsAt) {
 			return true
 		}
 	}

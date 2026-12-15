@@ -65,6 +65,10 @@ Administração:
   nobre conhecimento logout                               apaga a credencial do Confluence (a curadoria fica)
   nobre conhecimento status                               mostra site, conta, estado, última atualização e páginas
   nobre conhecimento atualizar                            atualiza a curadoria agora
+  nobre trello status [--projeto <id|nome>]               mostra o quadro do Trello ligado ao projeto, listas mapeadas e pendentes, cards ligados, envio e ensaio
+  nobre trello map [--projeto <id|nome>]                  mostra as tabelas de listas (coluna, principal) e de membros (responsável)
+  nobre trello map --lista <nome> --coluna <coluna|-> [--principal]   ajusta o destino de uma lista (- deixa pendente)
+  nobre trello map --membro <usuário> --responsavel "<nome>"          ajusta o responsável de um membro
   nobre ui                                                abre o Cockpit no navegador
   nobre daemon <status|start|stop|restart>                mostra, inicia, para ou reinicia o daemon nobred
   nobre version                                           mostra a versão do nobre e do nobred
@@ -188,6 +192,8 @@ func (c *cli) run(args []string) int {
 		err = c.team(rest)
 	case "conhecimento":
 		err = c.conhecimento(rest)
+	case "trello":
+		err = c.trello(rest)
 	case "ui":
 		err = c.ui()
 	case "daemon":

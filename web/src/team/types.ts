@@ -389,3 +389,12 @@ export const INBOX_TEXT: Record<InboxKind, string> = {
   triage_done: 'Resumo da triagem pronto',
   triage_error: 'Erro na triagem',
 }
+
+// Convite pendente (GET /api/invites); o link só aparece na criação.
+export interface PendingInvite {
+  id: number
+  email: string
+  role: string
+  created_at: string
+  expires_at: string
+}

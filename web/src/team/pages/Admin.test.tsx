@@ -9,12 +9,41 @@ afterEach(() => vi.unstubAllGlobals())
 const proj = { id: 1, name: 'api', repo_url: 'github.com/o/api', created_at: '' }
 const base = (extra: Record<string, unknown> = {}) => ({
   'GET /api/me': ana, 'GET /api/members': [ana, beto], 'GET /api/projects': [proj],
-  'GET /api/settings': { name: 'Time X', key_prefix: 'PRD', po_member_id: null, timezone: 'America/Sao_Paulo', sprint_days: 14, forecast_mode: 'nenhuma' }, 'GET /api/devices': [], ...extra,
+  'GET /api/settings': { name: 'Time X', key_prefix: 'PRD', po_member_id: null, timezone: 'America/Sao_Paulo', sprint_days: 14, forecast_mode: 'nenhuma' }, 'GET /api/devices': [], 'GET /api/invites': [], ...extra,
 })
 const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
   f.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method).map((c) => JSON.parse((c[1] as RequestInit).body as string))
 
 describe('Admin', () => {
+  it('lista convites pendentes e Revogar chama DELETE e remove a linha', async () => {
+    let lista = [
+      { id: 7, email: 'novo@x.com', role: 'membro', created_at: '2026-12-01T10:00:00Z', expires_at: '2026-12-08T10:00:00Z' },
+      { id: 8, email: 'outro@x.com', role: 'admin', created_at: '2026-12-01T10:00:00Z', expires_at: '2026-12-08T10:00:00Z' },
+    ]
+    const f = mockFetch(base({
+      'GET /api/invites': () => ({ body: lista }),
+      'DELETE /api/invites/7': () => { lista = lista.filter((i) => i.id !== 7); return { status: 204 } },
+    }))
+    wrap(<Admin />)
+    expect(await screen.findByText('novo@x.com')).toBeInTheDocument()
+    expect(screen.getByText('outro@x.com')).toBeInTheDocument()
+    const g = screen.getByRole('group', { name: 'Convites pendentes' })
+    const apagou = () => f.mock.calls.some((c) => c[0] === '/api/invites/7' && (c[1] as RequestInit).method === 'DELETE')
+    await userEvent.click(within(g).getByRole('button', { name: 'Revogar convite de novo@x.com' }))
+    expect(within(g).getByText('Revogar convite de novo@x.com?')).toBeInTheDocument()
+    await userEvent.click(within(g).getByRole('button', { name: 'Voltar' }))
+    expect(apagou()).toBe(false)
+    await userEvent.click(within(g).getByRole('button', { name: 'Revogar convite de novo@x.com' }))
+    await userEvent.click(within(g).getByRole('button', { name: 'Confirmar revogação' }))
+    await waitFor(() => expect(screen.queryByText('novo@x.com')).toBeNull())
+    expect(screen.getByText('outro@x.com')).toBeInTheDocument()
+    expect(apagou()).toBe(true)
+  })
+  it('sem convites pendentes mostra a mensagem', async () => {
+    mockFetch(base({ 'GET /api/invites': [] }))
+    wrap(<Admin />)
+    expect(await screen.findByText('Nenhum convite pendente')).toBeInTheDocument()
+  })
   it('lista membros com papel e projetos', async () => {
     mockFetch(base())
     wrap(<Admin />)

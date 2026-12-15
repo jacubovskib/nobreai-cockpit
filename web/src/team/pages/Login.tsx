@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, errText, teamApi } from '../api'
 import { ErrorLine, btnPrimary, input, label, panel, voltaPara } from '../ui'
 
@@ -12,6 +12,15 @@ export function Login() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // Servidor sem admin: só um 200 pedido por esta tela leva ao /setup (o do cache pode ser de antes do
+  // setup); 404, erro, lentidão ou ?entrar (o "Já tenho conta" do /setup) deixam o formulário normal.
+  const setup = useQuery({
+    queryKey: ['setup-status'],
+    queryFn: () => teamApi<{ open: boolean }>('/api/setup/status', { noRedirect: true }),
+    retry: false,
+  })
+  const irAoSetup = setup.isSuccess && setup.isFetchedAfterMount && !params.has('entrar')
+  useEffect(() => { if (irAoSetup) nav('/setup', { replace: true }) }, [irAoSetup, nav])
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()

@@ -653,12 +653,18 @@ export interface AccountSwitch {
   card_key: string
   from: string
   to: string
+  from_agent?: string
+  to_agent?: string
   window: 'five_hour' | 'seven_day'
   // window_resets_at: resets_at da janela que disparou a oferta (ausente se a leitura não trazia).
   window_resets_at?: string
   pct: number
   // platform: a sessão roda num terminal da plataforma (o Cockpit reabre sozinho).
   platform: boolean
+  manual?: boolean
+  terminal_id?: string
+  pinned?: boolean
+  notice?: string
   // refused: falhou antes de qualquer efeito; o motivo vem em error.
   state: 'pending' | 'held' | 'cancelled' | 'running' | 'done' | 'failed' | 'refused'
   forced: boolean
@@ -666,6 +672,26 @@ export interface AccountSwitch {
   new_terminal_id: string
   error: string
   created_at: string
+}
+
+export interface AccountOption {
+  name: string
+  agent?: string
+  account?: string
+  label?: string
+  pct: number
+  has_pct?: boolean
+  logged_in: boolean
+  over_limit: boolean
+  same_conversation?: boolean
+}
+
+export interface TerminalAccounts {
+  session_id: string
+  agent?: string
+  current: string
+  turn_open: boolean
+  options: AccountOption[]
 }
 
 // GET /api/accounts (contas do Claude). active_by_company: id da empresa
@@ -700,3 +726,44 @@ export interface PlatformAccount {
 export interface PlatformSecret { token: string; key?: string }
 export interface NewPlatformAccount extends PlatformSecret { provider: PlatformProvider; name: string }
 export interface PlatformLinks { companies: number[]; projects: number[] }
+
+// Integração com o Trello (fatia 1): JSON das rotas /api/projects/{id}/trello.
+// O token e a chave nunca vêm aqui; só ids e nomes.
+export type TrelloConflictRule = 'cockpit' | 'trello' | 'recent'
+export interface TrelloBoard {
+  project_id: number
+  account_id: number
+  board_id: string
+  board_name: string
+  send_enabled: boolean
+  dry_run: boolean
+  conflict: TrelloConflictRule
+  // Vazio nos três grupos = usar o padrão do projeto (conflict).
+  conflict_column: TrelloConflictRule | ''
+  conflict_text: TrelloConflictRule | ''
+  conflict_people: TrelloConflictRule | ''
+  imported_at: string | null
+}
+export interface TrelloList { project_id: number; list_id: string; name: string; column: Column | null; primary: boolean; closed: boolean }
+export interface TrelloMember { project_id: number; member_id: string; username: string; full_name: string; assignee: string }
+export interface TrelloState {
+  connected: boolean
+  board: TrelloBoard | null
+  lists: TrelloList[]
+  members: TrelloMember[]
+  linked: number
+}
+export interface TrelloBoardChoice { id: string; name: string }
+export interface TrelloConnect { account_id: number; board_id: string }
+export interface TrelloMapBody {
+  lists: { list_id: string; column: Column | null; primary: boolean }[]
+  members: { member_id: string; assignee: string }[]
+  conflict: { default: TrelloConflictRule; column: TrelloConflictRule | ''; text: TrelloConflictRule | ''; people: TrelloConflictRule | '' }
+}
+export interface TrelloPlannedCard {
+  trello_card_id: string; list_id: string; short_link: string; title: string; goal: string; done_when: string
+  due_at: string | null; assignee: string; column: Column; type: string; priority: string; labels: string[]; warnings: string[]
+}
+export interface TrelloSkip { trello_card_id: string; title: string; reason: string }
+export interface TrelloPlan { cards: TrelloPlannedCard[]; skipped: TrelloSkip[]; by_column: Record<string, number> }
+export interface TrelloImportResult { created: number; skipped: number }

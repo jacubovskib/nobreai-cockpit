@@ -9,6 +9,7 @@ import { AgentIcon } from '../../ui/AgentIcon'
 import { LazyTerminalView } from '../../ui/LazyTerminalView'
 import type { Status } from '../../ui/TerminalView'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
+import { AccountPicker } from './AccountPicker'
 import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { PanelColumn } from './PanelColumn'
 import { CtxChip } from './TileContext'
@@ -18,9 +19,10 @@ import { RUN_MAX_FONT, isRun } from './panelModel'
 import { ActivityBadge } from './ActivityBadge'
 import { markSeen } from './activity'
 
-export interface PanelTab { t: TerminalInfo; label: string; project: Project | null; cardKey: string; ctxPct: number | null }
+export interface PanelTab { t: TerminalInfo; label: string; project: Project | null; cardKey: string; sessionId?: string; ctxPct: number | null }
 export interface TerminalPanelProps {
   tabs: PanelTab[]; active: string; projects: Project[]; ctxLimit: number
+  swapped?: { from: string; to: string }[]
   escCloses: boolean // false enquanto a paleta Ctrl+K está aberta
   onActivate(id: string): void
   onClosed(id: string): void // DELETE ok
@@ -74,7 +76,7 @@ function TabCloser({ id, label, live, onClosed, onCancel, onBusy, onError }: {
   )
 }
 
-export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onActivate, onClosed, onCloseFailed, onClose, onCreateNew }: TerminalPanelProps) {
+export function TerminalPanel({ tabs, active, projects, ctxLimit, swapped = [], escCloses, onActivate, onClosed, onCloseFailed, onClose, onCreateNew }: TerminalPanelProps) {
   const withP = useWithProject()
   const narrow = useNarrow()
   const closeBtn = useRef<HTMLButtonElement>(null)
@@ -88,6 +90,15 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   const [splitOpen, setSplitOpen] = useState(false)
   const [secondaryId, setSecondaryId] = useState<string | null>(null)
   const [focusedPane, setFocusedPane] = useState<'primary' | 'secondary'>('primary')
+
+  useEffect(() => {
+    if (swapped.length === 0) return
+    setSecondaryId((cur) => {
+      if (!cur) return cur
+      const hit = swapped.find((w) => w.from === cur)
+      return hit ? hit.to : cur
+    })
+  }, [swapped])
 
   // Aba com o × pedido; n remonta a confirmação a cada clique (tentar de novo).
   const [closing, setClosing] = useState<{ id: string; n: number } | null>(null)
@@ -116,8 +127,9 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   const cur = tabs.find((x) => x.t.id === active) ?? tabs[0]
   const t = cur.t
   // Segundo terminal no modo lado a lado (nunca repete o primário).
+  const effectiveSecondaryId = secondaryId ? (swapped.find((w) => w.from === secondaryId)?.to ?? secondaryId) : null
   const secondaryTab = splitOpen
-    ? (tabs.find((x) => x.t.id === secondaryId && x.t.id !== t.id)
+    ? (tabs.find((x) => x.t.id === effectiveSecondaryId && x.t.id !== t.id)
       ?? tabs.find((x) => x.t.id !== t.id && isLive(x.t))
       ?? tabs.find((x) => x.t.id !== t.id)
       ?? null)
@@ -327,7 +339,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
           {cur.cardKey
             ? <Link to={withP(`/cards/${cur.cardKey}`)} className="mono">{cur.cardKey}</Link>
             : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
-          {t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {t.account}</span>}
+          <AccountPicker terminalId={t.id} account={t.account} agent={t.agent} cardKey={cur.cardKey} />
           <span role="status" style={{ color: stateColor }}>{stateText}</span>
           <ActivityBadge t={t} />
           {!ended && cur.ctxPct !== null && <CtxChip pct={cur.ctxPct} limit={ctxLimit} />}
@@ -515,7 +527,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
                       </select>
                       <span style={{ color: secEnded ? 'var(--text-2)' : 'var(--ok)' }}>{secStateText}</span>
                       {secondaryTab.cardKey && <Link to={withP(`/cards/${secondaryTab.cardKey}`)} className="mono">{secondaryTab.cardKey}</Link>}
-                      {secondaryTab.t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {secondaryTab.t.account}</span>}
+                      <AccountPicker terminalId={secondaryTab.t.id} account={secondaryTab.t.account} agent={secondaryTab.t.agent} cardKey={secondaryTab.cardKey} />
                     </>
                   ) : (
                     <span style={{ color: 'var(--text-2)' }}>Segundo terminal</span>
@@ -586,7 +598,7 @@ function PanelBody({ tab, fallback, autoFocus, onState }: {
   autoFocus: boolean
   onState(s: BodyState): void
 }) {
-  const { t, project, cardKey } = tab
+  const { t, project, cardKey, sessionId } = tab
   const [status, setStatus] = useState<Status>('conectando')
   const [endedHere, setEndedHere] = useState(false)
   // Encerrado já ao abrir: só assiste, como o nobre run. Fixado na montagem:
@@ -611,7 +623,7 @@ function PanelBody({ tab, fallback, autoFocus, onState }: {
 
   return (
     <div style={{ flex: '1 1 auto', display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-      {cardKey && <AccountSwitchBanner cardKey={cardKey} />}
+      <AccountSwitchBanner terminalId={t.id} sessionId={sessionId} cardKey={cardKey} />
       <div data-interactive={watch ? undefined : '1'} style={{ flex: '1 1 auto', minHeight: 0, minWidth: 0, display: 'flex', padding: 4 }}>
         <div style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
           <LazyTerminalView

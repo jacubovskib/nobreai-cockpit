@@ -15,6 +15,7 @@ import { CtxChip, CtxStrip, CtxWarning } from './TileContext'
 import { RestartPanel, overlay } from './TileRestart'
 import { TileInput } from './TileInput'
 import { dropDraft } from './inputDrafts'
+import { AccountPicker } from './AccountPicker'
 import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
 import { ActivityBadge } from './ActivityBadge'
@@ -168,8 +169,8 @@ function GridTileView(p: GridTileProps) {
           p.onDragStart()
         }}
         onDragEnd={p.onDragEnd}
-        // Duplo clique em botão ou link do cabeçalho é desses controles, não abre.
-        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a')) { markSeen(t.id); p.onOpen?.() } }}
+        // Duplo clique em botão, link ou seletor do cabeçalho é desses controles, não abre.
+        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a, select')) { markSeen(t.id); p.onOpen?.() } }}
         style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: 13 }}
       >
         <span aria-hidden="true" title="Arrastar para reordenar" style={{ cursor: 'grab', color: 'var(--text-2)' }}>⠿</span>
@@ -181,7 +182,7 @@ function GridTileView(p: GridTileProps) {
         {card
           ? <Link to={withP(`/cards/${card}`)} className="mono">{card}</Link>
           : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
-        {t.account && <span style={{ color: 'var(--text-2)' }}>Conta: {t.account}</span>}
+        <AccountPicker terminalId={t.id} account={t.account} agent={t.agent} cardKey={card} />
         {showCtx && simple && <CtxChip pct={pct} limit={limit} />}
         {ended
           ? <span role="status" style={{ color: 'var(--text-2)' }}>{stateText}</span>
@@ -231,7 +232,7 @@ function GridTileView(p: GridTileProps) {
         <CtxStrip pct={pct} tokens={p.ctxTokens ?? 0} windowTokens={p.ctxWindow ?? 0} pctOnly={p.ctxPctOnly ?? false} limit={limit} onClear={canRestart && !restartBusy ? openRestart : undefined} />
       )}
       <CloseConfirm s={close} />
-      {!simple && card && <AccountSwitchBanner sessionId={p.sessionId} cardKey={card} />}
+      <AccountSwitchBanner terminalId={t.id} sessionId={p.sessionId} cardKey={card} simple={simple} />
       <div style={{ flex: '1 1 auto', minHeight: 0, display: 'flex', position: 'relative' }}>
         {live ? (
           <div data-interactive={ro ? undefined : '1'} style={{ flex: 1, minWidth: 0, padding: 4 }}>

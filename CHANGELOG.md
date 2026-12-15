@@ -18,6 +18,51 @@ Como escrever:
 
 ## Ainda não lançado
 
+### Novidades
+
+- **Trocar o agente de um terminal (Claude ↔ Antigravity ↔ Kiro) mantendo o contexto.**
+  O seletor no cabeçalho do terminal da plataforma agora lista também os outros
+  agentes instalados e permitidos pela empresa do projeto (além das contas do
+  Claude), inclusive em empresas com uma única conta do Claude ou projetos com
+  ligação própria. Ao mudar de agente, o Cockpit espera o fim do turno (ou Esc),
+  atualiza o card e reabre no mesmo diretório e na mesma vaga da grade levando o
+  pacote de retomada e as últimas trocas do transcript anterior. (NAC-193)
+- **Trocar a conta de um terminal levando a conversa.** Em projetos cuja
+  empresa tem mais de uma conta do Claude, o cabeçalho do terminal (grade,
+  painel e modo foco) agora traz um seletor para mudar de conta à mão, com ou
+  sem card, respeitando o fim do turno (e Esc). A conta nova continua a mesma
+  conversa (`--resume`) com histórico tratado (corte na última compactação e
+  omissão de saídas antigas > 2 KB), sem duplicar custo nem medição de contexto,
+  e a memória do projeto passa a ser compartilhada entre as contas que
+  participaram da troca. A troca automática no limite passa a usar o mesmo
+  mecanismo, com reserva caso a retomada falhe. (NAC-191)
+- **Primeiro admin pela web, com token de boot.** Num servidor do time sem
+  nenhum admin, o `nobre-team serve` imprime no log o endereço `/setup` e um
+  token de uso único (vale 30 min, só aparece no log). Abra o endereço, informe
+  o token, nome, e-mail e senha e o admin nasce já logado. Com um admin ativo,
+  `/api/setup/*` responde 404 e a tela `/setup` avisa que a configuração já foi
+  concluída. (NAC-152)
+- **Convites pela web.** Na página **Time** (`/time`) o admin cria, lista os pendentes
+  (e-mail, papel, validade) e revoga convites sem usar a linha de comando; um
+  convite revogado deixa de poder ser aceito. (NAC-152)
+- **Importar o quadro do Trello.** Ligue um projeto a um quadro em
+  Configuração › Trello, ajuste o de:para de listas para colunas e de membros
+  para responsáveis, pré-visualize e importe os cartões abertos como cards
+  (também há `nobre trello status` e `nobre trello map`). Só lê o Trello: nada
+  é enviado ainda. Limites desta primeira fatia: desconectar e religar o mesmo
+  quadro e importar de novo pode duplicar cards, um card excluído aqui volta na
+  próxima importação, e uma conta do Trello usada por um quadro só pode ser
+  excluída depois de desconectá-lo. (NAC-170)
+
+### Atenção ao atualizar
+
+- O banco do servidor do time passa por uma migração automática (006) no
+  primeiro `serve`: a senha do membro vira opcional e nasce a tabela de
+  identidades de login (`user_identities`), base para entrar por outros
+  provedores nas próximas fatias. Membros, senhas, sessões e dispositivos
+  atuais continuam valendo. Faça uma cópia do `team.db` antes de atualizar, se
+  quiser poder voltar atrás. (NAC-152)
+
 ## v0.5.0 — 2026-12-08
 
 ### Novidades

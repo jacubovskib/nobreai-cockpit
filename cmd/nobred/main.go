@@ -168,9 +168,9 @@ func run(dbPath string, seedDemo bool) error {
 	go userPATH.Get(0) // já na partida, sem atrasar o servidor
 	claudeAdapter.SetPaths(paths)
 	// O Claude vem primeiro: é o agente padrão quando o pedido não escolhe.
-	kiroAdapter := kiro.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
+	kiroAdapter := kiro.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir, AccountSwitch: switchBook})
 	defer kiroAdapter.Wait()
-	agyAdapter := agy.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir})
+	agyAdapter := agy.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir, AccountSwitch: switchBook})
 	agyPaths := agy.DefaultPaths()
 	agyPaths.SearchPATH = paths.SearchPATH
 	agyAdapter.SetPaths(agyPaths)
@@ -278,7 +278,12 @@ func run(dbPath string, seedDemo bool) error {
 			return err
 		}
 	}
+	var dataDir string
+	if !seedDemo {
+		dataDir = filepath.Dir(dbPath)
+	}
 	deps := api.Deps{
+		DataDir:      dataDir,
 		Team:         apiTeam,
 		Integration:  integ,
 		Now:          time.Now,

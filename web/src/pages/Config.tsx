@@ -18,6 +18,7 @@ import { TerminalSoundSettings } from './config/TerminalSoundSettings'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
 import { AccountsScreen } from './config/AccountsPage'
 import { Companies } from './config/Companies'
+import { TrelloSettings } from './config/TrelloSettings'
 
 const RULES: [string, string][] = [
   ['goal', 'Objetivo e “pronto quando” preenchidos'],
@@ -40,6 +41,7 @@ export type ConfigSectionId =
   | 'contexto'
   | 'conhecimento'
   | 'terminais'
+  | 'trello'
   | 'historico'
 
 const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }[] }[] = [
@@ -68,6 +70,7 @@ const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }
       { id: 'contexto', label: 'Monitor de contexto' },
       { id: 'conhecimento', label: 'Second Brain' },
       { id: 'terminais', label: 'Terminais e som' },
+      { id: 'trello', label: 'Trello' },
     ],
   },
   {
@@ -963,6 +966,8 @@ export function Config() {
         return settings.data ? <KnowledgeSettings settings={settings.data} /> : null
       case 'terminais':
         return settings.data ? <TerminalSoundSettings settings={settings.data} /> : null
+      case 'trello':
+        return projects.data ? <TrelloSettings projects={projects.data} /> : null
       case 'historico':
         return <ConfigLog />
     }

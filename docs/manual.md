@@ -13,6 +13,8 @@ no [README](../README.md).
 - [Monorepo e sub-projetos](#monorepo-e-sub-projetos)
 - [Contas do Claude por projeto](#contas-do-claude-por-projeto)
   - [Várias contas por empresa e troca no limite](#várias-contas-por-empresa-e-troca-no-limite)
+  - [Trocar a conta ou o agente de um terminal](#trocar-a-conta-ou-o-agente-de-um-terminal)
+- [Trello (importar o quadro, fatia 1)](#trello-importar-o-quadro-fatia-1)
 - [Second Brain (Confluence)](#second-brain-confluence)
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
 - [Atualizar](#atualizar)
@@ -462,15 +464,91 @@ Quando a empresa tem mais de uma conta do Claude (por exemplo, a principal e uma
 - **Troca desligada.** Com o limite em 0, as sessões ficam na conta principal, e as trocas que ainda esperavam deixam de valer, sem fechar terminal nenhum. Em Configuração › Empresas e em Limites do plano aparece "Troca automática desligada (limite 0 em Configuração › Contas)" para empresas com mais de uma conta. Quando uma conta dessas empresas chega a 100%, o alerta do topo avisa que ela esgotou e que a troca está desligada, com o link Configuração › Contas.
 - **Aviso com Cancelar.** Ao chegar no limite, o card e o terminal mostram uma faixa: "Conta X em N% do limite de 5h. Ao fim do turno, o card reabre na conta Y." Dá para apertar **Cancelar troca** enquanto o aviso estiver na tela. Se a conta esgotar de vez, a faixa avisa que está reabrindo e não há o que cancelar.
 - **Fim de turno.** A troca espera o agente terminar o turno e registrar o "Onde parei". Nada é cortado no meio.
-- **Reabertura no mesmo card.** O Cockpit reabre o mesmo card na conta reserva, com o pacote de retomada, e a grade de Terminais passa a mostrar o terminal novo no lugar do antigo.
-- **Volta à principal.** Quando a janela da conta principal zera, os próximos terminais voltam a abrir nela.
+- **Reabertura no mesmo card levando a conversa.** Na troca automática de um terminal da plataforma, o Cockpit leva a mesma conversa (tratada) e a memória do projeto para a conta reserva, mantendo o card e a grade de Terminais mostrando o terminal novo no lugar do antigo. Se a conversa ainda não existe no disco ou está aberta em duas janelas, ela cai no pacote de retomada (conversa nova).
+- **Volta à principal.** Quando a janela da conta principal zera, os próximos terminais (e o **Limpar e continuar**) voltam a abrir na conta ativa da empresa.
 - **Projeto com ligação própria fica fixo.** Um projeto ligado a uma conta específica (pela tela ou pelo `contas.map`) não troca: só segue a conta dele.
-- **Terminal do sistema.** Uma sessão aberta no terminal do sistema (fora da plataforma) só recebe o aviso, com o botão **Reabrir na plataforma**: ele abre o card na conta reserva num terminal da plataforma. O Cockpit não fecha nem reabre janelas do seu sistema.
+- **Terminal do sistema.** Uma sessão aberta no terminal do sistema (fora da plataforma) só recebe o aviso, com o botão **Reabrir na plataforma**: ele abre o card na conta reserva num terminal da plataforma **sem** levar a conversa (usa o pacote de retomada, porque a janela do sistema segue viva). O Cockpit não fecha nem reabre janelas do seu sistema.
 - **Troca recusada.** Se a troca falha antes de mexer em algo (por exemplo, sem outra conta logada), a sessão segue como estava e a faixa diz "Troca de conta recusada: <motivo>", com **Tentar de novo** e **Dispensar**. No terminal da plataforma, **Tentar de novo** troca já se o agente está parado; com um turno em andamento, a troca volta a esperar o fim do turno, como no primeiro aviso. **Dispensar** esconde o aviso pelo resto da janela da conta: se ela chegar a 100%, a troca é forçada uma vez; quando a janela zera, um novo aviso volta a valer. **Cancelar troca** também vale só pela janela: quando a janela que disparou o aviso zera, a troca recusada ou cancelada some, mesmo que a primeira leitura da janela nova já venha acima do limite. Sem leitura da conta, a troca recusada ou cancelada não some antes disso: ela espera uma leitura abaixo do limite ou o reinício da janela. Se a conta de origem sai do cadastro ou da lista de contas da empresa, a troca que ainda não rodou some. O alerta do topo mostra o mesmo motivo e os mesmos botões, e também **Cancelar troca** (terminal da plataforma) ou **Reabrir na plataforma** (terminal do sistema) enquanto a troca espera. Se uma ação não puder ser feita, o motivo aparece ao lado dos botões.
-- **Esc fecha o turno.** No terminal da plataforma, apertar só Esc numa sessão do Claude com card e turno aberto interrompe o agente, e o Cockpit fecha o turno, porque o Claude não avisa o fim do turno nesse caso. Setas, Alt+tecla e texto colado não contam.
-- **Conta à vista.** O cabeçalho do terminal (na grade, no painel e no modo foco) mostra `Conta: <nome>` com a conta do Claude em que ele abriu. Terminais abertos antes de o `nobred` reiniciar ficam sem essa linha. Em Configuração › Empresas e › Contas, a conta em uso de cada empresa leva a etiqueta **ativa**, e em Limites do plano a conta leva **ativa em <empresas>**.
+- **Esc fecha o turno.** No terminal da plataforma, apertar só Esc numa sessão com turno aberto (Claude, Antigravity ou Kiro, com ou sem card) interrompe o agente, e o Cockpit fecha o turno e dispara a troca manual pendente, se houver. Setas, Alt+tecla e texto colado não contam.
+- **Conta à vista.** O cabeçalho do terminal (na grade, no painel e no modo foco) mostra `Conta: <nome>` com a conta do Claude em que ele abriu — ou um seletor para trocar de conta do Claude ou mudar para outro agente permitido pela empresa (como Antigravity ou Kiro). Em Configuração › Empresas e › Contas, a conta em uso de cada empresa leva a etiqueta **ativa**, e em Limites do plano a conta leva **ativa em <empresas>**.
+
+### Trocar a conta ou o agente de um terminal
+
+Num terminal da plataforma (grade, painel ou modo foco), dá para trocar à mão entre as **contas do Claude permitidas pela empresa** e os **outros agentes instalados e permitidos pela empresa** (como Antigravity e Kiro).
+
+- **Onde está o seletor.** No cabeçalho do terminal, o texto `Conta: <nome>` (ou `Trocar agente…` em terminais de outros agentes) vira um seletor agrupando as contas do Claude e os outros agentes disponíveis, com o uso atual de cada um quando houver leitura. Conta sem login aparece desabilitada; conta acima do limite pode ser escolhida, com aviso (e a troca automática não tira o terminal dela até chegar a 100%).
+- **Quando o seletor não aparece.** Em terminal do sistema, terminal encerrado, terminal aberto com `nobre run`, ou quando não há outra conta do Claude nem outro agente instalado e permitido pela empresa. Em projeto com ligação própria a uma conta fixa do Claude, não dá para trocar de conta do Claude, mas dá para alternar com outros agentes permitidos pela empresa (e voltar para a conta fixa do projeto).
+- **Troca entre agentes (Claude ↔ Antigravity ↔ Kiro).** Como cada agente tem formato próprio de histórico, o Cockpit abre uma conversa nova no agente escolhido (no mesmo diretório e na mesma vaga da grade/painel/foco) levando:
+  - O **pacote de retomada do card** (`NOBRE_RESUME`), gravando `"Agente trocado de X para Y."` no card e pedindo `nobre note` antes de encerrar se houve edições no turno aberto (ou gravando "Onde parei" automático se o agente estava parado);
+  - As **últimas trocas reais** (mensagens do usuário e respostas do agente, até ~6 KB) extraídas do transcript anterior (`claude`, `agy` ou `kiro`/eventos) como contexto inicial.
+  - Funciona também em terminais sem card. A troca automática por limite continua sendo só entre contas do Claude (nunca muda de agente sozinha).
+- **Vale só para aquele terminal.** A conta ativa da empresa e o `contas.map` não mudam; o terminal escolhido segue na conta escolhida inclusive depois de reiniciar o `nobred` (`make update`), enquanto novos terminais e o **Limpar e continuar** abrem na conta ativa da empresa. Funciona com a troca automática desligada (limite 0) e também em terminais sem card.
+- **Fim de turno e Esc.** Sem turno aberto, a troca começa na hora. Com turno aberto, a faixa avisa que o terminal passa para a conta escolhida ao fim do turno (com **Cancelar troca**); apertar Esc interrompe o turno e inicia a troca pendente. Se houver uma troca automática pendente na sessão, a escolha manual a substitui.
+- **O que vai na conversa e o que se perde.** O Cockpit copia o arquivo da conversa (`.jsonl`) e a pasta auxiliar dela para a conta de destino, sem alterar a origem (e guardando uma cópia `.antes-da-troca-*` no destino se a conversa já existiu lá, na ida e volta). Na cópia: tudo anterior à última compactação sai (mantendo o resumo e o segmento preservado), e resultados antigos de ferramenta maiores que 2 KB e imagens viram o marcador `"saída omitida na troca de conta; leia de novo se precisar"` — os 20 resultados mais recentes, relatórios de subagentes, mensagens, chamadas e blocos de pensamento ficam inteiros. A medição de custo e contexto acompanha o novo arquivo sem somar de novo. Comandos e subagentes em segundo plano do terminal antigo são encerrados, e opções passadas na abertura do terminal (como `--model`) não são replicadas na retomada.
+- **Atenção à organização.** Ao trocar, o histórico tratado da conversa e a memória do projeto passam para a pasta da conta de destino (que pode pertencer a outra organização no Claude). Só contas colocadas por você na lista da empresa entram como opção.
+- **Memória do projeto compartilhada.** Na troca, as pastas `memory/` das contas participantes naquele projeto (sempre pelo repositório principal, mesmo rodando em worktree) passam a apontar para uma pasta única em `<dados do cockpit>/memoria-contas/<slug>`, usando ligação simbólica (ou sincronização por cópia quando o sistema não permite ligações). Antes da primeira junção, cada pasta original é salva em `<dados do cockpit>/memoria-contas/backup/<slug>`; arquivos com o mesmo nome e conteúdo diferente viram `<nome>.de-<conta>.md` e o `MEMORY.md` reúne as linhas dos dois, sem sobrescrever nada. Se `memory/` já era uma ligação simbólica sua para outro lugar, o Cockpit não mexe nela e avisa. Quando uma conta sai da lista da empresa ou do cadastro, a ligação dela vira uma cópia estática e deixa de ser atualizada.
+- **Reservas em caso de falha.** Antes de fechar o terminal antigo, o Cockpit prepara a cópia; se falhar, nada muda e o motivo aparece. Se a retomada na conta nova fechar sozinha logo ao abrir, o Cockpit desfaz a cópia e a medição e aplica a reserva: com card, abre conversa nova na conta escolhida com o pacote de retomada e avisa que o histórico não foi; sem card, reabre na conta de origem com a conversa original e avisa.
+- **Automática e "Reabrir na plataforma".** A troca automática por limite nos terminais da plataforma usa o mesmo mecanismo (leva a conversa tratada, compartilha a memória e tem as mesmas reservas). Já o **Reabrir na plataforma** de um terminal do sistema continua usando o pacote de retomada, sem copiar a conversa.
 
 **Onde abrir o Continuar.** No card, o Continuar pergunta "Abrir em": **Terminal da plataforma** ou **Terminal do sistema**. A escolha fica lembrada no navegador e vale mais que o padrão da Configuração.
+
+## Trello (importar o quadro, fatia 1)
+
+Um projeto liga a **um** quadro do Trello, e um quadro liga a **um** projeto. Na fatia 1 o Cockpit **só lê** o Trello: ele traz os cartões do quadro para o board como cards. **Nada é enviado ao Trello** (nenhum cartão, comentário ou movimento é criado ou alterado lá), e nada é apagado, nem no Trello nem no Cockpit. O token fica no chaveiro do sistema, como nas outras plataformas.
+
+**Conectar (Configuração › Trello).**
+
+1. Cadastre a conta do Trello em Configuração › Contas (**+ Adicionar conta**, provider Trello, com a chave e o token) e **atribua-a** ao projeto, ou à empresa dele, no cartão da conta. Sem isso, a seção Trello só mostra o aviso e o link para Contas.
+2. Na seção Trello, escolha o projeto (grupo sem pasta não aparece: ele não recebe cards comuns), a conta e o quadro, e clique em **Conectar**. Os sub-projetos herdam a conta do grupo.
+3. Ao conectar, o Cockpit lê as listas e os membros do quadro e já propõe o de:para abaixo. Trocar de quadro num projeto já ligado apaga os mapas antigos; os cards já importados ficam, mas perdem o vínculo com a lista.
+
+**De:para de listas para colunas.** Cada lista do Trello vai para uma coluna do Cockpit (ou fica **sem destino**).
+
+- Só os cartões **abertos** de listas **abertas e mapeadas** são importados. Lista sem destino fica **pendente** e os cartões dela não entram.
+- Uma coluna pode receber várias listas, mas só uma é a **principal** da coluna. Marcar uma como principal desmarca as outras da mesma coluna, e trocar a coluna de uma lista tira o "principal" dela. A principal é a lista que receberá os cards novos criados no Cockpit (isso só passa a valer em fatia futura).
+- **Remapear não move cards já ligados.** Mudar a coluna de uma lista afeta só as próximas importações; os cards que já vieram ficam onde estão.
+
+**De:para de membros.** Cada membro do quadro pode ser ligado a um responsável do Cockpit (texto livre, o mesmo nome usado no campo de responsável do card). Membro sem responsável simplesmente não gera responsável no card.
+
+**Quando os dois lados mudam.** A tela guarda a regra de conflito (Cockpit, Trello ou o mais recente), com um padrão do projeto e ajustes por coluna, texto e pessoas/prazo. Ela fica **salva, mas só passa a valer em fatias futuras**, quando houver sincronização nos dois sentidos.
+
+**Pré-visualizar e importar.**
+
+1. **Salvar mapa.** Alterações no mapa precisam ser salvas antes de pré-visualizar.
+2. **Pré-visualizar** lê o quadro e mostra o que seria criado (por coluna), o que seria pulado e os avisos de cada cartão. Nenhum card é criado, mas a leitura atualiza a lista de listas e de membros do mapa: lista nova do Trello aparece na tabela como **Sem destino**. Se o quadro mudar entre abrir a tela e salvar o mapa, o Cockpit avisa que o quadro mudou e pede para recarregar o mapa.
+3. **Importar** relê o quadro na hora e cria os cards do que está nele agora (não do que foi pré-visualizado, que pode ter mudado) e mostra "N cards criados, M pulados". Importar de novo não duplica os cards que já vieram: o vínculo cartão↔card é guardado, e os cartões já ligados são pulados.
+4. Dos cartões vêm: título, descrição (objetivo e "pronto quando", quando a descrição tem esses blocos), data de entrega, responsável (pelo de:para de membros) e etiquetas.
+5. **Tipo e prioridade** vêm de etiquetas com o nome `Tipo: <valor>` e `Prioridade: <valor>` (por exemplo, `Tipo: Bug` e `Prioridade: Alta`). Valor inválido é ignorado e aparece como aviso na pré-visualização. Etiquetas `Épico: …` são **ignoradas**, e **nenhum épico é importado**: importar nunca cria card do tipo épico. As demais etiquetas viram etiquetas do card, ajustadas às regras do Cockpit (espaço vira `-`, vírgula sai, no máximo 50 caracteres), com aviso na pré-visualização.
+6. Ao fim da importação o vínculo fica com **envio desligado** e **ensaio ligado**. Os dois interruptores aparecem na tela, desabilitados: só passam a ter efeito em fatias futuras.
+
+**Desconectar** tira o vínculo e o mapa. Os cards já importados ficam.
+
+**Pelo terminal.** O `nobre trello` lê e ajusta o vínculo; quem fala com o Trello é o `nobred`.
+
+```sh
+nobre trello status [--projeto <id|nome>]      # quadro, listas mapeadas/pendentes, cards ligados, envio e ensaio
+nobre trello map [--projeto <id|nome>]         # mostra as tabelas de listas e de membros
+nobre trello map --lista "Fazendo" --coluna em_andamento --principal
+nobre trello map --lista "Ideias" --coluna -   # "-" deixa a lista pendente
+nobre trello map --membro ana --responsavel "Ana Souza"   # "-" limpa o responsável
+```
+
+- `--projeto` aceita o id ou o nome; sem ele vale o projeto do card da sessão.
+- `--lista` e `--coluna` andam juntas (a lista pode ser dada pelo nome ou pelo id; o nome não diferencia maiúsculas); `--principal` torna a lista a principal da coluna e, sem ele, a lista deixa de ser principal. `--membro` e `--responsavel` também andam juntos.
+- O quadro é conectado, pré-visualizado e importado só pela tela.
+
+**O que a fatia 1 não faz.**
+
+- Não envia nada ao Trello. As chaves "envio" e "ensaio" e a regra de prioridade em conflito ficam **guardadas, mas só passam a valer nas próximas fatias**.
+- Não sincroniza mudanças depois da importação: é uma importação sob demanda, e importar de novo só traz cartões novos.
+
+**Limites conhecidos (fatia 1).**
+
+- **Desconectar e ligar de novo o mesmo quadro, e importar outra vez, pode duplicar cards.** A tabela que liga cartão a card é apagada ao desconectar, então o Cockpit não reconhece os cartões já importados. Se precisar religar, evite reimportar, ou arquive os cards repetidos.
+- **Card excluído no Cockpit volta na próxima importação.** A ligação cartão↔card cai junto com o card, então o cartão, ainda aberto no Trello, é importado de novo.
+- **Quadro muito grande pode falhar.** Se a resposta de cartões do Trello passar de 4 MiB, a leitura falha com "não consegui falar com o Trello".
+- **Conta do Trello usada por um quadro não pode ser excluída.** O Cockpit recusa e pede para desconectar o quadro antes.
+- Tipo e prioridade só vêm das etiquetas `Tipo: …` e `Prioridade: …`; `Épico: …` é ignorada e nenhum épico é importado.
 
 ## Second Brain (Confluence)
 
@@ -540,6 +618,7 @@ Comandos para o agente (dentro de uma sessão):
 | `nobre ask "<pergunta>" [--produto]` / `nobre answer <id> "<resposta>"` | Abre ou responde uma pergunta para você; com `--produto`, a pergunta vai para produto no servidor do time, a resposta vem de lá e ela não segura o `nobre done` |
 | `nobre block <KEY> [--why …]` / `nobre block --clear` | Marca que o card depende de outro |
 | `nobre branch <nome>` | Informa o branch de trabalho do card |
+| `nobre trello status` / `nobre trello map [--lista … --coluna … [--principal]] [--membro … --responsavel …]` | Mostra e ajusta o vínculo do projeto com o quadro do Trello (veja a seção Trello) |
 | `nobre test "<como testar>"` | Registra como testar |
 | `nobre done [--force]` | Marca o card como pronto para revisão |
 | `nobre blocos <termos>` / `nobre blocos <id>` / `nobre blocos --pagina <id>` | Lista os blocos Verificados do Second Brain que valem para esta sessão; com o id (com ou sem `#`, como a lista mostra), imprime o bloco no formato que o agente lê; com `--pagina`, a página inteira do bloco |
@@ -691,7 +770,18 @@ ou link de redefinição usado de lá); os outros recebem "muitas tentativas". P
 num IP novo, a saída é um link de redefinição: `nobre-team reset-password --public-url ... --email
 x@y` no servidor, que abre a sessão e torna aquele IP conhecido.
 
-O primeiro admin nasce de um convite criado na linha de comando:
+O primeiro admin nasce na web, em `/setup`. No primeiro `serve` com o banco sem nenhum admin, o
+log imprime uma linha como:
+
+```
+Primeiro acesso: abra https://time.exemplo.com/setup com o token <token> (vale 30 min)
+```
+
+Abra o endereço, informe o token, o nome, o e-mail e a senha (mínimo de 10 caracteres). O token
+aparece só nesse log, uma vez: não vai para arquivo nem banco. Se vencer (30 min) ou se perder, reinicie
+o `serve` para gerar outro. Com um admin ativo, `/api/setup/*` responde 404 e a tela `/setup` avisa que a configuração já foi concluída. Os demais
+membros entram por convite (link de uso único), que o admin cria, lista e revoga na página **Time**
+(`/time`) da web, ou cria na linha de comando:
 
 ```bash
 nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com --role admin
@@ -702,6 +792,28 @@ Na web do time, a página inicial é o **Sprint ativo** (`/sprint`): o resumo do
 histórias por estado, com Encerrar. Sem sprint ativo, ela abre o board dos agentes (`/agentes`).
 Cada história abre a página **História** (`/historia/<KEY>`), com os critérios de aceite,
 Aceitar, Devolver e Reabrir, as perguntas entre produto e dev, a atividade e o esforço.
+
+### Caixa de entrada (notificações Produto ↔ Engenharia)
+
+O servidor do time mantém uma caixa de entrada por membro, exibida no **sino** do cabeçalho da web do time e sincronizada para o **banner** do Cockpit local (`nobred`). Marcar um aviso como lido em qualquer um dos lados reflete no outro. Avisos já lidos com mais de 90 dias são removidos automaticamente.
+
+O autor da ação nunca é notificado e membros removidos não recebem avisos. O "produto" do card é quem o atribuiu (`assigned_by`, ou quem o criou quando não há atribuição) e o engenheiro é o responsável (`assignee_id`):
+
+| Tipo (`kind`) | Quando dispara | Quem recebe |
+|---|---|---|
+| `card_assigned` | Card atribuído ou reatribuído a um engenheiro | Novo engenheiro |
+| `card_unassigned` | Engenheiro deixa de ser o responsável | Engenheiro anterior |
+| `card_canceled` | Card cancelado | Engenheiro responsável |
+| `scope_changed` | Produto altera título, objetivo, "pronto quando" ou critérios (agrupa enquanto não lido) | Engenheiro responsável |
+| `question_to_dev` | Nova pergunta endereçada ao dev | Engenheiro responsável |
+| `question_answered` | Alguém responde a uma pergunta (nos dois sentidos) | Quem perguntou |
+| `question_to_product` | Nova pergunta endereçada a produto (`nobre ask --produto`) | Produto do card (ou todos os admins se não houver) |
+| `ready_for_review` | Card entra na coluna **Revisão** | Produto do card |
+| `blocked` | Campo "bloqueado por" passa de vazio a preenchido | Produto do card |
+| `triage_done` | Resumo técnico da triagem conclui (só no sino da web) | Produto que pediu |
+| `triage_error` | Resumo técnico da triagem falha (só no sino da web) | Produto que pediu |
+
+No Cockpit local, os avisos `triage_done` e `triage_error` não são duplicados porque a triagem já aparece pelo fluxo próprio. Na aba **Configuração › Terminais e som**, também é possível ativar avisos sonoros e acompanhar os selos de estado (`Implementando`, `Aguardando` e `Concluído`) nas abas, na grade e no painel de terminais.
 
 ## Desinstalar
 

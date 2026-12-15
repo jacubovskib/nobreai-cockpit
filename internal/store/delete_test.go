@@ -94,7 +94,7 @@ func TestDeleteCardKnowsEveryReference(t *testing.T) {
 		"decisions.card_id": true, "essential_files.card_id": true, "todos.card_id": true,
 		"questions.card_id": true, "plan_tasks.card_id": true, "card_labels.card_id": true,
 		// caem em cascata
-		"team_cards.card_id": true, "team_outbox.card_id": true,
+		"team_cards.card_id": true, "team_outbox.card_id": true, "trello_cards.card_id": true,
 	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("referências a cards = %v, quero %v", got, want)

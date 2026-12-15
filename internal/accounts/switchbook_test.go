@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -550,5 +551,178 @@ func TestDropWaiting(t *testing.T) {
 	}
 	if _, ok := b.Get("run"); !ok {
 		t.Fatal("a running saiu")
+	}
+}
+
+func TestRequestSubstituiPendente(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s1"))
+	sw, err := b.Request(Switch{SessionID: "s1", From: "bravonix", To: "outra", TerminalID: "t1"})
+	if err != nil {
+		t.Fatalf("Request: %v", err)
+	}
+	if !sw.Manual || !sw.Platform || sw.State != SwitchPending || sw.To != "outra" || sw.TerminalID != "t1" {
+		t.Fatalf("Request resultado = %+v", sw)
+	}
+
+	b.Start("s1")
+	if _, err := b.Request(Switch{SessionID: "s1", From: "bravonix", To: "terceira"}); !errors.Is(err, ErrSwitchRunning) {
+		t.Fatalf("Request em running: err=%v, quero ErrSwitchRunning", err)
+	}
+}
+
+func TestOfferDepoisDeTerminada(t *testing.T) {
+	b := NewSwitchBook()
+	b.Offer(newSw("s-done"))
+	b.Start("s-done")
+	b.Finish("s-done", "t2", "")
+	if !b.Offer(newSw("s-done")) {
+		t.Fatal("Offer depois de done sem Pinned deveria aceitar")
+	}
+	if sw, _ := b.Get("s-done"); sw.State != SwitchPending {
+		t.Fatalf("estado = %s", sw.State)
+	}
+
+	b.Offer(newSw("s-fail"))
+	b.Start("s-fail")
+	b.Finish("s-fail", "", "erro")
+	if !b.Offer(newSw("s-fail")) {
+		t.Fatal("Offer depois de failed deveria aceitar")
+	}
+	if sw, _ := b.Get("s-fail"); sw.State != SwitchPending {
+		t.Fatalf("estado = %s", sw.State)
+	}
+}
+
+func TestPinnedSoSaiEm100(t *testing.T) {
+	b := NewSwitchBook()
+	if _, err := b.Request(Switch{SessionID: "s1", From: "a", To: "b", OverLimit: true}); err != nil {
+		t.Fatal(err)
+	}
+	b.Start("s1")
+	b.Finish("s1", "t2", "")
+	sw, _ := b.Get("s1")
+	if sw.State != SwitchDone || !sw.Pinned || sw.TerminalID != "t2" {
+		t.Fatalf("esperava done+Pinned+TerminalID=t2: %+v", sw)
+	}
+
+	// Leitura de 95% não dispara troca
+	if b.Offer(Switch{SessionID: "s1", From: "b", To: "a", Pct: 95, Platform: true}) {
+		t.Fatal("Offer a 95% não deveria passar pela trava Pinned")
+	}
+	// Conta errada a 100% também não
+	if b.Offer(Switch{SessionID: "s1", From: "outra", To: "a", Pct: 100, Platform: true}) {
+		t.Fatal("Offer de outra conta não deveria passar pela trava Pinned")
+	}
+	// 100% na conta escolhida passa como pending Forced não-manual
+	if !b.Offer(Switch{SessionID: "s1", From: "b", To: "a", Pct: 100, Platform: true}) {
+		t.Fatal("Offer a 100% deveria liberar Pinned")
+	}
+	sw, _ = b.Get("s1")
+	if sw.State != SwitchPending || !sw.Forced || sw.Manual || sw.Pinned {
+		t.Fatalf("esperava pending Forced não-manual: %+v", sw)
+	}
+}
+
+func TestCancelDeManualSome(t *testing.T) {
+	b := NewSwitchBook()
+	if _, err := b.Request(Switch{SessionID: "s1", From: "a", To: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if !b.Cancel("s1") {
+		t.Fatal("Cancel deveria retornar true")
+	}
+	if _, ok := b.Get("s1"); ok {
+		t.Fatal("troca manual cancelada deveria sair do livro")
+	}
+}
+
+func TestTurnEndDeManualNaoSegura(t *testing.T) {
+	b := NewSwitchBook()
+	ran := make(chan Switch, 1)
+	b.SetExecutor(func(sw Switch) { ran <- sw })
+	if _, err := b.Request(Switch{SessionID: "s1", From: "a", To: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	hold, handled := b.TurnEnd("s1", false, true)
+	if hold != "" || !handled {
+		t.Fatalf("TurnEnd = (%q, %v), quero (\"\", true)", hold, handled)
+	}
+	select {
+	case sw := <-ran:
+		if sw.SessionID != "s1" || !sw.Manual {
+			t.Fatalf("executor recebeu %+v", sw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("executor não foi chamado")
+	}
+}
+
+func TestDismissDePinnedMantemATrava(t *testing.T) {
+	b := NewSwitchBook()
+	_, _ = b.Request(Switch{SessionID: "s1", From: "a", To: "b", OverLimit: true})
+	b.Start("s1")
+	b.SetNotice("s1", "aviso")
+	b.Finish("s1", "t2", "")
+	if !b.Dismiss("s1") {
+		t.Fatal("Dismiss de done Pinned deveria retornar true")
+	}
+	sw, ok := b.Get("s1")
+	if !ok || !sw.Pinned || sw.Notice != "" {
+		t.Fatalf("Dismiss deveria limpar Notice e manter Pinned: ok=%v sw=%+v", ok, sw)
+	}
+	if !b.DropBelowLimit("s1") {
+		t.Fatal("DropBelowLimit deveria remover done Pinned")
+	}
+	if _, ok := b.Get("s1"); ok {
+		t.Fatal("done Pinned ainda está no livro após DropBelowLimit")
+	}
+}
+
+func TestSetStarted(t *testing.T) {
+	b := NewSwitchBook()
+	_, _ = b.Request(Switch{SessionID: "s1", From: "a", To: "b", TerminalID: "t1"})
+	// Antes de running, não altera
+	b.SetStarted("s1", "t1", "t2")
+	if sw, _ := b.Get("s1"); sw.NewTerminalID != "" {
+		t.Fatalf("SetStarted fora de running alterou: %+v", sw)
+	}
+	b.Start("s1")
+	b.SetStarted("s1", "t1", "t2")
+	sw, _ := b.Get("s1")
+	if sw.OldTerminalID != "t1" || sw.NewTerminalID != "t2" || sw.TerminalID != "t2" {
+		t.Fatalf("SetStarted em running = %+v", sw)
+	}
+}
+
+func TestTurnEndManualProviderComCardSeguraUmaVez(t *testing.T) {
+	b := NewSwitchBook()
+	ran := make(chan Switch, 1)
+	b.SetExecutor(func(sw Switch) { ran <- sw })
+	if _, err := b.Request(Switch{
+		SessionID: "s1", CardKey: "NAC-193", FromAgent: "claude", ToAgent: "agy", From: "bravonix",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Com edições pendentes e card: segura uma vez pedindo nobre note
+	hold, handled := b.TurnEnd("s1", false, true)
+	if !handled || !strings.Contains(hold, "Antigravity") || !strings.Contains(hold, "nobre note") {
+		t.Fatalf("primeiro TurnEnd = (%q, %v)", hold, handled)
+	}
+	if sw, _ := b.Get("s1"); sw.State != SwitchHeld {
+		t.Fatalf("estado = %s, quero held", sw.State)
+	}
+	// No fim do turno seguinte, inicia a troca
+	hold, handled = b.TurnEnd("s1", true, true)
+	if hold != "" || !handled {
+		t.Fatalf("segundo TurnEnd = (%q, %v)", hold, handled)
+	}
+	select {
+	case sw := <-ran:
+		if !sw.IsProviderChange() || sw.ToAgent != "agy" {
+			t.Fatalf("executor recebeu %+v", sw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("executor não rodou")
 	}
 }
