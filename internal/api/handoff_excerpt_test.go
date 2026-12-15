@@ -89,4 +89,8 @@ func TestProviderSwitchPrompt(t *testing.T) {
 	if strings.Contains(pNoCard, "card") || !strings.Contains(pNoCard, "Antigravity para Claude (nobretech)") {
 		t.Fatalf("prompt sem card = %q", pNoCard)
 	}
+	pNul := providerSwitchPrompt("Claude", "Antigravity", "", "texto\x00com\x00nul")
+	if strings.ContainsRune(pNul, 0) {
+		t.Fatalf("prompt manteve byte NUL: %q", pNul)
+	}
 }

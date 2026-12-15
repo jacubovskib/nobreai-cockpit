@@ -114,6 +114,27 @@ func (b *SwitchBook) Offer(sw Switch) bool {
 		}
 		return false
 	}
+	// Troca de provider (ex.: agy -> claude) cria um novo session_id no mesmo
+	// terminal: respeita o Pinned gravado para esse terminal_id até 100%.
+	if sw.TerminalID != "" {
+		for oldID, pin := range b.m {
+			if pin.State == SwitchDone && pin.Pinned && pin.TerminalID == sw.TerminalID && pin.To == sw.From {
+				if sw.Pct < 100 {
+					return false
+				}
+				delete(b.m, oldID)
+				sw.State = SwitchPending
+				sw.Forced = true
+				sw.Manual = false
+				sw.Pinned = false
+				if sw.CreatedAt.IsZero() {
+					sw.CreatedAt = time.Now()
+				}
+				b.m[sw.SessionID] = &sw
+				return true
+			}
+		}
+	}
 	sw.State = SwitchPending
 	if sw.CreatedAt.IsZero() {
 		sw.CreatedAt = time.Now()

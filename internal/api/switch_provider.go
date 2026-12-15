@@ -15,8 +15,8 @@ import (
 
 const providerWherePrefix = "Troca de agente pedida"
 
-// companyOfProject devolve a empresa do projeto (subindo para o grupo pai se o
-// sub-projeto não tiver empresa própria).
+// companyOfProject devolve a empresa do projeto (subindo pela cadeia de grupos
+// pais com proteção contra ciclo se o sub-projeto não tiver empresa própria).
 func companyOfProject(projectID int64, ps []domain.Project, cs []domain.Company) *domain.Company {
 	if projectID == 0 {
 		return nil
@@ -26,13 +26,21 @@ func companyOfProject(projectID int64, ps []domain.Project, cs []domain.Company)
 		projByID[p.ID] = p
 	}
 	var compID *int64
-	if p, ok := projByID[projectID]; ok {
-		compID = p.CompanyID
-		if compID == nil && p.ParentID != nil {
-			if parent, ok := projByID[*p.ParentID]; ok {
-				compID = parent.CompanyID
-			}
+	seen := map[int64]bool{}
+	for curID := projectID; curID != 0 && !seen[curID]; {
+		seen[curID] = true
+		p, ok := projByID[curID]
+		if !ok {
+			break
 		}
+		if p.CompanyID != nil {
+			compID = p.CompanyID
+			break
+		}
+		if p.ParentID == nil {
+			break
+		}
+		curID = *p.ParentID
 	}
 	if compID == nil {
 		return nil
@@ -155,7 +163,10 @@ func (s *server) performProviderSwitch(
 			if toAccount == "" && len(targets) > 0 {
 				toAccount = targets[0]
 			}
-			if toAccount == "" || !slices.Contains(targets, toAccount) {
+			if toAccount == "" {
+				return "", http.StatusConflict, "nenhuma conta do Claude liberada para este projeto"
+			}
+			if !slices.Contains(targets, toAccount) {
 				return "", http.StatusConflict, fmt.Sprintf("a conta %s não está liberada para este projeto", toAccount)
 			}
 			if !s.loginFunc(reg)(toAccount) {
@@ -254,7 +265,11 @@ func (s *server) performProviderSwitch(
 		Title:   title,
 	})
 	if err != nil {
-		return "", http.StatusInternalServerError, "não consegui iniciar o novo agente: " + err.Error() + restartLaunchFailed
+		msg := "não consegui iniciar o novo agente: " + err.Error()
+		if hasCard {
+			msg += restartLaunchFailed
+		}
+		return "", http.StatusInternalServerError, msg
 	}
 
 	newID := tm.Info().ID

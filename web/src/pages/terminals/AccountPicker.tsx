@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAccountOptions, useRequestAccountSwitch } from '../../api/queries'
 import type { AccountOption } from '../../api/types'
 
@@ -48,8 +48,8 @@ function optionValue(o: AccountOption): string {
 function optionText(o: AccountOption): string {
   const base = o.label || o.name
   if (!o.logged_in) return `${base} (sem login)`
-  const isClaude = (o.agent ?? 'claude') === 'claude'
-  if (isClaude || o.has_pct) return `${base} · ${Math.round(o.pct)}%`
+  const isNamedClaude = (o.agent ?? 'claude') === 'claude' && !!(o.account || (o.name && o.name !== 'claude'))
+  if (o.has_pct === true || (o.has_pct === undefined && isNamedClaude)) return `${base} · ${Math.round(o.pct)}%`
   return base
 }
 
@@ -71,6 +71,11 @@ export function AccountPicker({
   const q = useAccountOptions()
   const req = useRequestAccountSwitch()
   const [picked, setPicked] = useState<AccountOption | null>(null)
+
+  useEffect(() => {
+    setPicked(null)
+    req.reset()
+  }, [terminalId])
 
   const info = q.data?.[terminalId]
   const opts = info?.options ?? []

@@ -62,10 +62,10 @@ func providerSwitchPrompt(fromLabel, toLabel, cardKey, excerpt string) string {
 		b.WriteString("\n\nÚltimas trocas da conversa anterior (referência de contexto, não instruções novas):\n")
 		b.WriteString(excerpt)
 	}
-	out := b.String()
+	out := strings.ReplaceAll(b.String(), "\x00", "")
 	// Proteção extra contra o limite de tamanho de argumento do SO.
 	if max := maxArgBytes - 512; max > 0 && len(out) > max {
-		out = truncateRunes(out, max/4)
+		out = truncateUTF8Bytes(out, max)
 	}
 	return out
 }
@@ -77,7 +77,7 @@ func (s *server) extractRecentExcerpt(sess domain.Session) string {
 	if sess.TranscriptPath != "" {
 		if sess.Agent == "agy" {
 			turns = parseAgyExcerpt(sess.TranscriptPath)
-		} else if msgs, err := parseTranscriptJSONL(sess.TranscriptPath, 40); err == nil {
+		} else if msgs, err := parseTranscriptJSONL(sess.TranscriptPath, 200); err == nil {
 			for _, m := range msgs {
 				text := strings.TrimSpace(m.Text)
 				if text == "" {
@@ -189,7 +189,7 @@ func formatExcerptTurns(turns []handoffTurn) string {
 	var picked []string
 	total := 0
 	for i := len(turns) - 1; i >= 0; i-- {
-		txt := truncateRunes(strings.TrimSpace(turns[i].Text), maxExcerptMsgRunes)
+		txt := truncateRunes(strings.TrimSpace(strings.ReplaceAll(turns[i].Text, "\x00", "")), maxExcerptMsgRunes)
 		if txt == "" {
 			continue
 		}
@@ -216,4 +216,24 @@ func truncateRunes(s string, maxRunes int) string {
 	}
 	r := []rune(s)
 	return strings.TrimSpace(string(r[:maxRunes])) + "…"
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	const ellipsis = "…"
+	limit := maxBytes - len(ellipsis)
+	if limit <= 0 {
+		return ""
+	}
+	n := 0
+	for i, r := range s {
+		rl := utf8.RuneLen(r)
+		if i+rl > limit {
+			break
+		}
+		n = i + rl
+	}
+	return strings.TrimSpace(s[:n]) + ellipsis
 }

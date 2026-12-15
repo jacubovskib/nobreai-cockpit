@@ -382,11 +382,13 @@ export function Terminals() {
   }, [pendingOpen, data, actions])
   // Terminal ativo que sai de `data` (sair só de `shown` não conta) passa a
   // vez ao vizinho da faixa de antes da recarga; sem vizinho, o painel fecha.
-  // Calculado no render: o painel não some por um quadro esperando o efeito.
+  // Se o terminal aberto foi substituído numa troca de conta/agente (swapped),
+  // acompanha imediatamente o novo id sem desmontar o painel.
   const prevStrip = useRef<string[]>([])
-  const active = open === null || !data || data.some((t) => t.id === open)
-    ? open
-    : nextActive(prevStrip.current, open, new Set(data.map((t) => t.id)))
+  const openSwapped = open === null ? null : (swapped.find((w) => w.from === open)?.to ?? open)
+  const active = openSwapped === null || !data || data.some((t) => t.id === openSwapped)
+    ? openSwapped
+    : nextActive(prevStrip.current, openSwapped, new Set(data.map((t) => t.id)))
   useEffect(() => {
     if (active === open) return
     if (active === null) setOpen(null)
@@ -596,6 +598,7 @@ export function Terminals() {
         <TerminalPanel
           tabs={panelTabs}
           active={openT.id}
+          swapped={swapped}
           projects={projects}
           ctxLimit={limit}
           escCloses={!palette && !creating}

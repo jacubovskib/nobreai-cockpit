@@ -104,13 +104,15 @@ export function AccountSwitchBanner({
   if (s.state === 'done') {
     text = s.notice ?? ''
   } else if (s.state === 'refused') {
-    text = `Troca de conta recusada: ${s.error}`
+    text = provDest ? `Troca de agente recusada: ${s.error}` : `Troca de conta recusada: ${s.error}`
   } else if (s.state === 'running') {
     text = s.manual
       ? (provDest ? `Trocando para ${provDest}…` : `Trocando para a conta ${s.to}…`)
       : `Trocando de conta e reabrindo ${key}…`
   } else if (s.state === 'failed') {
-    text = s.error || (key ? `Não foi possível trocar de conta e reabrir ${key}.` : 'Não foi possível trocar a conta deste terminal.')
+    text = s.error || (key
+      ? `Não foi possível trocar de conta e reabrir ${key}.`
+      : (provDest ? 'Não foi possível trocar o agente deste terminal.' : 'Não foi possível trocar a conta deste terminal.'))
     action = key ? <Link to={withP(`/cards/${key}`)} style={btn}>Continuar no card</Link> : <AccountSwitchActions s={s} />
   } else if (s.manual) {
     text = provDest

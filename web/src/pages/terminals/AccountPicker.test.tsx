@@ -157,4 +157,33 @@ describe('AccountPicker', () => {
       expect(JSON.parse(String(call![1]?.body))).toEqual({ terminal_id: 't2', to_agent: 'claude', to: 'bravonix' })
     })
   })
+
+  it('limpa confirmação ao mudar de terminalId', async () => {
+    stubFetch({
+      t1: {
+        session_id: 's1', agent: 'claude', current: 'bravonix', turn_open: false,
+        options: [{ name: 'agy', agent: 'agy', label: 'Antigravity', pct: 0, has_pct: false, logged_in: true, over_limit: false, same_conversation: false }],
+      },
+      t2: {
+        session_id: 's2', agent: 'agy', current: '', turn_open: false,
+        options: [{ name: 'bravonix', agent: 'claude', account: 'bravonix', label: 'Claude (bravonix)', pct: 10, has_pct: true, logged_in: true, over_limit: false, same_conversation: false }],
+      },
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <AccountPicker terminalId="t1" account="bravonix" agent="claude" />
+      </QueryClientProvider>,
+    )
+    fireEvent.change(await screen.findByLabelText('Conta do terminal'), { target: { value: 'agy:' } })
+    expect(screen.getByText(/Trocar este terminal para Antigravity\?/)).toBeInTheDocument()
+
+    rerender(
+      <QueryClientProvider client={qc}>
+        <AccountPicker terminalId="t2" account={undefined} agent="agy" />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByText(/Trocar este terminal para Antigravity\?/)).toBeNull()
+    expect(await screen.findByLabelText('Conta do terminal')).toBeInTheDocument()
+  })
 })

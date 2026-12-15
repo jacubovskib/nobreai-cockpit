@@ -271,3 +271,82 @@ func TestTrocaProviderRecusas(t *testing.T) {
 	}
 	assertStillAlive(t, m.execEnv)
 }
+
+func TestPinnedProtegeSessaoNovaAposTrocaDeProvider(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	m.reading(t, m.nobre, 95, m.now.Add(time.Hour))
+
+	dir := t.TempDir()
+	agyTm, err := m.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: dir, Agent: "agy", Origin: termOriginPlatform})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.StartSession(domain.Session{
+		ID: "agy:pin", Agent: "agy", ProviderSessionID: "agy-pin-1", ProjectID: &m.proj.ID,
+		PID: agyTm.Info().PID, Cwd: dir, StartedAt: m.now, LastEventAt: m.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := m.post(t, "/api/account-switches", map[string]any{
+		"terminal_id": agyTm.Info().ID, "to_agent": "claude", "to": "nobretech",
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var sw accounts.Switch
+	for time.Now().Before(deadline) {
+		if cur, ok := m.s.deps.Switches.Get("agy:pin"); ok && cur.State == accounts.SwitchDone {
+			sw = cur
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !sw.Pinned || sw.TerminalID == "" {
+		t.Fatalf("esperava Pinned com TerminalID: %+v", sw)
+	}
+	// Mesmo com a sessão antiga do agy encerrada, sweepSwitches mantém Pinned enquanto o novo terminal estiver vivo.
+	_ = m.st.EndSession("agy:pin", "exit", m.now)
+	m.s.sweepSwitches(m.now.Add(5 * time.Second))
+	if _, ok := m.s.deps.Switches.Get("agy:pin"); !ok {
+		t.Fatal("sweepSwitches removeu Pinned de troca de provider enquanto o novo terminal segue vivo")
+	}
+
+	// Nova sessão do Claude no terminal novo: oferta a 96% bloqueada; a 100% passa como Forced.
+	if m.s.deps.Switches.Offer(accounts.Switch{
+		SessionID: "claude:nova", CardKey: m.cardKey, From: "nobretech", To: "bravonix",
+		Pct: 96, Platform: true, TerminalID: sw.TerminalID,
+	}) {
+		t.Fatal("Offer a 96% não deveria passar pelo Pinned do terminal")
+	}
+	if !m.s.deps.Switches.Offer(accounts.Switch{
+		SessionID: "claude:nova", CardKey: m.cardKey, From: "nobretech", To: "bravonix",
+		Pct: 100, Platform: true, TerminalID: sw.TerminalID,
+	}) {
+		t.Fatal("Offer a 100% deveria liberar o Pinned do terminal")
+	}
+	if got, _ := m.s.deps.Switches.Get("claude:nova"); !got.Forced || got.State != accounts.SwitchPending {
+		t.Fatalf("esperava oferta Forced: %+v", got)
+	}
+}
+
+func TestSweepDescartaProviderDesabilitadoNaEmpresa(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	if err := m.st.TurnStart("s1", m.now); err != nil {
+		t.Fatal(err)
+	}
+	rec := m.post(t, "/api/account-switches", map[string]any{"terminal_id": m.oldTerm, "to_agent": "agy"})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	// Empresa desabilita agy enquanto a troca espera fim do turno
+	m.company.AllowedProviders = []string{"claude"}
+	if _, err := m.st.UpdateCompany(m.company); err != nil {
+		t.Fatal(err)
+	}
+	m.s.sweepSwitches(m.now.Add(5 * time.Second))
+	if _, ok := m.s.deps.Switches.Get("s1"); ok {
+		t.Fatal("sweepSwitches deveria descartar troca pendente para agente removido da empresa")
+	}
+}

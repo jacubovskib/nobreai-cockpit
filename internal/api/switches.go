@@ -250,9 +250,13 @@ func (s *server) switchAlerts() []Alert {
 		if sw.State == accounts.SwitchRefused {
 			text := fmt.Sprintf("Troca de conta de %s recusada: %s", sw.CardKey, sw.Error)
 			if sw.Manual {
-				text = fmt.Sprintf("Troca de conta recusada: %s", sw.Error)
+				if sw.IsProviderChange() {
+					text = fmt.Sprintf("Troca de agente recusada: %s", sw.Error)
+				} else {
+					text = fmt.Sprintf("Troca de conta recusada: %s", sw.Error)
+				}
 			}
-			out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: "claude", Account: sw.From, Text: text})
+			out = append(out, Alert{Kind: "account_switch", CardKey: sw.CardKey, Agent: sw.EffectiveFromAgent(), Account: sw.From, Text: text})
 			continue
 		}
 		if sw.State != accounts.SwitchPending && sw.State != accounts.SwitchHeld {
@@ -720,6 +724,8 @@ func (s *server) sweepSwitches(now time.Time) {
 		originsRead, originsOK bool
 		reg                    accounts.Registry
 		byID                   map[int64]accounts.ProjectRef
+		allProjects            []domain.Project
+		allCompanies           []domain.Company
 	)
 	origins := func() bool {
 		if !originsRead {
@@ -729,6 +735,7 @@ func (s *server) sweepSwitches(now time.Time) {
 			ps, perr := s.st.ListProjects()
 			cs, cerr := s.st.ListCompanies()
 			if err == nil && perr == nil && cerr == nil {
+				allProjects, allCompanies = ps, cs
 				byID = map[int64]accounts.ProjectRef{}
 				for _, r := range s.projectAccountRefsWith(ps, cs) {
 					byID[r.ID] = r
@@ -740,8 +747,20 @@ func (s *server) sweepSwitches(now time.Time) {
 	}
 	for _, sw := range s.deps.Switches.List() {
 		if sw.State == accounts.SwitchDone && sw.Pinned {
-			sess, err := s.st.GetSession(sw.SessionID)
-			if errors.Is(err, store.ErrNotFound) || (err == nil && sess.EndedAt != nil) {
+			alive := false
+			if sw.IsProviderChange() {
+				// Troca de provider encerra a sessão antiga e abre um terminal novo:
+				// a trava Pinned vale enquanto o terminal novo estiver vivo.
+				if sw.TerminalID != "" && s.deps.Terminals != nil {
+					if tm, ok := s.deps.Terminals.Get(sw.TerminalID); ok && tm.Info().EndedAt == nil {
+						alive = true
+					}
+				}
+			} else {
+				sess, err := s.st.GetSession(sw.SessionID)
+				alive = err == nil && sess.EndedAt == nil
+			}
+			if !alive {
 				if s.deps.Switches.DropBelowLimit(sw.SessionID) {
 					dropped = true
 				}
@@ -786,12 +805,28 @@ func (s *server) sweepSwitches(now time.Time) {
 		}
 		if origins() {
 			if sw.Manual && sw.IsProviderChange() {
-				if sw.EffectiveToAgent() == "claude" && sw.To != "" {
-					if _, ok := reg.Find(sw.To); !ok && s.deps.Switches.DropWaiting(sw.SessionID) {
-						log.Printf("troca de agente da sessão %s descartada: a conta %q saiu do cadastro", sw.SessionID, sw.To)
-						dropped = true
-						continue
+				toAgent := sw.EffectiveToAgent()
+				projID := int64(0)
+				if project != nil {
+					projID = *project
+				}
+				dropReason := ""
+				if comp := companyOfProject(projID, allProjects, allCompanies); comp != nil && !comp.AllowsProvider(toAgent) {
+					dropReason = "não está mais liberado na empresa"
+				} else if s.deps.Agents != nil {
+					if ad, ok := s.deps.Agents.Get(toAgent); !ok || ad.Binary() == "" {
+						dropReason = "não está mais instalado"
 					}
+				}
+				if dropReason == "" && toAgent == "claude" && sw.To != "" && reg.Managed() {
+					if !slices.Contains(claudeTargetsForProject(projID, reg, byID), sw.To) {
+						dropReason = fmt.Sprintf("a conta %q não está mais liberada para o projeto", sw.To)
+					}
+				}
+				if dropReason != "" && s.deps.Switches.DropWaiting(sw.SessionID) {
+					log.Printf("troca de agente da sessão %s descartada: %s %s", sw.SessionID, toAgent, dropReason)
+					dropped = true
+					continue
 				}
 			} else {
 				checkAcc := sw.From

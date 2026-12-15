@@ -20,6 +20,7 @@ import { RUN_MAX_FONT, isRun } from './panelModel'
 export interface PanelTab { t: TerminalInfo; label: string; project: Project | null; cardKey: string; sessionId?: string; ctxPct: number | null }
 export interface TerminalPanelProps {
   tabs: PanelTab[]; active: string; projects: Project[]; ctxLimit: number
+  swapped?: { from: string; to: string }[]
   escCloses: boolean // false enquanto a paleta Ctrl+K está aberta
   onActivate(id: string): void
   onClosed(id: string): void // DELETE ok
@@ -73,7 +74,7 @@ function TabCloser({ id, label, live, onClosed, onCancel, onBusy, onError }: {
   )
 }
 
-export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onActivate, onClosed, onCloseFailed, onClose, onCreateNew }: TerminalPanelProps) {
+export function TerminalPanel({ tabs, active, projects, ctxLimit, swapped = [], escCloses, onActivate, onClosed, onCloseFailed, onClose, onCreateNew }: TerminalPanelProps) {
   const withP = useWithProject()
   const narrow = useNarrow()
   const closeBtn = useRef<HTMLButtonElement>(null)
@@ -87,6 +88,15 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   const [splitOpen, setSplitOpen] = useState(false)
   const [secondaryId, setSecondaryId] = useState<string | null>(null)
   const [focusedPane, setFocusedPane] = useState<'primary' | 'secondary'>('primary')
+
+  useEffect(() => {
+    if (swapped.length === 0) return
+    setSecondaryId((cur) => {
+      if (!cur) return cur
+      const hit = swapped.find((w) => w.from === cur)
+      return hit ? hit.to : cur
+    })
+  }, [swapped])
 
   // Aba com o × pedido; n remonta a confirmação a cada clique (tentar de novo).
   const [closing, setClosing] = useState<{ id: string; n: number } | null>(null)
@@ -115,8 +125,9 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
   const cur = tabs.find((x) => x.t.id === active) ?? tabs[0]
   const t = cur.t
   // Segundo terminal no modo lado a lado (nunca repete o primário).
+  const effectiveSecondaryId = secondaryId ? (swapped.find((w) => w.from === secondaryId)?.to ?? secondaryId) : null
   const secondaryTab = splitOpen
-    ? (tabs.find((x) => x.t.id === secondaryId && x.t.id !== t.id)
+    ? (tabs.find((x) => x.t.id === effectiveSecondaryId && x.t.id !== t.id)
       ?? tabs.find((x) => x.t.id !== t.id && isLive(x.t))
       ?? tabs.find((x) => x.t.id !== t.id)
       ?? null)

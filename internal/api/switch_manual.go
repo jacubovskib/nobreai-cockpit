@@ -335,7 +335,11 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 				if in.To == "" && len(targets) > 0 {
 					in.To = targets[0]
 				}
-				if in.To == "" || !slices.Contains(targets, in.To) {
+				if in.To == "" {
+					writeError(w, http.StatusConflict, "nenhuma conta do Claude liberada para este projeto")
+					return
+				}
+				if !slices.Contains(targets, in.To) {
 					writeError(w, http.StatusConflict, fmt.Sprintf("a conta %s não está liberada para este projeto", in.To))
 					return
 				}
