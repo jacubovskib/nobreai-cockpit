@@ -13,6 +13,16 @@ const btn: React.CSSProperties = {
 
 const windowText = (w: AccountSwitch['window']) => (w === 'seven_day' ? 'semanal' : 'de 5h')
 
+function providerTarget(s: AccountSwitch): string | null {
+  const fromAg = s.from_agent || 'claude'
+  const toAg = s.to_agent || 'claude'
+  if (fromAg === toAg) return null
+  if (toAg === 'agy') return 'Antigravity'
+  if (toAg === 'kiro') return 'Kiro'
+  if (toAg === 'claude') return s.to ? `Claude (${s.to})` : 'Claude'
+  return toAg
+}
+
 // latestSwitch: a troca mais recente da sessão, do terminal ou, sem nenhum dos
 // dois, do card.
 export function latestSwitch(list: AccountSwitch[] | undefined, sessionId?: string, cardKey?: string, terminalId?: string): AccountSwitch | undefined {
@@ -87,6 +97,7 @@ export function AccountSwitchBanner({
   if (simple && !s.manual && !s.notice) return null
 
   const key = s.card_key
+  const provDest = providerTarget(s)
   const head = `Conta ${s.from} em ${Math.round(s.pct)}% do limite ${windowText(s.window)}.`
   let text: string
   let action: React.ReactNode = <AccountSwitchActions s={s} />
@@ -95,12 +106,16 @@ export function AccountSwitchBanner({
   } else if (s.state === 'refused') {
     text = `Troca de conta recusada: ${s.error}`
   } else if (s.state === 'running') {
-    text = s.manual ? `Trocando para a conta ${s.to}…` : `Trocando de conta e reabrindo ${key}…`
+    text = s.manual
+      ? (provDest ? `Trocando para ${provDest}…` : `Trocando para a conta ${s.to}…`)
+      : `Trocando de conta e reabrindo ${key}…`
   } else if (s.state === 'failed') {
     text = s.error || (key ? `Não foi possível trocar de conta e reabrir ${key}.` : 'Não foi possível trocar a conta deste terminal.')
     action = key ? <Link to={withP(`/cards/${key}`)} style={btn}>Continuar no card</Link> : <AccountSwitchActions s={s} />
   } else if (s.manual) {
-    text = `Ao fim do turno, este terminal passa para a conta ${s.to}.`
+    text = provDest
+      ? `Ao fim do turno, este terminal passa para ${provDest}.`
+      : `Ao fim do turno, este terminal passa para a conta ${s.to}.`
   } else if (!s.platform) {
     text = `${head} Reabra ${key} na plataforma para seguir na conta ${s.to}.`
   } else if (s.forced) {

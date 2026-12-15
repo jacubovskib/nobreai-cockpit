@@ -37,15 +37,35 @@ const confirmBtn: React.CSSProperties = {
   cursor: 'pointer',
 }
 
+function optionValue(o: AccountOption): string {
+  const ag = o.agent ?? 'claude'
+  if (ag === 'claude' && o.same_conversation !== false) {
+    return o.account || o.name
+  }
+  return `${ag}:${o.account ?? ''}`
+}
+
+function optionText(o: AccountOption): string {
+  const base = o.label || o.name
+  if (!o.logged_in) return `${base} (sem login)`
+  const isClaude = (o.agent ?? 'claude') === 'claude'
+  if (isClaude || o.has_pct) return `${base} · ${Math.round(o.pct)}%`
+  return base
+}
+
 // AccountPicker substitui o texto "Conta: X" por um seletor quando há outras
-// contas disponíveis na empresa do projeto para aquele terminal da plataforma.
+// contas do Claude ou outros agentes permitidos pela empresa do projeto.
 export function AccountPicker({
   terminalId,
   account,
+  agent,
+  cardKey,
   style,
 }: {
   terminalId: string
   account: string | undefined
+  agent?: string
+  cardKey?: string
   style?: React.CSSProperties
 }) {
   const q = useAccountOptions()
@@ -61,26 +81,49 @@ export function AccountPicker({
   }
 
   const stop = (e: React.SyntheticEvent) => e.stopPropagation()
+  const curAgent = info?.agent ?? agent ?? 'claude'
 
   if (picked) {
-    const parts = [
-      `Trocar este terminal para a conta ${picked.name}? A conversa e a memória do projeto passam para ela. Comandos e subagentes em segundo plano deste terminal serão encerrados.`,
-    ]
-    if (picked.over_limit) {
-      parts.push(`A conta ${picked.name} está em ${Math.round(picked.pct)}%.`)
+    const destAgent = picked.agent ?? 'claude'
+    const sameConv = picked.same_conversation ?? (curAgent === 'claude' && destAgent === 'claude')
+    const destLabel = picked.label || picked.name
+    const parts: string[] = []
+    if (sameConv) {
+      parts.push(
+        `Trocar este terminal para a conta ${picked.account || picked.name}? A conversa e a memória do projeto passam para ela. Comandos e subagentes em segundo plano deste terminal serão encerrados.`,
+      )
+      if (picked.over_limit) parts.push(`A conta ${picked.account || picked.name} está em ${Math.round(picked.pct)}%.`)
+    } else {
+      if (cardKey) {
+        parts.push(
+          `Trocar este terminal para ${destLabel}? O card ${cardKey} será reaberto numa conversa nova levando o pacote de retomada e as últimas trocas desta conversa. Comandos e subagentes em segundo plano deste terminal serão encerrados.`,
+        )
+      } else {
+        parts.push(
+          `Trocar este terminal para ${destLabel}? Uma conversa nova será aberta no mesmo diretório levando as últimas trocas desta conversa. Comandos e subagentes em segundo plano deste terminal serão encerrados.`,
+        )
+      }
+      if (picked.over_limit) parts.push(`${destLabel} está em ${Math.round(picked.pct)}%.`)
     }
     if (info?.turn_open) {
       parts.push('A troca acontece ao fim do turno.')
     }
+
+    const submit = () => {
+      const body: { terminal_id: string; to?: string; to_agent?: string } = { terminal_id: terminalId }
+      if (sameConv) {
+        body.to = picked.account || picked.name
+      } else {
+        body.to_agent = destAgent
+        if (picked.account) body.to = picked.account
+      }
+      req.mutate(body, { onSuccess: () => setPicked(null) })
+    }
+
     return (
       <span style={confirmBox} onClick={stop} onMouseDown={stop} onDoubleClick={stop}>
         <span>{parts.join(' ')}</span>
-        <button
-          type="button"
-          style={confirmBtn}
-          disabled={req.isPending}
-          onClick={() => req.mutate({ terminal_id: terminalId, to: picked.name }, { onSuccess: () => setPicked(null) })}
-        >
+        <button type="button" style={confirmBtn} disabled={req.isPending} onClick={submit}>
           Trocar
         </button>
         <button
@@ -101,6 +144,17 @@ export function AccountPicker({
   }
 
   const label = account || info?.current || ''
+  const placeholder = label ? `Conta: ${label}` : 'Trocar agente…'
+  const claudeOpts = opts.filter((o) => (o.agent ?? 'claude') === 'claude')
+  const otherOpts = opts.filter((o) => o.agent && o.agent !== 'claude')
+  const grouped = claudeOpts.length > 0 && otherOpts.length > 0
+
+  const renderOpt = (o: AccountOption) => (
+    <option key={optionValue(o)} value={optionValue(o)} disabled={!o.logged_in}>
+      {optionText(o)}
+    </option>
+  )
+
   return (
     <select
       aria-label="Conta do terminal"
@@ -110,17 +164,20 @@ export function AccountPicker({
       onMouseDown={stop}
       onDoubleClick={stop}
       onChange={(e) => {
-        const found = opts.find((o) => o.name === e.target.value) ?? null
+        const found = opts.find((o) => optionValue(o) === e.target.value) ?? null
         req.reset()
         setPicked(found)
       }}
     >
-      <option value="">Conta: {label}</option>
-      {opts.map((o) => (
-        <option key={o.name} value={o.name} disabled={!o.logged_in}>
-          {o.logged_in ? `${o.name} · ${Math.round(o.pct)}%` : `${o.name} (sem login)`}
-        </option>
-      ))}
+      <option value="">{placeholder}</option>
+      {grouped ? (
+        <>
+          <optgroup label="Contas do Claude">{claudeOpts.map(renderOpt)}</optgroup>
+          <optgroup label="Outros agentes">{otherOpts.map(renderOpt)}</optgroup>
+        </>
+      ) : (
+        opts.map(renderOpt)
+      )}
     </select>
   )
 }

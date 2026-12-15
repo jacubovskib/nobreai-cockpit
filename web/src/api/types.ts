@@ -645,6 +645,8 @@ export interface AccountSwitch {
   card_key: string
   from: string
   to: string
+  from_agent?: string
+  to_agent?: string
   window: 'five_hour' | 'seven_day'
   // window_resets_at: resets_at da janela que disparou a oferta (ausente se a leitura não trazia).
   window_resets_at?: string
@@ -666,13 +668,19 @@ export interface AccountSwitch {
 
 export interface AccountOption {
   name: string
+  agent?: string
+  account?: string
+  label?: string
   pct: number
+  has_pct?: boolean
   logged_in: boolean
   over_limit: boolean
+  same_conversation?: boolean
 }
 
 export interface TerminalAccounts {
   session_id: string
+  agent?: string
   current: string
   turn_open: boolean
   options: AccountOption[]

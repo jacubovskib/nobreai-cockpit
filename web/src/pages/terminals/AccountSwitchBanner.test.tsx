@@ -178,4 +178,15 @@ describe('AccountSwitchBanner', () => {
     await new Promise((res) => setTimeout(res, 20))
     expect(r.container.querySelector('[role=status]')).toBeNull()
   })
+
+  it('troca manual de agente mostra o nome do agente destino', async () => {
+    api([sw({ manual: true, from_agent: 'claude', to_agent: 'agy', to: '', terminal_id: 't1', old_terminal_id: '' })])
+    const r = renderBanner({ terminalId: 't1', simple: true })
+    expect(await screen.findByText('Ao fim do turno, este terminal passa para Antigravity.')).toBeInTheDocument()
+    r.unmount()
+
+    api([sw({ manual: true, state: 'running', from_agent: 'agy', to_agent: 'claude', to: 'nobretech', terminal_id: 't2', old_terminal_id: 't2' })])
+    renderBanner({ terminalId: 't2', simple: true })
+    expect(await screen.findByText('Trocando para Claude (nobretech)…')).toBeInTheDocument()
+  })
 })

@@ -17,11 +17,11 @@ function stubFetch(options: Record<string, object>, postResp?: () => Response) {
   return fn
 }
 
-function renderPicker(terminalId: string, account: string | undefined) {
+function renderPicker(terminalId: string, account: string | undefined, extra?: { agent?: string; cardKey?: string }) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={qc}>
-      <AccountPicker terminalId={terminalId} account={account} />
+      <AccountPicker terminalId={terminalId} account={account} {...extra} />
     </QueryClientProvider>,
   )
 }
@@ -103,5 +103,58 @@ describe('AccountPicker', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Trocar' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('a conversa deste terminal ainda não existe no disco')
+  })
+
+  it('troca para outro agente (Claude -> Antigravity) mostra aviso de nova conversa e envia to_agent', async () => {
+    const fn = stubFetch({
+      t1: {
+        session_id: 's1',
+        agent: 'claude',
+        current: 'bravonix',
+        turn_open: false,
+        options: [
+          { name: 'nobretech', agent: 'claude', account: 'nobretech', label: 'nobretech', pct: 20, has_pct: true, logged_in: true, over_limit: false, same_conversation: true },
+          { name: 'agy', agent: 'agy', label: 'Antigravity', pct: 35, has_pct: true, logged_in: true, over_limit: false, same_conversation: false },
+        ],
+      },
+    })
+    renderPicker('t1', 'bravonix', { agent: 'claude', cardKey: 'NAC-193' })
+    const select = await screen.findByLabelText('Conta do terminal')
+    expect(screen.getByRole('option', { name: 'Antigravity · 35%' })).toBeInTheDocument()
+
+    fireEvent.change(select, { target: { value: 'agy:' } })
+    expect(screen.getByText(/Trocar este terminal para Antigravity\? O card NAC-193 será reaberto numa conversa nova/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Trocar' }))
+    await waitFor(() => {
+      const call = fn.mock.calls.find(([u, i]) => u === '/api/account-switches' && i?.method === 'POST')
+      expect(call).toBeDefined()
+      expect(JSON.parse(String(call![1]?.body))).toEqual({ terminal_id: 't1', to_agent: 'agy' })
+    })
+  })
+
+  it('terminal Antigravity sem conta exibe seletor para trocar para Claude', async () => {
+    const fn = stubFetch({
+      t2: {
+        session_id: 'agy:1',
+        agent: 'agy',
+        current: '',
+        turn_open: false,
+        options: [
+          { name: 'bravonix', agent: 'claude', account: 'bravonix', label: 'Claude (bravonix)', pct: 10, has_pct: true, logged_in: true, over_limit: false, same_conversation: false },
+        ],
+      },
+    })
+    renderPicker('t2', undefined, { agent: 'agy' })
+    const select = await screen.findByLabelText('Conta do terminal')
+    expect(screen.getByRole('option', { name: 'Trocar agente…' })).toBeInTheDocument()
+
+    fireEvent.change(select, { target: { value: 'claude:bravonix' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Trocar' }))
+    await waitFor(() => {
+      const call = fn.mock.calls.find(([u, i]) => u === '/api/account-switches' && i?.method === 'POST')
+      expect(call).toBeDefined()
+      expect(JSON.parse(String(call![1]?.body))).toEqual({ terminal_id: 't2', to_agent: 'claude', to: 'bravonix' })
+    })
   })
 })

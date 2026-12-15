@@ -324,7 +324,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
           {cur.cardKey
             ? <Link to={withP(`/cards/${cur.cardKey}`)} className="mono">{cur.cardKey}</Link>
             : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
-          <AccountPicker terminalId={t.id} account={t.account} />
+          <AccountPicker terminalId={t.id} account={t.account} agent={t.agent} cardKey={cur.cardKey} />
           <span role="status" style={{ color: stateColor }}>{stateText}</span>
           {!ended && cur.ctxPct !== null && <CtxChip pct={cur.ctxPct} limit={ctxLimit} />}
 
@@ -510,7 +510,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, escCloses, onA
                       </select>
                       <span style={{ color: secEnded ? 'var(--text-2)' : 'var(--ok)' }}>{secStateText}</span>
                       {secondaryTab.cardKey && <Link to={withP(`/cards/${secondaryTab.cardKey}`)} className="mono">{secondaryTab.cardKey}</Link>}
-                      <AccountPicker terminalId={secondaryTab.t.id} account={secondaryTab.t.account} />
+                      <AccountPicker terminalId={secondaryTab.t.id} account={secondaryTab.t.account} agent={secondaryTab.t.agent} cardKey={secondaryTab.cardKey} />
                     </>
                   ) : (
                     <span style={{ color: 'var(--text-2)' }}>Segundo terminal</span>
