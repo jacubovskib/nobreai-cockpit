@@ -148,6 +148,22 @@ func (c *Client) PushCard(ctx context.Context, localID int64, s syncproto.Snapsh
 	return out.Key, err
 }
 
+// PullCards busca os cards do servidor do time atribuídos ao membro ou já
+// sincronizados por este dispositivo nos projetos informados.
+func (c *Client) PullCards(ctx context.Context, projectIDs []int64) ([]syncproto.RemoteCard, error) {
+	path := "/api/sync/v1/cards"
+	if len(projectIDs) > 0 {
+		parts := make([]string, len(projectIDs))
+		for i, id := range projectIDs {
+			parts[i] = strconv.FormatInt(id, 10)
+		}
+		path += "?projects=" + strings.Join(parts, ",")
+	}
+	var out []syncproto.RemoteCard
+	_, err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
 // Heartbeat é o sinal de vida do dispositivo.
 func (c *Client) Heartbeat(ctx context.Context) error {
 	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/heartbeat", nil, nil)

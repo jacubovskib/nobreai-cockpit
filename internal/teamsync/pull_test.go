@@ -1,0 +1,178 @@
+package teamsync
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/store"
+	teamstore "github.com/nobretech/nobreai-cockpit/internal/team/store"
+)
+
+func TestSyncBidirecional_CicloCompletoProdutoEngenharia(t *testing.T) {
+	te := newTeamEnv(t)
+	pm, err := te.st.CreateMember("pm@x.com", "Ana PM", "admin", "h", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	localSt, err := store.Open(filepath.Join(t.TempDir(), "cockpit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { localSt.Close() })
+	lp, err := localSt.CreateProject("Loja", "/tmp/loja")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := localSt.LinkTeamProject(store.TeamLink{
+		ProjectID: lp.ID, TeamProjectID: te.proj.ID, TeamProjectName: te.proj.Name,
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgPath := filepath.Join(t.TempDir(), "team.json")
+	var clock = time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	var changes []string
+	sy := &Syncer{
+		St: localSt, ConfigPath: cfgPath,
+		Now:      func() time.Time { return clock },
+		OnChange: func(kinds ...string) { changes = append(changes, kinds...) },
+	}
+	// Pareia dispositivo para te.member.
+	cl := &Client{URL: te.srv.URL}
+	ds, err := cl.StartDevice(context.Background(), "dev-box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := te.st.ApproveDeviceCode(ds.UserCode, te.member.ID, clock); err != nil {
+		t.Fatal(err)
+	}
+	dt, pending, err := cl.PollDevice(context.Background(), ds.DeviceCode)
+	if err != nil || pending || dt == nil {
+		t.Fatalf("PollDevice = (%v, %v, %v)", dt, pending, err)
+	}
+	if err := SaveConfig(cfgPath, Config{URL: te.srv.URL, Token: dt.Token, DeviceID: dt.DeviceID, Member: dt.Member}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Produto cria um card atribuído ao dev, com critérios e pergunta para o dev.
+	cProd, err := te.st.CreateCard(teamstore.NewCard{
+		ProjectID:  &te.proj.ID,
+		Title:      "Checkout com Pix",
+		Goal:       "Aceitar pagamento instantâneo",
+		AssigneeID: &te.member.ID,
+		Criteria:   []string{"Gerar QR Code", "Confirmar webhook"},
+	}, pm.ID, "web", clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qFromPM, err := te.st.AddQuestion(cProd.ID, pm.ID, "Precisa de sandbox do PSP?", "web", "product", "dev", clock.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) Tick do syncer baixa o card para o board local sem causar push de volta.
+	clock = clock.Add(2 * time.Minute)
+	sy.tick(context.Background())
+
+	cards, err := localSt.ListCards(store.CardFilter{ProjectID: lp.ID})
+	if err != nil || len(cards) != 1 {
+		t.Fatalf("esperava 1 card baixado no local, veio %d err=%v", len(cards), err)
+	}
+	lc := cards[0]
+	if lc.Title != "Checkout com Pix" || lc.Goal != "Aceitar pagamento instantâneo" || lc.Assignee != "Beto" {
+		t.Fatalf("card baixado inesperado: %+v", lc)
+	}
+	if lc.DoneWhen != "- [ ] Gerar QR Code\n- [ ] Confirmar webhook" {
+		t.Fatalf("critérios não formatados em done_when: %q", lc.DoneWhen)
+	}
+	ct, err := localSt.CardContent(lc.ID)
+	if err != nil || len(ct.Questions) != 1 || ct.Questions[0].ServerQuestionID != qFromPM.ID {
+		t.Fatalf("pergunta do produto não desceu: %+v err=%v", ct.Questions, err)
+	}
+	if hits := te.hit("PUT /api/sync/v1/cards/1"); hits != 0 {
+		t.Fatalf("descida não deveria disparar PUT de volta (hits=%d)", hits)
+	}
+
+	// 3) Dev trabalha localmente: move para revisao, anota onde parei, responde à pergunta do PM e pergunta ao Produto.
+	clock = clock.Add(5 * time.Minute)
+	if err := localSt.MoveCard(lc.Key, domain.Revisao); err != nil {
+		t.Fatal(err)
+	}
+	if err := localSt.SetWhereStopped(lc.ID, "QR Code e webhook prontos", clock); err != nil {
+		t.Fatal(err)
+	}
+	if err := localSt.AnswerQuestion(ct.Questions[0].ID, "Sim, usamos o sandbox da Efí.", clock); err != nil {
+		t.Fatal(err)
+	}
+	qToPM, err := localSt.AddQuestion(domain.Question{
+		CardID: lc.ID, Text: "Timeout do QR Code é 15 min?", AddressedTo: "product", AskedAt: clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 4) Tick sobe o snapshot: adota o card no servidor sem 409 e sincroniza resposta + pergunta nova!
+	clock = clock.Add(time.Minute)
+	sy.tick(context.Background())
+
+	srvCard, err := te.st.Card(cProd.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srvCard.Column != domain.Revisao || srvCard.Dev.WhereStopped != "QR Code e webhook prontos" || !srvCard.Synced {
+		t.Fatalf("servidor não recebeu adoção/trabalho do dev: %+v", srvCard)
+	}
+	srvQs, err := te.st.Questions(srvCard.ID)
+	if err != nil || len(srvQs) != 2 {
+		t.Fatalf("esperava 2 perguntas no servidor (sem duplicar), vieram %d: %+v", len(srvQs), srvQs)
+	}
+	if srvQs[0].ID != qFromPM.ID || srvQs[0].Answer != "Sim, usamos o sandbox da Efí." {
+		t.Fatalf("resposta do dev à pergunta do PM não subiu: %+v", srvQs[0])
+	}
+	if srvQs[1].Text != qToPM.Text || srvQs[1].AddressedTo != "product" {
+		t.Fatalf("pergunta do dev ao produto não subiu: %+v", srvQs[1])
+	}
+
+	// 5) Produto edita título, aprova (revisao -> concluido) e responde à pergunta do dev.
+	clock = clock.Add(5 * time.Minute)
+	newTitle := "Checkout com Pix v1"
+	if _, _, err := te.st.PatchCard(cProd.Key, teamstore.CardPatch{Title: &newTitle}, pm.ID, "web", clock); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := te.st.Approve(cProd.Key, pm.ID, "web", clock); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := te.st.AnswerQuestion(srvQs[1].ID, pm.ID, "Sim, 15 minutos exatos.", "web", clock); err != nil {
+		t.Fatal(err)
+	}
+
+	// 6) Tick baixa as atualizações do Produto para o Cockpit local sem gerar reenvio.
+	putsBefore := te.hit("PUT /api/sync/v1/cards/1")
+	clock = clock.Add(time.Minute)
+	sy.tick(context.Background())
+
+	lcAfter, err := localSt.GetCardByID(lc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lcAfter.Title != "Checkout com Pix v1" || lcAfter.Column != domain.Concluido {
+		t.Fatalf("atualizações do produto não voltaram ao local: %+v", lcAfter)
+	}
+	ctAfter, err := localSt.CardContent(lc.ID)
+	if err != nil || len(ctAfter.Questions) != 2 {
+		t.Fatalf("perguntas locais inesperadas: %+v err=%v", ctAfter.Questions, err)
+	}
+	if ctAfter.Questions[1].Answer != "Sim, 15 minutos exatos." {
+		t.Fatalf("resposta do produto não voltou ao local: %+v", ctAfter.Questions[1])
+	}
+	// Outro tick não deve reenviar nada (zero ping-pong).
+	clock = clock.Add(time.Minute)
+	sy.tick(context.Background())
+	if putsAfter := te.hit("PUT /api/sync/v1/cards/1"); putsAfter != putsBefore {
+		t.Fatalf("ping-pong detectado: PUTs foi de %d para %d", putsBefore, putsAfter)
+	}
+}

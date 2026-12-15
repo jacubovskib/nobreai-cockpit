@@ -163,7 +163,7 @@ func BuildSnapshot(st *store.Store, cardID int64, link store.TeamLink, shareCost
 		if strings.TrimSpace(q.Text) == "" {
 			continue // o servidor recusa pergunta vazia
 		}
-		sq := syncproto.Question{LocalID: q.ID,
+		sq := syncproto.Question{LocalID: q.ID, ServerID: q.ServerQuestionID,
 			Text: clip(q.Text, syncproto.MaxQuestion), Answer: clip(q.Answer, syncproto.MaxQuestion),
 			AnsweredAt: q.AnsweredAt}
 		if q.AddressedTo == "product" {
