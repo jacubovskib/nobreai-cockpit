@@ -104,3 +104,23 @@ func TestSwitchEndedCallsSessionEnded(t *testing.T) {
 		t.Fatalf("ended = %v", sw.ended)
 	}
 }
+
+func TestSwitchOutroAgenteConsultaOLivro(t *testing.T) {
+	sw := &fakeSwitcher{hold: "registre onde parou", handled: true}
+	d := &fakeDriver{}
+	e := newEnv(t, d)
+	e.c.Deps().AccountSwitch = sw
+	e.cardSession(t, d)
+	e.c.Deps().Now = func() time.Time { return t0.Add(time.Minute) }
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "/w/api/x.go"}})
+	e.c.Deps().Now = func() time.Time { return t0.Add(2 * time.Minute) }
+	e.handle(t, d, Event{Kind: TurnEnd})
+	r := lastReply(t, d)
+	if r.HoldTurn == nil || r.HoldTurn.Reason != "registre onde parou" {
+		t.Fatalf("HoldTurn = %+v", r.HoldTurn)
+	}
+	e.handle(t, d, Event{Kind: Ended})
+	if len(sw.ended) != 1 {
+		t.Fatalf("ended = %v", sw.ended)
+	}
+}

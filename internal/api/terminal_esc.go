@@ -42,7 +42,7 @@ func (s *server) interruptTurn(termID string) {
 		log.Printf("esc no terminal %s: %v", termID, err)
 		return
 	}
-	if sess == nil || sess.Agent != "claude" {
+	if sess == nil || sess.Agent == "" {
 		return
 	}
 	open, err := s.st.TurnOpen(sess.ID)

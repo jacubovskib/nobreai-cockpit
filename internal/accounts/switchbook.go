@@ -36,6 +36,8 @@ type Switch struct {
 	CardKey   string `json:"card_key"`
 	From      string `json:"from"`
 	To        string `json:"to"`
+	FromAgent string `json:"from_agent,omitempty"`
+	ToAgent   string `json:"to_agent,omitempty"`
 	Window    string `json:"window"` // "five_hour" | "seven_day"
 	// WindowResetsAt é o resets_at da janela que disparou a oferta (nil = a
 	// leitura não trazia): a recusada ou cancelada não atravessa essa janela.
@@ -413,6 +415,27 @@ func (b *SwitchBook) Finish(sessionID, newTerminalID, errMsg string) {
 	}
 }
 
+// EffectiveFromAgent devolve o agente de origem (vazio = "claude").
+func (s Switch) EffectiveFromAgent() string {
+	if s.FromAgent != "" {
+		return s.FromAgent
+	}
+	return "claude"
+}
+
+// EffectiveToAgent devolve o agente de destino (vazio = "claude").
+func (s Switch) EffectiveToAgent() string {
+	if s.ToAgent != "" {
+		return s.ToAgent
+	}
+	return "claude"
+}
+
+// IsProviderChange diz se a troca muda o agente/provider do terminal.
+func (s Switch) IsProviderChange() bool {
+	return s.EffectiveFromAgent() != s.EffectiveToAgent()
+}
+
 // TurnEnd decide o que fazer no fim de um turno da sessão.
 func (b *SwitchBook) TurnEnd(sessionID string, stopActive, needsWhereStopped bool) (hold string, handled bool) {
 	b.mu.Lock()
@@ -422,6 +445,10 @@ func (b *SwitchBook) TurnEnd(sessionID string, stopActive, needsWhereStopped boo
 		return "", false
 	}
 	if cur.Manual {
+		if cur.IsProviderChange() && cur.State == SwitchPending && !stopActive && needsWhereStopped && cur.CardKey != "" {
+			cur.State = SwitchHeld
+			return HoldProviderText(*cur), true
+		}
 		b.startLocked(sessionID)
 		return "", true
 	}
@@ -441,4 +468,23 @@ func HoldText(sw Switch) string {
 	}
 	return fmt.Sprintf(`NobreAI Cockpit: a conta do Claude "%s" chegou a %d%% do limite %s. Ao fim deste turno o card %s reabre na conta "%s". Registre agora onde parou com nobre note "<onde parei>" e encerre o turno sem começar outra tarefa.`,
 		sw.From, int(math.Round(sw.Pct)), win, sw.CardKey, sw.To)
+}
+
+// HoldProviderText é a instrução dada à sessão antes de trocar para outro agente.
+func HoldProviderText(sw Switch) string {
+	target := sw.EffectiveToAgent()
+	switch target {
+	case "claude":
+		if sw.To != "" {
+			target = fmt.Sprintf(`Claude (%s)`, sw.To)
+		} else {
+			target = "Claude"
+		}
+	case "agy":
+		target = "Antigravity"
+	case "kiro":
+		target = "Kiro"
+	}
+	return fmt.Sprintf(`NobreAI Cockpit: a troca deste terminal para %s foi pedida. Ao fim deste turno o card %s reabre no novo agente. Registre agora onde parou com nobre note "<onde parei>" e encerre o turno sem começar outra tarefa.`,
+		target, sw.CardKey)
 }

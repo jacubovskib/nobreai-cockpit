@@ -694,3 +694,35 @@ func TestSetStarted(t *testing.T) {
 		t.Fatalf("SetStarted em running = %+v", sw)
 	}
 }
+
+func TestTurnEndManualProviderComCardSeguraUmaVez(t *testing.T) {
+	b := NewSwitchBook()
+	ran := make(chan Switch, 1)
+	b.SetExecutor(func(sw Switch) { ran <- sw })
+	if _, err := b.Request(Switch{
+		SessionID: "s1", CardKey: "NAC-193", FromAgent: "claude", ToAgent: "agy", From: "bravonix",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Com edições pendentes e card: segura uma vez pedindo nobre note
+	hold, handled := b.TurnEnd("s1", false, true)
+	if !handled || !strings.Contains(hold, "Antigravity") || !strings.Contains(hold, "nobre note") {
+		t.Fatalf("primeiro TurnEnd = (%q, %v)", hold, handled)
+	}
+	if sw, _ := b.Get("s1"); sw.State != SwitchHeld {
+		t.Fatalf("estado = %s, quero held", sw.State)
+	}
+	// No fim do turno seguinte, inicia a troca
+	hold, handled = b.TurnEnd("s1", true, true)
+	if hold != "" || !handled {
+		t.Fatalf("segundo TurnEnd = (%q, %v)", hold, handled)
+	}
+	select {
+	case sw := <-ran:
+		if !sw.IsProviderChange() || sw.ToAgent != "agy" {
+			t.Fatalf("executor recebeu %+v", sw)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("executor não rodou")
+	}
+}
