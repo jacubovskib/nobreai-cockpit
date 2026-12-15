@@ -20,6 +20,13 @@ Como escrever:
 
 ### Novidades
 
+- **Trocar o agente de um terminal (Claude ↔ Antigravity ↔ Kiro) mantendo o contexto.**
+  O seletor no cabeçalho do terminal da plataforma agora lista também os outros
+  agentes instalados e permitidos pela empresa do projeto (além das contas do
+  Claude), inclusive em empresas com uma única conta do Claude ou projetos com
+  ligação própria. Ao mudar de agente, o Cockpit espera o fim do turno (ou Esc),
+  atualiza o card e reabre no mesmo diretório e na mesma vaga da grade levando o
+  pacote de retomada e as últimas trocas do transcript anterior. (NAC-193)
 - **Trocar a conta de um terminal levando a conversa.** Em projetos cuja
   empresa tem mais de uma conta do Claude, o cabeçalho do terminal (grade,
   painel e modo foco) agora traz um seletor para mudar de conta à mão, com ou

@@ -1,0 +1,352 @@
+package api
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
+	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/pty"
+)
+
+type noBinKiro struct{ *kiro.Adapter }
+
+func (noBinKiro) Binary() string { return "" }
+
+type multiProviderEnv struct {
+	*execEnv
+	agyEnvOut  string
+	agyArgsOut string
+}
+
+func newMultiProviderEnv(t *testing.T) *multiProviderEnv {
+	t.Helper()
+	e := newExecEnv(t, true)
+	e.company.AllowedProviders = []string{"claude", "agy"}
+	if _, err := e.st.UpdateCompany(e.company); err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	agyEnvOut := filepath.Join(tmp, "agy-env.out")
+	agyArgsOut := filepath.Join(tmp, "agy-args.out")
+	agyBin := filepath.Join(tmp, "agy")
+	if fakeExes {
+		agyBin = installFake(t, agyBin, fakeSpec{Mode: "envout", Out: agyEnvOut, ArgsOut: agyArgsOut})
+	} else {
+		script := "#!/bin/sh\n" +
+			"echo \"$CLAUDE_CONFIG_DIR|$NOBRE_RESUME\" > " + agyEnvOut + "\n" +
+			"printf '%s\\n' \"$@\" > " + agyArgsOut + "\n" +
+			"sleep 30\n"
+		if err := os.WriteFile(agyBin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	claudeAd, _ := e.s.deps.Agents.Get("claude")
+	agyAd := agy.New(e.st, adapter.Deps{Now: func() time.Time { return e.now }})
+	agyAd.SetPaths(agy.Paths{AgyBin: agyBin})
+	kiroAd := noBinKiro{Adapter: kiro.New(e.st, adapter.Deps{Now: func() time.Time { return e.now }})}
+	e.s.deps.Agents = agents.New(claudeAd.(*claude.Adapter), kiroAd, agyAd)
+	e.s.deps.Switches.SetExecutor(e.s.executeSwitch)
+
+	return &multiProviderEnv{execEnv: e, agyEnvOut: agyEnvOut, agyArgsOut: agyArgsOut}
+}
+
+func readFileWait(t *testing.T, path string) string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+			return string(b)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("arquivo %s não foi escrito a tempo", path)
+	return ""
+}
+
+func TestAccountOptionsMultiProvider(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	// Empresa com apenas 1 conta Claude e agy liberado (cenário real do usuário).
+	m.company.ClaudeAccounts = []string{"bravonix"}
+	if _, err := m.st.UpdateCompany(m.company); err != nil {
+		t.Fatal(err)
+	}
+	resets := m.now.Add(time.Hour)
+	if _, err := m.st.RecordPlanLimits(domain.PlanReading{
+		Agent: "agy", Group: "gemini", At: m.now,
+		FiveHour: &domain.PlanWindow{UsedPct: 35, ResetsAt: &resets},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := m.getOptions(t)
+	ta, ok := opts[m.oldTerm]
+	if !ok {
+		t.Fatalf("terminal Claude deveria listar Antigravity mesmo com 1 conta Claude: %+v", opts)
+	}
+	if ta.Agent != "claude" || len(ta.Options) != 1 {
+		t.Fatalf("ta = %+v", ta)
+	}
+	o := ta.Options[0]
+	if o.Agent != "agy" || o.Label != "Antigravity" || o.SameConversation || !o.HasPct || o.Pct != 35 {
+		t.Fatalf("opção agy inesperada: %+v", o)
+	}
+
+	// Projeto com ligação própria (pessoal) ainda permite trocar para Antigravity.
+	if _, err := m.st.DB.Exec(`UPDATE sessions SET project_id=? WHERE id='s1'`, m.projOwn.ID); err != nil {
+		t.Fatal(err)
+	}
+	opts = m.getOptions(t)
+	if ta, ok := opts[m.oldTerm]; !ok || len(ta.Options) != 1 || ta.Options[0].Agent != "agy" {
+		t.Fatalf("projeto com ligação própria deveria ainda listar agy: %+v", opts)
+	}
+
+	// Terminal Antigravity lista a conta Claude do projeto (ligação própria -> pessoal).
+	if err := os.MkdirAll(m.projOwnDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agyTm, err := m.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: m.projOwnDir, Agent: "agy", Origin: termOriginPlatform})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.StartSession(domain.Session{
+		ID: "agy:1", Agent: "agy", ProviderSessionID: "agy-conv-1", ProjectID: &m.projOwn.ID,
+		PID: agyTm.Info().PID, Cwd: m.projOwnDir, StartedAt: m.now, LastEventAt: m.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	opts = m.getOptions(t)
+	taAgy, ok := opts[agyTm.Info().ID]
+	if !ok || taAgy.Agent != "agy" || len(taAgy.Options) != 1 {
+		t.Fatalf("terminal agy = %+v", taAgy)
+	}
+	if taAgy.Options[0].Agent != "claude" || taAgy.Options[0].Account != "pessoal" || taAgy.Options[0].SameConversation {
+		t.Fatalf("opção Claude em projOwn = %+v", taAgy.Options[0])
+	}
+}
+
+func TestTrocaClaudeParaAntigravityComCard(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	origPath := m.conversation(t)
+	extra := `{"type":"assistant","uuid":"a1","message":{"role":"assistant","content":[{"type":"text","text":"Implementei a autenticação básica."}]}}` + "\n"
+	f, err := os.OpenFile(origPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(extra)
+	f.Close()
+
+	oldTm, _ := m.mgr.Get(m.oldTerm)
+	oldDir := oldTm.Info().Dir
+
+	rec := m.post(t, "/api/account-switches", map[string]any{
+		"terminal_id": m.oldTerm,
+		"to_agent":    "agy",
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+
+	sw := m.waitSwitchState(t, accounts.SwitchDone)
+	if sw.ToAgent != "agy" || sw.FromAgent != "claude" || sw.NewTerminalID == "" {
+		t.Fatalf("sw = %+v", sw)
+	}
+
+	newTm, ok := m.mgr.Get(sw.NewTerminalID)
+	if !ok || newTm.Info().EndedAt != nil {
+		t.Fatalf("terminal agy não está vivo: %v", sw.NewTerminalID)
+	}
+	if newTm.Info().Agent != "agy" || newTm.Info().Dir != oldDir || newTm.Info().CardKey != m.cardKey {
+		t.Fatalf("novo terminal = %+v", newTm.Info())
+	}
+
+	envGot := strings.TrimSpace(readFileWait(t, m.agyEnvOut))
+	if !strings.HasSuffix(envGot, "|"+m.cardKey) {
+		t.Fatalf("NOBRE_RESUME ausente: %q", envGot)
+	}
+	argsGot := readFileWait(t, m.agyArgsOut)
+	if !strings.Contains(argsGot, "-i\n") || !strings.Contains(argsGot, "Continue o card "+m.cardKey) ||
+		!strings.Contains(argsGot, "Implementei a autenticação básica.") {
+		t.Fatalf("prompt agy = %q", argsGot)
+	}
+
+	// Card tem nota de troca de agente e sessão antiga foi desligada
+	sess, _ := m.st.GetSession("s1")
+	if sess.CardID != nil {
+		t.Fatalf("sessão antiga ainda presa ao card: %+v", sess)
+	}
+	evs, _ := m.st.SessionEvents([]string{"s1"}, 20)
+	foundNote := false
+	for _, ev := range evs {
+		if strings.Contains(string(ev.Data), "Agente trocado de Claude (bravonix) para Antigravity.") {
+			foundNote = true
+			break
+		}
+	}
+	if !foundNote {
+		t.Fatalf("nota de troca de agente não encontrada: %+v", evs)
+	}
+}
+
+func TestTrocaAntigravityParaClaudeComConta(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	dir := t.TempDir()
+	trPath := filepath.Join(t.TempDir(), "transcript_full.jsonl")
+	tr := `{"step_index":0,"type":"USER_INPUT","content":"<USER_REQUEST>\nAjuste o layout\n</USER_REQUEST>"}` + "\n" +
+		`{"step_index":1,"type":"PLANNER_RESPONSE","content":"Layout ajustado no GridTile."}` + "\n"
+	if err := os.WriteFile(trPath, []byte(tr), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	agyTm, err := m.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: dir, Agent: "agy", Origin: termOriginPlatform})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.StartSession(domain.Session{
+		ID: "agy:live", Agent: "agy", ProviderSessionID: "agy-live-1", ProjectID: &m.proj.ID,
+		PID: agyTm.Info().PID, Cwd: dir, TranscriptPath: trPath, StartedAt: m.now, LastEventAt: m.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := m.post(t, "/api/account-switches", map[string]any{
+		"terminal_id": agyTm.Info().ID,
+		"to_agent":    "claude",
+		"to":          "nobretech",
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	var sw accounts.Switch
+	for time.Now().Before(deadline) {
+		if cur, ok := m.s.deps.Switches.Get("agy:live"); ok && cur.State == accounts.SwitchDone {
+			sw = cur
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if sw.State != accounts.SwitchDone {
+		t.Fatalf("troca agy->claude não concluiu: %+v", sw)
+	}
+	newTm, ok := m.mgr.Get(sw.NewTerminalID)
+	if !ok || newTm.Info().Agent != "claude" || newTm.Info().Account != "nobretech" || newTm.Info().Dir != dir {
+		t.Fatalf("novo terminal Claude = %+v", newTm.Info())
+	}
+	argsGot := readFileWait(t, m.argsOut)
+	if !strings.Contains(argsGot, "Antigravity para Claude (nobretech)") || !strings.Contains(argsGot, "Layout ajustado no GridTile.") {
+		t.Fatalf("prompt Claude = %q", argsGot)
+	}
+}
+
+func TestTrocaProviderRecusas(t *testing.T) {
+	m := newMultiProviderEnv(t)
+
+	// Kiro não permitido pela empresa
+	rec := m.post(t, "/api/account-switches", map[string]any{"terminal_id": m.oldTerm, "to_agent": "kiro"})
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "não está liberado") {
+		t.Fatalf("kiro não liberado: %d %s", rec.Code, rec.Body)
+	}
+
+	// Liberar kiro na empresa mas sem binário instalado
+	m.company.AllowedProviders = []string{"claude", "agy", "kiro"}
+	if _, err := m.st.UpdateCompany(m.company); err != nil {
+		t.Fatal(err)
+	}
+	rec = m.post(t, "/api/account-switches", map[string]any{"terminal_id": m.oldTerm, "to_agent": "kiro"})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("kiro sem binário: %d %s", rec.Code, rec.Body)
+	}
+	assertStillAlive(t, m.execEnv)
+}
+
+func TestPinnedProtegeSessaoNovaAposTrocaDeProvider(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	m.reading(t, m.nobre, 95, m.now.Add(time.Hour))
+
+	dir := t.TempDir()
+	agyTm, err := m.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: dir, Agent: "agy", Origin: termOriginPlatform})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.StartSession(domain.Session{
+		ID: "agy:pin", Agent: "agy", ProviderSessionID: "agy-pin-1", ProjectID: &m.proj.ID,
+		PID: agyTm.Info().PID, Cwd: dir, StartedAt: m.now, LastEventAt: m.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := m.post(t, "/api/account-switches", map[string]any{
+		"terminal_id": agyTm.Info().ID, "to_agent": "claude", "to": "nobretech",
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var sw accounts.Switch
+	for time.Now().Before(deadline) {
+		if cur, ok := m.s.deps.Switches.Get("agy:pin"); ok && cur.State == accounts.SwitchDone {
+			sw = cur
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !sw.Pinned || sw.TerminalID == "" {
+		t.Fatalf("esperava Pinned com TerminalID: %+v", sw)
+	}
+	// Mesmo com a sessão antiga do agy encerrada, sweepSwitches mantém Pinned enquanto o novo terminal estiver vivo.
+	_ = m.st.EndSession("agy:pin", "exit", m.now)
+	m.s.sweepSwitches(m.now.Add(5 * time.Second))
+	if _, ok := m.s.deps.Switches.Get("agy:pin"); !ok {
+		t.Fatal("sweepSwitches removeu Pinned de troca de provider enquanto o novo terminal segue vivo")
+	}
+
+	// Nova sessão do Claude no terminal novo: oferta a 96% bloqueada; a 100% passa como Forced.
+	if m.s.deps.Switches.Offer(accounts.Switch{
+		SessionID: "claude:nova", CardKey: m.cardKey, From: "nobretech", To: "bravonix",
+		Pct: 96, Platform: true, TerminalID: sw.TerminalID,
+	}) {
+		t.Fatal("Offer a 96% não deveria passar pelo Pinned do terminal")
+	}
+	if !m.s.deps.Switches.Offer(accounts.Switch{
+		SessionID: "claude:nova", CardKey: m.cardKey, From: "nobretech", To: "bravonix",
+		Pct: 100, Platform: true, TerminalID: sw.TerminalID,
+	}) {
+		t.Fatal("Offer a 100% deveria liberar o Pinned do terminal")
+	}
+	if got, _ := m.s.deps.Switches.Get("claude:nova"); !got.Forced || got.State != accounts.SwitchPending {
+		t.Fatalf("esperava oferta Forced: %+v", got)
+	}
+}
+
+func TestSweepDescartaProviderDesabilitadoNaEmpresa(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	if err := m.st.TurnStart("s1", m.now); err != nil {
+		t.Fatal(err)
+	}
+	rec := m.post(t, "/api/account-switches", map[string]any{"terminal_id": m.oldTerm, "to_agent": "agy"})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	// Empresa desabilita agy enquanto a troca espera fim do turno
+	m.company.AllowedProviders = []string{"claude"}
+	if _, err := m.st.UpdateCompany(m.company); err != nil {
+		t.Fatal(err)
+	}
+	m.s.sweepSwitches(m.now.Add(5 * time.Second))
+	if _, ok := m.s.deps.Switches.Get("s1"); ok {
+		t.Fatal("sweepSwitches deveria descartar troca pendente para agente removido da empresa")
+	}
+}

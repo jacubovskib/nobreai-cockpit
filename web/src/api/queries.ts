@@ -322,7 +322,7 @@ export const useAccountOptions = () =>
 export function useRequestAccountSwitch() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: { terminal_id: string; to: string }) => post<AccountSwitch>('/api/account-switches', body),
+    mutationFn: (body: { terminal_id: string; to?: string; to_agent?: string }) => post<AccountSwitch>('/api/account-switches', body),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['account-switches'] })
       void qc.invalidateQueries({ queryKey: ['account-options'] })

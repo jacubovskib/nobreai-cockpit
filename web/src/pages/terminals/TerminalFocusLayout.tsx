@@ -428,7 +428,7 @@ export function TerminalFocusLayout({
               </Link>
             )}
             {cur.project && <ProjectTag project={cur.project} projects={projects} />}
-            <AccountPicker terminalId={cur.t.id} account={cur.t.account} style={{ fontSize: 11.5 }} />
+            <AccountPicker terminalId={cur.t.id} account={cur.t.account} agent={cur.t.agent} cardKey={cur.cardKey} style={{ fontSize: 11.5 }} />
             <span className="badge" style={{ color: live ? 'var(--ok)' : 'var(--text-2)' }}>
               {live ? (mode === 'chat' && sseLive ? 'SSE ao vivo' : 'ao vivo') : 'encerrado'}
             </span>
