@@ -23,6 +23,33 @@ func (s *server) syncProjects(w http.ResponseWriter, r *http.Request, dev store.
 	writeJSON(w, http.StatusOK, out)
 }
 
+// syncCards devolve os cards relevantes para este dispositivo/membro
+// (atribuídos ao membro e ativos, ou já sincronizados por este dispositivo).
+// Aceita ?projects=1,2 para restringir aos projetos ligados localmente.
+func (s *server) syncCards(w http.ResponseWriter, r *http.Request, dev store.Device, me store.Member) {
+	var projectIDs []int64
+	if raw := strings.TrimSpace(r.URL.Query().Get("projects")); raw != "" {
+		for _, part := range strings.Split(raw, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			id, err := strconv.ParseInt(part, 10, 64)
+			if err != nil || id <= 0 {
+				writeError(w, http.StatusBadRequest, "projects inválido")
+				return
+			}
+			projectIDs = append(projectIDs, id)
+		}
+	}
+	cards, err := s.st.CardsForDevice(dev, me, projectIDs)
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, cards)
+}
+
 // syncHeartbeat só existe para o middleware gravar a última notícia.
 func (s *server) syncHeartbeat(w http.ResponseWriter, r *http.Request, dev store.Device, me store.Member) {
 	w.WriteHeader(http.StatusNoContent)
