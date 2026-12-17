@@ -156,18 +156,20 @@ Demais itens do checklist, no padrão dos outros agentes: binário e versão, ga
 
 `docs/` e o README: Codex na lista de agentes suportados, o passo do `/hooks`, e a regra de liberação (o que ela permite: só o comando `nobre` fora da área restrita).
 
-## A confirmar ao vivo (primeira tarefa do plano)
+## A confirmar ao vivo (primeira tarefa do plano) — resultados (`codex-cli 0.178.0`, 2026-12-17)
 
-Cada item tem saída definida; nenhum deles volta ao usuário.
+Cada item tem saída definida; nenhum deles volta ao usuário. As capturas saneadas estão em `internal/adapter/codex/testdata/`.
 
-1. **Regra no nível do usuário:** `~/.codex/rules/nobreai-cockpit.rules` libera o `nobre` como a regra de projeto liberou. Se não liberar: o gancho `PreToolUse` (que roda fora da área restrita) passa a orientar o agente, e a saúde mostra o item como falho com a instrução manual.
-2. **`additionalContext` no `PostToolUse`:** se não chegar ao modelo, usar a entrega adiada descrita em "Respostas".
-3. **Escala de `used_percent`:** confirmar 0–100 com uma leitura diferente de zero (basta usar o Codex um pouco e reler o histórico).
-4. **`nobre` acha a sessão dentro do Codex** pelo PID (`codex` é o pai do shell) e por `CODEX_THREAD_ID`.
-5. **TUI interativa** (os testes foram com `codex exec`): `codex <prompt>` e `codex resume <id>` disparam os mesmos ganchos, e fechar a TUI dispara `SessionEnd`. Se o `SessionEnd` não vier, o reconciliador encerra pelo processo.
-6. **Modelo e esforço:** `codex --model <id> -c model_reasoning_effort=<esforço>` (também antes de `resume`) aceita os ids da lista.
-7. **Subagente e compactação:** como o `PostModelRequest` dessas chamadas se distingue (`kind`, `agent_id`). Se não der para distinguir, a leitura de contexto usa a última chamada antes do `Stop`.
-8. **Confiança por gancho ou por arquivo** no `/hooks`, para o texto do item de saúde.
+1. **Regra no nível do usuário — confirmado.** Com `~/.codex/rules/nobreai-cockpit.rules` (`prefix_rule(pattern=["nobre"], decision="allow")`) e a regra de projeto removida, `nobre version` e `nobre status` rodaram dentro do Codex (`workspace-write`) e alcançaram o `nobred`, sem pedido de aprovação. O arquivo de teste foi apagado depois. Vale o desenho: regra em `~/.codex/rules/nobreai-cockpit.rules`.
+2. **`additionalContext` no `PostToolUse` — confirmado.** Na primeira rodada o modelo (`gpt-6-luna`, esforço baixo) disse não ter recebido nada, mas o texto está gravado no histórico como mensagem `developer` logo depois da chamada; na segunda rodada, com pergunta explícita, ele respondeu o código (`VERDE-5`). Vale usar `additionalContext` no `PostToolUse` (o aviso chega, mas o modelo pode não comentá-lo sem ser perguntado); a entrega adiada fica só como reserva.
+3. **Escala de `used_percent` — confirmado 0–100.** Depois de ~225 mil tokens de entrada em modelo pequeno, `primary.used_percent` veio `2.0` (janela de 300 min) e `secondary.used_percent` `0.0` (10080 min). Como `2.0` > 1, não é fração. A linha `token_count` é gravada **antes** do gancho `Stop` (cerca de 12 ms) e a `task_complete` logo depois; portanto, no `Stop` a última `token_count` do turno já está no arquivo e não são necessárias esperas de releitura. A janela de contexto informada no histórico para `gpt-6-luna` foi 258400.
+4. **`nobre` acha a sessão dentro do Codex — confirmado.** No shell do agente, `echo $CODEX_THREAD_ID` é igual ao `session_id` dos ganchos e `ps -o comm= -p $PPID` imprime `codex`. Ressalva: como os testes rodaram aninhados em uma sessão do Claude Code, `nobre status` resolveu a sessão externa (do Claude), não a do Codex; a resolução pelo `CODEX_THREAD_ID`/PID do próprio Codex fica a cargo dos testes do driver.
+5. **TUI interativa — confirmado.** `codex "<prompt>"` (TUI com pseudo-terminal) disparou `SessionStart` (`source: "startup"`), `UserPromptSubmit`, `PostModelRequest` e `Stop`. `codex resume <id> "<prompt>"` disparou `SessionStart` com `source: "resume"` e o mesmo `session_id`; sem prompt, o `SessionStart` **não** vem ao abrir a TUI (só ao primeiro prompt). O `SessionEnd` (`reason: "other"`) veio ao sair com dois Ctrl-C; ao matar o processo com `SIGTERM` (`timeout`) o `SessionEnd` **não** veio. Vale a saída de reserva: o reconciliador encerra a sessão pelo processo.
+6. **Modelo e esforço — confirmado.** `codex exec --model gpt-6-luna -c model_reasoning_effort=low ...` foi aceito e o `model` dos ganchos veio `gpt-6-luna`; `codex --model <id> -c model_reasoning_effort=<esforço> resume --help` aceita os mesmos argumentos antes do subcomando. Na retomada o modelo da sessão foi mantido (`gpt-6-luna`).
+7. **Subagente e compactação — não confirmado.** Não foi possível provocar nenhum dos dois com custo baixo. Todas as 12 chamadas observadas vieram com `kind: "sampling"` e sem `agent_id`/`agent_type`. Vale a saída de reserva: se não der para distinguir, a leitura de contexto usa a última chamada antes do `Stop`.
+8. **Confiança por gancho ou por arquivo — não confirmado.** A tela `/hooks` não pôde ser observada sem terminal real. Vale o texto genérico do item de saúde (cada evento esperado precisa ter chegado depois da última instalação).
+
+Observação adicional: em `codex exec` com `approval_policy=never`, `permission_mode` dos ganchos veio `bypassPermissions`; no padrão veio `default`. Um `apply_patch` com `*** Delete File:` foi usado pelo modelo antes de recriar o arquivo (caso real para o extrator de caminhos).
 
 ## Restrições
 
