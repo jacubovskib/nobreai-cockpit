@@ -33,7 +33,7 @@ function assigned(a: PlatformAccount, companies: Company[], projects: Project[])
   const cs = new Map(companies.map((c) => [c.id, c.name]))
   const ps = new Map(projects.map((p) => [p.id, p.name]))
   return [
-    ...(a.companies ?? []).map((id) => cs.get(id) ?? `empresa ${id}`),
+    ...(a.companies ?? []).map((id) => cs.get(id) ?? `espaço ${id}`),
     ...(a.projects ?? []).map((id) => `projeto ${ps.get(id) ?? id}`),
   ]
 }
@@ -155,7 +155,7 @@ function PlatformCard({ a, companies, projects, assignBlocked, onAssign }: {
       </div>
       <div style={{ fontSize: 13 }}>
         Atribuída a:{' '}
-        {pills.length === 0 ? <span style={muted}>nenhuma empresa nem projeto</span> : pills.map((p) => <span key={p} style={pill}>{p}</span>)}
+        {pills.length === 0 ? <span style={muted}>nenhum espaço nem projeto</span> : pills.map((p) => <span key={p} style={pill}>{p}</span>)}
       </div>
       {replacing ? (
         <ReplaceSecretForm a={a} title={title} onDone={() => setReplacing(false)} />
@@ -199,7 +199,7 @@ export function PlatformAccounts({ companies, projects, adding, onAdded, assignB
     <section aria-labelledby="plataformas-t" style={panel}>
       <div>
         <h2 id="plataformas-t" style={h2}>Plataformas</h2>
-        <p style={{ ...muted, margin: '4px 0 0' }}>Contas do GitHub e do Trello, atribuídas a empresas ou projetos. O token fica na área segura do sistema.</p>
+        <p style={{ ...muted, margin: '4px 0 0' }}>Contas do GitHub e do Trello, atribuídas a espaços ou projetos. O token fica na área segura do sistema.</p>
       </div>
       {off ? (
         <p style={{ ...muted, margin: 0 }}>Área segura indisponível (no modo demo, por exemplo): as contas do GitHub e do Trello ficam desligadas.</p>

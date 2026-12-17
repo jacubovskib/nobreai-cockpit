@@ -1,22 +1,21 @@
 import { Fragment, useState, type CSSProperties, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { del, get, patch, post, put } from '../api/client'
-import { useAgents, useCards, useCompanies, useLimits, usePrices, useProjects, useSettings, useTotals } from '../api/queries'
-import type { AgentDetection, Company, InstallReport, Limit, Price, Project, Settings } from '../api/types'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { del, post, put } from '../api/client'
+import { useAgents, useCompanies, useLimits, usePrices, useProjects, useSettings, useTotals } from '../api/queries'
+import type { AgentDetection, InstallReport, Limit, Price, Settings } from '../api/types'
 import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
 import { AgentIcon } from '../ui/AgentIcon'
 import { PRICE_SOURCES, matchesOfficial, officialPrice, toPrice } from './config/priceCatalog'
-import { AddProject } from './config/AddProject'
-import { isGroup } from '../app/project'
 import { RtkCard } from './config/RtkCard'
 import { Team } from './config/Team'
 import { ConfigLog } from './config/ConfigLog'
 import { KnowledgeSettings } from './config/KnowledgeSettings'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
 import { AccountsScreen } from './config/AccountsPage'
-import { Companies } from './config/Companies'
+import { OnboardingWizard } from './config/OnboardingWizard'
+import { SpacesAndProjects } from './config/SpacesAndProjects'
 import { TrelloSettings } from './config/TrelloSettings'
 
 const RULES: [string, string][] = [
@@ -28,12 +27,12 @@ const RULES: [string, string][] = [
   ['no_open_questions', 'Nenhuma pergunta em aberto sem resposta'],
 ]
 export type ConfigSectionId =
+  | 'inicio'
   | 'agentes'
   | 'limites'
   | 'precos'
   | 'contas'
-  | 'empresas'
-  | 'projetos'
+  | 'espacos'
   | 'time'
   | 'cards'
   | 'handoff'
@@ -44,20 +43,25 @@ export type ConfigSectionId =
 
 const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }[] }[] = [
   {
-    title: 'Agentes e limites',
+    title: 'Início',
     items: [
-      { id: 'agentes', label: 'Agentes e setup' },
-      { id: 'limites', label: 'Limites de custo e plano' },
-      { id: 'precos', label: 'Preços e moeda' },
-      { id: 'contas', label: 'Contas' },
+      { id: 'inicio', label: 'Primeiros passos' },
     ],
   },
   {
     title: 'Organização',
     items: [
-      { id: 'empresas', label: 'Empresas' },
-      { id: 'projetos', label: 'Projetos' },
+      { id: 'espacos', label: 'Espaços e projetos' },
+      { id: 'contas', label: 'Contas' },
       { id: 'time', label: 'Time' },
+    ],
+  },
+  {
+    title: 'Agentes e limites',
+    items: [
+      { id: 'agentes', label: 'Agentes e setup' },
+      { id: 'limites', label: 'Limites de custo e plano' },
+      { id: 'precos', label: 'Preços e moeda' },
     ],
   },
   {
@@ -79,6 +83,10 @@ const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }
 ]
 
 const VALID_SECTIONS = new Set<string>(NAV_GROUPS.flatMap((g) => g.items.map((i) => i.id)))
+const HASH_ALIASES: Record<string, ConfigSectionId> = {
+  empresas: 'espacos',
+  projetos: 'espacos',
+}
 const DEFAULT_SECTION: ConfigSectionId = 'agentes'
 
 const th: CSSProperties = { padding: '8px 12px', fontWeight: 500 }
@@ -438,189 +446,6 @@ function Handoff({ settings }: { settings: Settings }) {
   )
 }
 
-// ---- Projetos ----
-interface Suggestion { path: string; rel: string; name: string; source: string }
-interface Moved { moved?: { sessions: number; cards: number } }
-
-// Pais válidos de um projeto solto: grupos e monorepos cuja pasta contém a dele.
-function validParents(p: Project, projects: Project[]): Project[] {
-  return projects.filter((q) => {
-    if (q.id === p.id || q.parent_id != null) return false
-    if (isGroup(q) && q.path === '') return true
-    return p.path.startsWith(q.path.replace(/\/+$/, '') + '/')
-  })
-}
-
-function Suggestions({ project }: { project: Project }) {
-  const qc = useQueryClient()
-  const list = useQuery({ queryKey: ['suggestions', project.id], queryFn: () => get<Suggestion[]>(`/api/projects/${project.id}/suggestions`) })
-  const [off, setOff] = useState<string[]>([])
-  const items = list.data ?? []
-  const chosen = items.filter((s) => !off.includes(s.rel))
-  const done = () => Promise.all([qc.invalidateQueries({ queryKey: ['projects'] }), qc.invalidateQueries({ queryKey: ['suggestions', project.id] })])
-  const addAll = useMutation({
-    mutationFn: async () => { for (const s of chosen) await post('/api/projects', { name: s.name, path: s.path, parent_id: project.id }) },
-    onSettled: done,
-  })
-  const dismiss = useMutation({
-    mutationFn: () => post(`/api/projects/${project.id}/suggestions/dismiss`, { rels: chosen.map((s) => s.rel) }),
-    onSuccess: done,
-  })
-  if (items.length === 0) return null
-  return (
-    <div style={{ flexBasis: '100%', display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
-      <strong>{items.length} {items.length === 1 ? 'sub-projeto sugerido' : 'sub-projetos sugeridos'}</strong>
-      {items.map((s) => (
-        <label key={s.rel} style={{ ...check, minHeight: 32, alignItems: 'center' }}>
-          <input type="checkbox" checked={!off.includes(s.rel)} onChange={(e) => setOff((o) => (e.target.checked ? o.filter((r) => r !== s.rel) : [...o, s.rel]))} />
-          <span>{s.name} <span className="mono" style={{ ...muted, fontSize: 12 }}>{s.rel}</span></span>
-        </label>
-      ))}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button type="button" style={btnPrimary} disabled={chosen.length === 0 || addAll.isPending} onClick={() => addAll.mutate()}>Adicionar selecionados</button>
-        <button type="button" style={btn} disabled={chosen.length === 0 || dismiss.isPending} onClick={() => dismiss.mutate()}>Não sugerir estes</button>
-      </div>
-      <ErrorLine error={addAll.error ?? dismiss.error} />
-    </div>
-  )
-}
-
-function ProjectRow({ p, projects, companies, nCards, child, report, setReport, onRescan }: { p: Project; projects: Project[]; companies: Company[]; nCards: number; child: boolean; report: string; setReport: (id: number, text: string) => void; onRescan?: (path: string) => void }) {
-  const qc = useQueryClient()
-  const parent = p.parent_id == null ? undefined : projects.find((x) => x.id === p.parent_id)
-  const hasKids = projects.some((x) => x.parent_id === p.id)
-  const loose = !child && !hasKids && p.path !== '' && !isGroup(p)
-  const options = loose ? validParents(p, projects) : []
-  const [target, setTarget] = useState<number | null>(null)
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['projects'] }), qc.invalidateQueries({ queryKey: ['cards'] }), qc.invalidateQueries({ queryKey: ['companies'] }), qc.invalidateQueries({ queryKey: ['accounts'] })])
-  const toggle = useMutation({ mutationFn: () => patch<{ notified_sessions?: number }>(`/api/projects/${p.id}`, { capture: !p.capture }), onSuccess: refresh })
-  const changeCompany = useMutation({
-    mutationFn: (companyId: number | null) => patch(`/api/projects/${p.id}`, { company_id: companyId }),
-    onSuccess: refresh,
-  })
-  const move = useMutation({
-    mutationFn: (parentId: number | null) => patch<Moved>(`/api/projects/${p.id}`, { parent_id: parentId }),
-    onSuccess: async (r) => {
-      setTarget(null)
-      setReport(p.id, r.moved ? `${r.moved.sessions} ${r.moved.sessions === 1 ? 'sessão' : 'sessões'} e ${r.moved.cards} ${r.moved.cards === 1 ? 'card' : 'cards'} passaram para ${p.name}.` : '')
-      await refresh()
-    },
-  })
-  const dest = target == null ? undefined : projects.find((x) => x.id === target)
-  return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, padding: '10px 0', paddingLeft: child ? 28 : 0, borderTop: '1px solid var(--border)' }}>
-      <div style={{ flex: 1, minWidth: 200, display: 'flex', flexDirection: 'column' }}>
-        <strong>{p.name}{isGroup(p) && <span className="badge" style={{ marginLeft: 8 }}>grupo</span>}</strong>
-        {p.path !== '' && <span className="mono" style={{ ...muted, fontSize: 12 }}>{p.path}</span>}
-      </div>
-      <span style={muted}>{child ? (parent?.capture ? `${nCards} ${nCards === 1 ? 'card' : 'cards'}` : 'captura desligada') : p.capture ? `${nCards} ${nCards === 1 ? 'card' : 'cards'}` : 'captura desligada'}</span>
-      {!child && companies.length > 0 && (
-        <select
-          style={{ ...input, minHeight: 36 }}
-          aria-label={`Empresa de ${p.name}`}
-          value={p.company_id ?? ''}
-          disabled={changeCompany.isPending}
-          onChange={(e) => changeCompany.mutate(e.target.value === '' ? null : Number(e.target.value))}
-        >
-          <option value="">Sem empresa</option>
-          {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-      )}
-      {!child && (
-        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 40 }}>
-          <input type="checkbox" checked={p.capture} disabled={toggle.isPending} onChange={() => toggle.mutate()} aria-label={`Capturar sessões de ${p.name}`} />
-          Capturar sessões
-        </label>
-      )}
-      {!child && toggle.isSuccess && (toggle.data?.notified_sessions ?? 0) > 0 && <span role="status" style={muted}>{notifiedText(toggle.data!.notified_sessions!)}</span>}
-      {loose && options.length > 0 && target == null && (
-        <select style={{ ...input, minHeight: 36 }} aria-label={`Mover ${p.name} para…`} value="" onChange={(e) => { setReport(p.id, ''); setTarget(Number(e.target.value)) }}>
-          <option value="" disabled>Mover para…</option>
-          {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-        </select>
-      )}
-      {!child && p.path !== '' && onRescan && <button type="button" style={btn} aria-label={`Varrer de novo ${p.name}`} onClick={() => onRescan(p.path)}>Varrer de novo</button>}
-      {child && <button type="button" style={btn} disabled={move.isPending} onClick={() => { setReport(p.id, ''); move.mutate(null) }}>Desligar do projeto principal</button>}
-      {dest && (
-        <div style={{ flexBasis: '100%', display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          {dest.capture !== p.capture && <span style={muted}>A captura de {p.name} passa a seguir a de {dest.name} ({dest.capture ? 'ligada' : 'desligada'}).</span>}
-          <button type="button" style={btnPrimary} disabled={move.isPending} onClick={() => move.mutate(dest.id)}>Mover para {dest.name}</button>
-          <button type="button" style={btn} onClick={() => setTarget(null)}>Cancelar</button>
-        </div>
-      )}
-      {report && <span role="status" style={{ ...muted, flexBasis: '100%', color: 'var(--ok)' }}>{report}</span>}
-      <div style={{ flexBasis: '100%' }}><ErrorLine error={toggle.error ?? move.error ?? changeCompany.error} /></div>
-      {!child && p.path !== '' && <Suggestions project={p} />}
-    </div>
-  )
-}
-
-function Projects({ projects, companies }: { projects: Project[]; companies: Company[] }) {
-  const qc = useQueryClient()
-  const cards = useCards().data ?? []
-  // adding: painel Adicionar projeto; path preenchido = Varrer de novo (abre no resultado).
-  const [adding, setAdding] = useState<{ path?: string; n: number } | null>(null)
-  // O relatório de "Mover para…" fica aqui: a linha remonta quando muda de pai.
-  const [reports, setReports] = useState<Record<number, string>>({})
-  const setReport = (id: number, text: string) => setReports((r) => ({ ...r, [id]: text }))
-  const [groupOpen, setGroupOpen] = useState(false)
-  const [group, setGroup] = useState('')
-  const defaultCompany = companies.find((c) => c.name.toLowerCase() === 'pessoal') ?? companies[0]
-  const [groupCompany, setGroupCompany] = useState<string | null>(null)
-  const effectiveGroupCompany = groupCompany ?? (defaultCompany ? String(defaultCompany.id) : '')
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['projects'] }), qc.invalidateQueries({ queryKey: ['companies'] })])
-  const addGroup = useMutation({
-    mutationFn: () => post('/api/projects', {
-      name: group.trim(),
-      ...(effectiveGroupCompany !== '' ? { company_id: Number(effectiveGroupCompany) } : {}),
-    }),
-    onSuccess: async () => { await refresh(); setGroup(''); setGroupCompany(null); setGroupOpen(false) },
-  })
-  const roots = projects.filter((p) => p.parent_id == null)
-  return (
-    <Section
-      id="projetos"
-      title="Projetos"
-      hint="Só sessões dentro destes repositórios viram cards. Um monorepo pode ter sub-projetos; a captura e a empresa seguem as do projeto principal."
-      action={!adding && !groupOpen && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button type="button" style={btn} onClick={() => { addGroup.reset(); setGroupOpen(true) }}>Novo grupo</button>
-          <button type="button" style={btn} onClick={() => setAdding({ n: Date.now() })}>Adicionar projeto</button>
-        </div>
-      )}
-    >
-      {groupOpen && (
-        <form onSubmit={(e) => { e.preventDefault(); addGroup.mutate() }} style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
-          <label style={field}>Nome do grupo
-            <input style={input} value={group} onChange={(e) => setGroup(e.target.value)} />
-          </label>
-          {companies.length > 0 && (
-            <label style={field}>Empresa
-              <select style={input} value={effectiveGroupCompany} onChange={(e) => setGroupCompany(e.target.value)}>
-                <option value="">Sem empresa</option>
-                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>
-          )}
-          <button type="submit" style={btnPrimary} disabled={addGroup.isPending || group.trim() === ''}>Criar grupo</button>
-          <button type="button" style={btn} onClick={() => setGroupOpen(false)}>Cancelar</button>
-          <div style={{ flexBasis: '100%' }}><ErrorLine error={addGroup.error} /></div>
-        </form>
-      )}
-      {adding && <AddProject key={adding.n} initialPath={adding.path} companies={companies} onClose={() => setAdding(null)} />}
-      {projects.length === 0 && <p style={muted}>Nenhum repositório cadastrado.</p>}
-      {roots.map((p) => (
-        <div key={p.id}>
-          <ProjectRow p={p} projects={projects} companies={companies} nCards={cards.filter((c) => c.project_id === p.id).length} child={false} report={reports[p.id] ?? ''} setReport={setReport} onRescan={(path) => setAdding({ path, n: Date.now() })} />
-          {projects.filter((k) => k.parent_id === p.id).map((k) => (
-            <ProjectRow key={k.id} p={k} projects={projects} companies={companies} nCards={cards.filter((c) => c.project_id === k.id).length} child report={reports[k.id] ?? ''} setReport={setReport} />
-          ))}
-        </div>
-      ))}
-    </Section>
-  )
-}
-
 // ---- Preços e moeda ----
 interface PriceDraft { input: string; output: string; cw: string; cr: string }
 // Cache: null (desconhecido) fica em branco; 0 (grátis) aparece como "0".
@@ -908,7 +733,8 @@ export function Config() {
   const prices = usePrices().data ?? []
 
   const rawHash = location.hash.replace(/^#/, '')
-  const active: ConfigSectionId = VALID_SECTIONS.has(rawHash) ? (rawHash as ConfigSectionId) : DEFAULT_SECTION
+  const resolvedHash = HASH_ALIASES[rawHash] ?? rawHash
+  const active: ConfigSectionId = VALID_SECTIONS.has(resolvedHash) ? (resolvedHash as ConfigSectionId) : DEFAULT_SECTION
   const select = (id: ConfigSectionId) => {
     navigate({ pathname: location.pathname, search: location.search, hash: `#${id}` })
   }
@@ -918,20 +744,21 @@ export function Config() {
   const failed = settings.isError || limits.isError || projects.isError
   const loading = !failed && (settings.isPending || limits.isPending || projects.isPending || (active === 'limites' && agentList.isPending))
 
-  // Atribuir… (Contas) só depois de ler as empresas: o diálogo montado sobre
-  // uma lista vazia salvaria a conta fora de todas elas. Com dados já lidos,
+  // Atribuir… (Contas) só depois de ler os espaços: o diálogo montado sobre
+  // uma lista vazia salvaria a conta fora de todos eles. Com dados já lidos,
   // um refetch que falha não desliga (nem fecha um diálogo aberto).
-  const companiesBlocked = companies.data ? undefined : companies.isError ? 'Não consegui ler as empresas' : 'Carregando empresas…'
+  const companiesBlocked = companies.data ? undefined : companies.isError ? 'Não consegui ler os espaços' : 'Carregando espaços…'
 
   const badgeFor = (id: ConfigSectionId): { text: string; warn?: boolean } | null => {
     if (id === 'precos' && unpricedCount > 0) return { text: String(unpricedCount), warn: true }
-    if (id === 'projetos' && projects.data && projects.data.length > 0) return { text: String(projects.data.length) }
-    if (id === 'empresas' && companies.data && companies.data.length > 0) return { text: String(companies.data.length) }
+    if (id === 'espacos' && projects.data && projects.data.length > 0) return { text: String(projects.data.length) }
     return null
   }
 
   const renderSection = () => {
     switch (active) {
+      case 'inicio':
+        return <OnboardingWizard onComplete={() => select('espacos')} />
       case 'agentes':
         return <Agents />
       case 'limites':
@@ -947,10 +774,8 @@ export function Config() {
         return settings.data ? <Prices settings={settings.data} /> : null
       case 'contas':
         return projects.data ? <AccountsScreen projects={projects.data} companies={companies.data ?? []} assignBlocked={companiesBlocked} /> : null
-      case 'empresas':
-        return projects.data ? <Companies companies={companies.data ?? []} projects={projects.data} /> : null
-      case 'projetos':
-        return projects.data ? <Projects projects={projects.data} companies={companies.data ?? []} /> : null
+      case 'espacos':
+        return projects.data ? <SpacesAndProjects companies={companies.data ?? []} projects={projects.data} /> : null
       case 'time':
         return <Team />
       case 'cards':
@@ -970,9 +795,16 @@ export function Config() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 1220 }}>
-      <header>
-        <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>Configuração</h1>
-        <p style={{ ...muted, margin: '4px 0 0' }}>Escolha uma seção no menu lateral. Cada seção tem seu próprio botão de salvar.</p>
+      <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
+        <div>
+          <h1 style={{ fontSize: 26, fontWeight: 600, letterSpacing: '-0.02em' }}>Configuração</h1>
+          <p style={{ ...muted, margin: '4px 0 0' }}>Escolha uma seção no menu lateral ou use o assistente guiado.</p>
+        </div>
+        {active !== 'inicio' && (
+          <button type="button" style={btn} onClick={() => select('inicio')}>
+            Assistente de configuração
+          </button>
+        )}
       </header>
       <div className="config-layout">
         <nav className="config-nav" aria-label="Seções de configuração">

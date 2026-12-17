@@ -15,6 +15,7 @@ import { minutesSince } from './boardModel'
 import { NewTask } from './NewTask'
 import { PlanLimits } from './PlanLimits'
 import { YesterdaySummary } from './YesterdaySummary'
+import { isOnboardingDismissed, markOnboardingDone } from './config/OnboardingWizard'
 
 const panel: React.CSSProperties = {
   display: 'flex', flexDirection: 'column', gap: 12, padding: 18, borderRadius: 12,
@@ -141,9 +142,11 @@ export function ControlRoom() {
   const { companyId } = useProjectFilter()
   const { data, isPending, isError } = useOverview(null, false, companyId)
   const [eventsOpen, setEventsOpen] = useState(false)
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => isOnboardingDismissed())
   const settings = useSettings().data
   const terminals = useTerminals().data
-  const projects = useProjects().data ?? []
+  const projectsQ = useProjects()
+  const projects = projectsQ.data ?? []
 
   if (isError) return <p role="alert" style={{ color: 'var(--err)' }}>Não foi possível carregar o Overview.</p>
   if (isPending || !data) return <p className="placeholder">Carregando…</p>
@@ -180,6 +183,35 @@ export function ControlRoom() {
         </div>
         <NewTask />
       </header>
+
+      {projectsQ.isSuccess && projects.length === 0 && !settings?.demo && !onboardingDismissed && (
+        <section
+          aria-label="Primeiros passos"
+          style={{ ...panel, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 14, borderColor: 'rgba(79, 140, 255, 0.4)' }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: '1 1 320px' }}>
+            <strong style={{ fontSize: 15 }}>Configure a plataforma em 3 passos</strong>
+            <span style={{ fontSize: 13.5, color: 'var(--text-2)' }}>
+              Conecte seus agentes instalados, escolha as pastas dos seus projetos e organize espaços e contas sem complicação.
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Link to="/config#inicio" style={{ ...btn, background: 'var(--text)', color: 'var(--bg)', borderColor: 'var(--text)', fontWeight: 500 }}>
+              Começar configuração guiada
+            </Link>
+            <button
+              type="button"
+              style={btn}
+              onClick={() => {
+                markOnboardingDone()
+                setOnboardingDismissed(true)
+              }}
+            >
+              Dispensar
+            </button>
+          </div>
+        </section>
+      )}
 
       <section aria-label="Resumo de hoje" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 12 }}>
         <Metric

@@ -58,7 +58,7 @@ function SwitchForm({ initial }: { initial: number }) {
       </span>
       <button type="button" style={btnPrimary} disabled={save.isPending} onClick={submit}>{save.isPending ? 'Salvando…' : 'Salvar'}</button>
       {save.isSuccess && !save.isPending && !bad && <span role="status" style={{ ...muted, color: 'var(--ok)' }}>Salvo.</span>}
-      <span id="switch-pct-hint" style={{ ...muted, flexBasis: '100%' }}>Vale para empresas com mais de uma conta. 0 desliga.</span>
+      <span id="switch-pct-hint" style={{ ...muted, flexBasis: '100%' }}>Vale para espaços com mais de uma conta. 0 desliga.</span>
       <ErrorLine error={bad ?? save.error} />
     </div>
   )
@@ -119,7 +119,7 @@ function ClaudeCard({ a, data, companies, projects, usage, assignBlocked, removi
       {data.managed && (
         <div style={{ fontSize: 13 }}>
           Atribuída a:{' '}
-          {pills.length === 0 ? <span style={muted}>nenhuma empresa nem projeto</span> : pills.map((p) => <span key={p} style={pill}>{p}</span>)}
+          {pills.length === 0 ? <span style={muted}>nenhum espaço nem projeto</span> : pills.map((p) => <span key={p} style={pill}>{p}</span>)}
         </div>
       )}
       {confirming ? (
@@ -184,7 +184,7 @@ export function AccountsPage({ projects, companies, Term = TerminalView as Compo
         <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}>
           <div>
             <h2 id="contas-t" style={h2}>Agentes · Claude</h2>
-            <p style={{ ...muted, margin: '4px 0 0' }}>Cada conta tem a própria pasta e o próprio login. A empresa usa a principal e troca para a reserva no limite; o projeto atribuído a uma conta abre o Claude com ela, no Cockpit e no seu terminal.</p>
+            <p style={{ ...muted, margin: '4px 0 0' }}>Cada conta tem a própria pasta e o próprio login. O espaço usa a principal e troca para a reserva no limite; o projeto atribuído a uma conta abre o Claude com ela, no Cockpit e no seu terminal.</p>
           </div>
         </div>
         {list.isError && <ErrorLine error={list.error} />}

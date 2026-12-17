@@ -178,7 +178,7 @@ describe('PlatformAccounts', () => {
     const gh = await screen.findByRole('article', { name: 'GitHub · nobretech' })
     fireEvent.click(within(gh).getByRole('button', { name: 'Atribuir…' }))
     const dialog = screen.getByRole('dialog', { name: 'Atribuir “nobretech” (GitHub)' })
-    const empresas = within(dialog).getByRole('group', { name: 'Empresas' })
+    const empresas = within(dialog).getByRole('group', { name: 'Espaços' })
     // allowed_providers é regra dos agentes: aqui nenhuma empresa fica desabilitada.
     expect(within(empresas).getByLabelText('NobreTech')).toBeChecked()
     expect(within(empresas).getByLabelText('Bravonix')).toBeEnabled()
