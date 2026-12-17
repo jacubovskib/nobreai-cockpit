@@ -22,6 +22,12 @@ var notReleased = map[string]string{
 	"hook": "uso interno dos ganchos",
 	// Imprime código de shell para o usuário pôr no rc dele.
 	"shell-init": "configura o shell do usuário",
+	// Registram pasta como projeto e retomam card: o nobred roda git que lê a
+	// árvore dessa pasta, e a configuração do repositório (filtro clean) pode
+	// fazer o git executar um programa. No Codex pedem aprovação.
+	"project": "registra pasta escolhida pelo agente como projeto",
+	"resume":  "faz o nobred rodar git na pasta do projeto",
+	"start":   "pode registrar o repositório da pasta atual",
 }
 
 var (

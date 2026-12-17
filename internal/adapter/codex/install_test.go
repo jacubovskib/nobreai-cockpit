@@ -221,7 +221,7 @@ func TestInstallEmptyHome(t *testing.T) {
 	}
 	wantRule := "# NobreAI Cockpit: libera fora da área restrita só os subcomandos do nobre que registram o trabalho no card.\n" +
 		`prefix_rule(pattern=["nobre", ["answer", "app", "ask", "block", "blocos", "branch", "card", "decide", "done", "file", ` +
-		`"note", "plan", "project", "resume", "start", "status", "task", "test", "todo"]], decision="allow")` + "\n"
+		`"note", "plan", "status", "task", "test", "todo"]], decision="allow")` + "\n"
 	if got := i.read(t, "rules/nobreai-cockpit.rules"); got != wantRule {
 		t.Fatalf("regra = %q", got)
 	}

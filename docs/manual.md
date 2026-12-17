@@ -548,18 +548,16 @@ O Codex roda os comandos numa área restrita (sandbox) que bloqueia a conexão
 local com o daemon. A regra libera para rodar fora dela, sem pedir aprovação,
 **só os subcomandos do `nobre` que o agente usa para registrar o trabalho no
 card**: `answer`, `app`, `ask`, `block`, `blocos`, `branch`, `card`, `decide`,
-`done`, `file`, `note`, `plan`, `project`, `resume`, `start`, `status`, `task`,
-`test` e `todo`. Eles só conversam com o daemon: o `nobre` não executa outro
-programa nem grava arquivos nesses comandos. O daemon, ao atendê-los, grava no
-banco do Cockpit e roda `git` de leitura na pasta do projeto do card, sempre
-com o `core.fsmonitor` do repositório desligado.
+`done`, `file`, `note`, `plan`, `status`, `task`, `test` e `todo`. Eles só
+conversam com o daemon: o `nobre` não executa outro programa nem grava
+arquivos nesses comandos.
 
-**Limite conhecido:** esse `git` do daemon lê a configuração do repositório do
-projeto. Um repositório preparado de propósito (por exemplo, com um filtro
-`clean` no `.git/config`) ainda consegue fazer o `git` executar um programa
-fora da área restrita quando o agente registra a pasta como projeto e retoma
-um card nela. Enquanto isso não for fechado, a área restrita do Codex não
-deve ser tratada como barreira contra um agente mal-intencionado.
+`nobre start`, `nobre resume` e `nobre project` **não** são liberados: no
+Codex eles pedem a sua aprovação. O motivo: eles registram uma pasta como
+projeto e retomam um card nela, e aí o daemon roda `git` que lê os arquivos
+dessa pasta. Um repositório preparado de propósito (por exemplo, com um filtro
+`clean` no `.git/config`) faria esse `git` executar um programa fora da área
+restrita. Aprove esses três só em pastas em que você confia.
 
 **Não** são liberados `nobre run`, `nobre setup`, `nobre hook`,
 `nobre shell-init`, os comandos do daemon (`nobre daemon`), os outros

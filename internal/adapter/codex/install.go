@@ -13,15 +13,15 @@ import (
 
 // agentSubcommands são os subcomandos do nobre que a regra libera para rodar
 // fora da área restrita do Codex: só os que as instruções mandam o agente usar
-// para registrar o trabalho no card (todos só falam com o nobred, que roda git de leitura na pasta do
-// projeto com core.fsmonitor desligado: veja gitinfo.noFsmonitor; outras
-// configurações do repositório, como filtro clean, ainda fazem esse git
-// executar programa: limite conhecido, descrito no manual). Ficam de
+// para registrar o trabalho no card (todos só falam com o nobred). Ficam de
 // fora run (executa outro programa), setup (muda a instalação), daemon, hook
-// e shell-init. Em ordem alfabética.
+// e shell-init. Também ficam de fora project, resume e start: juntos levam o
+// nobred a rodar git que lê a árvore de uma pasta escolhida pelo agente, e a
+// configuração desse repositório (um filtro clean, por exemplo) faria o git
+// executar um programa fora da área restrita. Em ordem alfabética.
 var agentSubcommands = []string{
 	"answer", "app", "ask", "block", "blocos", "branch", "card", "decide", "done", "file",
-	"note", "plan", "project", "resume", "start", "status", "task", "test", "todo",
+	"note", "plan", "status", "task", "test", "todo",
 }
 
 // rulesContent é o arquivo de regra: uma regra só, com os subcomandos
