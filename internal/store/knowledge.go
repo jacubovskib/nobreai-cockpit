@@ -47,10 +47,10 @@ func (s *Store) EnsureKnowledgeSource(site string, now time.Time) (int64, error)
 	return id, err
 }
 
-// KnowledgeSource devolve a fonte da curadoria. Na fatia 1 há uma só, a do
-// login; havendo mais de uma (login em outro site), vale a mais nova.
+// KnowledgeSource devolve a fonte do Confluence. Havendo mais de uma (login em
+// outro site), vale a mais nova.
 func (s *Store) KnowledgeSource() (id int64, site string, ok bool, err error) {
-	err = s.DB.QueryRow(`SELECT id, site FROM knowledge_sources ORDER BY id DESC LIMIT 1`).Scan(&id, &site)
+	err = s.DB.QueryRow(`SELECT id, site FROM knowledge_sources WHERE kind = 'confluence' ORDER BY id DESC LIMIT 1`).Scan(&id, &site)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", false, nil
 	}
@@ -363,15 +363,29 @@ func versionOf(in PageInput) pageVersion {
 }
 
 const docCols = `d.id, d.source_id, d.external_id, d.title, d.space_key, d.url, d.version, d.modified_at, d.status,
-	d.review_reason, d.origin, d.ref_version, d.pending_version, d.truncated, d.gone_at, d.gone_reason, d.fetched_at, d.created_at`
+	d.review_reason, d.origin, d.ref_version, d.pending_version, d.truncated, d.gone_at, d.gone_reason, d.fetched_at, d.created_at,
+	d.doc_kind, d.agent_visibility, d.path_glob, d.sync_scope, d.project_id, d.summary, d.body, d.origin_ref, d.metadata_json,
+	d.used_sessions, d.used_cards`
+
+type docMeta struct {
+	Tags         []string                   `json:"tags,omitempty"`
+	Participants []string                   `json:"participants,omitempty"`
+	Decisions    []string                   `json:"decisions,omitempty"`
+	StaleNote    string                     `json:"stale_note,omitempty"`
+	FilePath     string                     `json:"file_path,omitempty"`
+	AutoLinks    []domain.KnowledgeAutoLink `json:"auto_links,omitempty"`
+	Conflict     *domain.KnowledgeConflict  `json:"conflict,omitempty"`
+}
 
 func scanDocument(sc interface{ Scan(...any) error }) (domain.KnowledgeDocument, error) {
 	var d domain.KnowledgeDocument
-	var modified, fetched, created string
-	var ref, pending sql.NullInt64
+	var modified, fetched, created, metaJSON string
+	var ref, pending, projID sql.NullInt64
 	var gone sql.NullString
 	if err := sc.Scan(&d.ID, &d.SourceID, &d.ExternalID, &d.Title, &d.SpaceKey, &d.URL, &d.Version, &modified, &d.Status,
-		&d.ReviewReason, &d.Origin, &ref, &pending, &d.Truncated, &gone, &d.GoneReason, &fetched, &created); err != nil {
+		&d.ReviewReason, &d.Origin, &ref, &pending, &d.Truncated, &gone, &d.GoneReason, &fetched, &created,
+		&d.DocKind, &d.AgentVisibility, &d.PathGlob, &d.SyncScope, &projID, &d.Summary, &d.Body, &d.OriginRef, &metaJSON,
+		&d.UsedSessions, &d.UsedCards); err != nil {
 		return d, err
 	}
 	if ref.Valid {
@@ -381,6 +395,10 @@ func scanDocument(sc interface{ Scan(...any) error }) (domain.KnowledgeDocument,
 	if pending.Valid {
 		v := int(pending.Int64)
 		d.PendingVersion = &v
+	}
+	if projID.Valid {
+		v := projID.Int64
+		d.ProjectID = &v
 	}
 	var err error
 	if d.ModifiedAt, err = time.Parse(time.RFC3339Nano, modified); err != nil {
@@ -394,6 +412,27 @@ func scanDocument(sc interface{ Scan(...any) error }) (domain.KnowledgeDocument,
 	}
 	d.GoneAt, err = parseNullTime(gone)
 	d.Origins, d.ProjectIDs = []string{}, []int64{}
+	d.Tags, d.Participants, d.Decisions, d.Cards = []string{}, []string{}, []string{}, []string{}
+	d.AutoLinks = []domain.KnowledgeAutoLink{}
+	if metaJSON != "" && metaJSON != "{}" {
+		var m docMeta
+		if json.Unmarshal([]byte(metaJSON), &m) == nil {
+			if m.Tags != nil {
+				d.Tags = m.Tags
+			}
+			if m.Participants != nil {
+				d.Participants = m.Participants
+			}
+			if m.Decisions != nil {
+				d.Decisions = m.Decisions
+			}
+			d.StaleNote = m.StaleNote
+			if m.AutoLinks != nil {
+				d.AutoLinks = m.AutoLinks
+			}
+			d.Conflict = m.Conflict
+		}
+	}
 	return d, err
 }
 
@@ -876,11 +915,12 @@ func (s *Store) DropOrphans() (removed int, err error) {
 	return removed, tx.Commit()
 }
 
-// orphanDocsTx lista os documentos verificado ou para_revisar, fora da busca,
-// sem nenhum item.
+// orphanDocsTx lista os documentos do Confluence (base/link) verificado ou
+// para_revisar sem nenhum item. Documentos locais (native/file/repo_folder/etc.)
+// não dependem de knowledge_document_interests e nunca são removidos aqui.
 func orphanDocsTx(q querier) ([]int64, error) {
 	rows, err := q.Query(`SELECT d.id FROM knowledge_documents d
-		WHERE d.status IN ('verificado', 'para_revisar') AND d.origin <> 'busca'
+		WHERE d.status IN ('verificado', 'para_revisar') AND d.origin IN ('base', 'link')
 		AND NOT EXISTS (SELECT 1 FROM knowledge_document_interests WHERE document_id = d.id) ORDER BY d.id`)
 	if err != nil {
 		return nil, err
@@ -916,13 +956,12 @@ func projectDocsTx(q querier, projectID int64) ([]int64, error) {
 	return ids, rows.Err()
 }
 
-// dropUnlinkedTx apaga, dentre os dados, os documentos que ficaram sem
-// nenhum item, em qualquer estado, menos os de origem busca: a regra do
-// RemoveInterest, para quando os itens saem por cascata.
+// dropUnlinkedTx apaga, dentre os dados, os documentos do Confluence (base/link)
+// que ficaram sem nenhum item, em qualquer estado.
 func dropUnlinkedTx(tx querier, docIDs []int64) error {
 	for _, id := range docIDs {
 		var drop bool
-		err := tx.QueryRow(`SELECT origin <> 'busca'
+		err := tx.QueryRow(`SELECT origin IN ('base', 'link')
 			AND NOT EXISTS (SELECT 1 FROM knowledge_document_interests WHERE document_id = d.id)
 			FROM knowledge_documents d WHERE id = ?`, id).Scan(&drop)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -945,7 +984,7 @@ func dropUnlinkedTx(tx querier, docIDs []int64) error {
 func dropUncoveredTx(tx querier, docIDs []int64) (removed int, err error) {
 	for _, id := range docIDs {
 		var drop bool
-		err := tx.QueryRow(`SELECT status IN ('verificado', 'para_revisar') AND origin <> 'busca'
+		err := tx.QueryRow(`SELECT status IN ('verificado', 'para_revisar') AND origin IN ('base', 'link')
 			AND NOT EXISTS (SELECT 1 FROM knowledge_document_interests WHERE document_id = d.id)
 			FROM knowledge_documents d WHERE id = ?`, id).Scan(&drop)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1168,20 +1207,28 @@ type DocFilter struct {
 }
 
 // docScopeCond é a condição de escopo sobre o documento d: um item ligado é
-// global ou de um dos projetos, ou a página é da busca e não tem item (conta
-// como global). projectIDs vazio = só os globais.
+// global ou de um dos projetos, ou o documento é da busca sem item (global),
+// ou é um documento direto (native/file/repo_folder/web_clip/cockpit_card)
+// global (project_id IS NULL) ou de um dos projetos. projectIDs vazio = só os globais.
 func docScopeCond(projectIDs []int64) (string, []any) {
 	inScope := "i.project_id IS NULL"
+	directScope := "d.project_id IS NULL"
 	var args []any
 	if len(projectIDs) > 0 {
-		inScope += " OR i.project_id IN (" + placeholders(len(projectIDs)) + ")"
+		ph := placeholders(len(projectIDs))
+		inScope += " OR i.project_id IN (" + ph + ")"
+		directScope += " OR d.project_id IN (" + ph + ")"
+		for _, id := range projectIDs {
+			args = append(args, id)
+		}
 		for _, id := range projectIDs {
 			args = append(args, id)
 		}
 	}
 	return `(EXISTS (SELECT 1 FROM knowledge_document_interests di JOIN knowledge_interests i ON i.id = di.interest_id
 			WHERE di.document_id = d.id AND (` + inScope + `))
-		OR (d.origin = 'busca' AND NOT EXISTS (SELECT 1 FROM knowledge_document_interests di WHERE di.document_id = d.id)))`, args
+		OR (d.origin = 'busca' AND NOT EXISTS (SELECT 1 FROM knowledge_document_interests di WHERE di.document_id = d.id))
+		OR (d.origin IN ('native','file','repo_folder','web_clip','cockpit_card') AND (` + directScope + `)))`, args
 }
 
 // interestOrigin é o texto da origem na tela ("espaço ENG", "link colado").
@@ -1219,18 +1266,45 @@ func decorateDocs(q querier, docs []domain.KnowledgeDocument, one int64) error {
 		where, args = " WHERE document_id = ?", []any{one}
 	}
 	counts := map[int64]int{}
-	rows, err := q.Query(`SELECT document_id, count(*) FROM knowledge_blocks`+where+` GROUP BY document_id`, args...)
+	chars := map[int64]int{}
+	rows, err := q.Query(`SELECT document_id, count(*), COALESCE(SUM(length(text)), 0) FROM knowledge_blocks`+where+` GROUP BY document_id`, args...)
 	if err != nil {
 		return err
 	}
 	for rows.Next() {
 		var id int64
-		var n int
-		if err := rows.Scan(&id, &n); err != nil {
+		var n, ch int
+		if err := rows.Scan(&id, &n, &ch); err != nil {
 			rows.Close()
 			return err
 		}
 		counts[id] = n
+		chars[id] = ch
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	cardLinks := map[int64][]string{}
+	cWhere := ""
+	var cArgs []any
+	if one > 0 {
+		cWhere, cArgs = " AND from_doc_id = ?", []any{one}
+	}
+	rows, err = q.Query(`SELECT from_doc_id, to_card_key FROM knowledge_links WHERE to_card_key <> ''`+cWhere+` ORDER BY id`, cArgs...)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var docID int64
+		var key string
+		if err := rows.Scan(&docID, &key); err != nil {
+			rows.Close()
+			return err
+		}
+		if !slices.Contains(cardLinks[docID], key) {
+			cardLinks[docID] = append(cardLinks[docID], key)
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -1259,8 +1333,27 @@ func decorateDocs(q querier, docs []domain.KnowledgeDocument, one int64) error {
 	for i := range docs {
 		d := &docs[i]
 		d.Blocks = counts[d.ID]
+		if ch := chars[d.ID]; ch > 0 {
+			d.Tokens = max(1, (ch+3)/4)
+		} else if len(d.Body) > 0 {
+			d.Tokens = max(1, (len(d.Body)+3)/4)
+		}
+		if len(cardLinks[d.ID]) > 0 {
+			d.Cards = cardLinks[d.ID]
+		}
 		ls := links[d.ID]
-		d.Global = len(ls) == 0 && d.Origin == "busca"
+		isDirect := d.Origin == domain.OriginNative || d.Origin == domain.OriginFile ||
+			d.Origin == domain.OriginRepoFolder || d.Origin == domain.OriginWebClip || d.Origin == domain.OriginCockpitCard
+		d.Global = (len(ls) == 0 && d.Origin == "busca") || (isDirect && d.ProjectID == nil)
+		if isDirect {
+			if d.ProjectID != nil && !slices.Contains(d.ProjectIDs, *d.ProjectID) {
+				d.ProjectIDs = append(d.ProjectIDs, *d.ProjectID)
+			}
+			label := directOriginLabel(d.Origin, d.OriginRef)
+			if label != "" && !slices.Contains(d.Origins, label) {
+				d.Origins = append(d.Origins, label)
+			}
+		}
 		for _, in := range ls {
 			if o := interestOrigin(in); !slices.Contains(d.Origins, o) {
 				d.Origins = append(d.Origins, o)

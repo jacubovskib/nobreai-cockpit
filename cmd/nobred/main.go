@@ -416,6 +416,14 @@ func run(dbPath string, seedDemo bool) error {
 		defer func() { stop(); <-sweepDone }()
 	}
 	if !seedDemo {
+		repoSyncDone := make(chan struct{})
+		go func() {
+			defer close(repoSyncDone)
+			knowledge.RunRepoFolderSyncLoop(ctx, st, hub.Publish, 5*time.Minute)
+		}()
+		defer func() { stop(); <-repoSyncDone }()
+	}
+	if !seedDemo {
 		agyQuotaDone := make(chan struct{})
 		go func() {
 			defer close(agyQuotaDone)

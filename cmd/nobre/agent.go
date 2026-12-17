@@ -599,6 +599,7 @@ func (c *cli) blocos(args []string) error {
 	const u = `uso: nobre blocos <termos> | <id> | --pagina <id>  (o id pode ter # na frente)`
 	fs := flag.NewFlagSet("blocos", flag.ContinueOnError)
 	page := fs.String("pagina", "", "id de um bloco: imprime a página dele")
+	kind := fs.String("kind", "", "filtra por tipo: adr, reuniao, spec, regra, nota, externo")
 	pos, err := c.parse(fs, args)
 	if err != nil {
 		return err
@@ -619,7 +620,7 @@ func (c *cli) blocos(args []string) error {
 	if id == 0 && pg == 0 && terms == "" {
 		return usagef(u)
 	}
-	r, err := c.client().MeBlocks(ctx(), terms, id, pg)
+	r, err := c.client().MeBlocksFiltered(ctx(), terms, strings.TrimSpace(*kind), id, pg)
 	if err != nil {
 		return err
 	}

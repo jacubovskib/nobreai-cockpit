@@ -62,6 +62,21 @@ export interface KnowledgeInterest {
   created_at: string
 }
 
+export type DocKind = 'adr' | 'reuniao' | 'spec' | 'regra' | 'externo' | 'card' | 'nota'
+export type AgentVisibility = 'auto' | 'rag' | 'human'
+
+export interface KnowledgeAutoLink {
+  doc_id: number
+  title: string
+  score?: number
+}
+
+export interface KnowledgeConflict {
+  doc_id: number
+  title: string
+  reason: string
+}
+
 export interface KnowledgeDocument {
   id: number
   source_id: number
@@ -72,8 +87,8 @@ export interface KnowledgeDocument {
   version: number
   modified_at: string
   status: 'verificado' | 'para_revisar' | 'recusado' | 'sumiu' | string
-  review_reason: 'mudou_muito' | 'fora_da_base' | ''
-  origin: 'base' | 'link' | 'busca' | string
+  review_reason: 'mudou_muito' | 'fora_da_base' | 'importado' | 'conflito' | 'destilado' | ''
+  origin: 'base' | 'link' | 'busca' | 'native' | 'file' | 'repo_folder' | 'web_clip' | 'cockpit_card' | string
   ref_version: number | null
   pending_version: number | null
   truncated: boolean
@@ -88,6 +103,87 @@ export interface KnowledgeDocument {
   // Só no detalhe (GET /documents/{id}) com versão pendente: quanto do texto
   // mudou desde a referência, em %; senão 0.
   change_pct: number
+  // Second Brain 2.0
+  doc_kind?: DocKind | string
+  agent_visibility?: AgentVisibility | string
+  path_glob?: string
+  sync_scope?: 'local' | 'git_repo' | 'team' | string
+  project_id?: number | null
+  summary?: string
+  body?: string
+  origin_ref?: string
+  tags?: string[]
+  participants?: string[]
+  decisions?: string[]
+  cards?: string[]
+  stale_note?: string
+  used_sessions?: number
+  used_cards?: number
+  tokens?: number
+  auto_links?: KnowledgeAutoLink[]
+  conflict?: KnowledgeConflict | null
+}
+
+export interface KnowledgeRepoFolder {
+  id: number
+  project_id: number
+  project_name: string
+  rel_path: string
+  enabled: boolean
+  doc_count: number
+  last_synced_at: string | null
+  last_error: string
+  created_at: string
+}
+
+export interface KnowledgeGraphNode {
+  id: string
+  node_type: 'doc' | 'memory' | 'project' | 'card'
+  doc_id?: number
+  memory_id?: number
+  project_id?: number
+  card_key?: string
+  kind?: DocKind | string
+  title: string
+  origin?: string
+  origin_ref?: string
+  visibility?: AgentVisibility | string
+  path_glob?: string
+  summary?: string
+  rule?: string
+  do_text?: string
+  project_name?: string
+  tags?: string[]
+  tokens?: number
+  doc_count?: number
+  used_sessions?: number
+  used_cards?: number
+  stale_note?: string
+  updated_at?: string
+}
+
+export interface KnowledgeGraphEdge {
+  id?: number
+  source: string
+  target: string
+  kind: 'project' | 'relates_to' | 'supersedes' | 'card' | 'tag' | string
+  label: string
+}
+
+export interface KnowledgeGraph {
+  nodes: KnowledgeGraphNode[]
+  edges: KnowledgeGraphEdge[]
+}
+
+export interface KnowledgeBriefing {
+  scope_name: string
+  total_items: number
+  decisions: KnowledgeDocument[]
+  meetings: KnowledgeDocument[]
+  rules: { id: number; rule: string; do: string; category: string }[]
+  doc_rules: KnowledgeDocument[]
+  stale: KnowledgeDocument[]
+  markdown: string
 }
 
 // Bloco com a linha pronta (line), como a paleta, o editor e as perguntas
@@ -322,5 +418,86 @@ export const goneReason = (r: string) => GONE_REASON[r] ?? ''
 const SWEEP_STATUS: Record<string, string> = {
   rodando: 'em andamento', ok: 'concluída', parcial: 'parcial', erro: 'erro', sem_conexao: 'sem conexão', sem_credencial: 'sem login',
 }
+
+export const useKnowledgeGraph = (projectId: number | null) =>
+  useQuery({
+    queryKey: ['knowledge', 'graph', projectId ?? null],
+    queryFn: () => get<KnowledgeGraph>(`/api/knowledge/graph${projectId != null ? `?project=${projectId}` : ''}`),
+  })
+
+export const useKnowledgeRepoFolders = (projectId: number | null) =>
+  useQuery({
+    queryKey: ['knowledge', 'repo-folders', projectId ?? null],
+    queryFn: () => get<KnowledgeRepoFolder[]>(`/api/knowledge/repo-folders${projectId != null ? `?project=${projectId}` : ''}`),
+  })
+
+export const useKnowledgeBriefing = (projectId: number | null, enabled: boolean) =>
+  useQuery({
+    queryKey: ['knowledge', 'briefing', projectId ?? null],
+    queryFn: () => get<KnowledgeBriefing>(`/api/knowledge/briefing${projectId != null ? `?project=${projectId}` : ''}`),
+    enabled,
+  })
+
+export interface KnowledgeThreadScopes {
+  kinds?: string[]
+  doc_ids?: number[]
+  only_verified?: boolean
+}
+
+export interface KnowledgeThread {
+  id: number
+  project_id: number | null
+  title: string
+  agent: 'local' | 'claude' | 'codex' | 'kiro' | 'agy' | string
+  scopes: KnowledgeThreadScopes
+  message_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface KnowledgeThreadMessage {
+  id: number
+  thread_id: number
+  role: 'user' | 'assistant'
+  content: string
+  citations: { n: number; block_id: number }[]
+  block_ids: number[]
+  agent: string
+  cost: string
+  status: string
+  error: string
+  created_at: string
+}
+
+export interface KnowledgeThreadDetail {
+  thread: KnowledgeThread
+  messages: KnowledgeThreadMessage[]
+  blocks: Record<number, KnowledgeBlock>
+}
+
+export const useKnowledgeThreads = (projectId: number | null) =>
+  useQuery({
+    queryKey: ['knowledge', 'threads', projectId ?? null],
+    queryFn: () => get<KnowledgeThread[]>(`/api/knowledge/threads${projectId != null ? `?project=${projectId}` : ''}`),
+  })
+
+export const useKnowledgeThread = (id: number | null) =>
+  useQuery({
+    queryKey: ['knowledge', 'thread', id],
+    queryFn: () => get<KnowledgeThreadDetail>(`/api/knowledge/threads/${id}`),
+    enabled: id !== null,
+  })
+
+export const DOC_KIND_META: Record<string, { label: string; color: string; icon: string }> = {
+  adr: { label: 'ADR / Decisão', color: '#3987e5', icon: '◆' },
+  reuniao: { label: 'Reunião / Ata', color: '#199e70', icon: '🎙' },
+  spec: { label: 'Spec / Plano', color: '#8b5cf6', icon: '◈' },
+  regra: { label: 'Regra de Agente', color: '#f59e0b', icon: '⚡' },
+  externo: { label: 'Doc Externo', color: '#06b6d4', icon: '↗' },
+  card: { label: 'Decisão de Card', color: '#ec4899', icon: '#' },
+  nota: { label: 'Nota', color: '#a0a7b4', icon: '✎' },
+}
+
+export const docKindMeta = (k?: string) => DOC_KIND_META[k ?? ''] ?? DOC_KIND_META.nota
 
 export const sweepStatus = (s: string) => SWEEP_STATUS[s] ?? s

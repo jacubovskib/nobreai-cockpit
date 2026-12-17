@@ -211,6 +211,7 @@ func (c *Core) sessionStart(sess domain.Session, ev Event) (Reply, error) {
 	// o "\n\n" na frente; sem páginas, nada muda.
 	if sess.FullCapture {
 		head += c.curationLine(sess)
+		head += c.autoRulesBlock(sess)
 	}
 	// Memórias (do driver que as tem) logo depois das instruções e da linha
 	// da curadoria; usam o card final da sessão (o retomado já está em
@@ -278,6 +279,67 @@ func (c *Core) curationLine(sess domain.Session) string {
 		line = strings.Replace(line, "(espaços ", "(espaço ", 1)
 	}
 	return "\n\n" + line
+}
+
+// autoRulesBlock injeta regras do Second Brain (agent_visibility='auto') cujo
+// path_glob casa com o cwd da sessão ou os arquivos essenciais do card atual.
+// Sem regras aplicáveis, devolve "" para não alterar o contexto padrão.
+func (c *Core) autoRulesBlock(sess domain.Session) string {
+	p, err := c.st.EffectiveProject(sess)
+	if err != nil {
+		return ""
+	}
+	var pid *int64
+	if p != nil {
+		pid = &p.ID
+	}
+	scope, err := c.st.KnowledgeScope(pid)
+	if err != nil {
+		return ""
+	}
+	var relPaths []string
+	if p != nil && p.Path != "" && sess.Cwd != "" {
+		if rel, err := filepath.Rel(p.Path, sess.Cwd); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			relPaths = append(relPaths, filepath.ToSlash(rel))
+		}
+	}
+	if sess.CardID != nil {
+		if ct, err := c.st.CardContent(*sess.CardID); err == nil {
+			for _, f := range ct.Files {
+				if strings.TrimSpace(f.Path) != "" {
+					relPaths = append(relPaths, filepath.ToSlash(strings.TrimSpace(f.Path)))
+				}
+			}
+		}
+	}
+	rules, err := c.st.MatchingAutoRules(scope, relPaths)
+	if err != nil || len(rules) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\nNobreAI Cockpit: regras do Second Brain ativas para este contexto:")
+	const maxRulesRunes = 1200
+	for _, r := range rules {
+		text := strings.TrimSpace(r.Summary)
+		if text == "" {
+			text = strings.TrimSpace(r.Body)
+		}
+		text = oneLine(text)
+		if utf8.RuneCountInString(text) > 220 {
+			rs := []rune(text)
+			text = string(rs[:217]) + "…"
+		}
+		glob := ""
+		if strings.TrimSpace(r.PathGlob) != "" {
+			glob = " [" + strings.TrimSpace(r.PathGlob) + "]"
+		}
+		line := fmt.Sprintf("\n- %s%s: %s", r.Title, glob, text)
+		if utf8.RuneCountInString(b.String())+utf8.RuneCountInString(line) > maxRulesRunes {
+			break
+		}
+		b.WriteString(line)
+	}
+	return b.String()
 }
 
 // maxContextRunes é o teto do contexto do início da sessão, com folga: o
