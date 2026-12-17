@@ -507,12 +507,16 @@ Com o `codex` instalado e com login feito (`codex login`), rode `nobre setup`
 ou clique em **Instalar o que falta** na Configuração. Na pasta do Codex
 (`~/.codex`, ou a de `$CODEX_HOME`), o Cockpit grava só isto:
 
-- os ganchos do Cockpit, mesclados no `hooks.json` (antes de mexer, ele guarda
-  uma cópia `hooks.json.bak-<data>`);
+- os ganchos do Cockpit, mesclados no `hooks.json`;
 - a regra `rules/nobreai-cockpit.rules`;
 - um bloco marcado com as instruções do Cockpit no `AGENTS.md`, ou no
   `AGENTS.override.md` quando este existe e não está vazio (é o arquivo que o
   Codex lê).
+
+Antes de alterar um `hooks.json` que já existia, ou um `AGENTS.md`/
+`AGENTS.override.md` com conteúdo seu, o Cockpit guarda ao lado uma cópia
+`<arquivo>.bak-<data e hora>`. A regra é um arquivo só do Cockpit: ela é
+trocada sem cópia.
 
 `nobre setup --dry-run` mostra o que mudaria sem gravar nada.
 
@@ -541,30 +545,48 @@ pendente, por exemplo depois de um novo `nobre setup` que altere os ganchos
 ### O que a regra libera
 
 O Codex roda os comandos numa área restrita (sandbox) que bloqueia a conexão
-local com o daemon. A regra libera **só o comando `nobre`** para rodar fora
-dela, sem pedir aprovação. Nada mais é liberado.
+local com o daemon. A regra libera para rodar fora dela, sem pedir aprovação,
+**só os subcomandos do `nobre` que o agente usa para registrar o trabalho no
+card**: `answer`, `app`, `ask`, `block`, `blocos`, `branch`, `card`, `decide`,
+`done`, `file`, `note`, `plan`, `project`, `resume`, `start`, `status`, `task`,
+`test` e `todo`. Eles conversam com o daemon; nenhum executa um programa
+escolhido pelo agente nem grava arquivos.
+
+**Não** são liberados `nobre run`, `nobre setup`, `nobre hook`,
+`nobre shell-init`, os comandos do daemon (`nobre daemon`), os outros
+subcomandos nem o `nobre` sozinho: para o Codex eles são comandos como
+quaisquer outros e seguem as regras normais dele. A regra vale para o `nobre`
+chamado pelo nome (o do `PATH`); `./nobre` ou um caminho completo não casam com
+ela.
+
+Uma versão anterior desta integração liberava qualquer `nobre`. Se você a
+instalou, o item **Regra de liberação do nobre** aparece desatualizado na
+Configuração: rode `nobre setup` de novo para trocar a regra.
 
 ### Abrir e continuar pelo Cockpit
 
 Em **Terminais**, abra um terminal novo com o agente **Codex**, ou use
-**Continuar** num card. Dá para escolher o modelo e o esforço de raciocínio
-(modelos em `web/src/pages/terminals/agentModels.ts`); "Mais barato" usa o
-GPT-6 Luna.
+**Continuar** num card. Dá para escolher o modelo e o esforço de raciocínio (o
+seletor lista os modelos disponíveis); "Mais barato" usa o GPT-6 Luna.
 
 ### Como o gasto aparece
 
-- O Cockpit multiplica os tokens pela tabela de preços e mostra um valor em
-  dólar. Em planos por assinatura ele é uma **estimativa**, como no Claude, e
-  conta para os limites em dólar.
+- O Cockpit multiplica os tokens pelo preço do modelo e mostra um valor em
+  dólar. Em planos por assinatura ele é uma **estimativa**, como no Claude.
+- Como no Claude, o valor em dólar e os limites em dólar só funcionam para um
+  modelo depois que o preço dele está em **Configuração → Preços e moeda**. Os
+  preços oficiais da API da OpenAI vêm no catálogo: aplique com **Aplicar
+  preços oficiais** (ou **Usar oficial**, modelo a modelo) e edite se quiser.
+  Até lá o modelo aparece como "sem preço" e não conta para os limites em
+  dólar.
 - As janelas de 5 horas e semanal do plano aparecem no medidor do plano.
-- Os preços oficiais da API da OpenAI vêm no catálogo (**Configuração →
-  Preços e moeda**) e você pode editá-los.
 
 ### Remover
 
 `nobre setup --remover` tira só o que o Cockpit instalou: os ganchos dele do
 `hooks.json` (com cópia de segurança), o arquivo de regra e o bloco marcado do
-`AGENTS.md`/`AGENTS.override.md`. O resto dos seus arquivos fica como está.
+`AGENTS.md`/`AGENTS.override.md` (com cópia quando o arquivo tem conteúdo
+seu). O resto dos seus arquivos fica como está.
 
 ### Limites desta entrega
 
@@ -576,7 +598,15 @@ GPT-6 Luna.
 - Se `CODEX_HOME` estiver definido só no seu shell, o daemon (iniciado pelo
   systemd ou launchd) não o enxerga e continua usando `~/.codex`.
 - Uma sessão do Codex encerrada sem sair direito é fechada pelo conciliador do
-  Cockpit quando o processo termina.
+  Cockpit (a rotina que confere periodicamente se o processo da sessão ainda
+  existe) quando o processo termina.
+- **Chamadas ao modelo feitas com o `nobred` parado ou reiniciando não são
+  contadas.** O Cockpit só fica sabendo do gasto pelo gancho, na hora da
+  chamada; ele não relê o histórico do Codex depois.
+- O Cockpit não lê ganchos declarados em `[hooks]` no `~/.codex/config.toml`.
+  Não foi confirmado se o Codex mantém esses ganchos ativos quando existe o
+  `hooks.json`: se você tem ganchos lá, confira com `/hooks` depois de
+  instalar.
 
 ## Trello (importar o quadro, fatia 1)
 
