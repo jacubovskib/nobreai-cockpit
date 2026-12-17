@@ -42,10 +42,11 @@ func (u modelUsage) countsForContext() bool {
 	return (u.Kind == "" || u.Kind == "sampling") && u.AgentID == ""
 }
 
-// Observe grava o histórico da sessão (quando chega ou muda) e consome o uso
-// das chamadas de modelo guardadas pelo Translate: uma linha de uso por
-// response_id e um turno de contexto por chamada do agente principal. Erro vai
-// para o log, nunca para o gancho.
+// Observe grava o histórico da sessão (quando chega ou muda), dispara no
+// Prompt a leitura das janelas do plano (pega o turno anterior se o Stop não
+// a fez) e consome o uso das chamadas de modelo guardadas pelo Translate: uma
+// linha de uso por response_id e um turno de contexto por chamada do agente
+// principal. Erro vai para o log, nunca para o gancho.
 func (a *Adapter) Observe(sess domain.Session, ev agentcore.Event) {
 	if a.st == nil {
 		return
@@ -58,6 +59,9 @@ func (a *Adapter) Observe(sess domain.Session, ev agentcore.Event) {
 				log.Printf("hook codex: guardar histórico da sessão %s: %v", sess.ID, err)
 			}
 		}
+	}
+	if ev.Kind == agentcore.Prompt {
+		a.readPlanAsync(sess, path)
 	}
 	if ev.ProviderSessionID == "" {
 		return

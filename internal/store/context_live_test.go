@@ -366,3 +366,34 @@ func TestContextTotalsIgnoresPctOnly(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+// Modelos do Codex: tabela do catálogo e 272.000 para outro gpt-; a
+// configuração do usuário vence; Claude e Gemini não mudam.
+func TestFillWindowCodexModels(t *testing.T) {
+	set := domain.Settings{ModelWindows: map[string]int{"gpt-6.2-sol": 123456}}
+	cases := []struct {
+		model     string
+		set       domain.Settings
+		window    int64
+		estimated bool
+	}{
+		{"gpt-6.2-sol", domain.Settings{}, 500000, false},
+		{"gpt-6.1-sol", domain.Settings{}, 500000, false},
+		{"gpt-6.1-terra", domain.Settings{}, 500000, false},
+		{"gpt-6.3-astra", domain.Settings{}, 272000, false},
+		{"gpt-6-luna", domain.Settings{}, 272000, false},
+		{"gpt-5.6-terra", domain.Settings{}, 272000, false},
+		{"gpt-desconhecido", domain.Settings{}, 272000, false},
+		{"gpt-6.2-sol", set, 123456, false},
+		{"claude-sonnet-x", domain.Settings{}, 200000, true},
+		{"claude-sonnet-x[1m]", domain.Settings{}, 1000000, false},
+		{"gemini-3-pro", domain.Settings{}, 1000000, false},
+	}
+	for _, c := range cases {
+		out := ContextLive{Model: c.model}
+		fillWindow(&out, c.set, 1000)
+		if out.WindowTokens != c.window || out.WindowEstimated != c.estimated {
+			t.Errorf("%q: janela %d est=%v, quer %d est=%v", c.model, out.WindowTokens, out.WindowEstimated, c.window, c.estimated)
+		}
+	}
+}

@@ -33,8 +33,15 @@ type Adapter struct {
 	// turno e gravação do próximo).
 	ctxMu sync.Mutex
 
-	// wg acompanha o trabalho em segundo plano (leitura do histórico).
-	wg sync.WaitGroup
+	// wg acompanha o trabalho em segundo plano (leitura do histórico); quit
+	// fecha no Wait e impede leituras novas.
+	wg       sync.WaitGroup
+	quit     chan struct{}
+	quitOnce sync.Once
+
+	// planRead serializa a leitura das janelas do plano por sessão (chave: id
+	// da sessão no Cockpit, valor *sync.Mutex).
+	planRead sync.Map
 }
 
 var (
@@ -53,6 +60,7 @@ func New(st *store.Store, deps adapter.Deps) *Adapter {
 		now:     deps.Now,
 		publish: deps.Publish,
 		usage:   map[string][]modelUsage{},
+		quit:    make(chan struct{}),
 	}
 	if a.now == nil {
 		a.now = time.Now
@@ -99,8 +107,12 @@ func (a *Adapter) ResumeCommand(bin, sessionID string) []string {
 	return []string{bin, "resume", sessionID}
 }
 
-// Wait espera o trabalho em segundo plano terminar (antes de fechar o banco).
-func (a *Adapter) Wait() { a.wg.Wait() }
+// Wait impede leituras novas em segundo plano e espera as em andamento
+// terminarem (antes de fechar o banco).
+func (a *Adapter) Wait() {
+	a.quitOnce.Do(func() { close(a.quit) })
+	a.wg.Wait()
+}
 
 // Binary acha o `codex` no PATH ou em ~/.local/bin. Provisório: a Tarefa 5
 // (instalação e saúde) o completa.

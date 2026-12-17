@@ -50,6 +50,7 @@ func TestUsageRow(t *testing.T) {
 // obs é um adaptador com banco e uma sessão do Codex.
 type obs struct {
 	a         *Adapter
+	pubMu     sync.Mutex
 	published *[]string
 	st        *store.Store
 	sess      domain.Session
@@ -66,9 +67,16 @@ func newObs(t *testing.T) *obs {
 	if err := st.StartSession(sess); err != nil {
 		t.Fatal(err)
 	}
-	var published []string
-	a := New(st, adapter.Deps{Now: func() time.Time { return usageAt }, Publish: func(k string) { published = append(published, k) }})
-	return &obs{a: a, st: st, sess: sess, published: &published}
+	o := &obs{st: st, sess: sess, published: new([]string)}
+	// A leitura do plano publica de uma goroutine: o registro é protegido.
+	o.a = New(st, adapter.Deps{Now: func() time.Time { return usageAt }, Publish: func(k string) {
+		o.pubMu.Lock()
+		defer o.pubMu.Unlock()
+		*o.published = append(*o.published, k)
+	}})
+	// Registrado depois do Close: roda antes dele (ordem inversa).
+	t.Cleanup(o.a.Wait)
+	return o
 }
 
 // post enfileira um PostModelRequest e chama Observe, como o núcleo faz.
