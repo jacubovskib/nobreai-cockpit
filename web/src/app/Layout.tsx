@@ -7,6 +7,7 @@ import { useStream } from '../api/useStream'
 import { CurrencyContext } from '../ui/currency'
 import { Markdown } from '../ui/Markdown'
 import { HeaderBar } from './HeaderBar'
+import { CaptureDrawer } from '../pages/knowledge/CaptureDrawer'
 
 const svgProps = {
   width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -261,6 +262,7 @@ export function Layout() {
           )}
           <Outlet />
         </main>
+        <CaptureDrawer />
       </div>
     </div>
     </CurrencyContext.Provider>

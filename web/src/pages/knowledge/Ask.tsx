@@ -1,5 +1,5 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ApiError, del, post, put } from '../../api/client'
 import {
@@ -272,9 +272,14 @@ const seedAsk = (s: Seed): KnowledgeAsk => ({
 export function Ask() {
   const qc = useQueryClient()
   const { projectId } = useProjectFilter()
+  const [params] = useSearchParams()
   const status = useKnowledgeStatus()
   const recent = useKnowledgeAsks(RECENT)
-  const [question, setQuestion] = useState('')
+  const initialQ = params.get('q') ?? ''
+  const [question, setQuestion] = useState(initialQ)
+  useEffect(() => {
+    if (initialQ) setQuestion(initialQ)
+  }, [initialQ])
   const [onlyVerified, setOnlyVerified] = useState(false)
   const [picked, setPicked] = useState<number | null>(null)
   const [seed, setSeed] = useState<Seed | null>(null)
