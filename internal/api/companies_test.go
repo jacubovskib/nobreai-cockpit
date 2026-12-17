@@ -430,3 +430,102 @@ func TestCompanySemClaudeLimpaAsContas(t *testing.T) {
 		t.Fatalf("criada = %+v", c)
 	}
 }
+
+func TestDeleteCompanyDetachAndMoveTo(t *testing.T) {
+	a := newTestAPI(t)
+	cs := decode[[]domain.Company](t, a.do(t, "GET", "/api/companies", nil, 0))
+	pessoal := cs[0]
+
+	esp1 := decode[domain.Company](t, a.do(t, "POST", "/api/companies", map[string]any{"name": "Espaco 1"}, 0))
+	esp2 := decode[domain.Company](t, a.do(t, "POST", "/api/companies", map[string]any{"name": "Espaco 2"}, 0))
+
+	p1 := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "p1", "path": t.TempDir(), "company_id": esp1.ID}, 0))
+	p2 := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "p2", "path": t.TempDir(), "company_id": esp2.ID}, 0))
+
+	// move_to para o mesmo espaço falha com 400.
+	if rec := a.do(t, "DELETE", fmt.Sprintf("/api/companies/%d?move_to=%d", esp1.ID, esp1.ID), nil, 0); rec.Code != http.StatusBadRequest {
+		t.Fatalf("move_to igual = %d %s", rec.Code, rec.Body)
+	}
+
+	// move_to move p1 para pessoal e remove esp1.
+	if rec := a.do(t, "DELETE", fmt.Sprintf("/api/companies/%d?move_to=%d", esp1.ID, pessoal.ID), nil, 0); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE move_to = %d %s", rec.Code, rec.Body)
+	}
+	ps := decode[[]domain.Project](t, a.do(t, "GET", "/api/projects", nil, 0))
+	for _, p := range ps {
+		if p.ID == p1.ID && (p.CompanyID == nil || *p.CompanyID != pessoal.ID) {
+			t.Fatalf("p1 deveria estar em pessoal (%d), veio %+v", pessoal.ID, p.CompanyID)
+		}
+	}
+
+	// detach desvincula p2 (company_id = nil) e remove esp2.
+	if rec := a.do(t, "DELETE", fmt.Sprintf("/api/companies/%d?detach=true", esp2.ID), nil, 0); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE detach = %d %s", rec.Code, rec.Body)
+	}
+	ps = decode[[]domain.Project](t, a.do(t, "GET", "/api/projects", nil, 0))
+	for _, p := range ps {
+		if p.ID == p2.ID && p.CompanyID != nil {
+			t.Fatalf("p2 deveria ficar sem espaço, veio %+v", *p.CompanyID)
+		}
+	}
+}
+
+func TestDeleteProjectForce(t *testing.T) {
+	a := newTestAPI(t)
+
+	rootDir := t.TempDir()
+	childDir := filepath.Join(rootDir, "web")
+	if err := os.MkdirAll(childDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "mono", "path": rootDir}, 0))
+	child := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "web", "path": childDir, "parent_id": root.ID}, 0))
+
+	// Cria card e sessão ligados ao projeto.
+	card, err := a.st.CreateCard(domain.Card{ProjectID: root.ID, Title: "Card de teste"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := root.ID
+	cid := card.ID
+	if err := a.st.StartSession(domain.Session{ID: "sess-1", Agent: "claude", ProjectID: &pid, CardID: &cid, Cwd: rootDir}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sem force, recusa (tem sub-projeto).
+	if rec := a.do(t, "DELETE", fmt.Sprintf("/api/projects/%d", root.ID), nil, 0); rec.Code != http.StatusBadRequest {
+		t.Fatalf("DELETE sem force = %d %s", rec.Code, rec.Body)
+	}
+
+	// Com force=true (padrão: desliga sub-projetos), remove root e cards, mantém child e sessão.
+	if rec := a.do(t, "DELETE", fmt.Sprintf("/api/projects/%d?force=true", root.ID), nil, 0); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE force = %d %s", rec.Code, rec.Body)
+	}
+	ps := decode[[]domain.Project](t, a.do(t, "GET", "/api/projects", nil, 0))
+	if len(ps) != 1 || ps[0].ID != child.ID || ps[0].ParentID != nil {
+		t.Fatalf("esperava apenas child desligado, veio %+v", ps)
+	}
+	sess, err := a.st.GetSession("sess-1")
+	if err != nil {
+		t.Fatalf("sessão deveria ser preservada: %v", err)
+	}
+	if sess.ProjectID != nil || sess.CardID != nil {
+		t.Fatalf("sessão deveria estar desvinculada, veio project=%v card=%v", sess.ProjectID, sess.CardID)
+	}
+
+	// Novo pai + filho removidos juntos com force=true&children=delete.
+	root2Dir := t.TempDir()
+	child2Dir := filepath.Join(root2Dir, "api")
+	if err := os.MkdirAll(child2Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root2 := decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "mono2", "path": root2Dir}, 0))
+	_ = decode[domain.Project](t, a.do(t, "POST", "/api/projects", map[string]any{"name": "api", "path": child2Dir, "parent_id": root2.ID}, 0))
+	if rec := a.do(t, "DELETE", fmt.Sprintf("/api/projects/%d?force=true&children=delete", root2.ID), nil, 0); rec.Code != http.StatusOK {
+		t.Fatalf("DELETE force children=delete = %d %s", rec.Code, rec.Body)
+	}
+	ps = decode[[]domain.Project](t, a.do(t, "GET", "/api/projects", nil, 0))
+	if len(ps) != 1 || ps[0].ID != child.ID {
+		t.Fatalf("esperava apenas child restante, veio %+v", ps)
+	}
+}

@@ -13,11 +13,11 @@ import (
 
 var (
 	// ErrCompanyName indica nome de empresa vazio ou inválido.
-	ErrCompanyName = errors.New("nome da empresa obrigatório")
+	ErrCompanyName = errors.New("nome do espaço obrigatório")
 	// ErrCompanyExists indica duplicidade de nome (case-insensitive).
-	ErrCompanyExists = errors.New("já existe uma empresa com esse nome")
-	// ErrCompanyHasProjects indica tentativa de remover empresa com projetos ligados.
-	ErrCompanyHasProjects = errors.New("a empresa ainda tem projetos; mova ou desligue-os antes de remover")
+	ErrCompanyExists = errors.New("já existe um espaço com esse nome")
+	// ErrCompanyHasProjects indica tentativa de remover espaço com projetos ligados.
+	ErrCompanyHasProjects = errors.New("o espaço ainda tem projetos; mova ou desligue-os antes de remover")
 )
 
 func encodeProviders(in []string) (string, error) {
@@ -218,6 +218,38 @@ func (s *Store) DeleteCompany(id int64) error {
 	return requireAffected(res)
 }
 
+// DeleteCompanyWithProjects remove o espaço (empresa) e, na mesma transação,
+// desvincula os projetos (moveTo == nil) ou move-os para outro espaço (moveTo != nil).
+func (s *Store) DeleteCompanyWithProjects(id int64, moveTo *int64) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := checkCompanyExistsTx(tx, id); err != nil {
+		return err
+	}
+	if moveTo != nil {
+		if *moveTo == id {
+			return ErrCompanyName
+		}
+		if err := checkCompanyExistsTx(tx, *moveTo); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE projects SET company_id=? WHERE company_id=?`, moveTo, id); err != nil {
+		return err
+	}
+	res, err := tx.Exec(`DELETE FROM companies WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	if err := requireAffected(res); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // SetProjectCompany liga o projeto raiz (e todos os seus sub-projetos) à empresa
 // companyID (nil = sem empresa). Recusa em sub-projetos: eles seguem o pai.
 func (s *Store) SetProjectCompany(projectID int64, companyID *int64) error {
@@ -231,7 +263,7 @@ func (s *Store) SetProjectCompany(projectID int64, companyID *int64) error {
 		return err
 	}
 	if cur.ParentID != nil {
-		return familyErr("a empresa de um sub-projeto segue a do projeto principal")
+		return familyErr("o espaço de um sub-projeto segue o do projeto principal")
 	}
 	if companyID != nil {
 		if err := checkCompanyExistsTx(tx, *companyID); err != nil {

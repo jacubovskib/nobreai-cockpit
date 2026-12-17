@@ -30,7 +30,7 @@ func (p CompanyPolicy) ProviderBlockReason(agent string) string {
 	if p.Allows(agent) || p.Company == nil {
 		return ""
 	}
-	return "A empresa " + p.Company.Name + " não permite o provider " + agent +
+	return "O espaço " + p.Company.Name + " não permite o provider " + agent +
 		" (permitidos: " + strings.Join(p.AllowedProviders, ", ") + ")."
 }
 

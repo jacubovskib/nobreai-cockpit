@@ -341,7 +341,7 @@ func (s *server) putPlatformLinks(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, c := range req.Companies {
 		if _, err := s.st.GetCompany(c); errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("empresa não encontrada: %d", c))
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("espaço não encontrado: %d", c))
 			return
 		} else if err != nil {
 			writeStoreError(w, err, "")
@@ -368,7 +368,7 @@ func (s *server) putPlatformLinks(w http.ResponseWriter, r *http.Request) {
 	if err := s.st.SetPlatformLinks(id, req.Companies, req.Projects); err != nil {
 		// Empresa ou projeto apagado entre a conferência e a gravação.
 		if isConstraint(err, "FOREIGN KEY") {
-			writeError(w, http.StatusBadRequest, "empresa ou projeto não encontrado")
+			writeError(w, http.StatusBadRequest, "espaço ou projeto não encontrado")
 			return
 		}
 		writeStoreError(w, err, msgPlatformNotFound)

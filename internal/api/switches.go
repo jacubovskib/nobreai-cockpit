@@ -493,7 +493,7 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun
 			byID[r.ID] = r
 		}
 		if projectID == 0 || !slices.Contains(accounts.CompanyAccountsOf(projectID, byID), to) {
-			return "", http.StatusConflict, fmt.Sprintf("a conta %s não está na lista da empresa do projeto", to)
+			return "", http.StatusConflict, fmt.Sprintf("a conta %s não está na lista do espaço do projeto", to)
 		}
 		if !s.loginFunc(reg)(to) {
 			return "", http.StatusConflict, fmt.Sprintf("a conta %s está sem login", to)
@@ -812,7 +812,7 @@ func (s *server) sweepSwitches(now time.Time) {
 				}
 				dropReason := ""
 				if comp := companyOfProject(projID, allProjects, allCompanies); comp != nil && !comp.AllowsProvider(toAgent) {
-					dropReason = "não está mais liberado na empresa"
+					dropReason = "não está mais liberado no espaço"
 				} else if s.deps.Agents != nil {
 					if ad, ok := s.deps.Agents.Get(toAgent); !ok || ad.Binary() == "" {
 						dropReason = "não está mais instalado"
@@ -878,7 +878,7 @@ func switchOriginGone(from string, project *int64, reg accounts.Registry, byID m
 		return "saiu do cadastro"
 	}
 	if project != nil && !slices.Contains(accounts.CompanyAccountsOf(*project, byID), from) {
-		return "saiu da lista de contas da empresa"
+		return "saiu da lista de contas do espaço"
 	}
 	return ""
 }
