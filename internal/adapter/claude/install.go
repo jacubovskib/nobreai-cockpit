@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
-	"github.com/nobretech/nobreai-cockpit/internal/launch"
 )
 
 // skillContent é o SKILL.md instalado em ~/.claude/skills/nobre-cockpit.
@@ -315,57 +314,11 @@ func commitSettings(settingsPath string, root map[string]any, raw []byte, exists
 }
 
 // writeBackup cria o backup com O_EXCL; se o nome existe, acrescenta -1, -2...
-func writeBackup(name string, data []byte) (string, error) {
-	for i := 0; ; i++ {
-		n := name
-		if i > 0 {
-			n = fmt.Sprintf("%s-%d", name, i)
-		}
-		f, err := os.OpenFile(n, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if errors.Is(err, os.ErrExist) {
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		_, werr := f.Write(data)
-		if cerr := f.Close(); werr == nil {
-			werr = cerr
-		}
-		return n, werr
-	}
-}
+func writeBackup(name string, data []byte) (string, error) { return adapter.WriteBackup(name, data) }
 
 // writeFileAtomic escreve em path; se for um link simbólico, escreve no
 // destino e o link sobrevive.
-func writeFileAtomic(path string, data []byte) error {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	mode := os.FileMode(0o644)
-	if st, err := os.Stat(path); err == nil {
-		mode = st.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".nobre-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
-}
+func writeFileAtomic(path string, data []byte) error { return adapter.WriteFileAtomic(path, data) }
 
 // SkillFile é o caminho do SKILL.md dentro de dir.
 func SkillFile(dir string) string { return filepath.Join(dir, skillName, "SKILL.md") }
@@ -405,27 +358,7 @@ func (a *Adapter) resolveNobre() string {
 			return cur
 		}
 	}
-	found := ""
-	if exe, err := os.Executable(); err == nil {
-		if real, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = real
-		}
-		sib := filepath.Join(filepath.Dir(exe), adapter.ExeName("nobre"))
-		if st, err := os.Stat(sib); err == nil && !st.IsDir() {
-			found = resolveLinks(sib)
-		}
-	}
-	if found == "" {
-		path := os.Getenv("PATH")
-		if a.paths.SearchPATH != nil {
-			path = a.paths.SearchPATH()
-		}
-		if lp := launch.LookPathIn("nobre", path); lp != "" {
-			if abs, err := filepath.Abs(lp); err == nil {
-				found = resolveLinks(abs)
-			}
-		}
-	}
+	found := adapter.FindNobre(a.paths.SearchPATH)
 	if found != "" {
 		a.paths.NobreBin = found
 	}

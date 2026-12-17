@@ -5,15 +5,12 @@ package codex
 
 import (
 	"context"
-	"errors"
-	"os"
-	"path/filepath"
+	"encoding/json"
 	"sync"
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/agentcore"
-	"github.com/nobretech/nobreai-cockpit/internal/launch"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
@@ -33,22 +30,41 @@ type Adapter struct {
 	// turno e gravação do próximo).
 	ctxMu sync.Mutex
 
-	// wg acompanha o trabalho em segundo plano (leitura do histórico); quit
-	// fecha no Wait e impede leituras novas.
+	// wg acompanha o trabalho em segundo plano (leitura do histórico). bgMu
+	// protege bgClosed e o wg.Add: depois do Wait nada novo começa.
 	wg       sync.WaitGroup
-	quit     chan struct{}
-	quitOnce sync.Once
+	bgMu     sync.Mutex
+	bgClosed bool
 
 	// planRead serializa a leitura das janelas do plano por sessão (chave: id
-	// da sessão no Cockpit, valor *sync.Mutex).
+	// da sessão no Cockpit, valor *sync.Mutex); a entrada sai no fim da sessão.
 	planRead sync.Map
+
+	// paths são os arquivos que o instalador e a saúde usam; nobreMu os
+	// protege (Paths.Nobre é re-resolvido a cada instalação).
+	nobreMu sync.Mutex
+	paths   Paths
+
+	// run executa o codex (--version, login status); os testes o trocam e
+	// nunca executam o binário de verdade.
+	run func(ctx context.Context, bin string, args ...string) ([]byte, error)
+
+	// seenMu protege o registro da chegada dos ganchos (hooks_trusted): seen
+	// é o último horário de cada evento; saved, o último gravado no KV.
+	seenMu     sync.Mutex
+	seen       map[string]time.Time
+	saved      map[string]time.Time
+	seenLoaded bool
 }
 
 var (
-	_ adapter.Adapter  = (*Adapter)(nil)
-	_ adapter.Resumer  = (*Adapter)(nil)
-	_ agentcore.Driver = (*Adapter)(nil)
-	_ agentcore.Guide  = (*Adapter)(nil)
+	_ adapter.Adapter          = (*Adapter)(nil)
+	_ adapter.Resumer          = (*Adapter)(nil)
+	_ adapter.InstallPlanner   = (*Adapter)(nil)
+	_ adapter.SetupInstaller   = (*Adapter)(nil)
+	_ adapter.SetupUninstaller = (*Adapter)(nil)
+	_ agentcore.Driver         = (*Adapter)(nil)
+	_ agentcore.Guide          = (*Adapter)(nil)
 )
 
 // New cria o adaptador. deps.Now nil vira time.Now; Git e Publish podem ser
@@ -60,7 +76,10 @@ func New(st *store.Store, deps adapter.Deps) *Adapter {
 		now:     deps.Now,
 		publish: deps.Publish,
 		usage:   map[string][]modelUsage{},
-		quit:    make(chan struct{}),
+		paths:   DefaultPaths(),
+		run:     runCLI,
+		seen:    map[string]time.Time{},
+		saved:   map[string]time.Time{},
 	}
 	if a.now == nil {
 		a.now = time.Now
@@ -79,8 +98,19 @@ func (a *Adapter) ProcessNames() []string { return []string{"codex"} }
 // agente (os ganchos recebem o id no stdin).
 func (a *Adapter) SessionEnv() string { return "CODEX_THREAD_ID" }
 
-// HandleHook trata o gancho repassado pelo `nobre hook codex <Evento>`.
+// HandleHook trata o gancho repassado pelo `nobre hook codex <Evento>`. A
+// chegada fica registrada antes, qualquer que seja o resultado: é a prova de
+// que o usuário aprovou os ganchos no Codex (hooks_trusted).
 func (a *Adapter) HandleHook(ctx context.Context, h adapter.HookCall) (adapter.HookReply, error) {
+	ev := h.Event
+	if ev == "" {
+		var p struct {
+			HookEventName string `json:"hook_event_name"`
+		}
+		_ = json.Unmarshal(h.Payload, &p)
+		ev = p.HookEventName
+	}
+	a.noteHook(ev)
 	return a.core.Handle(ctx, h)
 }
 
@@ -110,38 +140,24 @@ func (a *Adapter) ResumeCommand(bin, sessionID string) []string {
 // Wait impede leituras novas em segundo plano e espera as em andamento
 // terminarem (antes de fechar o banco).
 func (a *Adapter) Wait() {
-	a.quitOnce.Do(func() { close(a.quit) })
+	a.bgMu.Lock()
+	a.bgClosed = true
+	a.bgMu.Unlock()
 	a.wg.Wait()
 }
 
-// Binary acha o `codex` no PATH ou em ~/.local/bin. Provisório: a Tarefa 5
-// (instalação e saúde) o completa.
-func (a *Adapter) Binary() string {
-	if lp := launch.LookPathIn("codex", os.Getenv("PATH")); lp != "" {
-		if abs, err := filepath.Abs(lp); err == nil {
-			return abs
-		}
+// goBackground roda f em segundo plano, a menos que o Wait já tenha
+// começado (aí não roda nada).
+func (a *Adapter) goBackground(f func()) {
+	a.bgMu.Lock()
+	if a.bgClosed {
+		a.bgMu.Unlock()
+		return
 	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return ""
-	}
-	lb := filepath.Join(home, ".local", "bin", adapter.ExeName("codex"))
-	if adapter.IsExecutableFile(lb) {
-		return lb
-	}
-	return ""
-}
-
-// Detect diz só se o `codex` existe. Provisório: a Tarefa 5 traz a versão e o
-// checklist de saúde.
-func (a *Adapter) Detect() adapter.Detection {
-	bin := a.Binary()
-	return adapter.Detection{Found: bin != "", Path: bin, Checks: []adapter.Check{}}
-}
-
-// Install ainda não instala nada. Provisório: a Tarefa 5 grava os ganchos, a
-// regra de liberação e as instruções.
-func (a *Adapter) Install() (adapter.InstallReport, error) {
-	return adapter.InstallReport{Changed: []string{}, Messages: []string{}}, errors.New("instalação do Codex ainda não disponível")
+	a.wg.Add(1)
+	a.bgMu.Unlock()
+	go func() {
+		defer a.wg.Done()
+		f()
+	}()
 }

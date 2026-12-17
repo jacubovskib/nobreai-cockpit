@@ -328,3 +328,55 @@ func TestPlanReadKeepsContextTurns(t *testing.T) {
 		t.Fatalf("turnos depois da segunda leitura = %+v", turns)
 	}
 }
+
+// Depois do Wait (banco fechando) nenhuma leitura nova começa.
+func TestIngestAfterWaitIsNoop(t *testing.T) {
+	o := newObs(t)
+	path := writeRollout(t, tokenCount("2026-12-17T13:00:00Z", rate(15, 300, reset5h), rate(2, 10080, reset7d)))
+	o.a.Wait()
+	o.a.Ingest(o.sess, agentcore.Event{Kind: agentcore.TurnEnd, TranscriptPath: path})
+	o.a.Observe(o.sess, agentcore.Event{Kind: agentcore.Prompt, TranscriptPath: path})
+	o.a.wg.Wait()
+	if _, ok := o.planFive(t); ok {
+		t.Fatal("leitura depois do Wait")
+	}
+	if off, _ := o.st.FileOffset(o.sess.ID, path); off != 0 {
+		t.Fatalf("offset = %d", off)
+	}
+}
+
+// Leituras pedidas enquanto o Wait roda: ou terminam antes dele voltar, ou
+// nem começam (o detector de corrida pega um wg.Add concorrente com o Wait).
+func TestIngestConcurrentWithWait(t *testing.T) {
+	o := newObs(t)
+	path := writeRollout(t, tokenCount("2026-12-17T13:00:00Z", rate(15, 300, reset5h), rate(2, 10080, reset7d)))
+	start := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-start
+		for n := 0; n < 50; n++ {
+			o.a.Ingest(o.sess, agentcore.Event{Kind: agentcore.TurnEnd, TranscriptPath: path})
+		}
+	}()
+	close(start)
+	o.a.Wait()
+	<-done
+	o.a.wg.Wait()
+}
+
+// O fim da sessão solta a trava de leitura dela; o fim de turno não.
+func TestPlanReadDroppedOnEnd(t *testing.T) {
+	o := newObs(t)
+	path := writeRollout(t, tokenCount("2026-12-17T13:00:00Z", rate(15, 300, reset5h), rate(2, 10080, reset7d)))
+	o.a.Ingest(o.sess, agentcore.Event{Kind: agentcore.TurnEnd, TranscriptPath: path})
+	o.a.wg.Wait()
+	if _, ok := o.a.planRead.Load(o.sess.ID); !ok {
+		t.Fatal("trava sumiu no fim de turno")
+	}
+	o.a.Ingest(o.sess, agentcore.Event{Kind: agentcore.Ended, TranscriptPath: path})
+	o.a.wg.Wait()
+	if _, ok := o.a.planRead.Load(o.sess.ID); ok {
+		t.Fatal("trava da sessão encerrada ficou")
+	}
+}

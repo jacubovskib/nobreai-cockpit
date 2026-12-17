@@ -122,8 +122,9 @@ type Check struct {
 	Detail string `json:"detail"`
 	OK     bool   `json:"ok"`
 	// Code explica a falha: "missing", "outdated", "dead_binary", "unreadable",
-	// "no_settings" (o arquivo de configuração não existe) ou "not_found".
-	// Vazio quando OK.
+	// "no_settings" (o arquivo de configuração não existe), "not_found",
+	// "pending" (falta uma ação do usuário no agente, como aprovar os ganchos)
+	// ou "logged_out" (o agente está sem login). Vazio quando OK.
 	Code string `json:"code,omitempty"`
 	// State resume o estado do próprio item (o comando da status line, a data
 	// e o tamanho da skill...): entra na impressão de "Ignorar", para que só

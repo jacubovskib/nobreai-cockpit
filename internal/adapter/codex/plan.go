@@ -114,34 +114,37 @@ func planPath(sess domain.Session, ev agentcore.Event) string {
 // e no fim da sessão (agentcore.Ingester). A linha token_count do turno é
 // gravada antes do gancho Stop, então não há releituras agendadas.
 func (a *Adapter) Ingest(sess domain.Session, ev agentcore.Event) {
-	a.readPlanAsync(sess, planPath(sess, ev))
+	a.readPlanAsync(sess, planPath(sess, ev), ev.Kind == agentcore.Ended)
 }
 
-func (a *Adapter) readPlanAsync(sess domain.Session, path string) {
-	if a.st == nil || path == "" {
+// readPlanAsync lê as janelas em segundo plano; depois do Wait (banco
+// fechando) não faz nada. ended: a sessão acabou e a trava dela sai depois
+// da leitura.
+func (a *Adapter) readPlanAsync(sess domain.Session, path string, ended bool) {
+	if a.st == nil {
 		return
 	}
-	select {
-	case <-a.quit:
-		return // o banco está fechando
-	default:
+	if path == "" {
+		if ended {
+			a.planRead.Delete(sess.ID)
+		}
+		return
 	}
 	now := a.now()
-	a.wg.Add(1)
-	go func() {
-		defer a.wg.Done()
-		changed, err := a.readPlanLocked(sess, path, now)
+	a.goBackground(func() {
+		changed, err := a.readPlanLocked(sess, path, now, ended)
 		if err != nil {
 			log.Printf("hook codex: janelas do plano da sessão %s: %v", sess.ID, err)
 		}
 		if changed && a.publish != nil {
 			a.publish("plan")
 		}
-	}()
+	})
 }
 
-// readPlanLocked serializa a leitura por sessão; pânico vai para o log.
-func (a *Adapter) readPlanLocked(sess domain.Session, path string, now time.Time) (changed bool, err error) {
+// readPlanLocked serializa a leitura por sessão; pânico vai para o log. Com
+// ended, a trava da sessão sai do mapa ainda presa, depois da leitura.
+func (a *Adapter) readPlanLocked(sess domain.Session, path string, now time.Time, ended bool) (changed bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("hook codex: pânico ao ler as janelas do plano da sessão %s: %v\n%s", sess.ID, r, debug.Stack())
@@ -151,6 +154,9 @@ func (a *Adapter) readPlanLocked(sess domain.Session, path string, now time.Time
 	mu, _ := a.planRead.LoadOrStore(sess.ID, &sync.Mutex{})
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
+	if ended {
+		defer a.planRead.Delete(sess.ID)
+	}
 	return a.readPlan(sess, path, now)
 }
 

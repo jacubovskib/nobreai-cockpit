@@ -61,7 +61,7 @@ func (a *Adapter) Observe(sess domain.Session, ev agentcore.Event) {
 		}
 	}
 	if ev.Kind == agentcore.Prompt {
-		a.readPlanAsync(sess, path)
+		a.readPlanAsync(sess, path, false)
 	}
 	if ev.ProviderSessionID == "" {
 		return
