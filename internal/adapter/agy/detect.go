@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
-	"github.com/nobretech/nobreai-cockpit/internal/launch"
 )
 
 // Paths são os caminhos que o adaptador lê e escreve. Tudo é injetável para os
@@ -36,7 +35,7 @@ func DefaultPaths() Paths {
 		p.HooksFile = filepath.Join(p.PluginDir, "hooks.json")
 		p.RulesFile = filepath.Join(p.PluginDir, "rules", "AGENTS.md")
 	}
-	p.NobreBin = findNobre(nil)
+	p.NobreBin = adapter.FindNobre(nil)
 	return p
 }
 
@@ -56,35 +55,6 @@ func (a *Adapter) SetPaths(p Paths) {
 		}
 	}
 	a.paths = p
-}
-
-func findNobre(searchPATH func() string) string {
-	if exe, err := os.Executable(); err == nil {
-		if real, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = real
-		}
-		sib := filepath.Join(filepath.Dir(exe), adapter.ExeName("nobre"))
-		if st, err := os.Stat(sib); err == nil && !st.IsDir() {
-			return resolveLinks(sib)
-		}
-	}
-	path := os.Getenv("PATH")
-	if searchPATH != nil {
-		path = searchPATH()
-	}
-	if lp := launch.LookPathIn("nobre", path); lp != "" {
-		if abs, err := filepath.Abs(lp); err == nil {
-			return resolveLinks(abs)
-		}
-	}
-	return ""
-}
-
-func resolveLinks(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	return p
 }
 
 func cliVersion(bin string) string {
@@ -109,24 +79,7 @@ func (a *Adapter) Binary() string {
 		}
 		return ""
 	}
-	path := os.Getenv("PATH")
-	if p.SearchPATH != nil {
-		path = p.SearchPATH()
-	}
-	if lp := launch.LookPathIn("agy", path); lp != "" {
-		if abs, err := filepath.Abs(lp); err == nil {
-			return abs
-		}
-	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return ""
-	}
-	lb := filepath.Join(home, ".local", "bin", adapter.ExeName("agy"))
-	if adapter.IsExecutableFile(lb) {
-		return lb
-	}
-	return ""
+	return adapter.FindCLI("agy", p.SearchPATH)
 }
 
 func binaryExists(b string) bool {

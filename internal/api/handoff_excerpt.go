@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 )
 
@@ -23,24 +24,21 @@ type handoffTurn struct {
 	Text string
 }
 
-// providerTargetLabel formata o rótulo legível de um agente (e conta, no Claude).
+// providerTargetLabel formata o rótulo legível de um agente (e conta, no
+// Claude). Fora do Claude vale o nome de tela do registro (Antigravity, Kiro,
+// Codex; desconhecido volta como veio).
 func providerTargetLabel(agent, account string) string {
-	switch agent {
-	case "claude", "":
+	if agent == "claude" || agent == "" {
 		if account != "" {
 			return fmt.Sprintf("Claude (%s)", account)
 		}
 		return "Claude"
-	case "agy":
-		return "Antigravity"
-	case "kiro":
-		return "Kiro"
-	default:
-		if account != "" {
-			return fmt.Sprintf("%s (%s)", agent, account)
-		}
-		return agent
 	}
+	name := agents.DisplayName(agent)
+	if account != "" {
+		return fmt.Sprintf("%s (%s)", name, account)
+	}
+	return name
 }
 
 // providerSwitchPrompt monta o prompt inicial entregue ao novo agente na troca
@@ -74,7 +72,12 @@ func providerSwitchPrompt(fromLabel, toLabel, cardKey, excerpt string) string {
 // transcript da sessão (ou dos eventos gravados no banco como reserva).
 func (s *server) extractRecentExcerpt(sess domain.Session) string {
 	var turns []handoffTurn
-	if sess.TranscriptPath != "" {
+	// O histórico do Codex não é lido: o formato das mensagens nele não foi
+	// confirmado (o histórico guardado nos testes só tem uso e fim de turno) e
+	// o Codex pode gravar como mensagem de usuário também o contexto do
+	// ambiente e as instruções. Valem os prompts e notas gravados no banco
+	// pelos ganchos.
+	if sess.TranscriptPath != "" && sess.Agent != "codex" {
 		if sess.Agent == "agy" {
 			turns = parseAgyExcerpt(sess.TranscriptPath)
 		} else if msgs, err := parseTranscriptJSONL(sess.TranscriptPath, 200); err == nil {

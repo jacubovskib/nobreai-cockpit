@@ -1,0 +1,11 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "turn_id": "00000000-0000-4000-8000-000000000101",
+  "transcript_path": "{{transcript}}",
+  "cwd": "{{cwd}}",
+  "hook_event_name": "Stop",
+  "model": "gpt-6-luna",
+  "permission_mode": "default",
+  "stop_hook_active": false,
+  "last_assistant_message": "Comando executado (`ola`) e arquivo [a.txt]({{cwd}}/a.txt) criado com o texto `um`.\n\nNão recebi nenhum código como contexto adicional após rodar um comando."
+}

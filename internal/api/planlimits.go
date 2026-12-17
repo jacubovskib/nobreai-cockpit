@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
+	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 )
 
@@ -181,6 +182,11 @@ type providerPlanView struct {
 	SevenDay *domain.PlanWindowState       `json:"seven_day"`
 	History  map[string][]domain.PlanPoint `json:"history"`
 }
+
+// planProviders são os agentes fora do Claude com leitura das janelas do
+// plano (sem contas do Cockpit; o Antigravity tem grupos de modelos, o Codex
+// não): entram no medidor e nos alertas, na ordem da lista.
+var planProviders = []string{"agy", "codex"}
 
 func (s *server) scopeAllowsProvider(projectID *int64, companyFilter, agent string) bool {
 	if projectID != nil {
@@ -464,13 +470,16 @@ func (s *server) getPlanLimits(w http.ResponseWriter, r *http.Request) {
 		entries = append(entries, v)
 	}
 	providers := []providerPlanView{}
-	if accountFilter == "" && s.scopeAllowsProvider(projectID, companyFilter, "agy") {
-		agyEntries, err := s.loadProviderPlans("agy", since)
+	for _, agent := range planProviders {
+		if accountFilter != "" || !s.scopeAllowsProvider(projectID, companyFilter, agent) {
+			continue
+		}
+		views, err := s.loadProviderPlans(agent, since)
 		if err != nil {
 			writeStoreError(w, err, "")
 			return
 		}
-		providers = append(providers, agyEntries...)
+		providers = append(providers, views...)
 	}
 	first := accountPlanView{History: map[string][]domain.PlanPoint{}}
 	if len(entries) > 0 {
@@ -525,13 +534,16 @@ func (s *server) planAlerts(now time.Time, projectID *int64, exact bool, company
 		add(domain.PlanFiveHour, "Sessão de 5 h", false)
 		add(domain.PlanSevenDay, "Limite semanal", true)
 	}
-	if s.scopeAllowsProvider(projectID, companyFilter, "agy") {
-		groups, err := s.st.PlanLimitGroups("agy")
+	for _, agent := range planProviders {
+		if !s.scopeAllowsProvider(projectID, companyFilter, agent) {
+			continue
+		}
+		groups, err := s.st.PlanLimitGroups(agent)
 		if err != nil {
 			return nil, err
 		}
 		for _, grp := range groups {
-			latest, err := s.latestPlanForAgent("agy", "", grp)
+			latest, err := s.latestPlanForAgent(agent, "", grp)
 			if err != nil {
 				return nil, err
 			}
@@ -539,16 +551,16 @@ func (s *server) planAlerts(now time.Time, projectID *int64, exact bool, company
 			if grp != "" {
 				grpTag = " (" + grp + ")"
 			}
-			addAgy := func(name, label string, weekday bool) {
+			addProvider := func(name, label string, weekday bool) {
 				if w, ok := latest[name]; ok && !w.Expired && w.UsedPct >= warn {
 					out = append(out, Alert{
-						Kind: "plan_limit", Agent: "agy", Account: grp, ResetsAt: w.ResetsAt,
-						Text: fmt.Sprintf("Antigravity%s — %s em %s%%%s.", grpTag, label, pctText(w.UsedPct), resetText(w.ResetsAt, weekday)),
+						Kind: "plan_limit", Agent: agent, Account: grp, ResetsAt: w.ResetsAt,
+						Text: fmt.Sprintf("%s%s — %s em %s%%%s.", agents.DisplayName(agent), grpTag, label, pctText(w.UsedPct), resetText(w.ResetsAt, weekday)),
 					})
 				}
 			}
-			addAgy(domain.PlanFiveHour, "Sessão de 5 h", false)
-			addAgy(domain.PlanSevenDay, "Limite semanal", true)
+			addProvider(domain.PlanFiveHour, "Sessão de 5 h", false)
+			addProvider(domain.PlanSevenDay, "Limite semanal", true)
 		}
 	}
 	return out, nil

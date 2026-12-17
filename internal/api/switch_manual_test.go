@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -312,6 +313,9 @@ func TestManualRecusas(t *testing.T) {
 	})
 
 	t.Run("conta sem login", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("accounts.LoggedIn depende de .credentials.json (Linux)")
+		}
 		e := newExecEnv(t, true)
 		e.conversation(t)
 		_ = os.Remove(filepath.Join(e.nobre, ".credentials.json"))

@@ -36,7 +36,7 @@ gerenciado por ele mesmo.</sub>
 
 ## Estado atual
 
-Funciona com o **Claude Code**, **Kiro** (kiro-cli 3.1+) e **Antigravity CLI (`agy`)**, em
+Funciona com o **Claude Code**, **Kiro** (kiro-cli 3.1+), **Antigravity CLI (`agy`)** e **Codex CLI**, em
 **Linux com systemd**, **macOS**, **WSL2** e **Windows 10/11 nativo**. Um daemon local
 (`nobred`) escuta só em `127.0.0.1`, guarda tudo num banco SQLite e serve a interface web.
 
@@ -51,7 +51,7 @@ construção), depois e-mail, Slack e Teams, e o resto do lado de produto
 
 ## Instalação
 
-Escolha o seu sistema (precisa do **Claude Code**, **Kiro** ou **Antigravity CLI (`agy`)** instalado e autenticado):
+Escolha o seu sistema (precisa do **Claude Code**, **Kiro**, **Antigravity CLI (`agy`)** ou **Codex CLI** instalado e autenticado):
 
 ### Linux
 

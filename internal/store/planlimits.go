@@ -10,10 +10,10 @@ import (
 // planRetention: por quanto tempo as leituras ficam.
 const planRetention = 30 * 24 * time.Hour
 
-// planVigenteOrder escolhe a leitura vigente de uma janela do Claude Code: a de
-// resets_at mais novo; com o mesmo resets_at, a de maior used_pct; resets_at
-// nulo só vale se nenhuma tiver resets_at, e aí vale a mais recente
-// (received_at). Sessões ociosas reenviam o rate_limits cacheado
+// planVigenteOrder escolhe a leitura vigente de uma janela lida por sessão
+// (Claude Code, Codex; ver planSessionSourced): a de resets_at mais novo; com
+// o mesmo resets_at, a de maior used_pct; resets_at nulo só vale se nenhuma
+// tiver resets_at, e aí vale a mais recente (received_at). Sessões ociosas reenviam o rate_limits cacheado
 // (refreshInterval): "a última recebida" alternaria entre elas.
 const planVigenteOrder = `ORDER BY resets_at IS NULL, julianday(resets_at) DESC,
 	CASE WHEN resets_at IS NULL THEN NULL ELSE used_pct END DESC,
@@ -23,6 +23,15 @@ const planVigenteOrder = `ORDER BY resets_at IS NULL, julianday(resets_at) DESC,
 // autoritativa (ex.: polling de `agy usage --json`), inclusive quando a cota
 // reinicia para 0% com resets_at nulo.
 const planLatestOrder = `ORDER BY julianday(received_at) DESC, id DESC LIMIT 1`
+
+// planSessionSourced diz se as leituras do agente vêm de uma sessão (a status
+// line do Claude, o histórico do Codex): uma sessão antiga retomada traz
+// valores velhos, então vale a regra de vigência (planVigenteOrder e o
+// descarte em RecordPlanLimits). Os demais (ex.: "agy") são coletas por
+// consulta, autoritativas: vale a última recebida (planLatestOrder).
+func planSessionSourced(agent string) bool {
+	return agent == "claude" || agent == "codex"
+}
 
 func normalizePlanAgent(agent string) string {
 	if agent == "" {
@@ -34,10 +43,11 @@ func normalizePlanAgent(agent string) string {
 // RecordPlanLimits grava as janelas presentes em r e diz se a leitura vigente
 // de alguma janela mudou (used_pct ou resets_at). r.At é o "agora" de quem
 // grava.
-//   - Para agent == "claude" (padrão): descarta leituras com resets_at mais
-//     antigo que a vigente não expirada ou com o mesmo resets_at e used_pct
-//     menor que o máximo já visto, e coalesce por minuto UTC mantendo o maior.
-//   - Para outros providers (ex.: "agy"): aceita a leitura autoritativa mais
+//   - Leitura por sessão (planSessionSourced: "claude", o padrão, e "codex"):
+//     descarta leituras com resets_at mais antigo que a vigente não expirada
+//     ou com o mesmo resets_at e used_pct menor que o máximo já visto, e
+//     coalesce por minuto UTC mantendo o maior.
+//   - Leitura por consulta (ex.: "agy"): aceita a leitura autoritativa mais
 //     recente e coalesce por minuto UTC + resets_at.
 func (s *Store) RecordPlanLimits(r domain.PlanReading) (changed bool, err error) {
 	agent := normalizePlanAgent(r.Agent)
@@ -70,7 +80,7 @@ func (s *Store) RecordPlanLimits(r domain.PlanReading) (changed bool, err error)
 		var resets any
 		if w.v.ResetsAt != nil {
 			resets = fmtTime(*w.v.ResetsAt)
-			if agent == "claude" {
+			if planSessionSourced(agent) {
 				if ok && before.ResetsAt != nil && before.ResetsAt.After(r.At) && w.v.ResetsAt.Before(*before.ResetsAt) {
 					continue // sessão parada numa janela que já passou
 				}
@@ -87,7 +97,7 @@ func (s *Store) RecordPlanLimits(r domain.PlanReading) (changed bool, err error)
 		updateSQL := `UPDATE plan_limits SET used_pct=MAX(used_pct, ?), received_at=?, session_id=?
 			WHERE agent=? AND account=? AND group_name=? AND window=? AND julianday(received_at) >= julianday(?) AND resets_at IS ?
 			AND strftime('%Y-%m-%dT%H:%M', received_at) = ?`
-		if agent != "claude" {
+		if !planSessionSourced(agent) {
 			updateSQL = `UPDATE plan_limits SET used_pct=?, received_at=?, session_id=?
 				WHERE agent=? AND account=? AND group_name=? AND window=? AND julianday(received_at) >= julianday(?) AND resets_at IS ?
 				AND strftime('%Y-%m-%dT%H:%M', received_at) = ?`
@@ -130,7 +140,7 @@ type queryRower interface {
 func vigentePlanFor(q queryRower, agent, account, group, window string) (domain.PlanWindowState, bool, error) {
 	agent = normalizePlanAgent(agent)
 	order := planVigenteOrder
-	if agent != "claude" {
+	if !planSessionSourced(agent) {
 		order = planLatestOrder
 	}
 	var st domain.PlanWindowState

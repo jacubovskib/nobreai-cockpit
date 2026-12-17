@@ -52,6 +52,9 @@ var t0 = time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 // Os payloads são os bytes que o agente manda ao `nobre hook`, com os
 // marcadores {{session}}, {{cwd}} e {{transcript}}. O nome do evento, quando
 // o agente o manda fora do payload, a bateria passa em HookCall.Event.
+// ReadAfter vazio = o agente não tem ferramenta de leitura (o Codex lê pelo
+// shell), e End vazio = não tem hook de fim de sessão: os cenários pulam
+// esses passos.
 type Fixtures struct {
 	Start, Prompt, ReadAfter, EditAfter, CommandAfter, Stop, End []byte
 	// Events são os nomes dos eventos do agente (HookCall.Event) de cada
@@ -138,21 +141,21 @@ func Run(t *testing.T, newAdapter func(st *store.Store, deps adapter.Deps) adapt
 		dir := knowledgeDir(t)
 		h := setupIgnoring(t, dir)
 		h.cwd = dir
+		// optional: passo que o agente pode não ter (payload vazio é pulado).
 		steps := []struct {
-			event   string
-			payload []byte
+			event    string
+			payload  []byte
+			optional bool
 		}{
-			{fx.Events.Start, fx.Start}, {fx.Events.Prompt, fx.Prompt}, {fx.Events.ReadAfter, fx.ReadAfter},
-			{fx.Events.EditAfter, fx.EditAfter}, {fx.Events.CommandAfter, fx.CommandAfter},
-			{fx.Events.Stop, fx.Stop},
-		}
-		if len(fx.End) > 0 {
-			steps = append(steps, struct {
-				event   string
-				payload []byte
-			}{fx.Events.End, fx.End})
+			{fx.Events.Start, fx.Start, false}, {fx.Events.Prompt, fx.Prompt, false},
+			{fx.Events.ReadAfter, fx.ReadAfter, true}, {fx.Events.EditAfter, fx.EditAfter, false},
+			{fx.Events.CommandAfter, fx.CommandAfter, false}, {fx.Events.Stop, fx.Stop, false},
+			{fx.Events.End, fx.End, true},
 		}
 		for i, s := range steps {
+			if s.optional && len(s.payload) == 0 {
+				continue
+			}
 			if r := h.call(s.event, s.payload, nil); r != (adapter.HookReply{}) {
 				t.Fatalf("hook %d da pasta ignorada respondeu %+v", i, r)
 			}
@@ -235,11 +238,18 @@ func Run(t *testing.T, newAdapter func(st *store.Store, deps adapter.Deps) adapt
 	t.Run("leitura edicao e comando viram eventos", func(t *testing.T) {
 		h := setup(t)
 		h.call(fx.Events.Start, fx.Start, nil)
-		h.call(fx.Events.ReadAfter, fx.ReadAfter, nil)
+		if len(fx.ReadAfter) > 0 {
+			h.call(fx.Events.ReadAfter, fx.ReadAfter, nil)
+		}
 		h.call(fx.Events.EditAfter, fx.EditAfter, nil)
 		h.call(fx.Events.CommandAfter, fx.CommandAfter, nil)
-		// Caminho relativo à raiz do projeto, nunca absoluto.
-		if got := h.events(domain.EvFileRead); len(got) != 1 || dataString(t, got[0], "path") != fx.ReadPath {
+		// Caminho relativo à raiz do projeto, nunca absoluto. Sem ferramenta de
+		// leitura, nenhuma leitura é registrada.
+		wantReads := 0
+		if len(fx.ReadAfter) > 0 {
+			wantReads = 1
+		}
+		if got := h.events(domain.EvFileRead); len(got) != wantReads || (wantReads == 1 && dataString(t, got[0], "path") != fx.ReadPath) {
 			t.Fatalf("file_read = %v, quer %q", got, fx.ReadPath)
 		}
 		if got := h.events(domain.EvFileEdit); len(got) != 1 || dataString(t, got[0], "path") != fx.EditPath {

@@ -205,7 +205,7 @@ func resolveCheapestModel(agent string) string {
 	case "claude":
 		return "haiku"
 	case "codex":
-		return "gpt-5.1-codex-mini"
+		return "gpt-6-luna"
 	case "agy":
 		return "flash"
 	default:
