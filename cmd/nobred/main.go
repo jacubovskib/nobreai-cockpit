@@ -19,6 +19,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/codex"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/api"
@@ -171,7 +172,14 @@ func run(dbPath string, seedDemo bool) error {
 	agyPaths.SearchPATH = paths.SearchPATH
 	agyAdapter.SetPaths(agyPaths)
 	defer agyAdapter.Wait()
-	registry := agents.New(claudeAdapter, kiroAdapter, agyAdapter)
+	// O Codex usa $CODEX_HOME (ou ~/.codex) do ambiente do daemon, lido aqui
+	// na partida; o codex é procurado no PATH das sessões.
+	codexAdapter := codex.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir, AccountSwitch: switchBook})
+	codexPaths := codex.DefaultPaths()
+	codexPaths.SearchPATH = paths.SearchPATH
+	codexAdapter.SetPaths(codexPaths)
+	defer codexAdapter.Wait()
+	registry := agents.New(claudeAdapter, kiroAdapter, agyAdapter, codexAdapter)
 	// RTK: comprime a saída dos comandos do Claude Code; o hook mora no mesmo
 	// settings.json. Sem demo o Tool existe, mas o monitor não roda.
 	home, _ := os.UserHomeDir()
