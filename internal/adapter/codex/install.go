@@ -13,7 +13,8 @@ import (
 
 // agentSubcommands são os subcomandos do nobre que a regra libera para rodar
 // fora da área restrita do Codex: só os que as instruções mandam o agente usar
-// para registrar o trabalho no card (todos só falam com o nobred). Ficam de
+// para registrar o trabalho no card (todos só falam com o nobred, que roda git de leitura na pasta do
+// projeto com core.fsmonitor desligado: veja gitinfo.noFsmonitor). Ficam de
 // fora run (executa outro programa), setup (muda a instalação), daemon, hook
 // e shell-init. Em ordem alfabética.
 var agentSubcommands = []string{

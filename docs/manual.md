@@ -549,8 +549,11 @@ local com o daemon. A regra libera para rodar fora dela, sem pedir aprovação,
 **só os subcomandos do `nobre` que o agente usa para registrar o trabalho no
 card**: `answer`, `app`, `ask`, `block`, `blocos`, `branch`, `card`, `decide`,
 `done`, `file`, `note`, `plan`, `project`, `resume`, `start`, `status`, `task`,
-`test` e `todo`. Eles conversam com o daemon; nenhum executa um programa
-escolhido pelo agente nem grava arquivos.
+`test` e `todo`. Eles só conversam com o daemon: o `nobre` não executa outro
+programa nem grava arquivos nesses comandos. O daemon, ao atendê-los, grava no
+banco do Cockpit e roda `git` de leitura na pasta do projeto do card, sempre
+com o `core.fsmonitor` do repositório desligado, para que um repositório
+preparado dentro da área restrita não faça o daemon executar um programa.
 
 **Não** são liberados `nobre run`, `nobre setup`, `nobre hook`,
 `nobre shell-init`, os comandos do daemon (`nobre daemon`), os outros

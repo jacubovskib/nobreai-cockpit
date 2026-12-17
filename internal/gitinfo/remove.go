@@ -34,7 +34,7 @@ var fullSHA = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 // gitWrite roda um git que escreve. Devolve a saída completa do git (em C,
 // para dar para reconhecer as mensagens) e um erro de uma linha só.
 func gitWrite(repo string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+	cmd := exec.Command("git", gitArgs(repo, nil, args...)...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
