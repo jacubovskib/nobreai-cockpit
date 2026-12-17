@@ -49,9 +49,10 @@ func TestUsageRow(t *testing.T) {
 
 // obs é um adaptador com banco e uma sessão do Codex.
 type obs struct {
-	a    *Adapter
-	st   *store.Store
-	sess domain.Session
+	a         *Adapter
+	published *[]string
+	st        *store.Store
+	sess      domain.Session
 }
 
 func newObs(t *testing.T) *obs {
@@ -67,7 +68,7 @@ func newObs(t *testing.T) *obs {
 	}
 	var published []string
 	a := New(st, adapter.Deps{Now: func() time.Time { return usageAt }, Publish: func(k string) { published = append(published, k) }})
-	return &obs{a: a, st: st, sess: sess}
+	return &obs{a: a, st: st, sess: sess, published: &published}
 }
 
 // post enfileira um PostModelRequest e chama Observe, como o núcleo faz.
@@ -183,6 +184,45 @@ func TestObserveContextTurns(t *testing.T) {
 	o.post(t, "resp_4", "", "completed", 7000, 0, 5)
 	if got = o.turns(t); got[3].Segment != 1 || got[3].Turn != 3 {
 		t.Fatalf("turno seguinte = %+v", got)
+	}
+}
+
+func TestObservePublishesUsage(t *testing.T) {
+	o := newObs(t)
+	o.post(t, "resp_1", "", "completed", 100, 0, 5)
+	if len(*o.published) != 1 || (*o.published)[0] != "usage" {
+		t.Fatalf("publicações = %v", *o.published)
+	}
+	o.post(t, "resp_f", "", "failed", 100, 0, 5)
+	if len(*o.published) != 1 {
+		t.Fatalf("chamada sem uso publicou: %v", *o.published)
+	}
+}
+
+// Num mesmo lote, a chamada que falhou é ignorada e a completa vale.
+func TestObserveMixedBatch(t *testing.T) {
+	o := newObs(t)
+	o.a.queueUsage(providerID, modelUsage{ResponseID: "bad", Model: "m", Kind: "sampling", Status: "failed", Input: 900, Output: 1})
+	o.a.queueUsage(providerID, modelUsage{ResponseID: "ok", Model: "m", Kind: "sampling", Status: "completed", Input: 100, Output: 1})
+	o.a.Observe(o.sess, agentcore.Event{Kind: agentcore.Other, ProviderSessionID: providerID, TranscriptPath: testTranscript})
+	if ids := o.usageIDs(t); len(ids) != 1 || ids[0] != "ok" {
+		t.Fatalf("uso = %v", ids)
+	}
+	if got := o.turns(t); len(got) != 1 || got[0].MessageID != "ok" || got[0].Turn != 0 {
+		t.Fatalf("turnos = %+v", got)
+	}
+}
+
+// Chamada de compactação conta no uso, mas não vira turno de contexto.
+func TestObserveCompactionKind(t *testing.T) {
+	o := newObs(t)
+	o.a.queueUsage(providerID, modelUsage{ResponseID: "cmp", Model: "m", Kind: "compaction", Status: "completed", Input: 5000, Output: 10})
+	o.a.Observe(o.sess, agentcore.Event{Kind: agentcore.Other, ProviderSessionID: providerID, TranscriptPath: testTranscript})
+	if ids := o.usageIDs(t); len(ids) != 1 {
+		t.Fatalf("uso = %v", ids)
+	}
+	if got := o.turns(t); len(got) != 0 {
+		t.Fatalf("compactação virou turno: %+v", got)
 	}
 }
 

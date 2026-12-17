@@ -371,3 +371,24 @@ func TestTurnOfMessage(t *testing.T) {
 		t.Fatalf("inexistente: %v %v", ok, err)
 	}
 }
+
+func TestLastContextTurn(t *testing.T) {
+	s := usageFixture(t)
+	if _, ok, err := s.LastContextTurn("claude:1", "/p"); ok || err != nil {
+		t.Fatalf("vazio: ok=%v err=%v", ok, err)
+	}
+	turns := []usage.ContextTurn{
+		{Turn: 0, MessageID: "m0", At: ctxAt, Tokens: 100},
+		{Turn: 1, Segment: 1, MessageID: "m1", At: ctxAt, Tokens: 40, Input: 10, CacheRead: 30},
+	}
+	if err := s.SaveContext("claude:1", "/p", false, nil, turns, 0, usage.ContextState{LastTurn: 1, Segment: 1}); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := s.LastContextTurn("claude:1", "/p")
+	if err != nil || !ok || got.Turn != 1 || got.Segment != 1 || got.MessageID != "m1" || got.Tokens != 40 || got.Input != 10 || got.CacheRead != 30 || !got.At.Equal(ctxAt) {
+		t.Fatalf("último = %+v ok=%v err=%v", got, ok, err)
+	}
+	if _, ok, _ := s.LastContextTurn("claude:1", "/outro"); ok {
+		t.Fatal("outro path devolveu turno")
+	}
+}

@@ -251,6 +251,23 @@ func (s *Store) SetTranscriptPath(sessionID, path string) error {
 	return err
 }
 
+// LastContextTurn devolve o último turno gravado (maior Turn) do transcript
+// path da sessão, com os tokens; ok=false se não há nenhum.
+func (s *Store) LastContextTurn(sessionID, path string) (turn usage.ContextTurn, ok bool, err error) {
+	var at string
+	err = s.DB.QueryRow(`SELECT turn, segment, message_id, at, tokens, input, cache_read, cache_write FROM context_turns
+		WHERE session_id=? AND path=? ORDER BY turn DESC LIMIT 1`, sessionID, path).
+		Scan(&turn.Turn, &turn.Segment, &turn.MessageID, &at, &turn.Tokens, &turn.Input, &turn.CacheRead, &turn.CacheWrite)
+	if errors.Is(err, sql.ErrNoRows) {
+		return usage.ContextTurn{}, false, nil
+	}
+	if err != nil {
+		return usage.ContextTurn{}, false, err
+	}
+	turn.At, _ = time.Parse(time.RFC3339Nano, at)
+	return turn, true, nil
+}
+
 // ContextTurnsOf devolve os turnos gravados do transcript path da sessão, em
 // ordem (Turn, Segment, MessageID, At e Pct; o resto não é lido).
 func (s *Store) ContextTurnsOf(sessionID, path string) ([]usage.ContextTurn, error) {

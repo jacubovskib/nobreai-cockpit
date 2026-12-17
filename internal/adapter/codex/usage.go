@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"database/sql"
 	"errors"
 	"log"
 	"time"
@@ -101,6 +100,8 @@ func (a *Adapter) recordUsage(sess domain.Session, path string, us []modelUsage,
 	if err := a.st.UpsertUsage(rows); err != nil {
 		return err
 	}
+	// Se o SaveContext falhar, o uso já está salvo e os turnos deste lote se
+	// perdem (o erro vai para o log).
 	var errs []error
 	if model != "" {
 		errs = append(errs, a.st.SetSessionModel(sess.ID, model))
@@ -120,7 +121,9 @@ func (a *Adapter) recordUsage(sess domain.Session, path string, us []modelUsage,
 // o estado zerado, não serve para numerar: o último turno gravado é lido
 // direto do banco.
 func (a *Adapter) saveTurns(sessID, path string, calls []modelUsage, at time.Time) error {
-	off, st, err := a.st.ContextCursor(sessID, path)
+	// Só o offset do cursor serve: com offset 0 ele devolve o estado zerado,
+	// então o estado é refeito a partir do último turno gravado.
+	off, _, err := a.st.ContextCursor(sessID, path)
 	if err != nil {
 		return err
 	}
@@ -133,15 +136,13 @@ func (a *Adapter) saveTurns(sessID, path string, calls []modelUsage, at time.Tim
 		have[t.MessageID] = true
 	}
 	var prev int64
-	st = usage.ContextState{LastTurn: -1}
-	if len(known) > 0 {
-		last := known[len(known)-1]
-		st.LastTurn, st.LastMessageID, st.Segment = last.Turn, last.MessageID, last.Segment
-		err := a.st.DB.QueryRow(`SELECT tokens FROM context_turns WHERE session_id=? AND path=? AND turn=?`,
-			sessID, path, last.Turn).Scan(&prev)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
+	st := usage.ContextState{LastTurn: -1}
+	last, ok, err := a.st.LastContextTurn(sessID, path)
+	if err != nil {
+		return err
+	}
+	if ok {
+		st.LastTurn, st.LastMessageID, st.Segment, prev = last.Turn, last.MessageID, last.Segment, last.Tokens
 	}
 	var turns []usage.ContextTurn
 	for _, u := range calls {
