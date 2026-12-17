@@ -363,6 +363,14 @@ func (a *Adapter) hooksSeen() map[string]time.Time {
 // trustCheck só dá OK quando cada evento de trustEvents chegou depois da
 // última gravação do hooks.json: gancho novo ou alterado é ignorado em
 // silêncio pelo Codex até o usuário aprová-lo no /hooks.
+//
+// É uma evidência indireta. Chegadas podem contar sem que a definição
+// instalada esteja aprovada quando: uma sessão aberta antes da reinstalação
+// continua disparando os ganchos antigos; um .codex/hooks.json de projeto
+// também chama `nobre hook codex`; o Codex roda com
+// --dangerously-bypass-hook-trust; o hooks.json é restaurado com o mtime
+// antigo preservado; ou a resolução do mtime do sistema de arquivos é
+// grossa (gravação e gancho no mesmo instante).
 func (a *Adapter) trustCheck() adapter.Check {
 	c := adapter.Check{Key: "hooks_trusted", Label: "Ganchos aprovados no Codex"}
 	p := a.currentPaths()

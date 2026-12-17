@@ -155,6 +155,8 @@ func (a *Adapter) readPlanLocked(sess domain.Session, path string, now time.Time
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
 	if ended {
+		// Uma leitura de TurnEnd atrasada pode recriar a entrada logo depois;
+		// fica uma trava pequena órfã até o daemon reiniciar (aceito).
 		defer a.planRead.Delete(sess.ID)
 	}
 	return a.readPlan(sess, path, now)

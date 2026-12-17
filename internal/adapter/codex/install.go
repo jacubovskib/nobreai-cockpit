@@ -90,11 +90,13 @@ func apply(cs []change, now time.Time) (backup string, err error) {
 			}
 		}
 		if c.remove {
-			err = os.Remove(c.path)
-		} else {
-			err = adapter.WriteFileAtomic(c.path, c.data)
+			// O erro do os já cita o caminho.
+			if err := os.Remove(c.path); err != nil {
+				return backup, err
+			}
+			continue
 		}
-		if err != nil {
+		if err := adapter.WriteFileAtomic(c.path, c.data); err != nil {
 			return backup, fmt.Errorf("%s: %w", c.path, err)
 		}
 	}
@@ -213,7 +215,7 @@ func planHooks(p Paths, nobre string) (*change, string, error) {
 func planRules(p Paths, _ string) (*change, string, error) {
 	b, err := os.ReadFile(p.RulesFile)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, "", fmt.Errorf("%s: %w", p.RulesFile, err)
+		return nil, "", err
 	}
 	if err == nil && string(b) == rulesContent {
 		return nil, "Regra de liberação do nobre já instalada em " + p.RulesFile + "; nada a alterar.", nil
@@ -226,11 +228,11 @@ func planRules(p Paths, _ string) (*change, string, error) {
 func planInstructions(p Paths, _ string) (*change, string, error) {
 	target, err := activeAgentsFile(p)
 	if err != nil {
-		return nil, "", fmt.Errorf("%s: %w", p.AgentsOverride, err)
+		return nil, "", err
 	}
 	b, err := os.ReadFile(target)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, "", fmt.Errorf("%s: %w", target, err)
+		return nil, "", err
 	}
 	next, err := withBlock(string(b))
 	if err != nil {
@@ -275,7 +277,9 @@ func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 	case !exists || len(evs) == 0:
 		unchanged = append(unchanged, "Nenhum gancho do Cockpit em "+p.HooksFile+"; nada a remover.")
 	default:
-		c := change{key: "hooks", path: p.HooksFile, backup: raw, remove: len(root) == 0,
+		// Sem nada além do Cockpit o arquivo sai, a menos que seja um link do
+		// usuário (dotfiles): aí o que sobra ({}) é gravado pelo link.
+		c := change{key: "hooks", path: p.HooksFile, backup: raw, remove: len(root) == 0 && !isSymlink(p.HooksFile),
 			plan: "Tiraria os ganchos do Cockpit de " + p.HooksFile + " (" + strings.Join(evs, ", ") + ").",
 			done: "Ganchos do Cockpit tirados de " + p.HooksFile + " (" + strings.Join(evs, ", ") + ")."}
 		if !c.remove {
@@ -287,8 +291,9 @@ func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 	if _, err := os.Lstat(p.RulesFile); errors.Is(err, os.ErrNotExist) {
 		unchanged = append(unchanged, "Regra de liberação do nobre não instalada; nada a remover.")
 	} else if err != nil {
-		return empty, fmt.Errorf("%s: %w", p.RulesFile, err)
+		return empty, err
 	} else {
+		// O arquivo de regra tem o nome do Cockpit: mesmo sendo um link, sai.
 		cs = append(cs, change{key: "rules", path: p.RulesFile, remove: true,
 			plan: "Removeria " + p.RulesFile + ".", done: "Removido: " + p.RulesFile + "."})
 	}
@@ -300,7 +305,7 @@ func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 			continue
 		}
 		if err != nil {
-			return empty, fmt.Errorf("%s: %w", f, err)
+			return empty, err
 		}
 		next, had, err := withoutBlock(string(b))
 		if err != nil {
@@ -312,7 +317,8 @@ func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 		found = true
 		c := change{key: "instructions", path: f, data: []byte(next),
 			plan: "Tiraria as instruções do Cockpit de " + f + ".", done: "Instruções do Cockpit tiradas de " + f + "."}
-		if strings.TrimSpace(next) == "" {
+		// Só com o bloco o arquivo sai, a menos que seja um link do usuário.
+		if strings.TrimSpace(next) == "" && !isSymlink(f) {
 			c.remove, c.data = true, nil
 			c.plan, c.done = "Removeria "+f+" (só tinha as instruções do Cockpit).", "Removido: "+f+" (só tinha as instruções do Cockpit)."
 		}
@@ -334,4 +340,11 @@ func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 		rep.Messages = append(rep.Messages, "Backup: "+bak)
 	}
 	return rep, nil
+}
+
+// isSymlink diz se path é um link simbólico (o usuário pode manter os
+// arquivos do Codex num repositório de dotfiles).
+func isSymlink(path string) bool {
+	st, err := os.Lstat(path)
+	return err == nil && st.Mode()&os.ModeSymlink != 0
 }

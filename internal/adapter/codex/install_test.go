@@ -604,3 +604,74 @@ func TestWatchedFiles(t *testing.T) {
 		t.Fatalf("NobreBinary = %q", i.a.NobreBinary())
 	}
 }
+
+// linkTo troca rel por um link simbólico para um arquivo fora da casa do
+// Codex (como num repositório de dotfiles) e devolve o destino.
+func (i *inst) linkTo(t *testing.T, rel, content string) string {
+	t.Helper()
+	target := filepath.Join(i.base, "dotfiles", filepath.Base(rel))
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(i.path(rel))
+	if err := os.Symlink(target, i.path(rel)); err != nil {
+		t.Skip("sem symlink:", err)
+	}
+	return target
+}
+
+func (i *inst) assertLink(t *testing.T, rel, target string) {
+	t.Helper()
+	st, err := os.Lstat(i.path(rel))
+	if err != nil || st.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("%s deixou de ser link: %v", rel, err)
+	}
+	if got, err := os.Readlink(i.path(rel)); err != nil || got != target {
+		t.Fatalf("%s aponta para %q (%v), quer %q", rel, got, err, target)
+	}
+}
+
+// A remoção não apaga o link simbólico do usuário: o que sobra é gravado
+// pelo link, e o destino fica sem nada do Cockpit.
+func TestUninstallKeepsSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink pede privilégio no Windows")
+	}
+	i := newInst(t)
+	i.install(t)
+	hooksTarget := i.linkTo(t, "hooks.json", i.read(t, "hooks.json"))
+	agentsTarget := i.linkTo(t, "AGENTS.md", instructionsBlock())
+	ruleTarget := i.linkTo(t, "rules/nobreai-cockpit.rules", rulesContent)
+
+	rep, err := i.a.Uninstall(false)
+	if err != nil || !reflect.DeepEqual(rep.Changed, []string{"hooks", "rules", "instructions"}) {
+		t.Fatalf("Uninstall = %+v, %v", rep, err)
+	}
+	i.assertLink(t, "hooks.json", hooksTarget)
+	i.assertLink(t, "AGENTS.md", agentsTarget)
+	hb, _ := os.ReadFile(hooksTarget)
+	if strings.Contains(string(hb), "hook codex") || strings.TrimSpace(string(hb)) != "{}" {
+		t.Fatalf("destino do hooks.json = %q", hb)
+	}
+	if ab, _ := os.ReadFile(agentsTarget); string(ab) != "" {
+		t.Fatalf("destino do AGENTS.md = %q", ab)
+	}
+	if hasMessage(rep, "Removido: "+i.path("hooks.json")) || hasMessage(rep, "Removido: "+i.path("AGENTS.md")) {
+		t.Fatalf("mensagem diz que removeu o link: %v", rep.Messages)
+	}
+	// O arquivo de regra tem o nosso nome: o link sai, o destino fica.
+	if i.exists("rules/nobreai-cockpit.rules") {
+		t.Fatal("link da regra ficou")
+	}
+	if _, err := os.Stat(ruleTarget); err != nil {
+		t.Fatalf("destino da regra sumiu: %v", err)
+	}
+	// De novo: nada mais do Cockpit.
+	again, err := i.a.Uninstall(false)
+	if err != nil || len(again.Changed) != 0 {
+		t.Fatalf("segunda remoção = %+v, %v", again, err)
+	}
+}

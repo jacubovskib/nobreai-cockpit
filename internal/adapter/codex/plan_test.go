@@ -346,23 +346,49 @@ func TestIngestAfterWaitIsNoop(t *testing.T) {
 }
 
 // Leituras pedidas enquanto o Wait roda: ou terminam antes dele voltar, ou
-// nem começam (o detector de corrida pega um wg.Add concorrente com o Wait).
+// nem começam. O histórico cresce a cada pedido, então uma leitura que
+// começasse depois do Wait mexeria no offset.
 func TestIngestConcurrentWithWait(t *testing.T) {
 	o := newObs(t)
 	path := writeRollout(t, tokenCount("2026-12-17T13:00:00Z", rate(15, 300, reset5h), rate(2, 10080, reset7d)))
 	start := make(chan struct{})
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
 		<-start
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer f.Close()
 		for n := 0; n < 50; n++ {
+			if _, err := f.WriteString(tokenCount("2026-12-17T13:00:00Z", rate(float64(16+n), 300, reset5h), "null")); err != nil {
+				done <- err
+				return
+			}
 			o.a.Ingest(o.sess, agentcore.Event{Kind: agentcore.TurnEnd, TranscriptPath: path})
 		}
+		done <- nil
 	}()
 	close(start)
 	o.a.Wait()
-	<-done
+	after, err := o.st.FileOffset(o.sess.ID, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	// Mais um pedido, certamente depois do Wait, com linha nova no histórico.
+	appendRollout(t, path, tokenCount("2026-12-17T14:00:00Z", rate(99, 300, reset5h), "null"))
+	o.a.Ingest(o.sess, agentcore.Event{Kind: agentcore.TurnEnd, TranscriptPath: path})
 	o.a.wg.Wait()
+	if off, _ := o.st.FileOffset(o.sess.ID, path); off != after {
+		t.Fatalf("leitura depois do Wait: offset %d → %d", after, off)
+	}
+	if st, _ := os.Stat(path); st.Size() <= after {
+		t.Fatalf("o histórico (%d bytes) não passou do offset %d", st.Size(), after)
+	}
 }
 
 // O fim da sessão solta a trava de leitura dela; o fim de turno não.
