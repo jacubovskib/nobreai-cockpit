@@ -552,8 +552,14 @@ card**: `answer`, `app`, `ask`, `block`, `blocos`, `branch`, `card`, `decide`,
 `test` e `todo`. Eles só conversam com o daemon: o `nobre` não executa outro
 programa nem grava arquivos nesses comandos. O daemon, ao atendê-los, grava no
 banco do Cockpit e roda `git` de leitura na pasta do projeto do card, sempre
-com o `core.fsmonitor` do repositório desligado, para que um repositório
-preparado dentro da área restrita não faça o daemon executar um programa.
+com o `core.fsmonitor` do repositório desligado.
+
+**Limite conhecido:** esse `git` do daemon lê a configuração do repositório do
+projeto. Um repositório preparado de propósito (por exemplo, com um filtro
+`clean` no `.git/config`) ainda consegue fazer o `git` executar um programa
+fora da área restrita quando o agente registra a pasta como projeto e retoma
+um card nela. Enquanto isso não for fechado, a área restrita do Codex não
+deve ser tratada como barreira contra um agente mal-intencionado.
 
 **Não** são liberados `nobre run`, `nobre setup`, `nobre hook`,
 `nobre shell-init`, os comandos do daemon (`nobre daemon`), os outros
