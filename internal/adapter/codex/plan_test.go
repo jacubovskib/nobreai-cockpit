@@ -87,6 +87,30 @@ func TestParsePlan(t *testing.T) {
 		}
 	})
 
+	t.Run("window_minutes decimal", func(t *testing.T) {
+		// 300.0 e 10080.0 valem como 300 e 10080: uma mudança de formato não
+		// pode perder a leitura.
+		five := `{"used_percent": 40.0, "window_minutes": 300.0, "resets_at": ` + strconv.FormatInt(reset5h, 10) + `}`
+		seven := `{"used_percent": 4.0, "window_minutes": 10080.0, "resets_at": ` + strconv.FormatInt(reset7d, 10) + `}`
+		rd, found, _ := parsePlan(strings.NewReader(tokenCount("2026-12-17T13:00:00Z", five, seven)))
+		if !found {
+			t.Fatal("não achou")
+		}
+		assertWindow(t, "five_hour", rd.FiveHour, 40, reset5h)
+		assertWindow(t, "seven_day", rd.SevenDay, 4, reset7d)
+		// Inteiro continua valendo.
+		rd, found, _ = parsePlan(strings.NewReader(tokenCount("2026-12-17T13:00:00Z", rate(41, 300, reset5h), "null")))
+		if !found {
+			t.Fatal("não achou com inteiro")
+		}
+		assertWindow(t, "five_hour", rd.FiveHour, 41, reset5h)
+		// Valor quebrado longe de uma janela conhecida não vira janela.
+		odd := `{"used_percent": 1.0, "window_minutes": 300.6, "resets_at": ` + strconv.FormatInt(reset5h, 10) + `}`
+		if _, found, _ := parsePlan(strings.NewReader(tokenCount("2026-12-17T13:00:00Z", odd, "null"))); found {
+			t.Fatal("300.6 virou a janela de 5 horas")
+		}
+	})
+
 	t.Run("última linha cortada", func(t *testing.T) {
 		first := tokenCount("2026-12-17T13:00:00Z", rate(10, 300, reset5h), rate(1, 10080, reset7d))
 		second := tokenCount("2026-12-17T13:05:00Z", rate(90, 300, reset5h), rate(9, 10080, reset7d))

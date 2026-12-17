@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"math"
 	"os"
 	"runtime/debug"
 	"sync"
@@ -26,8 +27,9 @@ const (
 
 // rolloutRate é uma janela de rate_limits na linha token_count.
 type rolloutRate struct {
-	UsedPercent   *float64 `json:"used_percent"`
-	WindowMinutes int64    `json:"window_minutes"`
+	UsedPercent *float64 `json:"used_percent"`
+	// WindowMinutes é número JSON qualquer: 300 e 300.0 valem o mesmo.
+	WindowMinutes float64  `json:"window_minutes"`
 	ResetsAt      *float64 `json:"resets_at"` // segundos Unix
 }
 
@@ -91,7 +93,7 @@ func planFromLine(line []byte) (domain.PlanReading, bool) {
 			t := time.Unix(int64(*w.ResetsAt), 0)
 			pw.ResetsAt = &t
 		}
-		switch w.WindowMinutes {
+		switch int64(math.Round(w.WindowMinutes)) {
 		case planFiveHourMinutes:
 			rd.FiveHour = pw
 		case planSevenDayMinutes:

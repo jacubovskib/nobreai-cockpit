@@ -97,32 +97,47 @@ type change struct {
 	key, path string
 	data      []byte
 	remove    bool
-	// backup é o conteúdo atual, guardado ao lado antes da escrita (só o
-	// hooks.json, que é do usuário).
+	// backup é o conteúdo atual, guardado ao lado antes da escrita: o
+	// hooks.json e o AGENTS.md (ou AGENTS.override.md) com conteúdo do
+	// usuário. A regra é só do Cockpit e não tem cópia.
 	backup     []byte
 	plan, done string
 }
 
-// apply grava as mudanças na ordem e devolve o backup feito.
-func apply(cs []change, now time.Time) (backup string, err error) {
+// apply grava as mudanças na ordem e devolve os backups feitos, na ordem.
+func apply(cs []change, now time.Time) (backups []string, err error) {
 	for _, c := range cs {
 		if len(bytes.TrimSpace(c.backup)) > 0 {
-			if backup, err = adapter.WriteBackup(c.path+".bak-"+now.Format("20060102150405"), c.backup); err != nil {
-				return "", err
+			bak, err := adapter.WriteBackup(c.path+".bak-"+now.Format("20060102150405"), c.backup)
+			if err != nil {
+				return backups, err
 			}
+			backups = append(backups, bak)
 		}
 		if c.remove {
 			// O erro do os já cita o caminho.
 			if err := os.Remove(c.path); err != nil {
-				return backup, err
+				return backups, err
 			}
 			continue
 		}
 		if err := adapter.WriteFileAtomic(c.path, c.data); err != nil {
-			return backup, fmt.Errorf("%s: %w", c.path, err)
+			return backups, fmt.Errorf("%s: %w", c.path, err)
 		}
 	}
-	return backup, nil
+	return backups, nil
+}
+
+// withBackups põe os backups no relatório: Backup fica com o primeiro (o do
+// hooks.json, quando houve) e cada um ganha uma linha nas mensagens.
+func withBackups(rep adapter.InstallReport, backups []string) adapter.InstallReport {
+	if len(backups) > 0 {
+		rep.Backup = backups[0]
+	}
+	for _, b := range backups {
+		rep.Messages = append(rep.Messages, "Backup: "+b)
+	}
+	return rep
 }
 
 // report monta o relatório: com write as mudanças já foram gravadas.
@@ -154,8 +169,8 @@ func containsStr(xs []string, s string) bool {
 func (a *Adapter) PlanInstall() (adapter.InstallReport, error) { return a.install(false) }
 
 // Install mescla os ganchos do Cockpit no hooks.json (com backup), grava a
-// regra de liberação do nobre e põe o bloco de instruções no AGENTS.md ativo.
-// O que o usuário tem fica; sem mudança, nada é regravado. Sem codex na
+// regra de liberação do nobre e põe o bloco de instruções no AGENTS.md ativo
+// (com backup se ele tem conteúdo do usuário). O que o usuário tem fica; sem mudança, nada é regravado. Sem codex na
 // máquina, pula numa linha.
 func (a *Adapter) Install() (adapter.InstallReport, error) { return a.install(true) }
 
@@ -201,13 +216,11 @@ func (a *Adapter) install(write bool) (adapter.InstallReport, error) {
 	}
 	rep := report(cs, unchanged, write)
 	if write && len(cs) > 0 {
-		bak, err := apply(cs, a.now())
+		backups, err := apply(cs, a.now())
 		if err != nil {
 			return empty, err
 		}
-		if rep.Backup = bak; bak != "" {
-			rep.Messages = append(rep.Messages, "Backup: "+bak)
-		}
+		rep = withBackups(rep, backups)
 	}
 	rep.Messages = append(rep.Messages, msgApprove)
 	return rep, nil
@@ -263,9 +276,20 @@ func planInstructions(p Paths, _ string) (*change, string, error) {
 	if next == string(b) {
 		return nil, "Instruções do Cockpit já instaladas em " + target + "; nada a alterar.", nil
 	}
-	return &change{key: "instructions", path: target, data: []byte(next),
+	c := &change{key: "instructions", path: target, data: []byte(next),
 		plan: "Instruções do Cockpit seriam gravadas em " + target + ".",
-		done: "Instruções do Cockpit gravadas em " + target + "."}, "", nil
+		done: "Instruções do Cockpit gravadas em " + target + "."}
+	if userContent(string(b)) {
+		c.backup = b
+	}
+	return c, "", nil
+}
+
+// userContent diz se o arquivo de instruções tem algo além do bloco do
+// Cockpit: só então vale guardar uma cópia antes de mexer.
+func userContent(s string) bool {
+	rest, _, err := stripBlocks(s)
+	return err != nil || strings.TrimSpace(rest) != ""
 }
 
 // ---- remoção ----
@@ -276,8 +300,8 @@ func (a *Adapter) SetupUninstall(dry bool) (adapter.InstallReport, error) { retu
 
 // Uninstall tira só o que é do Cockpit: as entradas de gancho do hooks.json
 // (com backup; o arquivo sai se não sobrar nada nele), o arquivo de regra e o
-// bloco marcado do AGENTS.md e do AGENTS.override.md (o arquivo sai se só
-// tinha o bloco). Planeja tudo antes de escrever. dry só informa.
+// bloco marcado do AGENTS.md e do AGENTS.override.md (com backup; o arquivo
+// sai se só tinha o bloco). Planeja tudo antes de escrever. dry só informa.
 func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 	empty := adapter.InstallReport{Changed: []string{}, Messages: []string{}}
 	p := a.currentPaths()
@@ -337,7 +361,7 @@ func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 			continue
 		}
 		found = true
-		c := change{key: "instructions", path: f, data: []byte(next),
+		c := change{key: "instructions", path: f, data: []byte(next), backup: userBackup(b, next),
 			plan: "Tiraria as instruções do Cockpit de " + f + ".", done: "Instruções do Cockpit tiradas de " + f + "."}
 		// Só com o bloco o arquivo sai, a menos que seja um link do usuário.
 		if strings.TrimSpace(next) == "" && !isSymlink(f) {
@@ -354,14 +378,20 @@ func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 	if dry || len(cs) == 0 {
 		return rep, nil
 	}
-	bak, err := apply(cs, a.now())
+	backups, err := apply(cs, a.now())
 	if err != nil {
 		return empty, err
 	}
-	if rep.Backup = bak; bak != "" {
-		rep.Messages = append(rep.Messages, "Backup: "+bak)
+	return withBackups(rep, backups), nil
+}
+
+// userBackup é a cópia do arquivo de instruções antes da remoção do bloco:
+// só quando sobra conteúdo do usuário (next, já sem o bloco).
+func userBackup(b []byte, next string) []byte {
+	if strings.TrimSpace(next) == "" {
+		return nil
 	}
-	return rep, nil
+	return b
 }
 
 // isSymlink diz se path é um link simbólico (o usuário pode manter os

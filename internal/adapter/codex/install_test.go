@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -676,5 +677,45 @@ func TestUninstallKeepsSymlinks(t *testing.T) {
 	again, err := i.a.Uninstall(false)
 	if err != nil || len(again.Changed) != 0 {
 		t.Fatalf("segunda remoção = %+v, %v", again, err)
+	}
+}
+
+// O AGENTS.md com conteúdo do usuário ganha cópia antes da instalação e da
+// remoção, como o hooks.json; o que só tinha o bloco do Cockpit, não.
+func TestAgentsFileBackup(t *testing.T) {
+	i := newInst(t)
+	const user = "# Minhas regras\n"
+	i.write(t, "AGENTS.md", user)
+	rep := i.install(t)
+	bak := i.path("AGENTS.md.bak-20261217150000")
+	if b, err := os.ReadFile(bak); err != nil || string(b) != user {
+		t.Fatalf("backup do AGENTS.md = %q, %v", b, err)
+	}
+	if !slices.Contains(rep.Messages, "Backup: "+bak) {
+		t.Fatalf("mensagens sem o backup do AGENTS.md: %v", rep.Messages)
+	}
+
+	// Bloco desatualizado num arquivo que só tem o bloco: sem cópia.
+	j := newInst(t)
+	j.write(t, "AGENTS.md", markStart+"\nvelho\n"+markEnd+"\n")
+	if rep := j.install(t); rep.Backup != "" || j.exists("AGENTS.md.bak-20261217150000") {
+		t.Fatalf("backup de arquivo só com o bloco: %+v", rep)
+	}
+
+	// Remoção: o AGENTS.md com conteúdo do usuário também ganha cópia.
+	i.mu.Lock()
+	i.clock = installAt.Add(time.Hour)
+	i.mu.Unlock()
+	withBlock := i.read(t, "AGENTS.md")
+	rem, err := i.a.Uninstall(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bak = i.path("AGENTS.md.bak-20261217160000")
+	if b, err := os.ReadFile(bak); err != nil || string(b) != withBlock {
+		t.Fatalf("backup do AGENTS.md na remoção = %q, %v", b, err)
+	}
+	if !slices.Contains(rem.Messages, "Backup: "+bak) || !strings.HasPrefix(rem.Backup, i.path("hooks.json.bak-")) {
+		t.Fatalf("remoção: backup %q, mensagens %v", rem.Backup, rem.Messages)
 	}
 }

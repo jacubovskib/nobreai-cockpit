@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 
@@ -133,11 +134,31 @@ func (a *Adapter) queueUsage(sessionID string, u modelUsage) {
 	}
 	a.usageMu.Lock()
 	defer a.usageMu.Unlock()
-	q := append(a.usage[sessionID], u)
-	if len(q) > maxQueuedUsage {
-		q = append([]modelUsage(nil), q[len(q)-maxQueuedUsage:]...)
+	a.usage[sessionID] = capUsage(sessionID, append(a.usage[sessionID], u))
+}
+
+// capUsage corta a fila no limite, descartando os mais antigos (com uma linha
+// no log).
+func capUsage(sessionID string, q []modelUsage) []modelUsage {
+	if len(q) <= maxQueuedUsage {
+		return q
 	}
-	a.usage[sessionID] = q
+	log.Printf("hook codex: fila de uso da sessão %s passou de %d; %d chamada(s) mais antiga(s) descartada(s)",
+		sessionID, maxQueuedUsage, len(q)-maxQueuedUsage)
+	return append([]modelUsage(nil), q[len(q)-maxQueuedUsage:]...)
+}
+
+// requeueUsage devolve ao começo da fila o lote que não foi gravado, antes do
+// que chegou enquanto isso; o limite da fila continua valendo. Regravar é
+// seguro: o uso é gravado por response_id.
+func (a *Adapter) requeueUsage(sessionID string, us []modelUsage) {
+	if sessionID == "" || len(us) == 0 {
+		return
+	}
+	a.usageMu.Lock()
+	defer a.usageMu.Unlock()
+	q := append(append([]modelUsage(nil), us...), a.usage[sessionID]...)
+	a.usage[sessionID] = capUsage(sessionID, q)
 }
 
 // takeUsage devolve e esvazia o uso guardado da sessão (id da sessão no
@@ -150,8 +171,15 @@ func (a *Adapter) takeUsage(sessionID string) []modelUsage {
 	return q
 }
 
+// dropUsage esquece a fila da sessão no fim dela. Normalmente está vazia
+// (cada PostModelRequest é gravado no próprio gancho); se não estiver, o uso
+// se perde e fica uma linha no log.
 func (a *Adapter) dropUsage(sessionID string) {
 	a.usageMu.Lock()
+	n := len(a.usage[sessionID])
 	delete(a.usage, sessionID)
 	a.usageMu.Unlock()
+	if n > 0 {
+		log.Printf("hook codex: fim da sessão %s com %d chamada(s) de modelo sem gravar; o uso delas se perdeu", sessionID, n)
+	}
 }

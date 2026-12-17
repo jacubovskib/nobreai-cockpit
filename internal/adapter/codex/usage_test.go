@@ -289,3 +289,73 @@ func TestUsageQueueConcurrent(t *testing.T) {
 		t.Fatalf("consumiu %d, quer %d", n, writers*per)
 	}
 }
+
+// queued devolve os response_id guardados na fila da sessão.
+func (o *obs) queued() []string {
+	o.a.usageMu.Lock()
+	defer o.a.usageMu.Unlock()
+	var ids []string
+	for _, u := range o.a.usage[providerID] {
+		ids = append(ids, u.ResponseID)
+	}
+	return ids
+}
+
+// Gravação do uso que falha (banco ocupado, por exemplo): o lote volta para a
+// fila e o próximo Observe grava, sem repetir linha nem turno.
+func TestObserveRequeuesUsageWhenWriteFails(t *testing.T) {
+	o := newObs(t)
+	if _, err := o.st.DB.Exec(`CREATE TRIGGER falha_uso BEFORE INSERT ON usage BEGIN SELECT RAISE(ABORT, 'falha simulada'); END`); err != nil {
+		t.Fatal(err)
+	}
+	o.post(t, "resp_a", "", "completed", 12381, 9472, 60)
+	if ids := o.usageIDs(t); len(ids) != 0 {
+		t.Fatalf("gravou com o banco falhando: %v", ids)
+	}
+	if q := o.queued(); len(q) != 1 || q[0] != "resp_a" {
+		t.Fatalf("fila depois da falha = %v, quer [resp_a]", q)
+	}
+	// Ainda falhando: a chamada nova entra atrás da que voltou.
+	o.post(t, "resp_b", "", "completed", 13000, 9472, 80)
+	if q := o.queued(); len(q) != 2 || q[0] != "resp_a" || q[1] != "resp_b" {
+		t.Fatalf("fila = %v, quer [resp_a resp_b]", q)
+	}
+	if len(*o.published) != 0 {
+		t.Fatalf("publicou sem gravar: %v", *o.published)
+	}
+
+	if _, err := o.st.DB.Exec(`DROP TRIGGER falha_uso`); err != nil {
+		t.Fatal(err)
+	}
+	// O Codex manda de novo o resp_b (gancho repetido): continua uma linha só.
+	o.post(t, "resp_b", "", "completed", 13000, 9472, 80)
+	if ids := o.usageIDs(t); len(ids) != 2 || ids[0] != "resp_a" || ids[1] != "resp_b" {
+		t.Fatalf("uso depois da volta = %v", ids)
+	}
+	got := o.turns(t)
+	if len(got) != 2 || got[0].MessageID != "resp_a" || got[1].MessageID != "resp_b" || got[0].Turn != 0 || got[1].Turn != 1 {
+		t.Fatalf("turnos = %+v", got)
+	}
+	if q := o.queued(); len(q) != 0 {
+		t.Fatalf("fila depois de gravar = %v", q)
+	}
+}
+
+// A volta para a fila respeita o limite: passando dele, saem os mais antigos.
+func TestRequeueUsageKeepsCap(t *testing.T) {
+	a := New(nil, adapter.Deps{})
+	for i := 0; i < maxQueuedUsage; i++ {
+		a.queueUsage(providerID, modelUsage{ResponseID: "novo"})
+	}
+	a.requeueUsage(providerID, []modelUsage{{ResponseID: "velho1"}, {ResponseID: "velho2"}})
+	q := a.takeUsage(providerID)
+	if len(q) != maxQueuedUsage || q[0].ResponseID != "novo" {
+		t.Fatalf("fila com %d, primeiro %q", len(q), q[0].ResponseID)
+	}
+	a.queueUsage(providerID, modelUsage{ResponseID: "c"})
+	a.requeueUsage(providerID, []modelUsage{{ResponseID: "a"}, {ResponseID: "b"}})
+	q = a.takeUsage(providerID)
+	if len(q) != 3 || q[0].ResponseID != "a" || q[1].ResponseID != "b" || q[2].ResponseID != "c" {
+		t.Fatalf("ordem = %+v", q)
+	}
+}

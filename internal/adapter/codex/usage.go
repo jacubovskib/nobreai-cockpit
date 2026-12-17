@@ -76,12 +76,21 @@ func (a *Adapter) Observe(sess domain.Session, ev agentcore.Event) {
 	}
 	a.ctxMu.Lock()
 	defer a.ctxMu.Unlock()
-	if err := a.recordUsage(sess, path, us, at); err != nil {
+	saved, err := a.recordUsage(sess, path, us, at)
+	if !saved {
+		// A gravação do uso falhou: o lote volta para a fila e o próximo
+		// gancho da sessão tenta de novo.
+		a.requeueUsage(ev.ProviderSessionID, us)
+	}
+	if err != nil {
 		log.Printf("hook codex: uso da sessão %s: %v", sess.ID, err)
 	}
 }
 
-func (a *Adapter) recordUsage(sess domain.Session, path string, us []modelUsage, at time.Time) error {
+// recordUsage grava o lote. saved é false só quando o próprio uso não foi
+// gravado (o lote deve voltar para a fila); erro no modelo da sessão ou nos
+// turnos de contexto vem com saved true.
+func (a *Adapter) recordUsage(sess domain.Session, path string, us []modelUsage, at time.Time) (saved bool, err error) {
 	var rows []domain.UsageRow
 	var main []modelUsage
 	var model string
@@ -99,10 +108,10 @@ func (a *Adapter) recordUsage(sess domain.Session, path string, us []modelUsage,
 		}
 	}
 	if len(rows) == 0 {
-		return nil
+		return true, nil
 	}
 	if err := a.st.UpsertUsage(rows); err != nil {
-		return err
+		return false, err
 	}
 	// Se o SaveContext falhar, o uso já está salvo e os turnos deste lote se
 	// perdem (o erro vai para o log).
@@ -116,7 +125,7 @@ func (a *Adapter) recordUsage(sess domain.Session, path string, us []modelUsage,
 	if a.publish != nil {
 		a.publish("usage")
 	}
-	return errors.Join(errs...)
+	return true, errors.Join(errs...)
 }
 
 // saveTurns grava um turno de contexto por chamada do agente principal que
