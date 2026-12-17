@@ -11,15 +11,37 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 )
 
+// agentSubcommands são os subcomandos do nobre que a regra libera para rodar
+// fora da área restrita do Codex: só os que as instruções mandam o agente usar
+// para registrar o trabalho no card (todos só falam com o nobred). Ficam de
+// fora run (executa outro programa), setup (muda a instalação), daemon, hook
+// e shell-init. Em ordem alfabética.
+var agentSubcommands = []string{
+	"answer", "app", "ask", "block", "blocos", "branch", "card", "decide", "done", "file",
+	"note", "plan", "project", "resume", "start", "status", "task", "test", "todo",
+}
+
+// rulesContent é o arquivo de regra: uma regra só, com os subcomandos
+// liberados como alternativas do segundo elemento do padrão (o shell do agente
+// não alcança o nobred de dentro da área restrita). `nobre` sozinho, ou com
+// outro subcomando, não casa com a regra e segue as regras normais do Codex.
+var rulesContent = rulesText(agentSubcommands)
+
+func rulesText(subs []string) string {
+	q := make([]string, len(subs))
+	for i, s := range subs {
+		q[i] = `"` + s + `"`
+	}
+	return "# NobreAI Cockpit: libera fora da área restrita só os subcomandos do nobre que registram o trabalho no card.\n" +
+		`prefix_rule(pattern=["nobre", [` + strings.Join(q, ", ") + `]], decision="allow")` + "\n"
+}
+
 // hookEvents são os eventos do Codex que o Cockpit escuta.
 var hookEvents = []string{"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostModelRequest", "Stop", "SessionEnd"}
 
 const (
 	// rulesName é o arquivo de regra do Cockpit em <Home>/rules.
 	rulesName = "nobreai-cockpit.rules"
-	// rulesContent libera o comando nobre para rodar fora da área restrita
-	// do Codex (o shell do agente não alcança o nobred de dentro dela).
-	rulesContent = `prefix_rule(pattern=["nobre"], decision="allow")` + "\n"
 
 	// markStart e markEnd cercam o bloco do Cockpit no AGENTS.md.
 	markStart = "<!-- nobreai-cockpit:início -->"

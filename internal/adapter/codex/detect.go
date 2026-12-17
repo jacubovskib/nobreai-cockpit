@@ -217,7 +217,7 @@ func (a *Adapter) rulesCheck(p Paths) adapter.Check {
 		c.Detail = p.RulesFile + " (desatualizada: rode nobre setup)"
 	default:
 		c.OK = true
-		c.Detail = p.RulesFile + " (o comando nobre roda fora da área restrita)"
+		c.Detail = p.RulesFile + " (os comandos do card rodam fora da área restrita)"
 	}
 	return c
 }
