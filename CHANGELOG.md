@@ -20,6 +20,10 @@ Como escrever:
 
 ### Novidades
 
+- **Codex CLI.** Quarto agente suportado (uma conta): ganchos, regra para o
+  `nobre` rodar fora da área restrita, gasto estimado, medidor do plano e troca
+  de agente. Depois do `nobre setup`, aprove os ganchos com `/hooks` no Codex.
+  (NAC-200)
 - **Trocar o agente de um terminal (Claude ↔ Antigravity ↔ Kiro) mantendo o contexto.**
   O seletor no cabeçalho do terminal da plataforma agora lista também os outros
   agentes instalados e permitidos pela empresa do projeto (além das contas do
