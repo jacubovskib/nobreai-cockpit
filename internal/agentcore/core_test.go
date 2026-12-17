@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -236,6 +238,24 @@ func TestToolAfterRecordsFilesAndCommands(t *testing.T) {
 	}
 	if c := byCmd["ls"]; c == nil || c["exit_code"] != nil {
 		t.Fatalf("comando sem código = %v", c)
+	}
+}
+
+// Uma edição que toca vários arquivos (o patch do Codex) grava um registro
+// por arquivo, com as mesmas regras do Path.
+func TestToolAfterRecordsExtraPaths(t *testing.T) {
+	e, d := newFake(t)
+	e.project(t)
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: "a.go", ExtraPaths: []string{"b.go"}}})
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/c.go"),
+		ExtraPaths: []string{"", testpath.Abs("/w/api/sub/d.go")}}})
+	var got []string
+	for _, ev := range e.events(t, domain.EvFileEdit) {
+		got = append(got, ev["path"].(string))
+	}
+	sort.Strings(got)
+	if want := []string{"a.go", "b.go", "c.go", "sub/d.go"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("edições = %q, quer %q", got, want)
 	}
 }
 

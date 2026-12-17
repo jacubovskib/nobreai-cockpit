@@ -51,6 +51,10 @@ type Tool struct {
 	Kind ToolKind
 	// Path é o arquivo lido ou editado (ToolRead, ToolEdit).
 	Path string
+	// ExtraPaths são os demais arquivos editados no mesmo evento (ToolEdit),
+	// como os de um patch que toca vários arquivos; cada um é gravado como
+	// Path.
+	ExtraPaths []string
 	// Command é a linha de comando (ToolCommand).
 	Command string
 	// ExitCode é o código de saída do comando, quando o agente informa (nunca
