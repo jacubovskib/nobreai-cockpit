@@ -5,19 +5,31 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"golang.org/x/term"
 )
 
-// conhecimento trata `nobre conhecimento login|logout|status|atualizar`. Quem
-// fala com o Confluence é o nobred; o token só passa no corpo do login.
+// conhecimento trata `nobre conhecimento|brain login|logout|status|atualizar|capture|briefing`.
 func (c *cli) conhecimento(args []string) error {
 	if len(args) == 0 {
-		return usagef("uso: nobre conhecimento login | logout | status | atualizar")
+		return usagef("uso: nobre conhecimento login | logout | status | atualizar | capture <arquivo> | briefing")
 	}
 	sub, rest := args[0], args[1:]
+	switch sub {
+	case "capture":
+		if len(rest) != 1 {
+			return usagef("uso: nobre conhecimento capture <arquivo>")
+		}
+		return c.conhecimentoCapture(rest[0])
+	case "briefing":
+		if len(rest) > 0 {
+			return usagef("uso: nobre conhecimento briefing (sem argumentos)")
+		}
+		return c.conhecimentoBriefing()
+	}
 	if len(rest) > 0 {
 		return usagef("uso: nobre conhecimento %s (sem argumentos)", sub)
 	}
@@ -40,6 +52,28 @@ func (c *cli) conhecimento(args []string) error {
 		return nil
 	}
 	return usagef("subcomando desconhecido: nobre conhecimento %s", sub)
+}
+
+func (c *cli) conhecimentoCapture(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("ler %s: %w", path, err)
+	}
+	doc, err := c.client().KnowledgeImportFile(ctx(), filepath.Base(path), data, nil)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(c.out, "Capturado no Inbox (#%d · %s): %s (%d blocos)\n", doc.ID, doc.DocKind, doc.Title, doc.Blocks)
+	return nil
+}
+
+func (c *cli) conhecimentoBriefing() error {
+	b, err := c.client().KnowledgeBriefing(ctx(), nil)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(c.out, b.Markdown)
+	return nil
 }
 
 // stdinTerminal devolve o descritor do stdin quando ele é um terminal.

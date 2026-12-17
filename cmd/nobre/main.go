@@ -44,7 +44,7 @@ Agente (use dentro de uma sessão de agente):
   nobre done [--force]                                    marca o card como pronto para revisão
   nobre lembrar "<regra>" --faca "<ação>"                 grava uma memória para as próximas sessões (--cat execucao|shell|dominio|diretiva; --escopo projeto|raiz|global; global vai para aprovação)
   nobre memorias [termo]                                  lista as memórias que valem para esta sessão
-  nobre blocos <termos> | <id> | --pagina <id>            lista os blocos verificados do Confluence; com o id, o bloco inteiro; com --pagina, a página dele
+  nobre blocos <termos> | <id> | --pagina <id> [--kind <tipo>]  lista os blocos verificados do Second Brain; com o id, o bloco inteiro; com --pagina, a página dele
   nobre status                                            mostra o card e a prontidão do handoff
 
 Administração:
@@ -65,6 +65,8 @@ Administração:
   nobre conhecimento logout                               apaga a credencial do Confluence (a curadoria fica)
   nobre conhecimento status                               mostra site, conta, estado, última atualização e páginas
   nobre conhecimento atualizar                            atualiza a curadoria agora
+  nobre brain capture <arquivo>                           importa um arquivo (.md/.txt/.vtt/.srt/.docx/.pdf) para o Inbox do Second Brain
+  nobre brain briefing                                    imprime o briefing executivo ao vivo do Second Brain
   nobre trello status [--projeto <id|nome>]               mostra o quadro do Trello ligado ao projeto, listas mapeadas e pendentes, cards ligados, envio e ensaio
   nobre trello map [--projeto <id|nome>]                  mostra as tabelas de listas (coluna, principal) e de membros (responsável)
   nobre trello map --lista <nome> --coluna <coluna|-> [--principal]   ajusta o destino de uma lista (- deixa pendente)
@@ -190,7 +192,7 @@ func (c *cli) run(args []string) int {
 		err = c.prompt(rest)
 	case "team":
 		err = c.team(rest)
-	case "conhecimento":
+	case "conhecimento", "brain":
 		err = c.conhecimento(rest)
 	case "trello":
 		err = c.trello(rest)

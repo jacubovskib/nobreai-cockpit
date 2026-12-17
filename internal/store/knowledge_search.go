@@ -11,11 +11,12 @@ import (
 
 // verifiedWhere é a regra Verificado sobre o bloco b e o documento d. É o
 // único lugar da regra: toda consulta que serve a agentes passa por ela.
-const verifiedWhere = "d.status = 'verificado' AND b.archived = 0"
+// Itens marcados como 'human' (Só humano) nunca entram.
+const verifiedWhere = "d.status = 'verificado' AND b.archived = 0 AND d.agent_visibility <> 'human'"
 
 // reviewWhere são os blocos Para revisar que a pergunta da web aceita quando
 // não pede só Verificados (inclusive os da busca, que contam como globais).
-const reviewWhere = "d.status = 'para_revisar' AND b.archived = 0"
+const reviewWhere = "d.status = 'para_revisar' AND b.archived = 0 AND d.agent_visibility <> 'human'"
 
 // Números da busca quando a consulta não diz: 20 blocos, até 5 por página.
 const (
@@ -59,8 +60,35 @@ type KnowledgeQuery struct {
 	FTS           string
 	AllScopes     bool
 	ProjectIDs    []int64
+	DocKinds      []string
+	DocIDs        []int64
 	IncludeReview bool
 	Limit, PerDoc int
+}
+
+func (q KnowledgeQuery) extraCond() (string, []any) {
+	var conds []string
+	var args []any
+	if len(q.DocKinds) > 0 {
+		ph := make([]string, len(q.DocKinds))
+		for i, k := range q.DocKinds {
+			ph[i] = "?"
+			args = append(args, k)
+		}
+		conds = append(conds, "d.doc_kind IN ("+strings.Join(ph, ",")+")")
+	}
+	if len(q.DocIDs) > 0 {
+		ph := make([]string, len(q.DocIDs))
+		for i, id := range q.DocIDs {
+			ph[i] = "?"
+			args = append(args, id)
+		}
+		conds = append(conds, "d.id IN ("+strings.Join(ph, ",")+")")
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return " AND " + strings.Join(conds, " AND "), args
 }
 
 // Rule é a regra de documento da busca, a mesma que os vizinhos dos blocos
@@ -90,13 +118,16 @@ func (s *Store) SearchKnowledge(q KnowledgeQuery) ([]domain.KnowledgeBlock, erro
 		perDoc = searchPerDoc
 	}
 	rule, ruleArgs := q.Rule().cond()
-	args := append(append([]any{q.FTS}, ruleArgs...), perDoc, limit)
+	extra, extraArgs := q.extraCond()
+	args := append([]any{q.FTS}, ruleArgs...)
+	args = append(args, extraArgs...)
+	args = append(args, perDoc, limit)
 	rows, err := s.DB.Query(`WITH hits AS (
 			SELECT b.id AS id, b.document_id AS document_id, bm25(knowledge_fts, 3.0, 2.0, 1.0) AS rank
 			FROM knowledge_fts
 			JOIN knowledge_blocks b ON b.id = knowledge_fts.rowid
 			JOIN knowledge_documents d ON d.id = b.document_id
-			WHERE knowledge_fts MATCH ? AND `+rule+`
+			WHERE knowledge_fts MATCH ? AND `+rule+extra+`
 		), ranked AS (
 			SELECT id, rank, ROW_NUMBER() OVER (PARTITION BY document_id ORDER BY rank, id) AS rn FROM hits
 		)
@@ -105,6 +136,49 @@ func (s *Store) SearchKnowledge(q KnowledgeQuery) ([]domain.KnowledgeBlock, erro
 		JOIN knowledge_documents d ON d.id = b.document_id
 		WHERE r.rn <= ?
 		ORDER BY r.rank, b.id LIMIT ?`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		b, err := scanKBlock(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// RecentVerifiedBlocks devolve blocos recentes respeitando a mesma BlockRule
+// (nunca 'human') e filtros opcionais de doc_kind/doc_id. Usado como fallback
+// contextual quando uma pergunta ampla em Conversar não traz termos exatos no FTS.
+func (s *Store) RecentVerifiedBlocks(q KnowledgeQuery) ([]domain.KnowledgeBlock, error) {
+	out := []domain.KnowledgeBlock{}
+	limit, perDoc := q.Limit, q.PerDoc
+	if limit <= 0 {
+		limit = 8
+	}
+	if perDoc <= 0 {
+		perDoc = 2
+	}
+	rule, ruleArgs := q.Rule().cond()
+	extra, extraArgs := q.extraCond()
+	args := append([]any{}, ruleArgs...)
+	args = append(args, extraArgs...)
+	args = append(args, perDoc, limit)
+	rows, err := s.DB.Query(`WITH ranked AS (
+			SELECT b.id AS id, d.updated_at AS doc_updated,
+			       ROW_NUMBER() OVER (PARTITION BY b.document_id ORDER BY b.ordinal, b.id) AS rn
+			FROM knowledge_blocks b
+			JOIN knowledge_documents d ON d.id = b.document_id
+			WHERE `+rule+extra+`
+		)
+		SELECT `+kBlockCols+` FROM ranked r
+		JOIN knowledge_blocks b ON b.id = r.id
+		JOIN knowledge_documents d ON d.id = b.document_id
+		WHERE r.rn <= ?
+		ORDER BY r.doc_updated DESC, b.id LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}

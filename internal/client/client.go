@@ -4,6 +4,7 @@ package client
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -726,6 +727,11 @@ type MeBlocks struct {
 // MeBlocks lê os blocos Verificados do escopo da sessão: pelos termos q, um
 // bloco pelo id, ou a página do bloco page (só um dos três).
 func (c *Client) MeBlocks(ctx context.Context, q string, id, page int64) (MeBlocks, error) {
+	return c.MeBlocksFiltered(ctx, q, "", id, page)
+}
+
+// MeBlocksFiltered lê os blocos Verificados com filtro opcional de doc_kind.
+func (c *Client) MeBlocksFiltered(ctx context.Context, q, kind string, id, page int64) (MeBlocks, error) {
 	v := url.Values{}
 	switch {
 	case id > 0:
@@ -734,8 +740,36 @@ func (c *Client) MeBlocks(ctx context.Context, q string, id, page int64) (MeBloc
 		v.Set("page", strconv.FormatInt(page, 10))
 	default:
 		v.Set("q", q)
+		if kind != "" {
+			v.Set("kind", kind)
+		}
 	}
 	var out MeBlocks
 	err := c.Do(ctx, "GET", "/api/me/blocks?"+v.Encode(), nil, &out)
+	return out, err
+}
+
+// KnowledgeImportFile importa um arquivo local para o Inbox do Second Brain.
+func (c *Client) KnowledgeImportFile(ctx context.Context, filename string, data []byte, projectID *int64) (domain.KnowledgeDocument, error) {
+	body := map[string]any{
+		"filename":       filename,
+		"content_base64": base64.StdEncoding.EncodeToString(data),
+	}
+	if projectID != nil {
+		body["project_id"] = *projectID
+	}
+	var out domain.KnowledgeDocument
+	err := c.Do(ctx, "POST", "/api/knowledge/import", body, &out)
+	return out, err
+}
+
+// KnowledgeBriefing gera o briefing executivo ao vivo do Second Brain.
+func (c *Client) KnowledgeBriefing(ctx context.Context, projectID *int64) (domain.KnowledgeBriefing, error) {
+	path := "/api/knowledge/briefing"
+	if projectID != nil {
+		path += "?project=" + strconv.FormatInt(*projectID, 10)
+	}
+	var out domain.KnowledgeBriefing
+	err := c.Do(ctx, "GET", path, nil, &out)
 	return out, err
 }
