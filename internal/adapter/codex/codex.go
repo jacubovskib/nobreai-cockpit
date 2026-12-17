@@ -29,6 +29,10 @@ type Adapter struct {
 	usageMu sync.Mutex
 	usage   map[string][]modelUsage
 
+	// ctxMu serializa a gravação dos turnos de contexto (leitura do último
+	// turno e gravação do próximo).
+	ctxMu sync.Mutex
+
 	// wg acompanha o trabalho em segundo plano (leitura do histórico).
 	wg sync.WaitGroup
 }

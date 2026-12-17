@@ -320,17 +320,24 @@ func (c *Core) recordTool(sess domain.Session, ev Event) error {
 		if t.Kind == ToolRead {
 			kind = domain.EvFileRead
 		}
-		// Um registro por arquivo: o Path e os ExtraPaths do mesmo evento.
+		// Um registro por arquivo: o Path e os ExtraPaths do mesmo evento. Um
+		// caminho que falha não faz os seguintes se perderem: o primeiro erro
+		// volta depois do laço.
+		var first error
 		for _, p := range append([]string{t.Path}, t.ExtraPaths...) {
 			if p == "" {
 				continue
 			}
 			path, err := c.projectRelative(sess, p)
 			if err != nil {
-				return err
+				if first == nil {
+					first = err
+				}
+				continue
 			}
 			c.Event(sess.ID, kind, map[string]any{"path": path}, ev.At)
 		}
+		return first
 	case ToolCommand:
 		data := map[string]any{"command": t.Command}
 		if t.ExitCode != nil {

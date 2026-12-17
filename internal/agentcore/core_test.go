@@ -259,6 +259,25 @@ func TestToolAfterRecordsExtraPaths(t *testing.T) {
 	}
 }
 
+// Num patch com vários arquivos, um caminho fora do projeto (Path) não faz o
+// arquivo do projeto que vem depois (ExtraPaths) deixar de ser gravado.
+func TestToolAfterExtraPathsSurviveOutsideFirstPath(t *testing.T) {
+	e, d := newFake(t)
+	e.project(t)
+	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/outro/fora.go"),
+		ExtraPaths: []string{testpath.Abs("/w/api/dentro.go")}}})
+	var got []string
+	for _, ev := range e.events(t, domain.EvFileEdit) {
+		got = append(got, ev["path"].(string))
+	}
+	sort.Strings(got)
+	want := []string{"dentro.go", testpath.Abs("/outro/fora.go")}
+	sort.Strings(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("edições = %q, quer %q", got, want)
+	}
+}
+
 func TestToolAfterWithoutCaptureRecordsNothing(t *testing.T) {
 	e, d := newFake(t)
 	e.handle(t, d, Event{Kind: ToolAfter, Tool: Tool{Kind: ToolEdit, Path: testpath.Abs("/w/api/a.go")}})
