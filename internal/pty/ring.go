@@ -54,3 +54,32 @@ func (r *Ring) Snapshot() []byte {
 	out = append(out, r.buf[r.pos:]...)
 	return append(out, r.buf[:r.pos]...)
 }
+
+// Tail devolve uma cópia dos últimos max bytes guardados (do mais antigo ao mais novo).
+func (r *Ring) Tail(max int) []byte {
+	if max <= 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	total := r.pos
+	if r.full {
+		total = r.size
+	}
+	if total == 0 {
+		return nil
+	}
+	if max > total {
+		max = total
+	}
+	if !r.full {
+		return append([]byte(nil), r.buf[r.pos-max:r.pos]...)
+	}
+	out := make([]byte, 0, max)
+	if max <= r.pos {
+		return append(out, r.buf[r.pos-max:r.pos]...)
+	}
+	fromEnd := max - r.pos
+	out = append(out, r.buf[r.size-fromEnd:]...)
+	return append(out, r.buf[:r.pos]...)
+}

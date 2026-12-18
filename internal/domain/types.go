@@ -132,6 +132,8 @@ type Session struct {
 	// ActiveS é o tempo, em segundos, em que o agente trabalhou: a soma dos
 	// turnos, do prompt do usuário ao fim do turno; nil = nenhum turno fechado.
 	ActiveS *int64 `json:"active_s"`
+	// TurnStartedAt é quando o turno atual começou (nil = sem turno aberto).
+	TurnStartedAt *time.Time `json:"turn_started_at,omitempty"`
 }
 
 // SeenConfig é o retrato da configuração visto por uma sessão.

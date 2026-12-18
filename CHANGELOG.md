@@ -20,6 +20,15 @@ Como escrever:
 
 ### Novidades
 
+- **Cor do espaço nas abas do terminal e indicadores de estado.** Cada espaço
+  agora tem cor configurável (paleta + cor personalizada em Configuração ›
+  Espaços e projetos, com fallback automático) exibida como destaque colorido nas
+  abas do painel, nos tiles da grade e na lista do Modo Foco. Cada terminal exibe
+  também o estado de atividade em tempo real — **Aguardando resposta** (destaque
+  âmbar pulsante ao detectar prompt interativo/permissão ou pergunta aberta no
+  card), **Trabalhando** (turno aberto ou saída ativa), **Terminou** (aviso verde
+  até ser visualizado) e **Idle** — com barra de resumo clicável no topo de
+  Terminais para saltar direto ao terminal que pede atenção. (NAC-203)
 - **Onboarding guiado e cadastro unificado de Espaços e projetos.** O termo
   "Empresa" foi substituído por **Espaço** em toda a interface, filtros (`?espaco=`,
   com compatibilidade para `?empresa=`) e mensagens de erro. Agora há um
