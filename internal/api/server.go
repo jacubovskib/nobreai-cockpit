@@ -50,6 +50,9 @@ type Deps struct {
 	Hub *Hub
 	// Terminals gerencia os terminais (PTY) da plataforma; nil = rotas respondem 503.
 	Terminals *pty.Manager
+	// Activity guarda o estado de cada agente por PID, alimentado pelos hooks
+	// (activity.Tracker); nil = os terminais saem sem estado.
+	Activity ActivityReader
 	// Integration é o monitor da integração com o agente; nil = rotas 503.
 	Integration IntegrationSource
 	// RTK é a integração com o RTK (compressor de saída de comandos); nil = rotas 503.

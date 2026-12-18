@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nobretech/nobreai-cockpit/internal/activity"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
@@ -149,7 +150,10 @@ func run(dbPath string, seedDemo bool) error {
 	hub := api.NewHub()
 	git := gitinfo.Exec{}
 	switchBook := accounts.NewSwitchBook()
-	claudeAdapter := claude.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir, AccountSwitch: switchBook})
+	// Estado dos terminais por PID do agente: só o Claude tem hooks que o
+	// alimentam (kiro e agy ficam sem estado).
+	tracker := activity.New()
+	claudeAdapter := claude.New(st, adapter.Deps{Now: time.Now, Git: git, Publish: hub.Publish, IgnoreDir: kdir, AccountSwitch: switchBook, Activity: tracker})
 	paths := claude.DefaultPaths()
 	// PATH das sessões e da busca do claude: o do shell de login do usuário,
 	// consultado na hora (a unidade do systemd só tem o mínimo, de reserva),
@@ -295,6 +299,7 @@ func run(dbPath string, seedDemo bool) error {
 		Git:          git,
 		Launcher:     launch.Exec{},
 		Hub:          hub,
+		Activity:     tracker,
 		AccountMap:   accounts.DefaultMapPath(),
 		Switches:     switchBook,
 		RotationTick: time.Minute,

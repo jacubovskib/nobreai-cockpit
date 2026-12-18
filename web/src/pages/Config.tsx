@@ -12,6 +12,7 @@ import { RtkCard } from './config/RtkCard'
 import { Team } from './config/Team'
 import { ConfigLog } from './config/ConfigLog'
 import { KnowledgeSettings } from './config/KnowledgeSettings'
+import { TerminalSoundSettings } from './config/TerminalSoundSettings'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from './card/shared'
 import { AccountsScreen } from './config/AccountsPage'
 import { OnboardingWizard } from './config/OnboardingWizard'
@@ -38,6 +39,7 @@ export type ConfigSectionId =
   | 'handoff'
   | 'contexto'
   | 'conhecimento'
+  | 'terminais'
   | 'trello'
   | 'historico'
 
@@ -71,6 +73,7 @@ const NAV_GROUPS: { title: string; items: { id: ConfigSectionId; label: string }
       { id: 'handoff', label: 'Pronto para handoff' },
       { id: 'contexto', label: 'Monitor de contexto' },
       { id: 'conhecimento', label: 'Second Brain' },
+      { id: 'terminais', label: 'Terminais e som' },
       { id: 'trello', label: 'Trello' },
     ],
   },
@@ -786,6 +789,8 @@ export function Config() {
         return settings.data ? <ContextMonitor settings={settings.data} /> : null
       case 'conhecimento':
         return settings.data ? <KnowledgeSettings settings={settings.data} /> : null
+      case 'terminais':
+        return settings.data ? <TerminalSoundSettings settings={settings.data} /> : null
       case 'trello':
         return projects.data ? <TrelloSettings projects={projects.data} /> : null
       case 'historico':

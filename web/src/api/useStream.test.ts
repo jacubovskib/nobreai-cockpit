@@ -31,7 +31,7 @@ describe('createInvalidator', () => {
     inv.push('prompts')
     inv.push('cards')
     vi.advanceTimersByTime(250)
-    expect(keysOf(spy)).toEqual(['prompts', 'continue-preview', 'cards', 'card', 'continue-preview', 'overview', 'events', 'worktrees'])
+    expect(keysOf(spy)).toEqual(['prompts', 'continue-preview', 'cards', 'card', 'continue-preview', 'overview', 'events', 'worktrees', 'terminals'])
   })
 
   it('cancel descarta o que estava pendente', () => {
@@ -138,6 +138,19 @@ describe('kind knowledge', () => {
 
   it('config também invalida o Second Brain (o agente que responde muda com a configuração)', async () => {
     expect(await keysFor('config')).toContain('knowledge')
+  })
+})
+
+describe('kind cards e terminals', () => {
+  it('cards invalida também os terminais (pergunta respondida pelo sync do time); terminals invalida terminais e opções de conta', async () => {
+    const { invalidateForKind } = await import('./useStream')
+    const qc = new QueryClient()
+    const spy = vi.spyOn(qc, 'invalidateQueries').mockResolvedValue()
+    invalidateForKind(qc, 'cards')
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toContain('terminals')
+    spy.mockClear()
+    invalidateForKind(qc, 'terminals')
+    expect(spy.mock.calls.map((c) => (c[0] as { queryKey: string[] }).queryKey[0])).toEqual(['terminals', 'account-options'])
   })
 })
 

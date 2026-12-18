@@ -97,6 +97,18 @@ type Deps struct {
 	// AccountSwitch decide, no fim de turno do Claude, a troca de conta
 	// pendente da sessão. nil = desligado.
 	AccountSwitch AccountSwitcher
+	// Activity guarda o estado de cada agente (implementando, aguardando,
+	// concluido) por PID. nil = desligado.
+	Activity ActivityRecorder
+}
+
+// ActivityRecorder é o que os hooks usam para marcar o estado do agente. Só
+// memória: nunca espera rede.
+type ActivityRecorder interface {
+	// Mark grava o estado do PID e diz se mudou.
+	Mark(pid int, state string, at time.Time) bool
+	// Forget esquece o PID.
+	Forget(pid int)
 }
 
 // AccountSwitcher é o livro de trocas de conta pendentes, visto pelo núcleo

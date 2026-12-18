@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -365,5 +366,24 @@ func TestTeam_CompartilharCustoReenviaCards(t *testing.T) {
 	a.do(t, "PUT", "/api/team/share-cost", map[string]bool{"share": false}, 0)
 	if n, _, _ := a.st.OutboxStats(); n != 0 {
 		t.Fatalf("fila sem mudança = %d", n)
+	}
+}
+
+func TestTeamNotificationRead_MarcaPendenteDeEnvio(t *testing.T) {
+	ft := &fakeTeam{}
+	a := newTeamAPI(t, ft)
+	if _, err := a.st.UpsertInboxNotification(syncproto.InboxItem{ID: 9, Seq: 1, Kind: "card_assigned", CardKey: "PRD-1", Title: "Ana atribuiu", CreatedAt: testNow}, "", "", testNow); err != nil {
+		t.Fatal(err)
+	}
+	ns, _ := a.st.ListTeamNotifications(10)
+	rec := a.do(t, "POST", "/api/team/notifications/"+strconv.FormatInt(ns[0].ID, 10)+"/read", nil, 0)
+	if rec.Code != 204 {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body)
+	}
+	if p, _ := a.st.PendingInboxReads(); len(p) != 1 || p[0] != 9 {
+		t.Fatalf("pendentes = %v", p)
+	}
+	if ft.kicks != 1 {
+		t.Fatalf("kicks = %d, a leitura deveria acordar o sync", ft.kicks)
 	}
 }

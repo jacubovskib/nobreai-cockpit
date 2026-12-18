@@ -320,5 +320,8 @@ func (s *server) teamNotificationRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.publish("notifications")
+	if s.deps.Team != nil {
+		s.deps.Team.Kick() // manda a leitura ao servidor sem esperar o próximo ciclo
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

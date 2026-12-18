@@ -4,6 +4,7 @@ import { useCompanies, useHealth, useMarkTeamNotificationRead, useProjects, useS
 import type { Company, Project } from '../api/types'
 import { useProjectFilter, withProject } from './project'
 import { useStream } from '../api/useStream'
+import { useTerminalSound } from '../sound/useTerminalSound'
 import { CurrencyContext } from '../ui/currency'
 import { Markdown } from '../ui/Markdown'
 import { HeaderBar } from './HeaderBar'
@@ -12,6 +13,19 @@ import { CaptureDrawer } from '../pages/knowledge/CaptureDrawer'
 const svgProps = {
   width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
   strokeWidth: 1.8, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const, 'aria-hidden': true,
+}
+
+// Rótulo e cor (ícone) do aviso da caixa de entrada do time, por tipo.
+const inboxKinds: Record<string, { label: string; color: string }> = {
+  card_assigned: { label: 'Card atribuído', color: 'var(--ok)' },
+  card_unassigned: { label: 'Card reatribuído', color: 'var(--text-2)' },
+  card_canceled: { label: 'Card cancelado', color: 'var(--err)' },
+  scope_changed: { label: 'Escopo mudou', color: '#E5A339' },
+  question_to_dev: { label: 'Pergunta para você', color: '#3987E5' },
+  question_to_product: { label: 'Pergunta para produto', color: '#3987E5' },
+  question_answered: { label: 'Pergunta respondida', color: '#3987E5' },
+  ready_for_review: { label: 'Pronto para revisão', color: 'var(--ok)' },
+  blocked: { label: 'Bloqueado', color: 'var(--err)' },
 }
 
 const GLOBAL_NAV: { to: string; label: string; end?: boolean; icon: ReactNode }[] = [
@@ -100,6 +114,7 @@ const selectStyle = { width: '100%', minHeight: 44, padding: '0 10px', borderRad
 
 export function Layout() {
   useStream()
+  useTerminalSound()
   const settings = useSettings()
   const notificationsQ = useTeamNotifications()
   const markNotifRead = useMarkTeamNotificationRead()
@@ -204,13 +219,16 @@ export function Layout() {
         <main className="main">
           {unreadNotifications.length > 0 && (
             <div role="status" style={{ marginBottom: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {unreadNotifications.map((n) => (
+              {unreadNotifications.map((n) => {
+                const triage = !n.kind || n.kind === 'triage'
+                const info = inboxKinds[n.kind] ?? { label: 'Aviso do time', color: 'var(--text-2)' }
+                return (
                 <div
                   key={n.id}
                   style={{
                     padding: '12px 14px',
                     borderRadius: 10,
-                    border: n.status === 'done' ? '1px solid var(--ok)' : n.status === 'error' ? '1px solid var(--err)' : '1px solid #2E333E',
+                    border: !triage ? '1px solid #2E333E' : n.status === 'done' ? '1px solid var(--ok)' : n.status === 'error' ? '1px solid var(--err)' : '1px solid #2E333E',
                     background: 'var(--surface)',
                     display: 'flex',
                     flexDirection: 'column',
@@ -219,16 +237,28 @@ export function Layout() {
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <strong>
-                      {n.card_key} · {n.title}
-                      {n.project_name ? ` (${n.project_name})` : ''}
+                      {triage ? (
+                        <>
+                          {n.card_key} · {n.title}
+                          {n.project_name ? ` (${n.project_name})` : ''}
+                        </>
+                      ) : (
+                        <>
+                          <span aria-hidden="true" style={{ color: info.color }}>● </span>
+                          {n.title}
+                          {n.card_key ? ` · ${n.card_key}` : ''}
+                        </>
+                      )}
                     </strong>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ fontSize: 12, color: n.status === 'done' ? 'var(--ok)' : n.status === 'error' ? 'var(--err)' : 'var(--text-2)' }}>
-                        {n.status === 'done'
-                          ? 'Resumo do agente pronto'
-                          : n.status === 'error'
-                            ? 'Erro ao gerar resumo'
-                            : 'Agente analisando repositório…'}
+                      <span style={{ fontSize: 12, color: triage ? (n.status === 'done' ? 'var(--ok)' : n.status === 'error' ? 'var(--err)' : 'var(--text-2)') : info.color }}>
+                        {!triage
+                          ? info.label
+                          : n.status === 'done'
+                            ? 'Resumo do agente pronto'
+                            : n.status === 'error'
+                              ? 'Erro ao gerar resumo'
+                              : 'Agente analisando repositório…'}
                       </span>
                       <button
                         type="button"
@@ -257,7 +287,8 @@ export function Layout() {
                     <div style={{ fontSize: 13, color: 'var(--err)' }}>{n.error}</div>
                   )}
                 </div>
-              ))}
+                )
+              })}
             </div>
           )}
           <Outlet />

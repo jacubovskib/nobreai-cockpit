@@ -53,7 +53,7 @@ São dois binários:
 O registro acontece por dois caminhos, e um cobre o outro:
 
 1. **Hooks (automático).** O `nobre setup` instala hooks no Claude Code
-   (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` e
+   (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `Notification` e
    `SessionEnd`). Eles registram a sessão, os prompts, os arquivos editados, os
    comandos e os tokens gastos, mesmo que o agente esqueça de anotar. No início
    de cada sessão o hook injeta no contexto do agente as regras do Cockpit e os
@@ -917,6 +917,28 @@ Na web do time, a página inicial é o **Sprint ativo** (`/sprint`): o resumo do
 histórias por estado, com Encerrar. Sem sprint ativo, ela abre o board dos agentes (`/agentes`).
 Cada história abre a página **História** (`/historia/<KEY>`), com os critérios de aceite,
 Aceitar, Devolver e Reabrir, as perguntas entre produto e dev, a atividade e o esforço.
+
+### Caixa de entrada (notificações Produto ↔ Engenharia)
+
+O servidor do time mantém uma caixa de entrada por membro, exibida no **sino** do cabeçalho da web do time e sincronizada para o **banner** do Cockpit local (`nobred`). Marcar um aviso como lido em qualquer um dos lados reflete no outro. Avisos já lidos com mais de 90 dias são removidos automaticamente.
+
+O autor da ação nunca é notificado e membros removidos não recebem avisos. O "produto" do card é quem o atribuiu (`assigned_by`, ou quem o criou quando não há atribuição) e o engenheiro é o responsável (`assignee_id`):
+
+| Tipo (`kind`) | Quando dispara | Quem recebe |
+|---|---|---|
+| `card_assigned` | Card atribuído ou reatribuído a um engenheiro | Novo engenheiro |
+| `card_unassigned` | Engenheiro deixa de ser o responsável | Engenheiro anterior |
+| `card_canceled` | Card cancelado | Engenheiro responsável |
+| `scope_changed` | Produto altera título, objetivo, "pronto quando" ou critérios (agrupa enquanto não lido) | Engenheiro responsável |
+| `question_to_dev` | Nova pergunta endereçada ao dev | Engenheiro responsável |
+| `question_answered` | Alguém responde a uma pergunta (nos dois sentidos) | Quem perguntou |
+| `question_to_product` | Nova pergunta endereçada a produto (`nobre ask --produto`) | Produto do card (ou todos os admins se não houver) |
+| `ready_for_review` | Card entra na coluna **Revisão** | Produto do card |
+| `blocked` | Campo "bloqueado por" passa de vazio a preenchido | Produto do card |
+| `triage_done` | Resumo técnico da triagem conclui (só no sino da web) | Produto que pediu |
+| `triage_error` | Resumo técnico da triagem falha (só no sino da web) | Produto que pediu |
+
+No Cockpit local, os avisos `triage_done` e `triage_error` não são duplicados porque a triagem já aparece pelo fluxo próprio. Na aba **Configuração › Terminais e som**, também é possível ativar avisos sonoros para quando um agente começa a implementar, fica aguardando você ou conclui. Os selos de estado nas abas, na grade e no painel de terminais (`Aguardando`, `Trabalhando`, `Terminou` e `Idle`) mostram o estado de cada terminal.
 
 ## Desinstalar
 
