@@ -168,10 +168,10 @@ describe('Config opções reais', () => {
     wrap(<Config />, '/config#contas')
     const claude = await screen.findByRole('article', { name: 'Conta nobretech' })
     await waitFor(() => expect(within(claude).getByRole('button', { name: 'Atribuir…' })).toBeDisabled())
-    expect(within(claude).getByRole('button', { name: 'Atribuir…' })).toHaveAttribute('title', 'Não consegui ler as empresas')
+    expect(within(claude).getByRole('button', { name: 'Atribuir…' })).toHaveAttribute('title', 'Não consegui ler os espaços')
     const gh = await screen.findByRole('article', { name: 'GitHub · pessoal' })
     expect(within(gh).getByRole('button', { name: 'Atribuir…' })).toBeDisabled()
-    expect(within(gh).getByRole('button', { name: 'Atribuir…' })).toHaveAttribute('title', 'Não consegui ler as empresas')
+    expect(within(gh).getByRole('button', { name: 'Atribuir…' })).toHaveAttribute('title', 'Não consegui ler os espaços')
     fireEvent.click(within(claude).getByRole('button', { name: 'Atribuir…' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -216,25 +216,26 @@ describe('Config sub-projetos', () => {
   it('move to parent warns about capture', async () => {
     const fn = mock({ ...routes(), '/api/projects': [loja, web], '/api/projects/1/suggestions': [], 'PATCH /api/projects/2': { ...web, parent_id: 1, moved: { sessions: 2, cards: 1 } } })
     wrap(<Config />, '/config#projetos')
-    const sec = await screen.findByRole('region', { name: 'Projetos' })
-    fireEvent.change(await within(sec).findByLabelText('Mover web para…'), { target: { value: '1' } })
+    const sec = await screen.findByRole('region', { name: 'Espaços e projetos' })
+    fireEvent.click(await within(sec).findByRole('button', { name: 'Editar projeto web' }))
+    fireEvent.change(within(sec).getByLabelText('Mover web para…'), { target: { value: '1' } })
     expect(within(sec).getByText('A captura de web passa a seguir a de loja (ligada).')).toBeInTheDocument()
-    fireEvent.click(within(sec).getByRole('button', { name: 'Mover para loja' }))
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar alterações' }))
     expect(await within(sec).findByText('2 sessões e 1 card passaram para web.')).toBeInTheDocument()
-    expect(calls(fn, 'PATCH', '/api/projects/2')).toEqual([{ parent_id: 1 }])
+    expect(calls(fn, 'PATCH', '/api/projects/2')[0]).toMatchObject({ parent_id: 1 })
   })
 
   it('move report survives the refetch that remounts the row', async () => {
     const routesMap: Record<string, unknown> = { ...routes(), '/api/projects': [loja, web], '/api/projects/1/suggestions': [], 'PATCH /api/projects/2': { ...web, parent_id: 1, moved: { sessions: 2, cards: 1 } } }
     mock(routesMap)
     wrap(<Config />, '/config#projetos')
-    const sec = await screen.findByRole('region', { name: 'Projetos' })
-    fireEvent.change(await within(sec).findByLabelText('Mover web para…'), { target: { value: '1' } })
+    const sec = await screen.findByRole('region', { name: 'Espaços e projetos' })
+    fireEvent.click(await within(sec).findByRole('button', { name: 'Editar projeto web' }))
+    fireEvent.change(within(sec).getByLabelText('Mover web para…'), { target: { value: '1' } })
     routesMap['/api/projects'] = [loja, { ...web, parent_id: 1 }]
-    fireEvent.click(within(sec).getByRole('button', { name: 'Mover para loja' }))
-    // Espera a linha remontar como filha (o botão de desligar só existe nela).
-    await screen.findByRole('button', { name: 'Desligar do projeto principal' })
-    expect(screen.getByText('2 sessões e 1 card passaram para web.')).toBeInTheDocument()
+    fireEvent.click(within(sec).getByRole('button', { name: 'Salvar alterações' }))
+    await within(sec).findByText('↳ web')
+    expect(within(sec).getByText('2 sessões e 1 card passaram para web.')).toBeInTheDocument()
   })
 
   it('adds selected suggestions as children', async () => {
@@ -261,9 +262,10 @@ describe('Config sub-projetos', () => {
   it('capture toggle hidden on child', async () => {
     mock({ ...routes(), '/api/projects': [loja, api], '/api/projects/1/suggestions': [] })
     wrap(<Config />, '/config#projetos')
-    await screen.findByText('api')
+    await screen.findByText('↳ api')
     expect(screen.getByLabelText('Capturar sessões de loja')).toBeInTheDocument()
     expect(screen.queryByLabelText('Capturar sessões de api')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Editar projeto api' }))
     expect(screen.getByRole('button', { name: 'Desligar do projeto principal' })).toBeInTheDocument()
   })
 })
@@ -299,7 +301,7 @@ describe('Config sessões avisadas e histórico', () => {
     const loja = { id: 1, name: 'loja', path: '/w/loja', capture: true, base_branch: 'main', parent_id: null }
     const fn = mock({ ...routes(), '/api/projects': [loja], '/api/projects/1/suggestions': [], 'PATCH /api/projects/1': { ...loja, capture: false, notified_sessions: 2 } })
     wrap(<Config />, '/config#projetos')
-    const sec = await screen.findByRole('region', { name: 'Projetos' })
+    const sec = await screen.findByRole('region', { name: 'Espaços e projetos' })
     fireEvent.click(await within(sec).findByLabelText('Capturar sessões de loja'))
     expect(await within(sec).findByText('2 sessões abertas vão receber o aviso no próximo passo.')).toBeInTheDocument()
     expect(calls(fn, 'PATCH', '/api/projects/1')).toEqual([{ capture: false }])

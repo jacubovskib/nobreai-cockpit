@@ -98,6 +98,7 @@ func TestFindAgentPIDAchaAncestralDoRegistro(t *testing.T) {
 func TestClientEnviaSessaoDoAgentePelaVariavel(t *testing.T) {
 	t.Setenv("NOBRE_AGENT_PID", "77")
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
+	t.Setenv("CODEX_THREAD_ID", "")
 	t.Setenv("KIRO_SESSION_ID", "sess_x")
 	var got string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +121,16 @@ func TestClientEnviaSessaoDoAgentePelaVariavel(t *testing.T) {
 		t.Fatalf("agy header = %q", got)
 	}
 	t.Setenv("ANTIGRAVITY_CONVERSATION_ID", "")
+	// Dentro do Codex o shell do agente tem CODEX_THREAD_ID (igual ao
+	// session_id dos ganchos).
+	t.Setenv("CODEX_THREAD_ID", "00000000-0000-4000-8000-000000000001")
+	if _, err := New(strings.TrimPrefix(srv.URL, "http://")).Status(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got != "codex:00000000-0000-4000-8000-000000000001" {
+		t.Fatalf("codex header = %q", got)
+	}
+	t.Setenv("CODEX_THREAD_ID", "")
 	got = "?"
 	if _, err := New(strings.TrimPrefix(srv.URL, "http://")).Status(context.Background()); err != nil {
 		t.Fatal(err)

@@ -726,3 +726,21 @@ func TestTurnEndManualProviderComCardSeguraUmaVez(t *testing.T) {
 		t.Fatal("executor não rodou")
 	}
 }
+
+func TestHoldProviderTextNomeDoDestino(t *testing.T) {
+	cases := []struct {
+		sw   Switch
+		want string
+	}{
+		{Switch{CardKey: "NAC-1", ToAgent: "codex"}, "troca deste terminal para Codex foi pedida"},
+		{Switch{CardKey: "NAC-1", ToAgent: "claude", To: "x"}, "troca deste terminal para Claude (x) foi pedida"},
+		{Switch{CardKey: "NAC-1", ToAgent: "claude"}, "troca deste terminal para Claude foi pedida"},
+		{Switch{CardKey: "NAC-1", ToAgent: "agy"}, "troca deste terminal para Antigravity foi pedida"},
+		{Switch{CardKey: "NAC-1", ToAgent: "kiro"}, "troca deste terminal para Kiro foi pedida"},
+	}
+	for _, c := range cases {
+		if got := HoldProviderText(c.sw); !strings.Contains(got, c.want) || !strings.Contains(got, "NAC-1") {
+			t.Errorf("HoldProviderText(%+v) = %q, quer %q", c.sw, got, c.want)
+		}
+	}
+}

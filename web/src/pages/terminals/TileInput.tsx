@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, get, post } from '../../api/client'
 import { usePrompts } from '../../api/queries'
+import type { KnowledgeBlock } from '../../api/knowledge'
 import type { Project } from '../../api/types'
 import { AGENT_IDS, slugify } from '../prompts/PromptDrawer'
 import { draftFor, saveFreed, saveText } from './inputDrafts'
@@ -61,7 +62,7 @@ const firstLine = (s: string) => s.split('\n')[0]
 // Texto da barra vindo de um prompt: o aviso de card e de comando.
 interface Preview { noCard: boolean; command: boolean }
 
-type ActivePopover = null | 'prompts' | 'save-prompt' | 'files'
+type ActivePopover = null | 'prompts' | 'save-prompt' | 'files' | 'brain'
 
 function readAsDataURL(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -99,6 +100,10 @@ function TileInputView(p: TileInputProps) {
   const [repoFiles, setRepoFiles] = useState<TerminalFileItem[]>([])
   const [filesLoading, setFilesLoading] = useState(false)
   const [filesErr, setFilesErr] = useState('')
+  const [brainQuery, setBrainQuery] = useState('')
+  const [brainBlocks, setBrainBlocks] = useState<KnowledgeBlock[]>([])
+  const [brainLoading, setBrainLoading] = useState(false)
+  const [brainErr, setBrainErr] = useState('')
 
   const prompts = usePrompts()
   const slug = useRef('')   // prompt escolhido, mandado junto com o envio
@@ -165,6 +170,34 @@ function TileInputView(p: TileInputProps) {
     }, fileQuery.trim() ? 140 : 0)
     return () => { alive = false; clearTimeout(timer) }
   }, [popover, fileQuery, p.terminalId])
+
+  // Busca blocos verificados do Second Brain quando o popover @brain está aberto.
+  useEffect(() => {
+    if (popover !== 'brain') return
+    const q = brainQuery.trim()
+    if (!q) {
+      setBrainBlocks([])
+      setBrainErr('')
+      setBrainLoading(false)
+      return
+    }
+    let alive = true
+    const timer = setTimeout(async () => {
+      setBrainLoading(true)
+      setBrainErr('')
+      try {
+        const qs = new URLSearchParams({ q })
+        if (p.project?.id) qs.set('project', String(p.project.id))
+        const res = await get<KnowledgeBlock[]>(`/api/knowledge/blocks?${qs}`)
+        if (alive) setBrainBlocks(Array.isArray(res) ? res : [])
+      } catch {
+        if (alive) setBrainErr('Não foi possível consultar o Second Brain.')
+      } finally {
+        if (alive) setBrainLoading(false)
+      }
+    }, 160)
+    return () => { alive = false; clearTimeout(timer) }
+  }, [popover, brainQuery, p.project?.id])
 
   // Limpa aviso efêmero depois de alguns segundos.
   useEffect(() => {
@@ -566,6 +599,56 @@ function TileInputView(p: TileInputProps) {
         </div>
       )}
 
+      {/* Popover: inserir bloco verificado do Second Brain (@brain) */}
+      {popover === 'brain' && (
+        <div role="dialog" aria-label="Inserir do Second Brain" style={popoverBox}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+            <strong style={{ fontSize: 12.5 }}>✦ Second Brain (@brain)</strong>
+            <button type="button" style={{ ...toolBtn, minHeight: 22, padding: '0 6px' }} onClick={() => setPopover(null)}>Fechar</button>
+          </div>
+          <input
+            aria-label="Buscar no Second Brain"
+            autoFocus
+            placeholder="Digite um termo (ex.: webhook, auth, ADR)…"
+            value={brainQuery}
+            onChange={(e) => setBrainQuery(e.target.value)}
+            style={inputCtrl}
+          />
+          {brainErr && <p style={{ margin: 0, fontSize: 12, color: 'var(--err)' }}>{brainErr}</p>}
+          {!brainQuery.trim() ? (
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--text-2)' }}>Busque blocos ativos/verificados. Itens "Só humano" e do Inbox nunca aparecem aqui.</p>
+          ) : brainLoading ? (
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--text-2)' }}>Buscando no Second Brain…</p>
+          ) : brainBlocks.length === 0 ? (
+            <p style={{ margin: 0, fontSize: 12, color: 'var(--text-2)' }}>Nenhum bloco verificado encontrado para "{brainQuery}".</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {brainBlocks.map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => {
+                    const snippet = `[Second Brain · ${b.doc_title}${b.section_path ? ` › ${b.section_path}` : ''}]\n${b.text}\n`
+                    const cur = textRef.current
+                    const sep = cur === '' || cur.endsWith('\n') ? '' : '\n\n'
+                    setText(cur + sep + snippet)
+                    setPopover(null)
+                    setNotice(`Bloco "${b.doc_title}" inserido no rascunho.`)
+                    area.current?.focus()
+                  }}
+                  style={{ ...btn, justifyContent: 'flex-start', alignItems: 'flex-start', flexDirection: 'column', gap: 2, padding: '6px 8px', textAlign: 'left', fontSize: 12 }}
+                >
+                  <span style={{ fontWeight: 600, color: '#ddd6fe' }}>{b.doc_title}{b.section_path ? ` · ${b.section_path}` : ''}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' }}>
+                    {b.text}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Chips de imagens coladas e arquivos selecionados */}
       {attachments.length > 0 && (
         <div aria-label="Anexos" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingBottom: 2 }}>
@@ -688,6 +771,14 @@ function TileInputView(p: TileInputProps) {
             onClick={() => { setFileQuery(''); setPopover((cur) => (cur === 'files' ? null : 'files')) }}
           >
             Arquivos
+          </button>
+          <button
+            type="button"
+            aria-expanded={popover === 'brain'}
+            style={{ ...toolBtn, borderColor: popover === 'brain' ? '#8b5cf6' : '#2E3440', color: popover === 'brain' ? '#ddd6fe' : 'var(--text-2)' }}
+            onClick={() => { setBrainQuery(''); setPopover((cur) => (cur === 'brain' ? null : 'brain')) }}
+          >
+            ✦ @brain
           </button>
           <button
             type="button"

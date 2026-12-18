@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
@@ -76,7 +77,7 @@ func (s *server) validateCompanyClaudeAccount(name string) (int, string) {
 		return http.StatusInternalServerError, err.Error()
 	}
 	if !reg.Managed() {
-		return http.StatusBadRequest, "cadastre a conta do Claude em Contas do Claude antes de vinculá-la à empresa"
+		return http.StatusBadRequest, "cadastre a conta do Claude em Contas do Claude antes de vinculá-la ao espaço"
 	}
 	if _, ok := reg.Find(name); !ok {
 		return http.StatusBadRequest, "conta do Claude não encontrada: " + name
@@ -124,9 +125,9 @@ func writeCompanyError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrCompanyExists), errors.Is(err, store.ErrCompanyHasProjects):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "empresa não encontrada")
+		writeError(w, http.StatusNotFound, "espaço não encontrado")
 	default:
-		writeStoreError(w, err, "empresa não encontrada")
+		writeStoreError(w, err, "espaço não encontrado")
 	}
 }
 
@@ -266,11 +267,41 @@ func (s *server) deleteCompany(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.st.DeleteCompany(id); err != nil {
-		writeCompanyError(w, err)
-		return
+	q := r.URL.Query()
+	detach := q.Get("detach") == "true" || q.Get("detach") == "1"
+	moveRaw := strings.TrimSpace(q.Get("move_to"))
+	switch {
+	case moveRaw != "":
+		targetID, err := strconv.ParseInt(moveRaw, 10, 64)
+		if err != nil || targetID <= 0 {
+			writeError(w, http.StatusBadRequest, "move_to inválido")
+			return
+		}
+		if targetID == id {
+			writeError(w, http.StatusBadRequest, "não é possível mover os projetos para o mesmo espaço")
+			return
+		}
+		if err := s.st.DeleteCompanyWithProjects(id, &targetID); err != nil {
+			writeCompanyError(w, err)
+			return
+		}
+		s.RefreshAccountMap()
+		s.publish("companies", "config", "accounts")
+	case detach:
+		if err := s.st.DeleteCompanyWithProjects(id, nil); err != nil {
+			writeCompanyError(w, err)
+			return
+		}
+		s.RefreshAccountMap()
+		s.publish("companies", "config", "accounts")
+	default:
+		if err := s.st.DeleteCompany(id); err != nil {
+			writeCompanyError(w, err)
+			return
+		}
+		s.RefreshAccountMap()
+		s.publish("companies", "config", "accounts")
 	}
-	s.publish("companies", "config")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

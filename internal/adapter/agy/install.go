@@ -156,7 +156,7 @@ func (a *Adapter) resolveNobre() string {
 			return cur
 		}
 	}
-	if found := findNobre(a.paths.SearchPATH); found != "" {
+	if found := adapter.FindNobre(a.paths.SearchPATH); found != "" {
 		a.paths.NobreBin = found
 		return found
 	}
@@ -224,7 +224,7 @@ func (a *Adapter) install(write bool) (adapter.InstallReport, error) {
 			rep.Changed = append(rep.Changed, f.key)
 			rep.Messages = append(rep.Messages, f.label+" seriam gravados em "+f.path+".")
 		default:
-			if err := writeFileAtomic(f.path, f.want); err != nil {
+			if err := adapter.WriteFileAtomic(f.path, f.want); err != nil {
 				return rep, fmt.Errorf("%s: %w", f.label, err)
 			}
 			rep.Changed = append(rep.Changed, f.key)
@@ -293,33 +293,4 @@ func (a *Adapter) Uninstall(dry bool) (adapter.InstallReport, error) {
 		}
 	}
 	return rep, nil
-}
-
-func writeFileAtomic(path string, data []byte) error {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	mode := os.FileMode(0o644)
-	if st, err := os.Stat(path); err == nil {
-		mode = st.Mode().Perm()
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".nobre-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

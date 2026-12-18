@@ -2,7 +2,8 @@ import { useSearchParams } from 'react-router-dom'
 import { useCompanies, useProjects } from '../api/queries'
 import type { Company, Project } from '../api/types'
 
-const COMPANY_PARAM = 'empresa'
+const COMPANY_PARAM = 'espaco'
+const LEGACY_COMPANY_PARAM = 'empresa'
 const PARAM = 'projeto'
 const APP_PARAM = 'app'
 export const COMPANY_STORAGE_KEY = 'nobre.selectedCompany'
@@ -128,8 +129,8 @@ export function useProjectFilter(): {
     : []
 
   const raw = params.get(PARAM)
-  const rawCompany = params.get(COMPANY_PARAM)
-  // Se não há ?empresa= nem ?projeto= na URL, restaura a última empresa salva.
+  const rawCompany = params.get(COMPANY_PARAM) ?? params.get(LEGACY_COMPANY_PARAM)
+  // Se não há ?espaco= nem ?projeto= na URL, restaura o último espaço salvo.
   const effectiveRawCompany = rawCompany !== null ? rawCompany : raw === null && companies.length > 0 ? readStoredCompany() : null
   const companyId = parseCompanyScope(effectiveRawCompany, companies)
   const company = typeof companyId === 'number' ? companies.find((c) => c.id === companyId) ?? null : null
@@ -168,6 +169,7 @@ export function useProjectFilter(): {
         const q = new URLSearchParams(prev)
         q.delete(PARAM)
         q.delete(APP_PARAM)
+        q.delete(LEGACY_COMPANY_PARAM)
         if (next === null) q.delete(COMPANY_PARAM)
         else q.set(COMPANY_PARAM, String(next))
         return q

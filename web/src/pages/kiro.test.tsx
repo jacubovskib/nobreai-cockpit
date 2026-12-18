@@ -117,7 +117,8 @@ describe('Configuração por capacidade', () => {
       '/api/agents': [
         { agent: 'claude', detection: det(true), installable: true, status_line: true },
         { agent: 'kiro', detection: det(true), installable: true, status_line: false },
-        { agent: 'codex', detection: det(false), installable: false, status_line: false },
+        { agent: 'codex', detection: det(true), installable: true, status_line: false },
+        { agent: 'novo', detection: det(false), installable: false, status_line: false },
       ],
     })
     wrap(<Config />)
@@ -126,8 +127,11 @@ describe('Configuração por capacidade', () => {
     expect(within(kiro).queryByRole('button', { name: /status line|Integrar/ })).not.toBeInTheDocument()
     expect(within(screen.getByRole('article', { name: 'Claude Code' })).getByRole('button', { name: 'Integrar status line' })).toBeInTheDocument()
     const codex = screen.getByRole('article', { name: 'Codex' })
-    expect(within(codex).getByText('em breve')).toBeInTheDocument()
-    expect(within(codex).queryByRole('button', { name: 'Instalar o que falta' })).not.toBeInTheDocument()
+    expect(within(codex).queryByText('em breve')).not.toBeInTheDocument()
+    expect(within(codex).getByRole('button', { name: 'Instalar o que falta' })).toBeInTheDocument()
+    const semDriver = screen.getByRole('article', { name: 'novo' })
+    expect(within(semDriver).getByText('em breve')).toBeInTheDocument()
+    expect(within(semDriver).queryByRole('button', { name: 'Instalar o que falta' })).not.toBeInTheDocument()
   })
 })
 
@@ -139,6 +143,12 @@ describe('seletor do Continuar', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Iniciar Kiro neste card' }))
     await waitFor(() => expect(bodies(fn, 'POST', '/api/cards/NAC-42/continue')[0]).toMatchObject({ agent: 'kiro' }))
     expect(screen.getByRole('radio', { name: /Codex/ })).toBeDisabled()
+  })
+  it('o Codex instalado e detectado tem rádio habilitado', async () => {
+    mock({ ...base, '/api/agents': agentsApi([['claude', true], ['codex', true]]) })
+    wrap(<ContinuePanel cardKey="NAC-42" enabled lastAgent="codex" />)
+    expect(await screen.findByRole('button', { name: 'Iniciar Codex neste card' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Codex/ })).toBeEnabled()
   })
   it('sem última sessão (ou ela não instalada), cai no primeiro instalado', async () => {
     mock(routes)

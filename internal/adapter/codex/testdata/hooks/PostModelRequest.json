@@ -1,0 +1,23 @@
+{
+  "kind": "sampling",
+  "request_id": "00000000-0000-4000-8000-000000000106",
+  "attempt_number": 1,
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "thread_id": "00000000-0000-4000-8000-000000000001",
+  "turn_id": "00000000-0000-4000-8000-000000000101",
+  "cwd": "{{cwd}}",
+  "transcript_path": "{{transcript}}",
+  "model": "gpt-6-luna",
+  "hook_event_name": "PostModelRequest",
+  "status": "completed",
+  "error": null,
+  "token_usage": {
+    "input_tokens": 12664,
+    "cached_input_tokens": 9600,
+    "cache_write_input_tokens": 0,
+    "output_tokens": 27,
+    "reasoning_output_tokens": 0,
+    "total_tokens": 12691
+  },
+  "response_id": "resp_fake000107"
+}

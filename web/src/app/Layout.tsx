@@ -8,6 +8,7 @@ import { useTerminalSound } from '../sound/useTerminalSound'
 import { CurrencyContext } from '../ui/currency'
 import { Markdown } from '../ui/Markdown'
 import { HeaderBar } from './HeaderBar'
+import { CaptureDrawer } from '../pages/knowledge/CaptureDrawer'
 
 const svgProps = {
   width: 18, height: 18, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
@@ -152,9 +153,9 @@ export function Layout() {
           ))}
         </div>
         <div style={{ padding: '12px 12px 4px', borderTop: '1px solid var(--border)' }}>
-          {companies.length > 0 && (
+          {(companies.length > 1 || (companies.length === 1 && hasLoose) || companyId !== null) && (
             <select
-              aria-label="Empresa"
+              aria-label="Espaço"
               value={companyId === null ? '' : String(companyId)}
               onChange={(e) => {
                 const v = e.target.value
@@ -162,11 +163,11 @@ export function Layout() {
               }}
               style={{ ...selectStyle, marginBottom: 8 }}
             >
-              <option value="">Todas as empresas</option>
+              <option value="">Todos os espaços</option>
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>{c.name}</option>
               ))}
-              {hasLoose && <option value="none">Sem empresa</option>}
+              {hasLoose && <option value="none">Sem espaço</option>}
             </select>
           )}
           <select
@@ -292,6 +293,7 @@ export function Layout() {
           )}
           <Outlet />
         </main>
+        <CaptureDrawer />
       </div>
     </div>
     </CurrencyContext.Provider>

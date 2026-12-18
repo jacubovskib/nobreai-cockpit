@@ -147,7 +147,7 @@ func (s *server) performProviderSwitch(
 		return "", http.StatusInternalServerError, "erro interno: " + err.Error()
 	}
 	if comp := companyOfProject(projID, ps, cs); comp != nil && !comp.AllowsProvider(toAgent) {
-		return "", http.StatusConflict, fmt.Sprintf("o agente %s não está liberado para a empresa do projeto", providerTargetLabel(toAgent, ""))
+		return "", http.StatusConflict, fmt.Sprintf("o agente %s não está liberado para o espaço do projeto", providerTargetLabel(toAgent, ""))
 	}
 
 	toAccount := ""

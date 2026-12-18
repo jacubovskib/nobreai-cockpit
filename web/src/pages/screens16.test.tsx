@@ -43,7 +43,8 @@ const agents = [
     { key: 'skill', label: 'Skill do Cockpit instalada', detail: '', ok: true },
     { key: 'events', label: 'Recebendo eventos', detail: 'nenhum evento recebido ainda', ok: false },
   ] }, installable: true, status_line: true },
-  ...['codex', 'kiro'].map((agent) => ({ agent, installable: false, status_line: false, detection: { ...stub, checks: [{ key: 'adapter', label: 'Adaptador', detail: 'Adaptador chega no plano 2', ok: false }] } })),
+  { agent: 'codex', installable: true, status_line: false, detection: { ...stub, checks: [{ key: 'cli', label: 'CLI encontrado', detail: '', ok: false }] } },
+  { agent: 'kiro', installable: false, status_line: false, detection: { ...stub, checks: [{ key: 'adapter', label: 'Adaptador', detail: 'Adaptador chega no plano 2', ok: false }] } },
 ]
 
 describe('Config', () => {
@@ -91,7 +92,7 @@ describe('Config', () => {
     expect(await screen.findByText(/visto no uso, sem preço/)).toBeInTheDocument()
   })
 
-  it('lista agentes detectados; codex e kiro ficam em breve', async () => {
+  it('lista agentes detectados; só o agente sem driver fica em breve', async () => {
     mock({ ...routes, '/api/agents': agents })
     wrap(<Config />)
     const claude = await screen.findByRole('article', { name: 'Claude Code' })
@@ -99,16 +100,17 @@ describe('Config', () => {
     expect(within(claude).getByText('Hooks instalados')).toBeInTheDocument()
     expect(within(claude).getByText('faltam: Stop')).toBeInTheDocument()
     const sec = screen.getByRole('region', { name: 'Agentes detectados' })
-    expect(within(sec).getAllByText('em breve')).toHaveLength(2)
-    expect(screen.getAllByText('Adaptador chega no plano 2')).toHaveLength(2)
-    expect(screen.getAllByRole('button', { name: 'Instalar o que falta' })).toHaveLength(1)
+    expect(within(sec).getAllByText('em breve')).toHaveLength(1)
+    expect(within(screen.getByRole('article', { name: 'Codex' })).queryByText('em breve')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Adaptador chega no plano 2')).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Instalar o que falta' })).toHaveLength(2)
   })
 
   it('instalar o que falta chama o POST e mostra mensagens e backup', async () => {
     const fn = mock({ ...routes, '/api/agents': agents,
       'POST /api/agents/claude/install': { changed: ['Stop'], backup: '/h/.claude/settings.json.bak-20261107130405', messages: ['Hooks instalados em Stop.'] } })
     wrap(<Config />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Instalar o que falta' }))
+    fireEvent.click(await within(await screen.findByRole('article', { name: 'Claude Code' })).findByRole('button', { name: 'Instalar o que falta' }))
     expect(await screen.findByText('Hooks instalados em Stop.')).toBeInTheDocument()
     expect(screen.getByText('/h/.claude/settings.json.bak-20261107130405')).toBeInTheDocument()
     expect(fn.mock.calls.some(([u, i]) => u === '/api/agents/claude/install' && i?.method === 'POST')).toBe(true)
@@ -148,7 +150,7 @@ describe('Config', () => {
     mock({ ...routes, '/api/agents': agents,
       'POST /api/agents/claude/install': { status: 500, body: { error: '~/.claude/settings.json não é um JSON válido; nada foi alterado' } } })
     wrap(<Config />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Instalar o que falta' }))
+    fireEvent.click(await within(await screen.findByRole('article', { name: 'Claude Code' })).findByRole('button', { name: 'Instalar o que falta' }))
     expect(await screen.findByText(/não é um JSON válido/)).toBeInTheDocument()
   })
 
@@ -196,7 +198,7 @@ describe('Config', () => {
   it('adicionar projeto abre o seletor de pastas', async () => {
     mock({ ...routes, '/api/fs/dirs': { path: '/h', parent: '', dirs: [{ name: 'w', path: '/h/w', git: false, registered: false }] } })
     wrap(<Config />, '/config#projetos')
-    fireEvent.click(await screen.findByRole('button', { name: 'Adicionar projeto' }))
+    fireEvent.click(await screen.findByRole('button', { name: '+ Adicionar projeto' }))
     expect(await screen.findByRole('button', { name: /^w\// })).toBeInTheDocument()
     expect(screen.getByLabelText('Colar caminho')).toBeInTheDocument()
   })

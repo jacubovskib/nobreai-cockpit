@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
-	"github.com/nobretech/nobreai-cockpit/internal/launch"
 )
 
 // Paths são os caminhos que o adaptador lê e escreve. Tudo é injetável: os
@@ -39,38 +38,7 @@ func DefaultPaths() Paths {
 		p.SteeringFile = filepath.Join(home, ".kiro", "steering", "nobreai-cockpit.md")
 		p.SessionsDir = filepath.Join(home, ".kiro", "sessions")
 	}
-	p.NobreBin = findNobre(nil)
-	return p
-}
-
-// findNobre acha o nobre ao lado do executável atual e, depois, no PATH
-// (searchPATH nil = o do processo). "" = não achou.
-func findNobre(searchPATH func() string) string {
-	if exe, err := os.Executable(); err == nil {
-		if real, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = real
-		}
-		sib := filepath.Join(filepath.Dir(exe), adapter.ExeName("nobre"))
-		if st, err := os.Stat(sib); err == nil && !st.IsDir() {
-			return resolveLinks(sib)
-		}
-	}
-	path := os.Getenv("PATH")
-	if searchPATH != nil {
-		path = searchPATH()
-	}
-	if lp := launch.LookPathIn("nobre", path); lp != "" {
-		if abs, err := filepath.Abs(lp); err == nil {
-			return resolveLinks(abs)
-		}
-	}
-	return ""
-}
-
-func resolveLinks(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
+	p.NobreBin = adapter.FindNobre(nil)
 	return p
 }
 
@@ -104,24 +72,7 @@ func (a *Adapter) Binary() string {
 		}
 		return ""
 	}
-	path := os.Getenv("PATH")
-	if p.SearchPATH != nil {
-		path = p.SearchPATH()
-	}
-	if lp := launch.LookPathIn("kiro-cli", path); lp != "" {
-		if abs, err := filepath.Abs(lp); err == nil {
-			return abs
-		}
-	}
-	home, _ := os.UserHomeDir()
-	if home == "" {
-		return ""
-	}
-	lb := filepath.Join(home, ".local", "bin", adapter.ExeName("kiro-cli"))
-	if adapter.IsExecutableFile(lb) {
-		return lb
-	}
-	return ""
+	return adapter.FindCLI("kiro-cli", p.SearchPATH)
 }
 
 // minVersion é o primeiro kiro-cli com o harness V3.

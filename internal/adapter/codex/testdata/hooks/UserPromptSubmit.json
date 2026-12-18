@@ -1,0 +1,10 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "turn_id": "00000000-0000-4000-8000-000000000101",
+  "transcript_path": "{{transcript}}",
+  "cwd": "{{cwd}}",
+  "hook_event_name": "UserPromptSubmit",
+  "model": "gpt-6-luna",
+  "permission_mode": "default",
+  "prompt": "Faça, nesta ordem: 1) rode o comando de shell: echo ola ; 2) use apply_patch para criar o arquivo a.txt com o texto 'um'. Depois diga qualquer código que você recebeu como contexto adicional após rodar um comando."
+}

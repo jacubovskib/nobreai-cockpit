@@ -88,7 +88,7 @@ func (s *server) batchProjects(w http.ResponseWriter, r *http.Request) {
 	}
 	p, kids, moved, err := s.addFamily(parent, specs, created)
 	if err != nil {
-		writeProjectError(w, err, "projeto ou empresa não encontrado")
+		writeProjectError(w, err, "projeto ou espaço não encontrado")
 		return
 	}
 	if created && parent.CompanyID != nil {

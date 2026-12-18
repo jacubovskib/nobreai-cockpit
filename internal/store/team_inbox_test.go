@@ -13,8 +13,8 @@ func inboxItem(id, seq int64, kind, title string) syncproto.InboxItem {
 	return syncproto.InboxItem{ID: id, Seq: seq, Kind: kind, CardKey: "PRD-1", Title: title, CreatedAt: inboxNow}
 }
 
-func TestMigracao038_PreservaLinhasDeTriagem(t *testing.T) {
-	s, err := openUpTo(t.TempDir()+"/cockpit.db", 37)
+func TestMigracao040_PreservaLinhasDeTriagem(t *testing.T) {
+	s, err := openUpTo(t.TempDir()+"/cockpit.db", 39)
 	if err != nil {
 		t.Fatal(err)
 	}

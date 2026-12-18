@@ -13,6 +13,7 @@ import { WorktreeTag } from '../ui/WorktreeTag'
 import { COLUMNS, cardMarks, manualLabel, minutesSince, plural } from './boardModel'
 import { AccountSwitchBanner } from './terminals/AccountSwitchBanner'
 import { BlockedBy } from './card/BlockedBy'
+import { CardBrainSection } from './card/CardBrainSection'
 import { CardTerminal } from './card/CardTerminal'
 import { ContinuePanel } from './card/ContinuePanel'
 import { Decisions } from './card/Decisions'
@@ -393,6 +394,7 @@ export function CardPage() {
               <Plan card={c} />
               <Todos card={c} />
               <Questions card={c} />
+              <CardBrainSection card={c} />
             </Lock>
           )}
           {subTab === 'decisoes' && <Decisions card={c} />}

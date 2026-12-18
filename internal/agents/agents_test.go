@@ -70,13 +70,13 @@ func TestNomesExibidos(t *testing.T) {
 }
 
 func TestStaticTemOsDriversCompilados(t *testing.T) {
-	if got := Static(); !reflect.DeepEqual(got, []string{"claude", "kiro-cli", "agy"}) {
+	if got := Static(); !reflect.DeepEqual(got, []string{"claude", "kiro-cli", "agy", "codex"}) {
 		t.Fatalf("Static = %v", got)
 	}
 }
 
 func TestSessionEnvsSoDosDriversQueTem(t *testing.T) {
-	if got := SessionEnvs(); !reflect.DeepEqual(got, map[string]string{"kiro": "KIRO_SESSION_ID", "agy": "ANTIGRAVITY_CONVERSATION_ID"}) {
+	if got := SessionEnvs(); !reflect.DeepEqual(got, map[string]string{"kiro": "KIRO_SESSION_ID", "agy": "ANTIGRAVITY_CONVERSATION_ID", "codex": "CODEX_THREAD_ID"}) {
 		t.Fatalf("SessionEnvs = %v", got)
 	}
 }
@@ -87,7 +87,7 @@ func TestCompiledNovosACadaChamada(t *testing.T) {
 	for _, d := range a {
 		nomes = append(nomes, d.Name())
 	}
-	if !reflect.DeepEqual(nomes, []string{"claude", "kiro", "agy"}) {
+	if !reflect.DeepEqual(nomes, []string{"claude", "kiro", "agy", "codex"}) {
 		t.Fatalf("Compiled = %v", nomes)
 	}
 	if a[0] == b[0] {

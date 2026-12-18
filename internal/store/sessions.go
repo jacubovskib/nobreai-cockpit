@@ -18,18 +18,18 @@ var ErrCardBusy = errors.New("card já tem uma sessão viva")
 // existindo (pid_dead_at marca o início da carência após o PID sumir).
 const liveCond = `ended_at IS NULL AND pid_dead_at IS NULL`
 
-const sessionCols = `id, agent, provider_session_id, card_id, project_id, pid, cwd, branch, git_head, model, transcript_path, full_capture, started_at, last_event_at, ended_at, end_reason, pid_dead_at, worktree, worktree_linked, seen_config, parent_session_id, active_s`
+const sessionCols = `id, agent, provider_session_id, card_id, project_id, pid, cwd, branch, git_head, model, transcript_path, full_capture, started_at, last_event_at, ended_at, end_reason, pid_dead_at, worktree, worktree_linked, seen_config, parent_session_id, active_s, turn_started_at`
 
 func scanSession(sc interface{ Scan(...any) error }) (domain.Session, error) {
 	var x domain.Session
 	var cardID, projectID sql.NullInt64
 	var started, last string
-	var ended, dead sql.NullString
+	var ended, dead, turnStarted sql.NullString
 	var seen string
 	var active sql.NullInt64
 	err := sc.Scan(&x.ID, &x.Agent, &x.ProviderSessionID, &cardID, &projectID, &x.PID, &x.Cwd, &x.Branch,
 		&x.GitHead, &x.Model, &x.TranscriptPath, &x.FullCapture, &started, &last, &ended, &x.EndReason, &dead,
-		&x.Worktree, &x.WorktreeLinked, &seen, &x.ParentSessionID, &active)
+		&x.Worktree, &x.WorktreeLinked, &seen, &x.ParentSessionID, &active, &turnStarted)
 	if err != nil {
 		return x, err
 	}
@@ -68,6 +68,11 @@ func scanSession(sc interface{ Scan(...any) error }) (domain.Session, error) {
 			return x, err
 		}
 		x.PIDDeadAt = &t
+	}
+	if turnStarted.Valid && turnStarted.String != "" {
+		if t, err := time.Parse(time.RFC3339Nano, turnStarted.String); err == nil {
+			x.TurnStartedAt = &t
+		}
 	}
 	return x, nil
 }

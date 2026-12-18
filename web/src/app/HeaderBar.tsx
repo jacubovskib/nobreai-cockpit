@@ -12,6 +12,7 @@ import { AgentSwatch } from '../ui/AgentSwatch'
 import { Credits, Money } from '../ui/Money'
 import { formatMoney, useCurrency, type CurrencyPref } from '../ui/currency'
 import { useProjectFilter, useWithProject } from './project'
+import { openCapture } from '../pages/knowledge/captureStore'
 
 const btn: React.CSSProperties = {
   display: 'inline-flex', alignItems: 'center', minHeight: 32, padding: '0 10px', borderRadius: 8,
@@ -187,7 +188,7 @@ function AgentLimit({ l, cur }: { l: AgentSpend; cur: CurrencyPref }) {
 
 export function HeaderBar() {
   const withP = useWithProject()
-  const { companyId } = useProjectFilter()
+  const { companyId, projectId } = useProjectFilter()
   const { data } = useOverview(null, false, companyId)
   const liveContexts = useContextLive().data ?? []
   const settings = useSettings().data
@@ -428,6 +429,15 @@ export function HeaderBar() {
             )}
           </div>
         )}
+
+        <button
+          type="button"
+          className="topbar-alerts-btn"
+          title="Capturar no Second Brain (Ctrl/Cmd + Shift + K)"
+          onClick={() => openCapture({ tab: 'drop', projectId })}
+        >
+          <span>⬆ Capturar</span>
+        </button>
 
         <div ref={alertsRef} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8 }}>
           <button

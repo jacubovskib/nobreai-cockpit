@@ -7,6 +7,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/codex"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
 )
 
@@ -84,6 +85,7 @@ func Compiled() []adapter.Adapter {
 		claude.New(nil, adapter.Deps{}),
 		kiro.New(nil, adapter.Deps{}),
 		agy.New(nil, adapter.Deps{}),
+		codex.New(nil, adapter.Deps{}),
 	}
 }
 
