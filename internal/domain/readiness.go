@@ -17,6 +17,7 @@ type Content struct {
 
 // Settings são as preferências do usuário, persistidas na tabela settings.
 type Settings struct {
+	Orchestration         bool            `json:"orchestration"`
 	Rules                 map[string]bool `json:"rules"`
 	WhereStoppedTTLMin    int             `json:"where_stopped_ttl_min"`
 	GraceMin              int             `json:"grace_min"`

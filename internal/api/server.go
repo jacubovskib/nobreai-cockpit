@@ -29,11 +29,12 @@ import (
 // Deps são as dependências do servidor. Campos nil recebem padrão em New
 // (Now = time.Now, Hub = NewHub()); Agents, Launcher e Git podem ficar nil.
 type Deps struct {
-	Now      func() time.Time
-	ProcRoot string
-	Agents   *agents.Registry
-	Launcher launch.Launcher
-	Git      gitinfo.GitInfo
+	FlowContext context.Context
+	Now         func() time.Time
+	ProcRoot    string
+	Agents      *agents.Registry
+	Launcher    launch.Launcher
+	Git         gitinfo.GitInfo
 	// ResolveTerminal resolve o binário do terminal (nil = launch.ResolveBinary).
 	ResolveTerminal launch.Resolver
 	// SessionPATH é o PATH exportado no script do terminal aberto pelo
@@ -98,6 +99,7 @@ type Deps struct {
 }
 
 type server struct {
+	jobs workers
 	st   *store.Store
 	deps Deps
 	hub  *Hub
@@ -169,6 +171,8 @@ func New(st *store.Store, deps Deps) http.Handler {
 	s.fsRoutes(mux)
 	s.teamRoutes(mux)
 	s.knowledgeRoutes(mux)
+	s.orchestrationRoutes(mux)
+	s.flowRoutes(mux)
 	mux.Handle("/", spaHandler(distFS()))
 	s.RefreshAccountMap()
 	s.lastActive = s.activeCompanyAccounts()

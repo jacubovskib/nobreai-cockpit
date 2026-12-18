@@ -7,7 +7,10 @@ import type { Company, Project } from '../../api/types'
 import { AGENTS, agentInfo } from '../../ui/agents'
 import { ErrorLine, btn, btnPrimary, input, muted, panel, td, th, thead } from '../card/shared'
 
-const PROVIDER_IDS = Object.keys(AGENTS)
+import { apiProviders } from '../../api/personas'
+
+const PROVIDER_IDS = [...Object.keys(AGENTS), ...Object.keys(apiProviders)]
+const providerInfo = (id: string) => apiProviders[id] ? { name: 'API · ' + apiProviders[id], color: '#61988b' } : agentInfo(id)
 
 // Com o limite de troca em 0 a conta ativa é sempre a primeira: avisado junto
 // das empresas com mais de uma conta (aqui e em Limites do plano).
@@ -84,7 +87,7 @@ function CompanyForm({
         {d.restrict && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingLeft: 24 }}>
             {PROVIDER_IDS.map((id) => {
-              const info = agentInfo(id)
+              const info = providerInfo(id)
               return (
                 <label key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <input type="checkbox" checked={d.providers.includes(id)} onChange={() => toggleProvider(id)} />
@@ -184,7 +187,7 @@ export function Companies({ companies, projects }: { companies: Company[]; proje
                   ) : (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       {c.allowed_providers.map((id) => {
-                        const info = agentInfo(id)
+                        const info = providerInfo(id)
                         return (
                           <span key={id} className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                             <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 2, background: info.color }} />

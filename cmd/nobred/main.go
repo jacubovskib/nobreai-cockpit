@@ -286,7 +286,9 @@ func run(dbPath string, seedDemo bool) error {
 	if !seedDemo {
 		dataDir = filepath.Dir(dbPath)
 	}
-	deps := api.Deps{
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	deps := api.Deps{FlowContext: ctx,
 		DataDir:      dataDir,
 		Team:         apiTeam,
 		Integration:  integ,
@@ -328,14 +330,15 @@ func run(dbPath string, seedDemo bool) error {
 	// Streams SSE abertos impediriam o Shutdown de terminar.
 	srv.RegisterOnShutdown(hub.Close)
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-
 	// A porta é ocupada antes de qualquer trabalho em segundo plano: um segundo
 	// nobred (com o daemon real no ar) falha aqui, sem iniciar o backfill nem
 	// disputar os cursores do daemon real.
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		return err
+	}
+	if err := st.RecoverFlows(); err != nil {
+		ln.Close()
 		return err
 	}
 	stopWatcher := startStopListener(addr, stop)

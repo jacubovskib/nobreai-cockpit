@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NAC-158 · Spec das fatias 0 e 1 para aprovação</title>
+<style>
+:root { --bg:#f6f5f1; --card:#fff; --ink:#1d1f24; --muted:#5b616e; --line:#dcd9d0; --accent:#1f5fbf; --note:#eef3fb; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171b; --card:#1d2026; --ink:#e7e8ea; --muted:#a2a8b3; --line:#30343c; --accent:#8ab4f8; --note:#1c2636; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width:860px; margin:0 auto; padding:32px 20px 80px; }
+h1 { font-size:1.7rem; line-height:1.25; margin:0 0 4px; }
+h2 { font-size:1.3rem; margin:44px 0 8px; padding-top:20px; border-top:1px solid var(--line); }
+h3 { font-size:1.05rem; margin:28px 0 4px; }
+p, li { max-width:72ch; }
+a { color:var(--accent); }
+.sub { color:var(--muted); margin:0 0 20px; }
+.note { background:var(--note); border-left:4px solid var(--accent); border-radius:6px; padding:14px 18px; margin:20px 0; }
+.note h2 { border:0; margin:0 0 6px; padding:0; font-size:1.05rem; }
+.note ul { margin:6px 0 0; padding-left:20px; }
+nav ul { list-style:none; padding:0; margin:12px 0 0; display:flex; flex-wrap:wrap; gap:8px; }
+nav a { display:block; padding:4px 10px; border:1px solid var(--line); border-radius:999px; background:var(--card); text-decoration:none; font-size:.9rem; }
+.scroll { overflow-x:auto; margin:14px 0; }
+table { border-collapse:collapse; width:100%; background:var(--card); font-size:.94rem; }
+th, td { border:1px solid var(--line); padding:8px 10px; text-align:left; vertical-align:top; }
+th { font-weight:600; }
+li { margin:6px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Orquestração por card com personas</h1>
+<p class="sub">NAC-158 · Spec das fatias 0 e 1 · proposta em 17/12/2026 · versão para aprovação gerada em 18/12/2026</p>
+
+<section class="note">
+<h2>O que preciso de você</h2>
+<ul>
+<li>Ler o texto abaixo e dizer se aprova ou o que muda. A aprovação desta spec faz parte do critério de pronto do card.</li>
+<li>O conteúdo é o mesmo de <code>docs/superpowers/specs/2026-12-17-orquestrador-personas-design.md</code>, sem alterações.</li>
+</ul>
+</section>
+
+<section class="note">
+<h2>Decisão de 18/12 que afeta a leitura</h2>
+<ul>
+<li>A validação com provedores reais será feita só via CLI. O uso de API não será testado agora.</li>
+<li>O driver de API compatível com OpenAI (LiteLLM) continua descrito na spec e implementado, mas até aqui só foi exercitado com servidor simulado.</li>
+<li>Kiro e Antigravity dependem de adaptador externo.</li>
+</ul>
+</section>
+
+<nav aria-label="Seções"><ul><li><a href="#fatia-0-equipe-prvia-e-execuo-instrumentada">Fatia 0 · Equipe, prévia e execução instrumentada</a></li><li><a href="#fatia-1-motor-linear-e-aprovaes">Fatia 1 · Motor linear e aprovações</a></li><li><a href="#persistncia-e-fronteira-http-propostas">Persistência e fronteira HTTP propostas</a></li><li><a href="#aceite-da-fatia-1">Aceite da fatia 1</a></li></ul></nav>
+
+<p>Especificação proposta em 17/12/2026. Consolida o <a href="plano-orquestrador.html">plano original</a> e a <a href="personas-e-orquestracao.html">sala da equipe</a>. Os nomes e rotas de exemplo são substituíveis. O HTML da sala é um protótipo local.</p>
+<p>O usuário escolhe uma equipe no projeto, abre <strong>Orquestrar</strong> em um card, confere etapas e custos e inicia uma execução. Ao voltar ao card, consegue identificar quem trabalhou, qual versão foi avaliada, quanto foi consumido e quem precisa agir. Uma execução termina com evidências para revisão humana. Publicar, fazer merge e concluir o card continuam ações separadas.</p>
+<h2 id="fatia-0-equipe-prvia-e-execuo-instrumentada">Fatia 0 · Equipe, prévia e execução instrumentada</h2>
+<h3 id="do-projeto-prvia">Do projeto à prévia</h3>
+<p>Em Projeto → Personas, cadastrar nome, retrato opcional, função, missão, instruções, fontes permitidas e rotas por área. Cada rota contém provedor, modelo, referência de conta, capacidades necessárias e alternativas ordenadas. Editar cria revisão imutável. Arquivar impede novas seleções e preserva o histórico. Exigir uma versão ativa por função para o fluxo completo.</p>
+<div class="scroll"><table><thead><tr><th>Função</th><th>Exemplo</th><th>Entrega e acesso máximo</th></tr></thead><tbody><tr><td>lead</td><td>Maia</td><td>Descoberta de produto, proposta e resumo em leitura</td></tr><tr><td>arch</td><td>Theo</td><td>Contratos e critérios técnicos em leitura</td></tr><tr><td>engineer</td><td>James</td><td>Alterações nos caminhos aprovados de backend ou frontend</td></tr><tr><td>qa</td><td>Nina</td><td>Testes permitidos e evidências sobre a revisão candidata</td></tr></tbody></table></div>
+<p>Reviewer é uma etapa em leitura com rota própria, sem exigir uma quinta persona. O principal coordena e propõe. O daemon valida cada despacho. Instruções de persona nunca ampliam permissões.</p>
+<p>A prévia local usa um modelo determinístico por escopo, sem abrir terminal, chamar API paga ou criar worktree. Propostas posteriores do principal passam pelo mesmo validador. Mostrar dependências, áreas, caminhos, entregas, critérios, rotas, limites e aprovações. Rejeitar ciclos, referências ausentes, caminhos fora da raiz, escopo sem executor e capacidades incompatíveis. Permitir salvar rascunho incompleto, indicando o campo a corrigir.</p>
+<p>Congelar na prévia o card e seus critérios, revisões das personas, rotas, base Git, autonomia, orçamento e versão das regras. Calcular o hash da serialização canônica sem horários ou IDs aleatórios. Na partida, divergência exige nova prévia. Depois da partida, mudanças de perfil só afetam execuções futuras. Revogações de acesso e bloqueios de provedor valem imediatamente.</p>
+<h3 id="contrato-de-execuo">Contrato de execução</h3>
+<p>Criar pacote Go interno de orquestração junto ao daemon. Reutilizar <a href="../internal/agents/agents.go">registro</a>, <a href="../internal/adapter/adapter.go">adaptadores</a> e <a href="../internal/launch/launch.go">lançamento</a>. Manter terminais avulsos independentes. A fatia 0 exercita uma etapa isolada em testes de contrato.</p>
+<ul><li>ExecutionProvider expõe Kind, Name, Capabilities e Run(ctx, StepRequest) retornando fluxo de ExecEvent ou erro de partida. Um driver por CLI (Claude, Antigravity, Codex, Kiro) e um de API compatível com OpenAI via LiteLLM. Habilitar cada rota só após validar suas capacidades reais.</li><li>StepRequest identifica execução, etapa, tentativa, revisão, contexto permitido, diretório, ferramentas, prazo e limites. Resolver credenciais no despacho. Diferenciar execução interativa, saída estruturada, cancelamento, isolamento e medição. Se faltar isolamento obrigatório, bloquear. Saída interativa sem contrato verificável exige validação humana.</li><li>Eventos têm sequência por tentativa, origem, trace e span. Normalizar início, ferramenta, mensagem, uso, artefato e um terminal done ou error. Canal fechado sem terminal deixa resultado incerto. Sucesso exige entrega validada, mesmo após saída com código zero.</li><li>MCP local vincula a tentativa ao card e expõe consulta ao Second Brain autorizado, ask_human e submit_handoff. Validar identidade, escopo e validade da tentativa em cada chamada. Entrega contém revisão de entrada, resumo, caminhos, hashes, testes, resultados e pendências. Repetir a mesma entrega é idempotente. Conteúdo diferente sob a mesma chave gera conflito.</li></ul>
+<h3 id="consumo-e-diagnstico">Consumo e diagnóstico</h3>
+<p>Antes de despachar, conferir política do projeto, conta, cota recente e <a href="../internal/store/planlimits.go">PlanLimits</a>. Selecionar a primeira rota habilitada e compatível. Registrar a razão de cada descarte. Dados vencidos significam cota desconhecida. Com teto obrigatório, exigir preço e limite executável. Se nenhuma rota atender, suspender e mostrar o motivo.</p>
+<p>Em uma transação, reservar o máximo da tentativa apenas se gasto confirmado + reservas abertas + nova reserva couber no orçamento. Guardar tokens por categoria, moeda, versão do preço e origem da medição. Distinguir custo informado, estimado e desconhecido. Deduplicar por tentativa e ID de origem, converter contadores acumulados em deltas. Liquidar a reserva com o consumo final. Manter pendente se a medição atrasar. Troca de conta preserva o gasto acumulado.</p>
+<p>Um trace OpenTelemetry por execução, spans por etapa e tentativa, filhos por ferramenta ou comando. Persistir localmente em SQLite e exportar via OTLP quando configurado. Falha de exportação não interrompe a execução. Excluir segredos, prompts completos e saídas brutas da telemetria.</p>
+<h3 id="aceite-da-fatia-0">Aceite da fatia 0</h3>
+<ol><li>Prévia de convites com a equipe de exemplo gera o mesmo hash em duas chamadas e zero processos ou chamadas pagas. Editar James invalida a prévia antiga.</li><li>Rodar a mesma suíte por driver com respostas controladas para sucesso, cancelamento, capacidade ausente, perda de fluxo e evento duplicado. Validar cada integração real separadamente antes de anunciá-la disponível.</li><li>Com orçamento de 100 unidades, 60 gastas e 30 reservadas, rejeitar reserva de 11. Repetir evento de uso sem duplicar o saldo. Conferir o trace local com OTLP indisponível.</li></ol>
+<h2 id="fatia-1-motor-linear-e-aprovaes">Fatia 1 · Motor linear e aprovações</h2>
+<h3 id="fluxo-de-referncia">Fluxo de referência</h3>
+<p>Para o card de convites, Maia descreve quem convida e os critérios de aceite. Theo especifica a API e o tratamento de duplicidade. James implementa servidor e depois interface no mesmo worktree isolado. O revisor lê o diff. Nina verifica sucesso, duplicidade e recusa. Maia consolida evidências e decisões no próprio card. Omitir áreas fora do escopo.</p>
+<p>Persistir dependências como grafo acíclico, com uma tentativa em execução por vez. Usar uma base Git registrada e um worktree por execução. Só Engenharia escreve no código. Executar testes em ambiente descartável sobre o conteúdo candidato identificado por hash. Se a revisão mudar, descartar o aceite anterior e repetir as verificações afetadas.</p>
+<div class="scroll"><table><thead><tr><th>Autonomia</th><th>A · Após descoberta</th><th>B · Antes de escrever</th><th>C · Após revisão e QA</th></tr></thead><tbody><tr><td>N1 Supervisionado</td><td>Negócio e Produto</td><td>Tecnologia</td><td>Produto e Tecnologia</td></tr><tr><td>N2 Guiado (padrão)</td><td>Escopo segue para B</td><td>Produto e Tecnologia</td><td>Produto e Tecnologia</td></tr><tr><td>N3 Autônomo</td><td>Dispensado</td><td>Dispensado</td><td>Produto e Tecnologia</td></tr></tbody></table></div>
+<p>Registrar dispensas com a regra aplicada. Exigir todas as aprovações indicadas sobre a mesma versão. Vincular decisão a ator autenticado, papel, gate, revisão do plano e hash da entrega. Revalidar autorização no servidor. Alteração de escopo reabre desde A ou B conforme o nível. Alteração técnica reabre B quando exigido e invalida C. Um pedido de ajuste preserva a justificativa e volta à etapa responsável.</p>
+<h3 id="perguntas-e-papis">Perguntas e papéis</h3>
+<p>A lente de Negócio mostra objetivo, impacto e dúvidas. Produto vê critérios e evidências funcionais. Tecnologia vê contrato, diff, testes e diagnóstico. Aplicar autorização também à leitura pela API.</p>
+<p>O <a href="../internal/team/api/cards.go">servidor de cards</a> aceita destinos product e dev. Proposta de compatibilidade para perguntas com destino product ou tech usa respectivamente product e dev e preserva a audiência original. Para business, exigir destino explícito autorizado antes de enviar. Sem mapeamento ou identidade verificável, manter pendente e informar o bloqueio. O lado de uma conversa não comprova papel de aprovação.</p>
+<p>Correlacionar ask_human com a pergunta no Chat de Produto pelo ID estável. Pergunta bloqueante impede a próxima etapa dependente em qualquer nível. Resposta autorizada libera só essa espera. Pergunta informativa aparece no resumo. Resposta de chat nunca vale como aprovação de gate. Reenvio após desconexão mantém o mesmo ID.</p>
+<h3 id="estado-falhas-e-recuperao">Estado, falhas e recuperação</h3>
+<ul><li>Estados da execução são preparada, em execução, aguardando decisão, pausada, em reconciliação, cancelada, falhou e concluída. Persistir motivo e próxima ação. Conclusão exige C aprovado sem bloqueios. Estados terminais preservam o histórico.</li><li>Gravar intenção e reserva antes de iniciar o processo. Vincular sessão e processo à tentativa. Na retomada, conferir sessão, artefatos e efeitos antes de tentar novamente. Se incertos, manter em reconciliação para inspeção humana. Nunca relançar automaticamente uma escrita incerta.</li><li>Pausar impede novos despachos. Cancelar sinaliza a tentativa ativa, confirma a parada e preserva diff e custos. Eventos tardios podem ajustar a contabilidade sem reabrir a execução.</li><li>Falha antes da partida permite a próxima rota aprovada da mesma persona. Após efeitos externos, exigir reconciliação. QA reprovado devolve evidência à área responsável, cria nova tentativa de Engenharia e repete revisão e QA. Na terceira reprovação, pausar para intervenção. Não criar arestas de retorno no grafo.</li><li>Na aba Orquestrador do card, mostrar etapa atual, persona, CLI e conta, acesso ao terminal, fila de decisões, linha do tempo, custo realizado e reservado, saldo e trace. Reabrir a página recupera o estado persistido.</li></ul>
+<h2 id="persistncia-e-fronteira-http-propostas">Persistência e fronteira HTTP propostas</h2>
+<p>Adicionar migrações incrementais em SQLite. Manter a funcionalidade desativada por padrão durante o piloto.</p>
+<div class="scroll"><table><thead><tr><th>Registros</th><th>Invariante</th></tr></thead><tbody><tr><td>personas, persona_versions, project_personas</td><td>Revisão única por persona e seleção única por projeto e função</td></tr><tr><td>orch_plans, orch_runs</td><td>Configuração congelada e índice único parcial para uma execução ativa por card</td></tr><tr><td>orch_steps, orch_attempts</td><td>Etapa lógica separada de tentativas numeradas e sessões</td></tr><tr><td>orch_artifacts, orch_gates, orch_questions</td><td>Evidência versionada, decisão por papel e correlação de pergunta</td></tr><tr><td>orch_events, orch_spans, orch_cost_events, orch_reservations</td><td>Ordem por execução, rastreio e consumo deduplicado</td></tr></tbody></table></div>
+<p>Na fatia 0 expor cadastro, versões e prévia. Na fatia 1 habilitar início e controle. Rotas relativas a /api.</p>
+<div class="scroll"><table><thead><tr><th>Operação</th><th>Resultado</th></tr></thead><tbody><tr><td>GET ou POST /projects/{id}/personas</td><td>Listar ou criar perfil</td></tr><tr><td>POST /personas/{id}/versions</td><td>Gravar revisão</td></tr><tr><td>PUT /projects/{id}/personas/{role}</td><td>Selecionar revisão ativa</td></tr><tr><td>POST /cards/{key}/plans</td><td>Validar e devolver prévia com hash</td></tr><tr><td>POST /cards/{key}/runs</td><td>Iniciar pela revisão e hash confirmados</td></tr><tr><td>GET /runs/{id} e GET /runs/{id}/events</td><td>Estado e SSE retomável pelo último ID</td></tr><tr><td>POST /runs/{id}/decisions</td><td>Aprovar ou pedir ajuste com justificativa</td></tr><tr><td>POST /runs/{id}/actions</td><td>Pausar, retomar ou cancelar</td></tr></tbody></table></div>
+<p>Exigir chave de idempotência nas mutações e versão esperada ao alterar estado existente. Repetição idêntica devolve o resultado original. Em uma transação, verificar versão, gravar a mudança e anexar evento. Retornar 403 para papel insuficiente, 409 para versão divergente ou execução concorrente e 422 para plano inválido.</p>
+<h2 id="aceite-da-fatia-1">Aceite da fatia 1</h2>
+<ol><li>Em repositório descartável, executar convites nos três níveis e verificar a matriz inteira. Em N2, nenhuma escrita antes das duas aprovações de B. Em N3, nenhuma conclusão sem ambas em C.</li><li>Enviar dois inícios concorrentes para o mesmo card. Observar uma execução e um worktree. Reiniciar o daemon durante B e conferir decisões preservadas, sem novo processo.</li><li>Simular resposta duplicada, ator sem papel, aprovação sobre hash antigo e dúvida bloqueante em N3. Só a resposta válida libera a dúvida. Nenhuma dessas mensagens aprova C.</li><li>Forçar indisponibilidade de CLI antes da partida e depois de uma escrita. Verificar alternativa no primeiro caso e reconciliação no segundo. Cancelar e conferir diff preservado.</li><li>Reprovar a interface, corrigir e repetir revisão e QA. Conferir tentativas, custo total e evidências da última revisão. Reprovar três vezes e verificar pausa.</li><li>Com a opção desligada, criar card e abrir terminal pelos fluxos existentes sem criar execução.</li></ol>
+<p>O piloto real de autenticação gerenciada e OIDC fica na fatia 2, em N1. Paralelismo por frente, integração de múltiplos worktrees e execução distribuída ficam fora destas duas fatias.</p>
+</main>
+</body>
+</html>

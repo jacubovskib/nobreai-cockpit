@@ -53,7 +53,7 @@ func validateAllowedProviders(ps []string) ([]string, string) {
 		if p == "" {
 			continue
 		}
-		if !slices.Contains(agents.Known, p) {
+		if !slices.Contains(agents.Known, p) && domain.RouteKind(p) != "api" {
 			return nil, "provider desconhecido: " + p
 		}
 		if !seen[p] {

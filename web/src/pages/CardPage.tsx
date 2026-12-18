@@ -1,3 +1,4 @@
+import { Preview } from './personas/Personas'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -265,6 +266,7 @@ export function CardPage() {
         <ErrorLine error={approve.error ?? move.error ?? updateField.error ?? restore.error} />
         {!archived && <AccountSwitchBanner cardKey={c.key} />}
       </header>
+      {settings.data?.orchestration && <Preview key={c.key} card={c.key} project={c.project_id} />}
 
       {/* Barra de ações rápidas do agente (sob demanda) */}
       <div

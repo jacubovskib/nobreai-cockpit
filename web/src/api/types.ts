@@ -155,6 +155,7 @@ export interface Limit {
 }
 
 export interface Settings {
+  orchestration?: boolean
   rules: Record<string, boolean>
   where_stopped_ttl_min: number
   grace_min: number

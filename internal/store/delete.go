@@ -22,12 +22,13 @@ func (s *Store) DeleteCard(key string) error {
 	if err != nil {
 		return err
 	}
-	// Histórico é o mesmo de SessionsForCard: dono, uso ou eventos.
+	// Execuções também guardam evidências e custos do card.
 	var history, children bool
 	if err := tx.QueryRow(`SELECT
 		EXISTS(SELECT 1 FROM sessions WHERE card_id=?1)
 			OR EXISTS(SELECT 1 FROM usage WHERE card_id=?1)
-			OR EXISTS(SELECT 1 FROM events WHERE card_id=?1),
+			OR EXISTS(SELECT 1 FROM events WHERE card_id=?1)
+            OR EXISTS(SELECT 1 FROM orch_runs WHERE card_id=?1),
 		EXISTS(SELECT 1 FROM cards WHERE parent_id=?1)`, c.id).Scan(&history, &children); err != nil {
 		return err
 	}
