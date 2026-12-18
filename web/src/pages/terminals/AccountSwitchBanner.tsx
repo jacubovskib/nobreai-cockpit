@@ -18,6 +18,7 @@ function providerTarget(s: AccountSwitch): string | null {
   const toAg = s.to_agent || 'claude'
   if (fromAg === toAg) return null
   if (toAg === 'agy') return 'Antigravity'
+  if (toAg === 'codex') return 'Codex'
   if (toAg === 'kiro') return 'Kiro'
   if (toAg === 'claude') return s.to ? `Claude (${s.to})` : 'Claude'
   return toAg
