@@ -8,7 +8,7 @@ import { useProjectFilter } from '../app/project'
 import { agentInfo } from '../ui/agents'
 import { AgentSwatch } from '../ui/AgentSwatch'
 import { btn, panel } from './card/shared'
-import { SWITCH_OFF_TEXT } from './config/Companies'
+import { SWITCH_OFF_TEXT } from './config/SpacesAndProjects'
 
 const h2 = { fontSize: 16, fontWeight: 600, letterSpacing: '-0.01em' } as const
 const providerCard: React.CSSProperties = {

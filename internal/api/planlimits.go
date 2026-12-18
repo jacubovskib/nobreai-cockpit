@@ -304,11 +304,11 @@ func (s *server) planAccountSpecs(projectID *int64, exact bool, companyFilter st
 			} else {
 				cid, err := strconv.ParseInt(companyFilter, 10, 64)
 				if err != nil {
-					return nil, http.StatusBadRequest, "empresa inválida", nil
+					return nil, http.StatusBadRequest, "espaço inválido", nil
 				}
 				c, err := s.st.GetCompany(cid)
 				if err != nil {
-					return nil, http.StatusNotFound, "empresa não encontrada", nil
+					return nil, http.StatusNotFound, "espaço não encontrado", nil
 				}
 				if !c.AllowsProvider("claude") {
 					return []planAccountSpec{}, 0, "", nil

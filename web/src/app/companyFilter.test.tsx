@@ -50,12 +50,12 @@ function renderApp(path = '/board') {
 beforeEach(() => localStorage.clear())
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear() })
 
-describe('Seletor global de Empresa', () => {
-  it('filtra projetos em cascata, mantém o board global, propaga ?empresa= nos links e persiste no localStorage', async () => {
+describe('Seletor global de Espaço', () => {
+  it('filtra projetos em cascata, mantém o board global, propaga ?espaco= nos links e persiste no localStorage', async () => {
     mockApi()
     renderApp('/board')
 
-    const empSel = await screen.findByRole('combobox', { name: 'Empresa' })
+    const empSel = await screen.findByRole('combobox', { name: 'Espaço' })
     const projSel = screen.getByRole('combobox', { name: 'Projeto' })
     expect(await screen.findByText('Card Pessoal')).toBeInTheDocument()
     expect(screen.getByText('Card Bravonix')).toBeInTheDocument()
@@ -72,15 +72,15 @@ describe('Seletor global de Empresa', () => {
     expect(localStorage.getItem(COMPANY_STORAGE_KEY)).toBe('2')
 
     const nav = screen.getByRole('navigation', { name: 'Principal' })
-    expect(within(nav).getByRole('link', { name: /Projetos/ })).toHaveAttribute('href', '/projetos?empresa=2')
+    expect(within(nav).getByRole('link', { name: /Projetos/ })).toHaveAttribute('href', '/projetos?espaco=2')
   })
 
-  it('restaura a empresa salva no localStorage quando abre sem ?empresa= na URL', async () => {
+  it('restaura o espaço salvo no localStorage quando abre sem ?espaco= na URL', async () => {
     localStorage.setItem(COMPANY_STORAGE_KEY, '2')
     mockApi()
     renderApp('/board')
 
-    const empSel = await screen.findByRole('combobox', { name: 'Empresa' })
+    const empSel = await screen.findByRole('combobox', { name: 'Espaço' })
     await waitFor(() => expect(empSel).toHaveValue('2'))
     expect(await screen.findByText('Card Bravonix')).toBeInTheDocument()
   })

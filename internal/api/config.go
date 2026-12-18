@@ -12,8 +12,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/nobretech/nobreai-cockpit/internal/accounts"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/gitinfo"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
@@ -610,18 +612,49 @@ func (s *server) deleteProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := s.st.DeleteProject(id)
-	if isConstraint(err, "FOREIGN KEY") {
-		writeError(w, http.StatusConflict, "o projeto tem cards, sessões ou prompts ligados e não pode ser removido")
-		return
+	q := r.URL.Query()
+	force := q.Get("force") == "true" || q.Get("force") == "1"
+	deleteChildren := q.Get("children") == "delete"
+	var removed []int64
+	if force {
+		var err error
+		removed, err = s.st.DeleteProjectForce(id, deleteChildren)
+		if err != nil {
+			writeStoreError(w, err, "projeto não encontrado")
+			return
+		}
+	} else {
+		err := s.st.DeleteProject(id)
+		if isConstraint(err, "FOREIGN KEY") {
+			writeError(w, http.StatusConflict, "o projeto tem cards, sessões ou prompts ligados e não pode ser removido")
+			return
+		}
+		if err != nil {
+			writeStoreError(w, err, "projeto não encontrado")
+			return
+		}
+		removed = []int64{id}
 	}
-	if err != nil {
-		writeStoreError(w, err, "projeto não encontrado")
-		return
+	// Limpa vínculos de conta Claude no registro KV para os projetos removidos.
+	accountsMu.Lock()
+	if reg, err := s.loadRegistry(); err == nil && reg.Managed() {
+		changed := false
+		for _, pid := range removed {
+			key := strconv.FormatInt(pid, 10)
+			if _, ok := reg.Projects[key]; ok {
+				delete(reg.Projects, key)
+				changed = true
+			}
+		}
+		if changed {
+			_ = s.st.PutKV(accounts.RegistryKey, reg)
+		}
 	}
+	accountsMu.Unlock()
+	s.RefreshAccountMap()
 	// Os itens do Second Brain do projeto saem junto, e as páginas que só eles
 	// cobriam saem da curadoria.
-	s.publish("config", "knowledge")
+	s.publish("config", "sessions", "cards", "knowledge", "accounts")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 

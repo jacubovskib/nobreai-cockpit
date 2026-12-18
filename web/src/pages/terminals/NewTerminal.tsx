@@ -223,7 +223,7 @@ export function NewTerminal({ projects, cards, defaultProjectId, initialPreset, 
         </label>
         {(!agentsQ.isPending || agentsFailed) && installed.length === 0 && <p style={note}>Nenhum agente instalado.</p>}
         {installed.length > 0 && allowed.length === 0 && company && (
-          <p style={note}>Nenhum agente instalado é permitido pela empresa {company.name}.</p>
+          <p style={note}>Nenhum agente instalado é permitido pelo espaço {company.name}.</p>
         )}
         {agent === 'claude' && (company?.claude_accounts?.length ?? 0) > 0 && (
           <p style={note}>Contas do Claude: <span className="mono">{company!.claude_accounts.join(', ')}</span> · <Link to="/config#contas">editar em Contas</Link></p>
