@@ -45,9 +45,9 @@ func (c *Core) companyPolicyViolation(sess domain.Session, ev Event) string {
 
 	// 1) Provider não permitido pela empresa.
 	if comp != nil && !comp.AllowsProvider(c.d.Name()) {
-		return "NobreAI Cockpit: a empresa " + comp.Name + " não permite o provider " + c.d.Name() +
+		return "NobreAI Cockpit: o espaço " + comp.Name + " não permite o provider " + c.d.Name() +
 			" (permitidos: " + strings.Join(comp.AllowedProviders, ", ") +
-			"). Encerre esta sessão e use um provider autorizado pela empresa."
+			"). Encerre esta sessão e use um provider autorizado pelo espaço."
 	}
 
 	// 2) Conta do Claude diferente da conta efetiva do projeto/empresa.

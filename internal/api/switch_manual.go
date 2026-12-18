@@ -255,7 +255,7 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 	projID := s.terminalProjectID(t, sess)
 	comp := companyOfProject(projID, ps, cs)
 	if comp != nil && !comp.AllowsProvider(toAgent) {
-		writeError(w, http.StatusConflict, fmt.Sprintf("o agente %s não está liberado para a empresa do projeto", providerTargetLabel(toAgent, "")))
+		writeError(w, http.StatusConflict, fmt.Sprintf("o agente %s não está liberado para o espaço do projeto", providerTargetLabel(toAgent, "")))
 		return
 	}
 
@@ -285,7 +285,7 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if in.To == "" || !slices.Contains(list, in.To) {
-			writeError(w, http.StatusConflict, fmt.Sprintf("a conta %s não está na lista da empresa do projeto", in.To))
+			writeError(w, http.StatusConflict, fmt.Sprintf("a conta %s não está na lista do espaço do projeto", in.To))
 			return
 		}
 		if !s.loginFunc(reg)(in.To) {

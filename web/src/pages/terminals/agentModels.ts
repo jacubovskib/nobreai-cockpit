@@ -22,10 +22,13 @@ const AGENT_MODELS: Record<string, ModelOption[]> = {
   ],
   codex: [
     { value: '', label: 'Padrão do agente' },
-    { value: 'cheapest', label: 'Mais barato (Codex Mini)' },
-    { value: 'gpt-5.1-codex-mini', label: 'GPT-5.1 Codex Mini' },
-    { value: 'gpt-5.1-codex', label: 'GPT-5.1 Codex' },
-    { value: 'o3', label: 'o3' },
+    { value: 'cheapest', label: 'Mais barato (GPT-6 Luna)' },
+    { value: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+    { value: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
+    { value: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+    { value: 'gpt-6.1-sol', label: 'GPT-6.1 Sol' },
+    { value: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
+    { value: 'gpt-6-luna', label: 'GPT-6 Luna' },
   ],
   agy: [
     { value: '', label: 'Padrão do agente' },
@@ -54,7 +57,7 @@ export function resolveLiveModel(agent: string, value: string): string {
   if (value !== 'cheapest') return value
   switch (agent) {
     case 'claude': return 'haiku'
-    case 'codex': return 'gpt-5.1-codex-mini'
+    case 'codex': return 'gpt-6-luna'
     case 'agy': return 'flash'
     default: return ''
   }

@@ -482,7 +482,7 @@ func (s *server) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	if cs, err := s.st.ListCompanies(); err == nil {
 		for _, c := range cs {
 			if c.ClaudeAccount == name || slices.Contains(c.ClaudeAccounts, name) {
-				writeError(w, http.StatusConflict, "a conta está ligada à empresa "+c.Name+"; troque a conta dela antes de remover")
+				writeError(w, http.StatusConflict, "a conta está ligada ao espaço "+c.Name+"; troque a conta dele antes de remover")
 				return
 			}
 		}

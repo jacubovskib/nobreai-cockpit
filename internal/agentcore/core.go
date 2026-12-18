@@ -358,18 +358,28 @@ func (c *Core) ingest(sess domain.Session, ev Event) {
 func (c *Core) recordTool(sess domain.Session, ev Event) error {
 	switch t := ev.Tool; t.Kind {
 	case ToolRead, ToolEdit:
-		if t.Path == "" {
-			return nil
-		}
-		path, err := c.projectRelative(sess, t.Path)
-		if err != nil {
-			return err
-		}
 		kind := domain.EvFileEdit
 		if t.Kind == ToolRead {
 			kind = domain.EvFileRead
 		}
-		c.Event(sess.ID, kind, map[string]any{"path": path}, ev.At)
+		// Um registro por arquivo: o Path e os ExtraPaths do mesmo evento. Um
+		// caminho que falha não faz os seguintes se perderem: o primeiro erro
+		// volta depois do laço.
+		var first error
+		for _, p := range append([]string{t.Path}, t.ExtraPaths...) {
+			if p == "" {
+				continue
+			}
+			path, err := c.projectRelative(sess, p)
+			if err != nil {
+				if first == nil {
+					first = err
+				}
+				continue
+			}
+			c.Event(sess.ID, kind, map[string]any{"path": path}, ev.At)
+		}
+		return first
 	case ToolCommand:
 		data := map[string]any{"command": t.Command}
 		if t.ExitCode != nil {

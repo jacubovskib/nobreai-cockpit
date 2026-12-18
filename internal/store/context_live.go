@@ -227,13 +227,39 @@ func (s *Store) foreignCompactions(owner, mainPath, where string, args []any) (m
 	return foreign, rows.Err()
 }
 
-// fillWindow define a janela: tabela por modelo, "[1m]" no nome, senão 200.000
-// (estimada); contexto observado acima da janela vale 1.000.000, e como o máximo
-// só cresce a janela fica fixa para a sessão.
+// codexWindowTokens é a janela de um modelo gpt- fora de codexWindows.
+const codexWindowTokens = 272000
+
+// codexWindows é a janela de contexto dos modelos do Codex conhecidos
+// (context_window do catálogo de modelos do Codex). O model_context_window do
+// histórico não é gravado.
+var codexWindows = map[string]int64{
+	"gpt-6.2-sol":   500000,
+	"gpt-6.1-sol":   500000,
+	"gpt-6.1-terra": 500000,
+	"gpt-6.3-astra": 272000,
+	"gpt-6.2-astra": 272000,
+	"gpt-6-astra":   272000,
+	"gpt-6-sol":     272000,
+	"gpt-6-luna":    272000,
+	"gpt-5.6-sol":   272000,
+	"gpt-5.6-terra": 272000,
+	"gpt-5.6-luna":  272000,
+}
+
+// fillWindow define a janela: a configuração do usuário (ModelWindows), a
+// tabela dos modelos do Codex (outro gpt- vale 272.000), "[1m]" no nome ou
+// gemini-, senão 200.000 (estimada); contexto observado acima da janela vale
+// 1.000.000, e como o máximo só cresce a janela fica fixa para a sessão.
 func fillWindow(out *ContextLive, set domain.Settings, maxTokens int64) {
+	codex, isCodex := codexWindows[out.Model]
 	switch w, ok := set.ModelWindows[out.Model]; {
 	case ok:
 		out.WindowTokens = int64(w)
+	case isCodex:
+		out.WindowTokens = codex
+	case strings.HasPrefix(out.Model, "gpt-"):
+		out.WindowTokens = codexWindowTokens
 	case strings.Contains(out.Model, "[1m]"), strings.HasPrefix(out.Model, "gemini-"):
 		out.WindowTokens = observedWindowTokens
 	default:

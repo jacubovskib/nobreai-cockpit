@@ -172,6 +172,29 @@ describe('PlanLimits', () => {
   })
 })
 
+describe('PlanLimits: Codex', () => {
+  it('mostra uma linha Codex com as duas janelas', async () => {
+    mock({
+      [URL]: data({
+        accounts: [],
+        providers: [{
+          agent: 'codex',
+          group: '',
+          five_hour: { used_pct: 42, resets_at: iso(104), received_at: iso(-2), expired: false },
+          seven_day: { used_pct: 9, resets_at: iso(60 * 48), received_at: iso(-2), expired: false },
+          history: { five_hour: [], seven_day: [] },
+        }],
+      }),
+    })
+    wrap(<PlanLimits />)
+    expect(await screen.findByText('Codex')).toBeInTheDocument()
+    expect(screen.getByText('Sessão de 5 h')).toBeInTheDocument()
+    expect(screen.getByText('Semana')).toBeInTheDocument()
+    expect(screen.getByText('42%')).toBeInTheDocument()
+    expect(screen.getByText('9%')).toBeInTheDocument()
+  })
+})
+
 describe('PlanLimits: troca automática desligada', () => {
   const off = 'Troca automática desligada (limite 0 em Configuração › Contas)'
   const w = { used_pct: 12, resets_at: iso(60), received_at: iso(-1), expired: false }

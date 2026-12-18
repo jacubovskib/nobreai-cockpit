@@ -20,6 +20,29 @@ Como escrever:
 
 ### Novidades
 
+- **Cor do espaço nas abas do terminal e indicadores de estado.** Cada espaço
+  agora tem cor configurável (paleta + cor personalizada em Configuração ›
+  Espaços e projetos, com fallback automático) exibida como destaque colorido nas
+  abas do painel, nos tiles da grade e na lista do Modo Foco. Cada terminal exibe
+  também o estado de atividade em tempo real — **Aguardando resposta** (destaque
+  âmbar pulsante ao detectar prompt interativo/permissão ou pergunta aberta no
+  card), **Trabalhando** (turno aberto ou saída ativa), **Terminou** (aviso verde
+  até ser visualizado) e **Idle** — com barra de resumo clicável no topo de
+  Terminais para saltar direto ao terminal que pede atenção. (NAC-203)
+- **Onboarding guiado e cadastro unificado de Espaços e projetos.** O termo
+  "Empresa" foi substituído por **Espaço** em toda a interface, filtros (`?espaco=`,
+  com compatibilidade para `?empresa=`) e mensagens de erro. Agora há um
+  assistente de **Primeiros passos** em 3 etapas (conectar agentes encontrados em
+  um clique, escolher pastas de projetos e organizar espaços/contas) acessível no
+  Overview e em Configuração › Primeiros passos. Em **Configuração › Espaços e
+  projetos**, tudo fica em um único lugar com CRUD completo: criar, editar e
+  remover espaços (escolhendo mover ou desvincular os projetos), vincular e
+  ordenar contas do Claude ali mesmo, e editar ou remover projetos e sub-projetos
+  preservando sessões e histórico de custos. (NAC-195)
+- **Codex CLI.** Quarto agente suportado (uma conta): ganchos, regra para o
+  `nobre` rodar fora da área restrita, gasto estimado, medidor do plano e troca
+  de agente. Depois do `nobre setup`, aprove os ganchos com `/hooks` no Codex.
+  (NAC-200)
 - **Trocar o agente de um terminal (Claude ↔ Antigravity ↔ Kiro) mantendo o contexto.**
   O seletor no cabeçalho do terminal da plataforma agora lista também os outros
   agentes instalados e permitidos pela empresa do projeto (além das contas do

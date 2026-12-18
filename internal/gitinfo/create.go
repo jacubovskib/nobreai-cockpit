@@ -44,7 +44,7 @@ func (Exec) AddWorktree(repo, path, branch, base string) error {
 		return errors.New("branch base inválida")
 	}
 	// Verifica se a branch já existe localmente.
-	exists := exec.Command("git", "-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+	exists := exec.Command("git", gitArgs(repo, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+branch)...).Run() == nil
 	var args []string
 	if exists {
 		args = []string{"worktree", "add", "--", path, branch}
@@ -68,14 +68,14 @@ func (Exec) FileDiff(worktreePath, filePath string) (string, error) {
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", errors.New("arquivo fora do worktree")
 	}
-	cmd := exec.Command("git", "-C", worktreePath, "diff", "HEAD", "--", clean)
+	cmd := exec.Command("git", gitArgs(worktreePath, nil, "diff", "HEAD", "--", clean)...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err == nil && len(out) > 0 {
 		return capDiff(string(out)), nil
 	}
 	// Tenta staged quando não há HEAD ou só está no índice.
-	cmd2 := exec.Command("git", "-C", worktreePath, "diff", "--cached", "--", clean)
+	cmd2 := exec.Command("git", gitArgs(worktreePath, nil, "diff", "--cached", "--", clean)...)
 	cmd2.Env = append(os.Environ(), "LC_ALL=C")
 	if out2, err2 := cmd2.Output(); err2 == nil && len(out2) > 0 {
 		return capDiff(string(out2)), nil
@@ -109,7 +109,7 @@ func (Exec) BranchFileDiff(worktreePath, base, filePath string) (string, error) 
 	if !validBranch(worktreePath, base) {
 		return "", errors.New("branch base inválida")
 	}
-	cmd := exec.Command("git", "--no-optional-locks", "-C", worktreePath, "diff", "refs/heads/"+base+"...HEAD", "--", clean)
+	cmd := exec.Command("git", gitArgs(worktreePath, []string{"--no-optional-locks"}, "diff", "refs/heads/"+base+"...HEAD", "--", clean)...)
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {

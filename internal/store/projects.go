@@ -164,6 +164,117 @@ func (s *Store) DeleteProject(id int64) error {
 	return tx.Commit()
 }
 
+// DeleteProjectForce remove um projeto mesmo quando há sub-projetos, cards,
+// sessões ou prompts ligados. Sessões e histórico de uso/custos são preservados
+// (project_id e card_id ficam NULL); prompts viram globais (project_id NULL);
+// cards do(s) projeto(s) removido(s) são excluídos. Se deleteChildren for true,
+// remove também os sub-projetos; caso contrário, desliga-os (parent_id NULL).
+// Devolve a lista de ids de projetos removidos.
+func (s *Store) DeleteProjectForce(id int64, deleteChildren bool) ([]int64, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := getProjectTx(tx, id); err != nil {
+		return nil, err
+	}
+	kids, err := childrenTx(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	targets := []int64{}
+	if deleteChildren {
+		for _, k := range kids {
+			targets = append(targets, k.ID)
+		}
+	} else if len(kids) > 0 {
+		if _, err := tx.Exec(`UPDATE projects SET parent_id=NULL WHERE parent_id=?`, id); err != nil {
+			return nil, err
+		}
+	}
+	targets = append(targets, id)
+
+	var allDocs []int64
+	seenDocs := map[int64]bool{}
+	for _, pid := range targets {
+		docs, err := projectDocsTx(tx, pid)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range docs {
+			if !seenDocs[d] {
+				seenDocs[d] = true
+				allDocs = append(allDocs, d)
+			}
+		}
+		// Coleta cards do projeto para limpar dependências e bloqueios.
+		type cardRef struct {
+			id  int64
+			key string
+		}
+		var cards []cardRef
+		rows, err := tx.Query(`SELECT id, key FROM cards WHERE project_id=?`, pid)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var c cardRef
+			if err := rows.Scan(&c.id, &c.key); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			cards = append(cards, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, c := range cards {
+			for _, q := range []string{
+				`UPDATE sessions SET card_id=NULL WHERE card_id=?`,
+				`UPDATE usage SET card_id=NULL WHERE card_id=?`,
+				`UPDATE events SET card_id=NULL WHERE card_id=?`,
+				`UPDATE cards SET parent_id=NULL WHERE parent_id=?`,
+				`DELETE FROM decisions WHERE card_id=?`,
+				`DELETE FROM essential_files WHERE card_id=?`,
+				`DELETE FROM todos WHERE card_id=?`,
+				`DELETE FROM questions WHERE card_id=?`,
+				`DELETE FROM plan_tasks WHERE card_id=?`,
+				`DELETE FROM card_labels WHERE card_id=?`,
+				`DELETE FROM cards WHERE id=?`,
+			} {
+				if _, err := tx.Exec(q, c.id); err != nil {
+					return nil, err
+				}
+			}
+			if _, err := tx.Exec(`UPDATE cards SET blocked_by='' WHERE blocked_by=?`, c.key); err != nil {
+				return nil, err
+			}
+		}
+		if _, err := tx.Exec(`UPDATE sessions SET project_id=NULL WHERE project_id=?`, pid); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(`UPDATE prompts SET project_id=NULL WHERE project_id=?`, pid); err != nil {
+			return nil, err
+		}
+		res, err := tx.Exec(`DELETE FROM projects WHERE id=?`, pid)
+		if err != nil {
+			return nil, err
+		}
+		if err := requireAffected(res); err != nil {
+			return nil, err
+		}
+	}
+	if err := dropUnlinkedTx(tx, allDocs); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return targets, nil
+}
+
 // ProjectForPath retorna o projeto cujo path é o prefixo mais longo de cwd
 // (respeitando limite de diretório), ou nil se nenhum casar.
 func (s *Store) ProjectForPath(cwd string) (*domain.Project, error) {

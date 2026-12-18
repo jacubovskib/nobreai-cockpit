@@ -12,6 +12,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/adapter"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/agy"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/claude"
+	"github.com/nobretech/nobreai-cockpit/internal/adapter/codex"
 	"github.com/nobretech/nobreai-cockpit/internal/adapter/kiro"
 	"github.com/nobretech/nobreai-cockpit/internal/agents"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
@@ -348,5 +349,82 @@ func TestSweepDescartaProviderDesabilitadoNaEmpresa(t *testing.T) {
 	m.s.sweepSwitches(m.now.Add(5 * time.Second))
 	if _, ok := m.s.deps.Switches.Get("s1"); ok {
 		t.Fatal("sweepSwitches deveria descartar troca pendente para agente removido da empresa")
+	}
+}
+
+// TestTrocaClaudeParaCodexComCard: o Codex é destino da troca manual de agente
+// como o Antigravity; o terminal novo roda [codex, <prompt>] (sem flags: a
+// troca não escolhe modelo) com NOBRE_RESUME do card.
+func TestTrocaClaudeParaCodexComCard(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	m.company.AllowedProviders = []string{"claude", "agy", "codex"}
+	if _, err := m.st.UpdateCompany(m.company); err != nil {
+		t.Fatal(err)
+	}
+	m.conversation(t)
+
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	envOut := filepath.Join(tmp, "codex-env.out")
+	argsOut := filepath.Join(tmp, "codex-args.out")
+	codexBin := filepath.Join(binDir, "codex")
+	if fakeExes {
+		codexBin = installFake(t, codexBin, fakeSpec{Mode: "envout", Out: envOut, ArgsOut: argsOut})
+	} else {
+		script := "#!/bin/sh\n" +
+			"echo \"$CLAUDE_CONFIG_DIR|$NOBRE_RESUME\" > " + envOut + "\n" +
+			"printf '%s\\n' \"$@\" > " + argsOut + "\n" +
+			"sleep 30\n"
+		if err := os.WriteFile(codexBin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Caminhos temporários: nada do ~/.codex real nem do codex instalado.
+	codexAd := codex.New(m.st, adapter.Deps{Now: func() time.Time { return m.now }})
+	codexAd.SetPaths(codex.Paths{Home: filepath.Join(tmp, "codex-home"), SearchPATH: func() string { return binDir }})
+	t.Cleanup(codexAd.Wait)
+	// Guarda: a troca só pode lançar o codex falso, nunca o da máquina.
+	if got := codexAd.Binary(); got == "" || filepath.Dir(got) != binDir {
+		t.Fatalf("codex achado fora da pasta do teste: %q", got)
+	}
+	claudeAd, _ := m.s.deps.Agents.Get("claude")
+	kiroAd, _ := m.s.deps.Agents.Get("kiro")
+	agyAd, _ := m.s.deps.Agents.Get("agy")
+	m.s.deps.Agents = agents.New(claudeAd, kiroAd, agyAd, codexAd)
+
+	opts := m.getOptions(t)
+	var codexOpt *AccountOption
+	for i, o := range opts[m.oldTerm].Options {
+		if o.Agent == "codex" {
+			codexOpt = &opts[m.oldTerm].Options[i]
+		}
+	}
+	if codexOpt == nil || codexOpt.Label != "Codex" || codexOpt.SameConversation {
+		t.Fatalf("opção do Codex = %+v (opções %+v)", codexOpt, opts[m.oldTerm])
+	}
+
+	rec := m.post(t, "/api/account-switches", map[string]any{"terminal_id": m.oldTerm, "to_agent": "codex"})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
+	}
+	sw := m.waitSwitchState(t, accounts.SwitchDone)
+	if sw.ToAgent != "codex" || sw.FromAgent != "claude" || sw.NewTerminalID == "" {
+		t.Fatalf("sw = %+v", sw)
+	}
+	newTm, ok := m.mgr.Get(sw.NewTerminalID)
+	if !ok || newTm.Info().Agent != "codex" || newTm.Info().CardKey != m.cardKey {
+		t.Fatalf("novo terminal = %+v", newTm.Info())
+	}
+	if envGot := strings.TrimSpace(readFileWait(t, envOut)); !strings.HasSuffix(envGot, "|"+m.cardKey) {
+		t.Fatalf("NOBRE_RESUME ausente: %q", envGot)
+	}
+	// O primeiro argumento depois do binário já é o prompt.
+	argsGot := readFileWait(t, argsOut)
+	if !strings.HasPrefix(argsGot, "NobreAI Cockpit: este terminal trocou de Claude (bravonix) para Codex.") ||
+		!strings.Contains(argsGot, "Continue o card "+m.cardKey) {
+		t.Fatalf("argv do codex = %q", argsGot)
 	}
 }

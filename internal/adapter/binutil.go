@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/nobretech/nobreai-cockpit/internal/launch"
 )
 
 // ExeName devolve name com ".exe" no Windows (quando ainda não tem extensão
@@ -84,6 +86,62 @@ func UnquoteCommandBin(s string) string {
 		return strings.ReplaceAll(s[1:len(s)-1], `\"`, `"`)
 	}
 	return s
+}
+
+// FindCLI acha o CLI name de um agente no PATH (searchPATH nil = o PATH do
+// processo) e, por fim, em ~/.local/bin. Devolve o caminho absoluto sem
+// resolver symlinks (o nome do processo tem de continuar sendo o do CLI).
+// "" = não encontrado.
+func FindCLI(name string, searchPATH func() string) string {
+	path := os.Getenv("PATH")
+	if searchPATH != nil {
+		path = searchPATH()
+	}
+	if lp := launch.LookPathIn(name, path); lp != "" {
+		if abs, err := filepath.Abs(lp); err == nil {
+			return abs
+		}
+	}
+	home, _ := os.UserHomeDir()
+	if home == "" {
+		return ""
+	}
+	lb := filepath.Join(home, ".local", "bin", ExeName(name))
+	if IsExecutableFile(lb) {
+		return lb
+	}
+	return ""
+}
+
+// FindNobre acha o nobre ao lado do executável atual e, depois, no PATH
+// (searchPATH nil = o do processo), com os symlinks resolvidos. "" = não achou.
+func FindNobre(searchPATH func() string) string {
+	if exe, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		sib := filepath.Join(filepath.Dir(exe), ExeName("nobre"))
+		if st, err := os.Stat(sib); err == nil && !st.IsDir() {
+			return resolveLinks(sib)
+		}
+	}
+	path := os.Getenv("PATH")
+	if searchPATH != nil {
+		path = searchPATH()
+	}
+	if lp := launch.LookPathIn("nobre", path); lp != "" {
+		if abs, err := filepath.Abs(lp); err == nil {
+			return resolveLinks(abs)
+		}
+	}
+	return ""
+}
+
+func resolveLinks(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return p
 }
 
 // IsNobreBinary diz se prefix (com ou sem aspas/caminho) refere-se ao binário

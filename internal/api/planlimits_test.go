@@ -368,3 +368,74 @@ func TestPlanLimitsAntigravityCompanyFilterAlertsAndRefresh(t *testing.T) {
 		t.Fatalf("refresh = %d, refreshed=%v", rec.Code, refreshed)
 	}
 }
+
+// O Codex entra no medidor e nos alertas do plano como o Antigravity (sem
+// grupos), e a política da empresa vale para ele pelo nome.
+func TestPlanLimitsCodexMedidorAlertasEEmpresa(t *testing.T) {
+	a := newTestAPI(t)
+	rs5 := testNow.Add(2 * time.Hour)
+	rsW := testNow.Add(5 * 24 * time.Hour)
+	if _, err := a.st.RecordPlanLimits(domain.PlanReading{
+		Agent: "codex", SessionID: "codex:1", At: testNow.Add(-2 * time.Minute),
+		FiveHour: &domain.PlanWindow{UsedPct: 85, ResetsAt: &rs5},
+		SevenDay: &domain.PlanWindow{UsedPct: 10, ResetsAt: &rsW},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	p := decode[planResp](t, a.do(t, "GET", "/api/plan-limits?hours=24", nil, 0))
+	if len(p.Providers) != 1 || p.Providers[0].Agent != "codex" || p.Providers[0].Group != "" ||
+		p.Providers[0].FiveHour == nil || p.Providers[0].FiveHour.UsedPct != 85 ||
+		p.Providers[0].SevenDay == nil || p.Providers[0].SevenDay.UsedPct != 10 {
+		t.Fatalf("providers = %+v", p.Providers)
+	}
+
+	// A 100%, o alerta plan_limit do Codex aparece.
+	if _, err := a.st.RecordPlanLimits(domain.PlanReading{
+		Agent: "codex", SessionID: "codex:1", At: testNow,
+		FiveHour: &domain.PlanWindow{UsedPct: 100, ResetsAt: &rs5},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	codexAlert := func(path string) *Alert {
+		t.Helper()
+		ov := decode[Overview](t, a.do(t, "GET", path, nil, 0))
+		for _, al := range ov.Alerts {
+			if al.Kind == "plan_limit" && al.Agent == "codex" {
+				al := al
+				return &al
+			}
+		}
+		return nil
+	}
+	al := codexAlert("/api/overview")
+	if al == nil || al.Account != "" || !strings.HasPrefix(al.Text, "Codex — Sessão de 5 h em 100%") {
+		t.Fatalf("alerta do Codex = %+v", al)
+	}
+
+	// Empresa que permite o Codex: medidor e alerta continuam.
+	comCodex, err := a.st.CreateCompany(domain.Company{Name: "ComCodex", AllowedProviders: []string{"claude", "codex"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := "?company=" + strconv.FormatInt(comCodex.ID, 10)
+	if p := decode[planResp](t, a.do(t, "GET", "/api/plan-limits"+q, nil, 0)); len(p.Providers) != 1 || p.Providers[0].Agent != "codex" {
+		t.Fatalf("ComCodex providers = %+v", p.Providers)
+	}
+	if codexAlert("/api/overview"+q) == nil {
+		t.Fatal("ComCodex deveria ver o alerta do Codex")
+	}
+
+	// Empresa que não permite o Codex: nenhum dos dois.
+	semCodex, err := a.st.CreateCompany(domain.Company{Name: "SemCodex", AllowedProviders: []string{"claude", "agy"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q = "?company=" + strconv.FormatInt(semCodex.ID, 10)
+	if p := decode[planResp](t, a.do(t, "GET", "/api/plan-limits"+q, nil, 0)); len(p.Providers) != 0 {
+		t.Fatalf("SemCodex não deveria ver o Codex no medidor: %+v", p.Providers)
+	}
+	if al := codexAlert("/api/overview" + q); al != nil {
+		t.Fatalf("SemCodex não deveria ver alerta do Codex: %+v", al)
+	}
+}

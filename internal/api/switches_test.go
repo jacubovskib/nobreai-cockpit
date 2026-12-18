@@ -1728,7 +1728,7 @@ func TestSweepSwitchesOrigemForaDoCadastro(t *testing.T) {
 	}
 	const (
 		whyReg  = `troca de conta da sessão s1 descartada: a conta "bravonix" saiu do cadastro`
-		whyList = `troca de conta da sessão s1 descartada: a conta "bravonix" saiu da lista de contas da empresa`
+		whyList = `troca de conta da sessão s1 descartada: a conta "bravonix" saiu da lista de contas do espaço`
 	)
 	cases := []struct {
 		name   string

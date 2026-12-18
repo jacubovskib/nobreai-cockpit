@@ -14,6 +14,36 @@ const (
 const (
 	ReviewMudouMuito = "mudou_muito"
 	ReviewForaDaBase = "fora_da_base"
+	ReviewImportado  = "importado"
+	ReviewConflito   = "conflito"
+	ReviewDestilado  = "destilado"
+)
+
+// Tipos de documento do Second Brain 2.0 (knowledge_documents.doc_kind).
+const (
+	DocKindADR     = "adr"
+	DocKindReuniao = "reuniao"
+	DocKindSpec    = "spec"
+	DocKindRegra   = "regra"
+	DocKindExterno = "externo"
+	DocKindCard    = "card"
+	DocKindNota    = "nota"
+)
+
+// Níveis de visibilidade para agentes (knowledge_documents.agent_visibility).
+const (
+	VisAuto  = "auto"
+	VisRAG   = "rag"
+	VisHuman = "human"
+)
+
+// Origens diretas de documentos (além de base/link/busca do Confluence).
+const (
+	OriginNative      = "native"
+	OriginFile        = "file"
+	OriginRepoFolder  = "repo_folder"
+	OriginWebClip     = "web_clip"
+	OriginCockpitCard = "cockpit_card"
 )
 
 // Motivos de um Documento ter sumido da origem (knowledge_documents.gone_reason):
@@ -72,6 +102,115 @@ type KnowledgeDocument struct {
 	Global         bool       `json:"global"`
 	ProjectIDs     []int64    `json:"project_ids"`
 	ChangePct      int        `json:"change_pct"`
+	// Campos do Second Brain 2.0
+	DocKind         string   `json:"doc_kind"`
+	AgentVisibility string   `json:"agent_visibility"`
+	PathGlob        string   `json:"path_glob"`
+	SyncScope       string   `json:"sync_scope"`
+	ProjectID       *int64   `json:"project_id"`
+	Summary         string   `json:"summary"`
+	Body            string   `json:"body"`
+	OriginRef       string   `json:"origin_ref"`
+	Tags            []string `json:"tags"`
+	Participants    []string `json:"participants"`
+	Decisions       []string `json:"decisions"`
+	Cards           []string `json:"cards"`
+	StaleNote       string              `json:"stale_note"`
+	UsedSessions    int                 `json:"used_sessions"`
+	UsedCards       int                 `json:"used_cards"`
+	Tokens          int                 `json:"tokens"`
+	AutoLinks       []KnowledgeAutoLink `json:"auto_links"`
+	Conflict        *KnowledgeConflict  `json:"conflict,omitempty"`
+}
+
+// KnowledgeAutoLink é uma conexão sugerida automaticamente pela triagem do Inbox.
+type KnowledgeAutoLink struct {
+	DocID int64  `json:"doc_id"`
+	Title string `json:"title"`
+}
+
+// KnowledgeConflict indica possível contradição com um documento já ativo.
+type KnowledgeConflict struct {
+	DocID  int64  `json:"doc_id"`
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+}
+
+// KnowledgeLink é uma aresta explícita no Grafo de Conhecimento.
+type KnowledgeLink struct {
+	ID        int64     `json:"id"`
+	FromDocID int64     `json:"from_doc_id"`
+	ToDocID   *int64    `json:"to_doc_id,omitempty"`
+	ToCardKey string    `json:"to_card_key,omitempty"`
+	Kind      string    `json:"kind"` // relates_to, supersedes, linked_card
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// KnowledgeRepoFolder é uma pasta de repositório monitorada pelo Second Brain.
+type KnowledgeRepoFolder struct {
+	ID           int64      `json:"id"`
+	ProjectID    int64      `json:"project_id"`
+	ProjectName  string     `json:"project_name"`
+	RelPath      string     `json:"rel_path"`
+	Enabled      bool       `json:"enabled"`
+	DocCount     int        `json:"doc_count"`
+	LastSyncedAt *time.Time `json:"last_synced_at"`
+	LastError    string     `json:"last_error"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+// KnowledgeGraphNode é um nó no Grafo de Conhecimento (doc, projeto, card ou memória/regra).
+type KnowledgeGraphNode struct {
+	ID           string   `json:"id"` // "doc:12", "proj:3", "card:NAC-158", "mem:4"
+	NodeType     string   `json:"node_type"`
+	DocID        *int64   `json:"doc_id,omitempty"`
+	MemoryID     *int64   `json:"memory_id,omitempty"`
+	ProjectID    *int64   `json:"project_id,omitempty"`
+	CardKey      string   `json:"card_key,omitempty"`
+	Kind         string   `json:"kind,omitempty"`
+	Title        string   `json:"title"`
+	Origin       string   `json:"origin,omitempty"`
+	OriginRef    string   `json:"origin_ref,omitempty"`
+	Visibility   string   `json:"visibility,omitempty"`
+	PathGlob     string   `json:"path_glob,omitempty"`
+	Summary      string   `json:"summary,omitempty"`
+	Rule         string   `json:"rule,omitempty"`
+	DoText       string   `json:"do_text,omitempty"`
+	ProjectName  string   `json:"project_name,omitempty"`
+	Tags         []string `json:"tags,omitempty"`
+	Tokens       int      `json:"tokens,omitempty"`
+	DocCount     int      `json:"doc_count,omitempty"`
+	UsedSessions int      `json:"used_sessions,omitempty"`
+	UsedCards    int      `json:"used_cards,omitempty"`
+	StaleNote    string   `json:"stale_note,omitempty"`
+	UpdatedAt    string   `json:"updated_at,omitempty"`
+}
+
+// KnowledgeGraphEdge é uma aresta entre dois nós do Grafo de Conhecimento.
+type KnowledgeGraphEdge struct {
+	ID     int64  `json:"id,omitempty"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Kind   string `json:"kind"` // project, relates_to, supersedes, card, tag
+	Label  string `json:"label"`
+}
+
+// KnowledgeGraph é o grafo completo devolvido para a tela Grafo (Órbita Focal e Fluxo & Linhagem).
+type KnowledgeGraph struct {
+	Nodes []KnowledgeGraphNode `json:"nodes"`
+	Edges []KnowledgeGraphEdge `json:"edges"`
+}
+
+// KnowledgeBriefing é o resumo executivo 1-clique gerado ao vivo para um projeto ou escopo.
+type KnowledgeBriefing struct {
+	ScopeName  string              `json:"scope_name"`
+	TotalItems int                 `json:"total_items"`
+	Decisions  []KnowledgeDocument `json:"decisions"`
+	Meetings   []KnowledgeDocument `json:"meetings"`
+	Rules      []Memory            `json:"rules"`
+	DocRules   []KnowledgeDocument `json:"doc_rules"`
+	Stale      []KnowledgeDocument `json:"stale"`
+	Markdown   string              `json:"markdown"`
 }
 
 // KnowledgeBlock é um Bloco, com o endereço do documento de onde veio.
@@ -145,4 +284,38 @@ type KnowledgeConnection struct {
 	Account string     `json:"account"`
 	State   string     `json:"state"`
 	Since   *time.Time `json:"since"`
+}
+
+// KnowledgeThreadScopes guarda filtros ativos de escopo numa thread de Conversar.
+type KnowledgeThreadScopes struct {
+	Kinds        []string `json:"kinds,omitempty"`
+	DocIDs       []int64  `json:"doc_ids,omitempty"`
+	OnlyVerified bool     `json:"only_verified,omitempty"`
+}
+
+// KnowledgeThread é uma conversa multi-turno persistida na aba Conversar 2.0.
+type KnowledgeThread struct {
+	ID           int64                 `json:"id"`
+	ProjectID    *int64                `json:"project_id"`
+	Title        string                `json:"title"`
+	Agent        string                `json:"agent"` // local, claude, codex, kiro, agy
+	Scopes       KnowledgeThreadScopes `json:"scopes"`
+	MessageCount int                   `json:"message_count"`
+	CreatedAt    time.Time             `json:"created_at"`
+	UpdatedAt    time.Time             `json:"updated_at"`
+}
+
+// KnowledgeThreadMessage é uma mensagem (user ou assistant) com citações verificáveis.
+type KnowledgeThreadMessage struct {
+	ID        int64         `json:"id"`
+	ThreadID  int64         `json:"thread_id"`
+	Role      string        `json:"role"` // user | assistant
+	Content   string        `json:"content"`
+	Citations []AskCitation `json:"citations"`
+	BlockIDs  []int64       `json:"block_ids"`
+	Agent     string        `json:"agent"`
+	Cost      string        `json:"cost"`
+	Status    string        `json:"status"`
+	Error     string        `json:"error"`
+	CreatedAt time.Time     `json:"created_at"`
 }

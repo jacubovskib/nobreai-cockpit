@@ -505,6 +505,8 @@ func HoldProviderText(sw Switch) string {
 		target = "Antigravity"
 	case "kiro":
 		target = "Kiro"
+	case "codex":
+		target = "Codex"
 	}
 	return fmt.Sprintf(`NobreAI Cockpit: a troca deste terminal para %s foi pedida. Ao fim deste turno o card %s reabre no novo agente. Registre agora onde parou com nobre note "<onde parei>" e encerre o turno sem começar outra tarefa.`,
 		target, sw.CardKey)

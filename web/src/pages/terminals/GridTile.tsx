@@ -1,8 +1,9 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { customTitle, isLive, type TerminalInfo } from '../../api/terminals'
-import type { Project } from '../../api/types'
+import type { Company, Project } from '../../api/types'
 import { useWithProject } from '../../app/project'
+import { hexToRgba, spaceColor } from '../../app/spaceColor'
 import { ProjectTag } from '../../ui/ProjectTag'
 import { agentInfo } from '../../ui/agents'
 import { AgentIcon } from '../../ui/AgentIcon'
@@ -18,11 +19,13 @@ import { dropDraft } from './inputDrafts'
 import { AccountPicker } from './AccountPicker'
 import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
-import { ActivityBadge } from './ActivityBadge'
-import { markSeen } from './activity'
+import type { TerminalActivity } from './terminalActivity'
+import { SpaceBadge, TerminalStateBadge } from './TerminalStateBadge'
 
 export interface GridTileProps {
   t: TerminalInfo; project: Project | null; projects: Project[]
+  company?: Company | null
+  activity?: TerminalActivity
   size: TileSize; cols: Cols; simple: boolean
   live: boolean            // ligado pelo orçamento
   focused: boolean
@@ -101,8 +104,6 @@ function GridTileView(p: GridTileProps) {
     el.style.gridColumn = `span ${s.span}`
   }
 
-  // Clicar ou focar o tile é visitá-lo: o selo de concluído esmaece.
-  const visit = () => { markSeen(t.id); p.onFocus() }
   const onCornerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     const el = root.current
     if (!el) return
@@ -144,20 +145,36 @@ function GridTileView(p: GridTileProps) {
   const lost = live && !ended && status === 'desconectado'
 
   const dropShadow = p.dropMark === 'before' ? 'inset 4px 0 0 var(--accent, #6ea8ff)' : p.dropMark === 'after' ? 'inset -4px 0 0 var(--accent, #6ea8ff)' : undefined
+  const accent = spaceColor(p.company)
+  const act = p.activity
+  const borderColor = act === 'waiting'
+    ? 'rgba(245, 158, 11, 0.78)'
+    : act === 'done'
+      ? 'rgba(34, 197, 94, 0.65)'
+      : focused
+        ? (accent ?? 'var(--accent, #6ea8ff)')
+        : accent ? hexToRgba(accent, 0.38) : 'var(--border)'
 
   return (
     <section
       ref={root}
       data-tile={t.id}
+      data-space-color={accent ?? undefined}
+      data-activity={act ?? undefined}
+      className={act === 'waiting' ? 'term-attention-waiting' : undefined}
       aria-label={`${title ? `${title} — ` : ''}Terminal ${agent.name}${card ? ` do card ${card}` : ''}`}
-      onClick={visit}
-      onFocus={visit}
+      onClick={p.onFocus}
+      onFocus={p.onFocus}
       onDragOver={(e) => { e.preventDefault(); p.onDragOverTile(isAfter(e.clientX)) }}
       onDrop={(e) => { e.preventDefault(); p.onDropTile(isAfter(e.clientX)) }}
       style={{
         gridColumn: `span ${size.span}`, height: size.h, contain: 'layout paint', position: 'relative',
         display: 'flex', flexDirection: 'column', minWidth: 0, borderRadius: 10, background: 'var(--surface, #14171D)',
-        border: `1px solid ${focused ? 'var(--accent, #6ea8ff)' : 'var(--border)'}`, boxShadow: dropShadow,
+        borderTop: accent ? `3px solid ${accent}` : `1px solid ${borderColor}`,
+        borderRight: `1px solid ${borderColor}`,
+        borderBottom: `1px solid ${borderColor}`,
+        borderLeft: `1px solid ${borderColor}`,
+        boxShadow: dropShadow,
       }}
     >
       <header
@@ -170,8 +187,13 @@ function GridTileView(p: GridTileProps) {
         }}
         onDragEnd={p.onDragEnd}
         // Duplo clique em botão, link ou seletor do cabeçalho é desses controles, não abre.
-        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a, select')) { markSeen(t.id); p.onOpen?.() } }}
-        style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '6px 8px', borderBottom: '1px solid var(--border)', fontSize: 13 }}
+        onDoubleClick={(e) => { if (!(e.target as Element).closest('button, a, select')) p.onOpen?.() }}
+        style={{
+          display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '6px 8px',
+          borderBottom: '1px solid var(--border)', fontSize: 13,
+          background: accent ? hexToRgba(accent, 0.10) : undefined,
+          borderRadius: '8px 8px 0 0',
+        }}
       >
         <span aria-hidden="true" title="Arrastar para reordenar" style={{ cursor: 'grab', color: 'var(--text-2)' }}>⠿</span>
         {title && <span style={{ fontWeight: 700 }}>{title}</span>}
@@ -179,17 +201,18 @@ function GridTileView(p: GridTileProps) {
           <AgentIcon agent={t.agent} />
           {agent.name}
         </span>
+        {p.company && <SpaceBadge company={p.company} compact />}
         {card
           ? <Link to={withP(`/cards/${card}`)} className="mono">{card}</Link>
           : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
         <AccountPicker terminalId={t.id} account={t.account} agent={t.agent} cardKey={card} />
+        {act && act !== 'ended' && <TerminalStateBadge state={act} compact />}
         {showCtx && simple && <CtxChip pct={pct} limit={limit} />}
         {ended
           ? <span role="status" style={{ color: 'var(--text-2)' }}>{stateText}</span>
           : lost
             ? <span role="status" style={{ color: 'var(--warn)' }}>Desconectado</span>
             : <span role="status" style={{ color: 'var(--ok)' }}>{live && status !== 'conectado' ? status : 'ao vivo'}</span>}
-        <ActivityBadge t={t} />
         {lost && <button type="button" style={btn} onClick={() => term.current?.reconnect()}>Tentar de novo</button>}
         {!simple && (
           <>
@@ -200,7 +223,7 @@ function GridTileView(p: GridTileProps) {
           </>
         )}
         <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4, position: 'relative' }}>
-          <button type="button" style={btn} aria-label="Abrir em painel" onClick={() => { markSeen(t.id); p.onOpen?.() }}>Abrir</button>
+          <button type="button" style={btn} aria-label="Abrir em painel" onClick={() => p.onOpen?.()}>Abrir</button>
           <button type="button" style={btn} aria-label="Diminuir terminal" onClick={() => p.onStep(-1)}>−</button>
           <button type="button" style={btn} aria-label="Aumentar terminal" onClick={() => p.onStep(1)}>+</button>
           <button type="button" style={btn} aria-label="Ocupar a linha toda" onClick={p.onToggleFull}>⤢</button>

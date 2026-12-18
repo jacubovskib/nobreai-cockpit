@@ -57,11 +57,11 @@ func (s *server) applyClaudeAssignments(w http.ResponseWriter, r *http.Request) 
 	for _, e := range in.Companies {
 		c, ok := byID[e.ID]
 		if !ok {
-			writeError(w, http.StatusBadRequest, "empresa não encontrada: "+strconv.FormatInt(e.ID, 10))
+			writeError(w, http.StatusBadRequest, "espaço não encontrado: "+strconv.FormatInt(e.ID, 10))
 			return false
 		}
 		if !c.AllowsProvider("claude") {
-			writeError(w, http.StatusBadRequest, "a empresa "+c.Name+" não permite o Claude")
+			writeError(w, http.StatusBadRequest, "o espaço "+c.Name+" não permite o Claude")
 			return false
 		}
 		want[e.ID] = e.Position

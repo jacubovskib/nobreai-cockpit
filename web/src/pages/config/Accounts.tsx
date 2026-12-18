@@ -71,7 +71,7 @@ export function AddAccount({ data, onCancel, onCreated }: { data: AccountsResp; 
     <form aria-label="Adicionar conta" style={{ ...panel, background: 'var(--bg)' }} onSubmit={(e) => { e.preventDefault(); create.mutate() }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
         <label style={label}>Nome da conta
-          <input style={input} value={name} onChange={(e) => setName(e.target.value)} placeholder="empresa" required />
+          <input style={input} value={name} onChange={(e) => setName(e.target.value)} placeholder="ex.: principal, extra" required />
         </label>
         <label style={{ ...label, flex: 1, minWidth: 260 }}>Pasta (opcional)
           <input style={input} value={dir} onChange={(e) => setDir(e.target.value)} placeholder={`~/.nobre/contas/${name || '<nome>'}`} />

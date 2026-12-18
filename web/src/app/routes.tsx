@@ -16,9 +16,11 @@ import { Projects } from '../pages/Projects'
 import { ProjectPage } from '../pages/ProjectPage'
 import { Knowledge } from '../pages/Knowledge'
 import { Ask } from '../pages/knowledge/Ask'
-import { Base } from '../pages/knowledge/Base'
-import { Curation } from '../pages/knowledge/Curation'
-import { Review } from '../pages/knowledge/Review'
+import { Chat } from '../pages/knowledge/Chat'
+import { Explore } from '../pages/knowledge/Explore'
+import { Graph } from '../pages/knowledge/Graph'
+import { Inbox } from '../pages/knowledge/Inbox'
+import { Sources } from '../pages/knowledge/Sources'
 
 // KeepSearch redireciona levando a query (?projeto=…): link antigo de /memorias
 // cai em /conhecimento/memorias com o mesmo filtro.
@@ -42,10 +44,15 @@ export function AppRoutes() {
         <Route path="terminals" element={<Terminals />} />
         <Route path="prompts" element={<Prompts />} />
         <Route path="conhecimento" element={<Knowledge />}>
-          <Route index element={<Ask />} />
-          <Route path="curadoria" element={<Curation />} />
-          <Route path="revisar" element={<Review />} />
-          <Route path="base" element={<Base />} />
+          <Route index element={<Graph />} />
+          <Route path="explorar" element={<Explore />} />
+          <Route path="curadoria" element={<Explore />} />
+          <Route path="conversar" element={<Chat />} />
+          <Route path="pergunte" element={<Ask />} />
+          <Route path="inbox" element={<Inbox />} />
+          <Route path="revisar" element={<Inbox />} />
+          <Route path="fontes" element={<Sources />} />
+          <Route path="base" element={<Sources />} />
           <Route path="memorias" element={<Memories />} />
         </Route>
         <Route path="memorias" element={<KeepSearch to="/conhecimento/memorias" />} />

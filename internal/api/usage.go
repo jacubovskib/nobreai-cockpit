@@ -97,7 +97,7 @@ func (s *server) parseScope(w http.ResponseWriter, r *http.Request) (from, to ti
 		} else {
 			cid, perr := strconv.ParseInt(c, 10, 64)
 			if perr != nil {
-				writeError(w, http.StatusBadRequest, "empresa inválida")
+				writeError(w, http.StatusBadRequest, "espaço inválido")
 				return
 			}
 			ids, cerr = s.st.CompanyProjectIDs(&cid)

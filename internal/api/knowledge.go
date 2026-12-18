@@ -54,8 +54,21 @@ func (s *server) knowledgeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/knowledge/sweeps", s.knowledgeOn(s.knowledgeSweep))
 	mux.HandleFunc("GET /api/knowledge/sweeps", s.knowledgeSweeps)
 	mux.HandleFunc("GET /api/knowledge/documents", s.knowledgeDocuments)
+	mux.HandleFunc("POST /api/knowledge/documents", s.knowledgeCreateDocument)
 	mux.HandleFunc("GET /api/knowledge/documents/{id}", s.knowledgeDocument)
+	mux.HandleFunc("PATCH /api/knowledge/documents/{id}", s.knowledgeUpdateDocument)
+	mux.HandleFunc("DELETE /api/knowledge/documents/{id}", s.knowledgeDeleteDocument)
 	mux.HandleFunc("POST /api/knowledge/documents/{id}/review", s.knowledgeReview)
+	mux.HandleFunc("POST /api/knowledge/documents/{id}/approve", s.knowledgeApproveInbox)
+	mux.HandleFunc("POST /api/knowledge/import", s.knowledgeImport)
+	mux.HandleFunc("GET /api/knowledge/graph", s.knowledgeGraph)
+	mux.HandleFunc("GET /api/knowledge/briefing", s.knowledgeBriefing)
+	mux.HandleFunc("POST /api/knowledge/links", s.knowledgeAddLink)
+	mux.HandleFunc("DELETE /api/knowledge/links/{id}", s.knowledgeDeleteLink)
+	mux.HandleFunc("GET /api/knowledge/repo-folders", s.knowledgeListRepoFolders)
+	mux.HandleFunc("POST /api/knowledge/repo-folders", s.knowledgeAddRepoFolder)
+	mux.HandleFunc("DELETE /api/knowledge/repo-folders/{id}", s.knowledgeDeleteRepoFolder)
+	mux.HandleFunc("POST /api/knowledge/repo-folders/{id}/sync", s.knowledgeSyncRepoFolder)
 	mux.HandleFunc("GET /api/knowledge/blocks", s.knowledgeBlocks)
 	mux.HandleFunc("PATCH /api/knowledge/blocks/{id}", s.knowledgeArchive)
 	mux.HandleFunc("DELETE /api/knowledge", s.knowledgeWipe)
@@ -65,6 +78,13 @@ func (s *server) knowledgeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/knowledge/asks", s.knowledgeAsks)
 	mux.HandleFunc("GET /api/knowledge/asks/{id}", s.knowledgeGetAsk)
 	mux.HandleFunc("DELETE /api/knowledge/asks/{id}", s.knowledgeDeleteAsk)
+	mux.HandleFunc("GET /api/knowledge/threads", s.knowledgeListThreads)
+	mux.HandleFunc("POST /api/knowledge/threads", s.knowledgeCreateThread)
+	mux.HandleFunc("GET /api/knowledge/threads/{id}", s.knowledgeGetThread)
+	mux.HandleFunc("PATCH /api/knowledge/threads/{id}", s.knowledgeUpdateThread)
+	mux.HandleFunc("DELETE /api/knowledge/threads/{id}", s.knowledgeDeleteThread)
+	mux.HandleFunc("POST /api/knowledge/threads/{id}/messages", s.knowledgeSendThreadMessage)
+	mux.HandleFunc("POST /api/cards/{key}/promote-brain", s.knowledgePromoteCard)
 	mux.HandleFunc("GET /api/me/blocks", s.withSession(s.meBlocks))
 }
 
@@ -575,8 +595,16 @@ func (s *server) meBlocks(w http.ResponseWriter, r *http.Request, sess domain.Se
 			name = "página do bloco " + strconv.FormatInt(n, 10)
 		}
 	default:
+		var docKinds []string
+		if rawKind := strings.TrimSpace(q.Get("kind")); rawKind != "" {
+			for _, k := range strings.Split(rawKind, ",") {
+				if k = strings.TrimSpace(k); k != "" {
+					docKinds = append(docKinds, k)
+				}
+			}
+		}
 		if bs, err = s.st.SearchKnowledge(store.KnowledgeQuery{FTS: blocks.FTSQuery(term), ProjectIDs: scope,
-			Limit: meBlocksMax}); err != nil {
+			DocKinds: docKinds, Limit: meBlocksMax}); err != nil {
 			writeStoreError(w, err, "")
 			return
 		}
@@ -586,9 +614,14 @@ func (s *server) meBlocks(w http.ResponseWriter, r *http.Request, sess domain.Se
 		Text   string    `json:"text,omitempty"`
 	}{Blocks: make([]meBlock, len(bs))}
 	cites := make([]blocks.Cite, len(bs))
+	usedIDs := make([]int64, 0, len(bs))
 	for i, b := range bs {
 		cites[i] = store.CiteOf(b)
 		out.Blocks[i] = meBlock{ID: b.ID, Line: blocks.Line(cites[i]), ListLine: listLine(b)}
+		usedIDs = append(usedIDs, b.ID)
+	}
+	if len(usedIDs) > 0 {
+		_ = s.st.RecordBlockUsage(usedIDs, "session")
 	}
 	if name != "" {
 		out.Text = blocks.Pack(name, cites)
@@ -693,8 +726,10 @@ func (s *server) knowledgeSavePrompt(w http.ResponseWriter, r *http.Request) {
 	// Só o cabeçalho, o mesmo do render. O nome vai sem chaves: no corpo
 	// salvo, um {{…}} do nome viraria variável do prompt.
 	body.WriteString(blocks.Pack(noBraces.Replace(in.Name), nil))
+	usedIDs := make([]int64, 0, len(bs))
 	for _, b := range bs {
 		body.WriteString("{{bloco." + strconv.FormatInt(b.ID, 10) + "}}\n")
+		usedIDs = append(usedIDs, b.ID)
 	}
 	p := domain.Prompt{Name: in.Name, Tag: packTag, Body: body.String(), Agents: agents.Known, ProjectID: in.ProjectID}
 	base := slugify(in.Name)
@@ -721,6 +756,9 @@ func (s *server) knowledgeSavePrompt(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeStoreError(w, err, "")
 		return
+	}
+	if len(usedIDs) > 0 {
+		_ = s.st.RecordBlockUsage(usedIDs, "card")
 	}
 	s.publish("prompts")
 	s.writePrompt(w, http.StatusCreated, p.Slug)

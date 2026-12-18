@@ -92,8 +92,7 @@ func (Exec) FullStatus(dir string) (Inspection, error) {
 // git status não atualiza o índice (nem disputa index.lock com quem está
 // trabalhando no worktree).
 func gitRO(dir string, args ...string) (string, error) {
-	full := append([]string{"--no-optional-locks", "-C", dir}, args...)
-	out, err := exec.Command("git", full...).Output()
+	out, err := exec.Command("git", gitArgs(dir, []string{"--no-optional-locks"}, args...)...).Output()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
@@ -174,7 +173,7 @@ func (Exec) Inspect(dir, base, head string, commits int) (Inspection, error) {
 			}
 			// Previsão de conflito somente-leitura via git merge-tree (Git 2.38+).
 			if in.Ahead > 0 && in.Behind > 0 {
-				cmd := exec.Command("git", "--no-optional-locks", "-C", dir, "merge-tree", "--write-tree", "refs/heads/"+base, "refs/heads/"+head)
+				cmd := exec.Command("git", gitArgs(dir, []string{"--no-optional-locks"}, "merge-tree", "--write-tree", "refs/heads/"+base, "refs/heads/"+head)...)
 				cmd.Env = append(os.Environ(), "LC_ALL=C")
 				if mtOut, mtErr := cmd.CombinedOutput(); mtErr != nil && strings.Contains(string(mtOut), "CONFLICT") {
 					in.MergeConflict = true

@@ -25,8 +25,23 @@ type Exec struct{}
 
 var _ GitInfo = Exec{}
 
+// noFsmonitor vai em todo git que o Cockpit roda: o core.fsmonitor do
+// repositório é um programa que o git executa ao ler o índice (diff, status),
+// e o repositório pode ter sido preparado por um agente dentro da área
+// restrita dele. Com isto o daemon nunca executa esse programa.
+var noFsmonitor = []string{"-c", "core.fsmonitor=false"}
+
+// gitArgs monta os argumentos de um git seguro: noFsmonitor, opções globais
+// extras, -C <dir> e o comando.
+func gitArgs(dir string, global []string, args ...string) []string {
+	full := append([]string{}, noFsmonitor...)
+	full = append(full, global...)
+	full = append(full, "-C", dir)
+	return append(full, args...)
+}
+
 func git(dir string, args ...string) (string, error) {
-	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	out, err := exec.Command("git", gitArgs(dir, nil, args...)...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}

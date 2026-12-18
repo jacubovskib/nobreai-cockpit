@@ -347,3 +347,59 @@ func TestPlanLimitsIsolatedByAgentAndGroup(t *testing.T) {
 		t.Fatalf("histórico agy = %+v, %v", h, err)
 	}
 }
+
+// O Codex lê as janelas do histórico de uma sessão, como o Claude da status
+// line: vale a regra de vigência do Claude (sessão antiga não sobrepõe, mesma
+// janela não regride). O agy segue com a última leitura recebida.
+func TestRecordPlanLimitsCodexKeepsVigente(t *testing.T) {
+	s := newTestStore(t)
+	at := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	cur := time.Date(2026, 12, 17, 15, 0, 0, 0, time.UTC)
+	old := time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC)
+	for _, agent := range []string{"codex", "agy"} {
+		if _, err := s.RecordPlanLimits(domain.PlanReading{SessionID: "nova", Agent: agent, At: at, FiveHour: win(40, cur)}); err != nil {
+			t.Fatal(err)
+		}
+		// Sessão antiga retomada: janela anterior.
+		if _, err := s.RecordPlanLimits(domain.PlanReading{SessionID: "velha", Agent: agent, At: at.Add(5 * time.Minute), FiveHour: win(10, old)}); err != nil {
+			t.Fatal(err)
+		}
+		m, err := s.LatestPlanLimitsFor(agent, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := m[domain.PlanFiveHour]
+		switch agent {
+		case "codex":
+			if f.UsedPct != 40 || !f.ResetsAt.Equal(cur) {
+				t.Fatalf("codex: leitura de sessão antiga virou a vigente: %+v", f)
+			}
+		case "agy":
+			if f.UsedPct != 10 || !f.ResetsAt.Equal(old) {
+				t.Fatalf("agy: a última recebida deveria valer: %+v", f)
+			}
+		}
+		// Mesma janela, % menor: não regride no codex; no agy vale a última.
+		if _, err := s.RecordPlanLimits(domain.PlanReading{SessionID: "nova", Agent: agent, At: at.Add(6 * time.Minute), FiveHour: win(35, cur)}); err != nil {
+			t.Fatal(err)
+		}
+		m, _ = s.LatestPlanLimitsFor(agent, "", "")
+		f = m[domain.PlanFiveHour]
+		switch agent {
+		case "codex":
+			if f.UsedPct != 40 || !f.ResetsAt.Equal(cur) {
+				t.Fatalf("codex: a mesma janela regrediu: %+v", f)
+			}
+		case "agy":
+			if f.UsedPct != 35 || !f.ResetsAt.Equal(cur) {
+				t.Fatalf("agy: a última recebida deveria valer: %+v", f)
+			}
+		}
+	}
+	// As leituras do codex descartadas não foram gravadas.
+	var n int
+	s.DB.QueryRow(`SELECT COUNT(*) FROM plan_limits WHERE agent='codex'`).Scan(&n)
+	if n != 1 {
+		t.Fatalf("codex: %d linhas, quer 1", n)
+	}
+}

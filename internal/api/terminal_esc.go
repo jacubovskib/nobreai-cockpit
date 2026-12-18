@@ -11,7 +11,7 @@ var escOnly = []byte{0x1b}
 
 // terminalInputHook é o gancho de entrada dos terminais da plataforma. Um Esc
 // sozinho (um único byte 0x1b) interrompe o turno do agente (Claude,
-// Antigravity ou Kiro): quando o agente não manda fim de turno, o Cockpit fecha
+// Antigravity, Kiro ou Codex): quando o agente não manda fim de turno, o Cockpit fecha
 // o turno aberto e inicia eventual troca manual pendente. Setas e outras
 // sequências de escape chegam com mais bytes e não contam. A checagem é barata;
 // o banco é consultado numa goroutine para não atrasar a digitação.

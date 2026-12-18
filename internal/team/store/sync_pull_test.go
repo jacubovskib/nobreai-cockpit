@@ -137,7 +137,7 @@ func TestApplySnapshot_AdotaCardNascidoNoProdutoERespondePergunta(t *testing.T) 
 		ProjectID: p.ID, LocalKey: "NAC-10", TeamKey: c.Key, Column: domain.EmAndamento, Live: true,
 		Dev: syncproto.Dev{WhereStopped: "começando implementação"},
 		Questions: []syncproto.Question{{
-			LocalID: 55, ServerID: qProd.ID, Text: qProd.Text, Answer: "Sim, migração 039", AnsweredAt: &ansAt,
+			LocalID: 55, ServerID: qProd.ID, Text: qProd.Text, Answer: "Sim, migração 041", AnsweredAt: &ansAt,
 		}},
 	}
 	got, err := s.ApplySnapshot(dev, devMember, 10, snap, t0.Add(4*time.Minute))
@@ -151,7 +151,7 @@ func TestApplySnapshot_AdotaCardNascidoNoProdutoERespondePergunta(t *testing.T) 
 	if err != nil || len(qs) != 1 {
 		t.Fatalf("não deveria duplicar pergunta: %+v err=%v", qs, err)
 	}
-	if qs[0].ID != qProd.ID || qs[0].Answer != "Sim, migração 039" {
+	if qs[0].ID != qProd.ID || qs[0].Answer != "Sim, migração 041" {
 		t.Fatalf("resposta não gravada: %+v", qs[0])
 	}
 	// PM deve ter recebido notificação question_answered na caixa de entrada.

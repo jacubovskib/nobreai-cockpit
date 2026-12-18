@@ -45,7 +45,7 @@ function show(d: AccountsResp = data(), cs: Company[] = companies) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(<QueryClientProvider client={qc}><AssignDialog account="bravonix" data={d} companies={cs} projects={projects} onClose={onClose} /></QueryClientProvider>)
   const dialog = screen.getByRole('dialog', { name: 'Atribuir “bravonix” (Claude)' })
-  return { onClose, dialog, empresas: within(dialog).getByRole('group', { name: 'Empresas' }), projetos: within(dialog).getByRole('group', { name: /Projetos/ }) }
+  return { onClose, dialog, empresas: within(dialog).getByRole('group', { name: 'Espaços' }), projetos: within(dialog).getByRole('group', { name: /Projetos/ }) }
 }
 afterEach(() => vi.unstubAllGlobals())
 
@@ -64,7 +64,7 @@ describe('AssignDialog', () => {
     const { empresas } = show()
     const box = within(empresas).getByLabelText('Restrita')
     expect(box).toBeDisabled()
-    expect(box).toHaveAttribute('title', 'A empresa Restrita não permite o Claude')
+    expect(box).toHaveAttribute('title', 'O espaço Restrita não permite o Claude')
   })
 
   it('"Subir" muda a position enviada', async () => {
@@ -159,7 +159,7 @@ describe('AssignDialog: foco', () => {
   it('Tab fica preso dentro do diálogo', () => {
     const { dialog } = open()
     const cancel = within(dialog).getByRole('button', { name: 'Cancelar' })
-    const first = within(within(dialog).getByRole('group', { name: 'Empresas' })).getByLabelText('NobreTech')
+    const first = within(within(dialog).getByRole('group', { name: 'Espaços' })).getByLabelText('NobreTech')
     cancel.focus()
     fireEvent.keyDown(cancel, { key: 'Tab' })
     expect(first).toHaveFocus()

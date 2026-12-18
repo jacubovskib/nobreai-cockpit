@@ -71,7 +71,7 @@ function Connect({ project, projects }: { project: Project; projects: Project[] 
   if (eligible.length === 0) {
     return (
       <p style={{ ...muted, margin: 0 }}>
-        Nenhuma conta do Trello está atribuída a este projeto. Cadastre a conta e atribua-a ao projeto (ou à empresa dele) na tela de Contas. <a href="#contas">Abrir Contas</a>
+        Nenhuma conta do Trello está atribuída a este projeto. Cadastre a conta e atribua-a ao projeto (ou ao espaço dele) na tela de Contas. <a href="#contas">Abrir Contas</a>
       </p>
     )
   }

@@ -12,8 +12,9 @@ no [README](../README.md).
 - [Usando no dia a dia](#usando-no-dia-a-dia)
 - [Monorepo e sub-projetos](#monorepo-e-sub-projetos)
 - [Contas do Claude por projeto](#contas-do-claude-por-projeto)
-  - [Várias contas por empresa e troca no limite](#várias-contas-por-empresa-e-troca-no-limite)
+  - [Várias contas por espaço e troca no limite](#várias-contas-por-espaço-e-troca-no-limite)
   - [Trocar a conta ou o agente de um terminal](#trocar-a-conta-ou-o-agente-de-um-terminal)
+- [Codex](#codex)
 - [Trello (importar o quadro, fatia 1)](#trello-importar-o-quadro-fatia-1)
 - [Second Brain (Confluence)](#second-brain-confluence)
 - [Referência do comando `nobre`](#referência-do-comando-nobre)
@@ -159,7 +160,7 @@ restrito). Ele tem três páginas:
 - **macOS** ou **Linux com systemd** (o daemon roda como serviço de usuário:
   LaunchAgent do launchd no macOS, unidade do systemd no Linux).
 - **curl**.
-- **Claude Code** ou **kiro-cli** (3.1 ou mais novo), instalado e autenticado.
+- **Claude Code**, **kiro-cli** (3.1 ou mais novo), **Antigravity CLI** (`agy`) ou **Codex CLI** (`codex`), instalado e autenticado.
 
 ### Para compilar do código
 
@@ -168,7 +169,7 @@ restrito). Ele tem três páginas:
 - **Node.js** e **pnpm**, para compilar a interface (testado com Node 24 e
   pnpm 11).
 - **git** e **curl**.
-- **Claude Code** ou **kiro-cli** instalado e autenticado.
+- **Claude Code**, **kiro-cli**, **Antigravity CLI** ou **Codex CLI** instalado e autenticado.
 - Um terminal gráfico (gnome-terminal, konsole, xfce4-terminal, terminator,
   xterm, alacritty, kitty…) para o botão "Continuar" abrir janelas. No macOS
   ele usa o Terminal.app.
@@ -206,8 +207,9 @@ curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/in
 curl -fsSL https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.sh | NOBRE_SETUP_ARGS=--sem-statusline sh
 ```
 
-Para usar o Kiro, instale o kiro-cli antes. Se ele não estiver instalado, o
-script avisa: instale-o e rode `nobre setup` de novo.
+Para usar o Kiro ou o Codex, instale o kiro-cli ou o `codex` antes. Se ele não
+estiver instalado, o script avisa: instale-o e rode `nobre setup` de novo. No
+Codex, depois do setup ainda falta aprovar os ganchos (veja [Codex](#codex)).
 
 ### Windows nativo
 
@@ -414,10 +416,12 @@ Dá para usar mais de uma conta do Claude ao mesmo tempo (por exemplo, a pessoal
 1. **+ Adicionar conta.** Dê um nome (por exemplo, "empresa") e, se quiser, a pasta (o padrão é `~/.nobre/contas/<nome>`). Na primeira vez, dê também um nome à conta atual do `~/.claude` (por exemplo, "pessoal").
 2. **Começar com:** "Vazia" (só o Cockpit integrado) ou "Copiar de" outra conta, marcando o que levar: `CLAUDE.md`, `settings.json` (traz permissões, modelo e env da outra conta; chaves, tokens e `apiKeyHelper` ficam de fora) e cada skill, plugin, agent e command. Login, histórico e memórias nunca são copiados.
 3. **Criar conta e fazer login.** O Cockpit cria a pasta, integra hooks, status line e skill e já abre ali mesmo o `claude auth login`. Faça o login no navegador. Quando a conta aparecer como logada (com o e-mail e a organização), o terminal fecha sozinho.
-4. **Atribuir…** No cartão da conta, escolha as empresas (a conta entra na lista de contas da empresa, em ordem) e os projetos que usam essa conta. Os sub-projetos herdam a conta do grupo. As contas de uma empresa são editadas só aqui: Configuração › Empresas mostra o resumo e o link **editar em Contas**.
+4. **Atribuir…** No cartão da conta, escolha os espaços (a conta entra na lista de contas do espaço, em ordem) e os projetos que usam essa conta. Os sub-projetos herdam a conta do grupo. Você também pode editar as contas do Claude de um espaço direto em **Configuração › Espaços e projetos**.
 5. **Gancho do zsh:** "Ativar no zsh" acrescenta ao `~/.zshrc` um bloco marcado (com backup), depois de você confirmar.
 
-**Plataformas (GitHub e Trello).** O **+ Adicionar conta** também cadastra contas do GitHub e do Trello, que podem ser atribuídas a empresas ou projetos como as do Claude. O token é digitado só no formulário e fica na área segura do sistema; ele não aparece na tela depois de salvo, nem em arquivos do Cockpit nem em logs. Sem área segura (no modo demo, por exemplo), o GitHub e o Trello ficam desligados no **+ Adicionar conta**.
+**Plataformas (GitHub e Trello).** O **+ Adicionar conta** também cadastra contas do GitHub e do Trello, que podem ser atribuídas a espaços ou projetos como as do Claude. O token é digitado só no formulário e fica na área segura do sistema; ele não aparece na tela depois de salvo, nem em arquivos do Cockpit nem em logs. Sem área segura (no modo demo, por exemplo), o GitHub e o Trello ficam desligados no **+ Adicionar conta**.
+
+**Assistente de configuração (Primeiros passos) e Espaços e projetos.** Em **Configuração › Primeiros passos** (também sugerido no Overview quando ainda não há projetos cadastrados), um assistente em 3 passos configura agentes encontrados em um clique, varre e cadastra pastas de projetos e permite criar espaços. No dia a dia, **Configuração › Espaços e projetos** reúne em um só lugar o CRUD completo de espaços (criar, editar agentes permitidos e contas do Claude, remover movendo ou desvinculando projetos) e de projetos/sub-projetos (adicionar, varrer, renomear, mudar branch base/espaço e remover preservando sessões e histórico de custos).
 
 O Cockpit gera o `~/.config/nobreai-cockpit/contas.map` a partir da tela. Ainda não existem a recusa de prompt na conta errada nem o medidor separado por conta. Até lá, as contas alimentam o mesmo medidor de plano.
 
@@ -455,42 +459,163 @@ Em terminais abertos depois disso, entrar numa pasta do mapa troca a conta, e sa
 
 **O que segue a conta do projeto:** o Novo terminal, o Continuar (no Cockpit ou no Terminal) e o `nobre run` usam o mapa. A conta do mapa vence um `CLAUDE_CONFIG_DIR` repassado pelo `nobre run`. Fora do mapa, nada muda. O mapa é lido a cada terminal aberto, então não é preciso reiniciar o `nobred` depois de editar.
 
-### Várias contas por empresa e troca no limite
+### Várias contas por espaço e troca no limite
 
-Quando a empresa tem mais de uma conta do Claude (por exemplo, a principal e uma reserva), o Cockpit pode trocar de conta sozinho quando a principal chega perto do limite.
+Quando o espaço tem mais de uma conta do Claude (por exemplo, a principal e uma reserva), o Cockpit pode trocar de conta sozinho quando a principal chega perto do limite.
 
-- **Lista ordenada na empresa.** Em Configuração › Contas, pelo botão **Atribuir…** do cartão de cada conta, cada empresa tem a lista de contas do Claude em ordem: a primeira é a principal e as seguintes são as reservas. Em Configuração › Empresas aparece só o resumo, com o link **editar em Contas**.
+- **Lista ordenada no espaço.** Em Configuração › Contas (pelo botão **Atribuir…**) ou direto em **Configuração › Espaços e projetos** (ao editar o espaço), cada espaço tem a lista de contas do Claude em ordem: a primeira é a principal e as seguintes são as reservas.
 - **Limite de troca.** Em Configuração › Contas, "Trocar de conta do Claude ao chegar em N%". O padrão é 90%, e 0 desliga a troca. Vale para a janela de 5 h e para a semanal.
-- **Troca desligada.** Com o limite em 0, as sessões ficam na conta principal, e as trocas que ainda esperavam deixam de valer, sem fechar terminal nenhum. Em Configuração › Empresas e em Limites do plano aparece "Troca automática desligada (limite 0 em Configuração › Contas)" para empresas com mais de uma conta. Quando uma conta dessas empresas chega a 100%, o alerta do topo avisa que ela esgotou e que a troca está desligada, com o link Configuração › Contas.
+- **Troca desligada.** Com o limite em 0, as sessões ficam na conta principal, e as trocas que ainda esperavam deixam de valer, sem fechar terminal nenhum. Em Configuração › Espaços e projetos e em Limites do plano aparece "Troca automática desligada (limite 0 em Configuração › Contas)" para espaços com mais de uma conta. Quando uma conta desses espaços chega a 100%, o alerta do topo avisa que ela esgotou e que a troca está desligada, com o link Configuração › Contas.
 - **Aviso com Cancelar.** Ao chegar no limite, o card e o terminal mostram uma faixa: "Conta X em N% do limite de 5h. Ao fim do turno, o card reabre na conta Y." Dá para apertar **Cancelar troca** enquanto o aviso estiver na tela. Se a conta esgotar de vez, a faixa avisa que está reabrindo e não há o que cancelar.
 - **Fim de turno.** A troca espera o agente terminar o turno e registrar o "Onde parei". Nada é cortado no meio.
 - **Reabertura no mesmo card levando a conversa.** Na troca automática de um terminal da plataforma, o Cockpit leva a mesma conversa (tratada) e a memória do projeto para a conta reserva, mantendo o card e a grade de Terminais mostrando o terminal novo no lugar do antigo. Se a conversa ainda não existe no disco ou está aberta em duas janelas, ela cai no pacote de retomada (conversa nova).
-- **Volta à principal.** Quando a janela da conta principal zera, os próximos terminais (e o **Limpar e continuar**) voltam a abrir na conta ativa da empresa.
+- **Volta à principal.** Quando a janela da conta principal zera, os próximos terminais (e o **Limpar e continuar**) voltam a abrir na conta ativa do espaço.
 - **Projeto com ligação própria fica fixo.** Um projeto ligado a uma conta específica (pela tela ou pelo `contas.map`) não troca: só segue a conta dele.
 - **Terminal do sistema.** Uma sessão aberta no terminal do sistema (fora da plataforma) só recebe o aviso, com o botão **Reabrir na plataforma**: ele abre o card na conta reserva num terminal da plataforma **sem** levar a conversa (usa o pacote de retomada, porque a janela do sistema segue viva). O Cockpit não fecha nem reabre janelas do seu sistema.
-- **Troca recusada.** Se a troca falha antes de mexer em algo (por exemplo, sem outra conta logada), a sessão segue como estava e a faixa diz "Troca de conta recusada: <motivo>", com **Tentar de novo** e **Dispensar**. No terminal da plataforma, **Tentar de novo** troca já se o agente está parado; com um turno em andamento, a troca volta a esperar o fim do turno, como no primeiro aviso. **Dispensar** esconde o aviso pelo resto da janela da conta: se ela chegar a 100%, a troca é forçada uma vez; quando a janela zera, um novo aviso volta a valer. **Cancelar troca** também vale só pela janela: quando a janela que disparou o aviso zera, a troca recusada ou cancelada some, mesmo que a primeira leitura da janela nova já venha acima do limite. Sem leitura da conta, a troca recusada ou cancelada não some antes disso: ela espera uma leitura abaixo do limite ou o reinício da janela. Se a conta de origem sai do cadastro ou da lista de contas da empresa, a troca que ainda não rodou some. O alerta do topo mostra o mesmo motivo e os mesmos botões, e também **Cancelar troca** (terminal da plataforma) ou **Reabrir na plataforma** (terminal do sistema) enquanto a troca espera. Se uma ação não puder ser feita, o motivo aparece ao lado dos botões.
-- **Esc fecha o turno.** No terminal da plataforma, apertar só Esc numa sessão com turno aberto (Claude, Antigravity ou Kiro, com ou sem card) interrompe o agente, e o Cockpit fecha o turno e dispara a troca manual pendente, se houver. Setas, Alt+tecla e texto colado não contam.
-- **Conta à vista.** O cabeçalho do terminal (na grade, no painel e no modo foco) mostra `Conta: <nome>` com a conta do Claude em que ele abriu — ou um seletor para trocar de conta do Claude ou mudar para outro agente permitido pela empresa (como Antigravity ou Kiro). Em Configuração › Empresas e › Contas, a conta em uso de cada empresa leva a etiqueta **ativa**, e em Limites do plano a conta leva **ativa em <empresas>**.
+- **Troca recusada.** Se a troca falha antes de mexer em algo (por exemplo, sem outra conta logada), a sessão segue como estava e a faixa diz "Troca de conta recusada: <motivo>", com **Tentar de novo** e **Dispensar**. No terminal da plataforma, **Tentar de novo** troca já se o agente está parado; com um turno em andamento, a troca volta a esperar o fim do turno, como no primeiro aviso. **Dispensar** esconde o aviso pelo resto da janela da conta: se ela chegar a 100%, a troca é forçada uma vez; quando a janela zera, um novo aviso volta a valer. **Cancelar troca** também vale só pela janela: quando a janela que disparou o aviso zera, a troca recusada ou cancelada some, mesmo que a primeira leitura da janela nova já venha acima do limite. Sem leitura da conta, a troca recusada ou cancelada não some antes disso: ela espera uma leitura abaixo do limite ou o reinício da janela. Se a conta de origem sai do cadastro ou da lista de contas do espaço, a troca que ainda não rodou some. O alerta do topo mostra o mesmo motivo e os mesmos botões, e também **Cancelar troca** (terminal da plataforma) ou **Reabrir na plataforma** (terminal do sistema) enquanto a troca espera. Se uma ação não puder ser feita, o motivo aparece ao lado dos botões.
+- **Esc fecha o turno.** No terminal da plataforma, apertar só Esc numa sessão com turno aberto (Claude, Antigravity, Kiro ou Codex, com ou sem card) interrompe o agente, e o Cockpit fecha o turno e dispara a troca manual pendente, se houver. Setas, Alt+tecla e texto colado não contam.
+- **Conta à vista.** O cabeçalho do terminal (na grade, no painel e no modo foco) mostra `Conta: <nome>` com a conta do Claude em que ele abriu — ou um seletor para trocar de conta do Claude ou mudar para outro agente permitido pelo espaço (como Antigravity, Kiro ou Codex). Em Configuração › Espaços e projetos e › Contas, a conta em uso de cada espaço leva a etiqueta **ativa**, e em Limites do plano a conta leva **ativa em <espaços>**.
 
 ### Trocar a conta ou o agente de um terminal
 
-Num terminal da plataforma (grade, painel ou modo foco), dá para trocar à mão entre as **contas do Claude permitidas pela empresa** e os **outros agentes instalados e permitidos pela empresa** (como Antigravity e Kiro).
+Num terminal da plataforma (grade, painel ou modo foco), dá para trocar à mão entre as **contas do Claude permitidas pelo espaço** e os **outros agentes instalados e permitidos pelo espaço** (como Antigravity, Kiro e Codex).
 
 - **Onde está o seletor.** No cabeçalho do terminal, o texto `Conta: <nome>` (ou `Trocar agente…` em terminais de outros agentes) vira um seletor agrupando as contas do Claude e os outros agentes disponíveis, com o uso atual de cada um quando houver leitura. Conta sem login aparece desabilitada; conta acima do limite pode ser escolhida, com aviso (e a troca automática não tira o terminal dela até chegar a 100%).
-- **Quando o seletor não aparece.** Em terminal do sistema, terminal encerrado, terminal aberto com `nobre run`, ou quando não há outra conta do Claude nem outro agente instalado e permitido pela empresa. Em projeto com ligação própria a uma conta fixa do Claude, não dá para trocar de conta do Claude, mas dá para alternar com outros agentes permitidos pela empresa (e voltar para a conta fixa do projeto).
-- **Troca entre agentes (Claude ↔ Antigravity ↔ Kiro).** Como cada agente tem formato próprio de histórico, o Cockpit abre uma conversa nova no agente escolhido (no mesmo diretório e na mesma vaga da grade/painel/foco) levando:
+- **Quando o seletor não aparece.** Em terminal do sistema, terminal encerrado, terminal aberto com `nobre run`, ou quando não há outra conta do Claude nem outro agente instalado e permitido pelo espaço. Em projeto com ligação própria a uma conta fixa do Claude, não dá para trocar de conta do Claude, mas dá para alternar com outros agentes permitidos pelo espaço (e voltar para a conta fixa do projeto).
+- **Troca entre agentes (Claude ↔ Antigravity ↔ Kiro ↔ Codex).** Como cada agente tem formato próprio de histórico, o Cockpit abre uma conversa nova no agente escolhido (no mesmo diretório e na mesma vaga da grade/painel/foco) levando:
   - O **pacote de retomada do card** (`NOBRE_RESUME`), gravando `"Agente trocado de X para Y."` no card e pedindo `nobre note` antes de encerrar se houve edições no turno aberto (ou gravando "Onde parei" automático se o agente estava parado);
   - As **últimas trocas reais** (mensagens do usuário e respostas do agente, até ~6 KB) extraídas do transcript anterior (`claude`, `agy` ou `kiro`/eventos) como contexto inicial.
   - Funciona também em terminais sem card. A troca automática por limite continua sendo só entre contas do Claude (nunca muda de agente sozinha).
-- **Vale só para aquele terminal.** A conta ativa da empresa e o `contas.map` não mudam; o terminal escolhido segue na conta escolhida inclusive depois de reiniciar o `nobred` (`make update`), enquanto novos terminais e o **Limpar e continuar** abrem na conta ativa da empresa. Funciona com a troca automática desligada (limite 0) e também em terminais sem card.
+- **Vale só para aquele terminal.** A conta ativa do espaço e o `contas.map` não mudam; o terminal escolhido segue na conta escolhida inclusive depois de reiniciar o `nobred` (`make update`), enquanto novos terminais e o **Limpar e continuar** abrem na conta ativa do espaço. Funciona com a troca automática desligada (limite 0) e também em terminais sem card.
 - **Fim de turno e Esc.** Sem turno aberto, a troca começa na hora. Com turno aberto, a faixa avisa que o terminal passa para a conta escolhida ao fim do turno (com **Cancelar troca**); apertar Esc interrompe o turno e inicia a troca pendente. Se houver uma troca automática pendente na sessão, a escolha manual a substitui.
 - **O que vai na conversa e o que se perde.** O Cockpit copia o arquivo da conversa (`.jsonl`) e a pasta auxiliar dela para a conta de destino, sem alterar a origem (e guardando uma cópia `.antes-da-troca-*` no destino se a conversa já existiu lá, na ida e volta). Na cópia: tudo anterior à última compactação sai (mantendo o resumo e o segmento preservado), e resultados antigos de ferramenta maiores que 2 KB e imagens viram o marcador `"saída omitida na troca de conta; leia de novo se precisar"` — os 20 resultados mais recentes, relatórios de subagentes, mensagens, chamadas e blocos de pensamento ficam inteiros. A medição de custo e contexto acompanha o novo arquivo sem somar de novo. Comandos e subagentes em segundo plano do terminal antigo são encerrados, e opções passadas na abertura do terminal (como `--model`) não são replicadas na retomada.
-- **Atenção à organização.** Ao trocar, o histórico tratado da conversa e a memória do projeto passam para a pasta da conta de destino (que pode pertencer a outra organização no Claude). Só contas colocadas por você na lista da empresa entram como opção.
-- **Memória do projeto compartilhada.** Na troca, as pastas `memory/` das contas participantes naquele projeto (sempre pelo repositório principal, mesmo rodando em worktree) passam a apontar para uma pasta única em `<dados do cockpit>/memoria-contas/<slug>`, usando ligação simbólica (ou sincronização por cópia quando o sistema não permite ligações). Antes da primeira junção, cada pasta original é salva em `<dados do cockpit>/memoria-contas/backup/<slug>`; arquivos com o mesmo nome e conteúdo diferente viram `<nome>.de-<conta>.md` e o `MEMORY.md` reúne as linhas dos dois, sem sobrescrever nada. Se `memory/` já era uma ligação simbólica sua para outro lugar, o Cockpit não mexe nela e avisa. Quando uma conta sai da lista da empresa ou do cadastro, a ligação dela vira uma cópia estática e deixa de ser atualizada.
+- **Atenção à organização.** Ao trocar, o histórico tratado da conversa e a memória do projeto passam para a pasta da conta de destino (que pode pertencer a outra organização no Claude). Só contas colocadas por você na lista do espaço entram como opção.
+- **Memória do projeto compartilhada.** Na troca, as pastas `memory/` das contas participantes naquele projeto (sempre pelo repositório principal, mesmo rodando em worktree) passam a apontar para uma pasta única em `<dados do cockpit>/memoria-contas/<slug>`, usando ligação simbólica (ou sincronização por cópia quando o sistema não permite ligações). Antes da primeira junção, cada pasta original é salva em `<dados do cockpit>/memoria-contas/backup/<slug>`; arquivos com o mesmo nome e conteúdo diferente viram `<nome>.de-<conta>.md` e o `MEMORY.md` reúne as linhas dos dois, sem sobrescrever nada. Se `memory/` já era uma ligação simbólica sua para outro lugar, o Cockpit não mexe nela e avisa. Quando uma conta sai da lista do espaço ou do cadastro, a ligação dela vira uma cópia estática e deixa de ser atualizada.
 - **Reservas em caso de falha.** Antes de fechar o terminal antigo, o Cockpit prepara a cópia; se falhar, nada muda e o motivo aparece. Se a retomada na conta nova fechar sozinha logo ao abrir, o Cockpit desfaz a cópia e a medição e aplica a reserva: com card, abre conversa nova na conta escolhida com o pacote de retomada e avisa que o histórico não foi; sem card, reabre na conta de origem com a conversa original e avisa.
 - **Automática e "Reabrir na plataforma".** A troca automática por limite nos terminais da plataforma usa o mesmo mecanismo (leva a conversa tratada, compartilha a memória e tem as mesmas reservas). Já o **Reabrir na plataforma** de um terminal do sistema continua usando o pacote de retomada, sem copiar a conversa.
 
 **Onde abrir o Continuar.** No card, o Continuar pergunta "Abrir em": **Terminal da plataforma** ou **Terminal do sistema**. A escolha fica lembrada no navegador e vale mais que o padrão da Configuração.
+
+## Codex
+
+O Codex (o agente de linha de comando da OpenAI, `codex`) trabalha no Cockpit
+como os outros agentes: as sessões aparecem no Board, o card guarda o
+histórico e o gasto entra na Analytics. Esta entrega suporta **uma conta do
+Codex** (a de `~/.codex`).
+
+### Instalar
+
+Com o `codex` instalado e com login feito (`codex login`), rode `nobre setup`
+ou clique em **Instalar o que falta** na Configuração. Na pasta do Codex
+(`~/.codex`, ou a de `$CODEX_HOME`), o Cockpit grava só isto:
+
+- os ganchos do Cockpit, mesclados no `hooks.json`;
+- a regra `rules/nobreai-cockpit.rules`;
+- um bloco marcado com as instruções do Cockpit no `AGENTS.md`, ou no
+  `AGENTS.override.md` quando este existe e não está vazio (é o arquivo que o
+  Codex lê).
+
+Antes de alterar um `hooks.json` que já existia, ou um `AGENTS.md`/
+`AGENTS.override.md` com conteúdo seu, o Cockpit guarda ao lado uma cópia
+`<arquivo>.bak-<data e hora>`. A regra é um arquivo só do Cockpit: ela é
+trocada sem cópia.
+
+`nobre setup --dry-run` mostra o que mudaria sem gravar nada.
+
+> **Atenção ao `hooks.json`.** Quando o Cockpit grava esse arquivo, ele o
+> reescreve inteiro: o conteúdo dos seus próprios ganchos é mantido, mas a
+> ordem das chaves e o recuo podem mudar. O Codex pode pedir de novo a
+> aprovação dos seus ganchos (não confirmado).
+
+### Aprovar os ganchos
+
+O Codex ignora em silêncio ganchos novos ou alterados até você aprová-los.
+Depois de instalar:
+
+1. Abra uma sessão **nova** do Codex. (`codex resume <id>` sem prompt não
+   dispara o gancho de início de sessão.)
+2. Rode `/hooks` e aprove os ganchos do Cockpit.
+3. Mande um prompt qualquer.
+
+Em **Configuração**, o item **Ganchos aprovados no Codex** fica pendente até o
+Cockpit receber os quatro ganchos que todo turno dispara (início da sessão,
+prompt, pedido ao modelo e fim do turno). É uma evidência indireta: o Cockpit
+não lê a aprovação em si. Aprove de novo sempre que o item voltar a ficar
+pendente, por exemplo depois de um novo `nobre setup` que altere os ganchos
+(o `nobre` mudou de lugar, por exemplo).
+
+### O que a regra libera
+
+O Codex roda os comandos numa área restrita (sandbox) que bloqueia a conexão
+local com o daemon. A regra libera para rodar fora dela, sem pedir aprovação,
+**só os subcomandos do `nobre` que o agente usa para registrar o trabalho no
+card**: `answer`, `app`, `ask`, `block`, `blocos`, `branch`, `card`, `decide`,
+`done`, `file`, `note`, `plan`, `status`, `task`, `test` e `todo`. Eles só
+conversam com o daemon: o `nobre` não executa outro programa nem grava
+arquivos nesses comandos.
+
+`nobre start`, `nobre resume` e `nobre project` **não** são liberados: no
+Codex eles pedem a sua aprovação. O motivo: eles registram uma pasta como
+projeto e retomam um card nela, e aí o daemon roda `git` que lê os arquivos
+dessa pasta. Um repositório preparado de propósito (por exemplo, com um filtro
+`clean` no `.git/config`) faria esse `git` executar um programa fora da área
+restrita. Aprove esses três só em pastas em que você confia.
+
+**Não** são liberados `nobre run`, `nobre setup`, `nobre hook`,
+`nobre shell-init`, os comandos do daemon (`nobre daemon`), os outros
+subcomandos nem o `nobre` sozinho: para o Codex eles são comandos como
+quaisquer outros e seguem as regras normais dele. A regra vale para o `nobre`
+chamado pelo nome (o do `PATH`); `./nobre` ou um caminho completo não casam com
+ela.
+
+Uma versão anterior desta integração liberava qualquer `nobre`. Se você a
+instalou, o item **Regra de liberação do nobre** aparece desatualizado na
+Configuração: rode `nobre setup` de novo para trocar a regra.
+
+### Abrir e continuar pelo Cockpit
+
+Em **Terminais**, abra um terminal novo com o agente **Codex**, ou use
+**Continuar** num card. Dá para escolher o modelo e o esforço de raciocínio (o
+seletor lista os modelos disponíveis); "Mais barato" usa o GPT-6 Luna.
+
+### Como o gasto aparece
+
+- O Cockpit multiplica os tokens pelo preço do modelo e mostra um valor em
+  dólar. Em planos por assinatura ele é uma **estimativa**, como no Claude.
+- Como no Claude, o valor em dólar e os limites em dólar só funcionam para um
+  modelo depois que o preço dele está em **Configuração → Preços e moeda**. Os
+  preços oficiais da API da OpenAI vêm no catálogo: aplique com **Aplicar
+  preços oficiais** (ou **Usar oficial**, modelo a modelo) e edite se quiser.
+  Até lá o modelo aparece como "sem preço" e não conta para os limites em
+  dólar.
+- As janelas de 5 horas e semanal do plano aparecem no medidor do plano.
+
+### Remover
+
+`nobre setup --remover` tira só o que o Cockpit instalou: os ganchos dele do
+`hooks.json` (com cópia de segurança), o arquivo de regra e o bloco marcado do
+`AGENTS.md`/`AGENTS.override.md` (com cópia quando o arquivo tem conteúdo
+seu). O resto dos seus arquivos fica como está.
+
+### Limites desta entrega
+
+- **Uma conta só** (`~/.codex`). Várias contas do Codex ficam para depois.
+- As leituras de arquivo podem não aparecer em "arquivos lidos": o Codex lê
+  arquivos por comandos de shell.
+- **Trocar de agente a partir do Codex** leva o resumo do card e os prompts e
+  notas já gravados, não um trecho lido do histórico do Codex.
+- Se `CODEX_HOME` estiver definido só no seu shell, o daemon (iniciado pelo
+  systemd ou launchd) não o enxerga e continua usando `~/.codex`.
+- Uma sessão do Codex encerrada sem sair direito é fechada pelo conciliador do
+  Cockpit (a rotina que confere periodicamente se o processo da sessão ainda
+  existe) quando o processo termina.
+- **Chamadas ao modelo feitas com o `nobred` parado ou reiniciando não são
+  contadas.** O Cockpit só fica sabendo do gasto pelo gancho, na hora da
+  chamada; ele não relê o histórico do Codex depois.
+- O Cockpit não lê ganchos declarados em `[hooks]` no `~/.codex/config.toml`.
+  Não foi confirmado se o Codex mantém esses ganchos ativos quando existe o
+  `hooks.json`: se você tem ganchos lá, confira com `/hooks` depois de
+  instalar.
 
 ## Trello (importar o quadro, fatia 1)
 
@@ -498,7 +623,7 @@ Um projeto liga a **um** quadro do Trello, e um quadro liga a **um** projeto. Na
 
 **Conectar (Configuração › Trello).**
 
-1. Cadastre a conta do Trello em Configuração › Contas (**+ Adicionar conta**, provider Trello, com a chave e o token) e **atribua-a** ao projeto, ou à empresa dele, no cartão da conta. Sem isso, a seção Trello só mostra o aviso e o link para Contas.
+1. Cadastre a conta do Trello em Configuração › Contas (**+ Adicionar conta**, provider Trello, com a chave e o token) e **atribua-a** ao projeto, ou ao espaço dele, no cartão da conta. Sem isso, a seção Trello só mostra o aviso e o link para Contas.
 2. Na seção Trello, escolha o projeto (grupo sem pasta não aparece: ele não recebe cards comuns), a conta e o quadro, e clique em **Conectar**. Os sub-projetos herdam a conta do grupo.
 3. Ao conectar, o Cockpit lê as listas e os membros do quadro e já propõe o de:para abaixo. Trocar de quadro num projeto já ligado apaga os mapas antigos; os cards já importados ficam, mas perdem o vínculo com a lista.
 
@@ -813,7 +938,7 @@ O autor da ação nunca é notificado e membros removidos não recebem avisos. O
 | `triage_done` | Resumo técnico da triagem conclui (só no sino da web) | Produto que pediu |
 | `triage_error` | Resumo técnico da triagem falha (só no sino da web) | Produto que pediu |
 
-No Cockpit local, os avisos `triage_done` e `triage_error` não são duplicados porque a triagem já aparece pelo fluxo próprio. Na aba **Configuração › Terminais e som**, também é possível ativar avisos sonoros e acompanhar os selos de estado (`Implementando`, `Aguardando` e `Concluído`) nas abas, na grade e no painel de terminais.
+No Cockpit local, os avisos `triage_done` e `triage_error` não são duplicados porque a triagem já aparece pelo fluxo próprio. Na aba **Configuração › Terminais e som**, também é possível ativar avisos sonoros para quando um agente começa a implementar, fica aguardando você ou conclui. Os selos de estado nas abas, na grade e no painel de terminais (`Aguardando`, `Trabalhando`, `Terminou` e `Idle`) mostram o estado de cada terminal.
 
 ### Sincronização nos dois sentidos (Produto ↔ Engenharia)
 

@@ -41,7 +41,7 @@ func TestModelEffortArgs(t *testing.T) {
 	if got := modelEffortArgs("claude", "cheapest", "low"); !slices.Equal(got, []string{"--model", "haiku", "--effort", "low"}) {
 		t.Fatalf("claude cheapest = %v", got)
 	}
-	if got := modelEffortArgs("codex", "cheapest", "high"); !slices.Equal(got, []string{"--model", "gpt-5.1-codex-mini", "-c", "model_reasoning_effort=high"}) {
+	if got := modelEffortArgs("codex", "cheapest", "high"); !slices.Equal(got, []string{"--model", "gpt-6-luna", "-c", "model_reasoning_effort=high"}) {
 		t.Fatalf("codex cheapest = %v", got)
 	}
 	if got := modelEffortArgs("agy", "cheapest", "medium"); !slices.Equal(got, []string{"--model", "flash"}) {
