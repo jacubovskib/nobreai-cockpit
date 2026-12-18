@@ -57,6 +57,7 @@ describe('SpacesAndProjects (CRUD unificado)', () => {
     fireEvent.click(screen.getByRole('button', { name: '+ Novo espaço' }))
     const form = await screen.findByRole('form', { name: 'Novo espaço' })
     fireEvent.change(within(form).getByLabelText('Nome do espaço'), { target: { value: 'Estudos' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Cor Roxo' }))
     fireEvent.click(within(form).getByLabelText('Somente os marcados:'))
     fireEvent.click(await within(form).findByLabelText('pessoal'))
     fireEvent.click(within(form).getByRole('button', { name: 'Criar espaço' }))
@@ -66,6 +67,7 @@ describe('SpacesAndProjects (CRUD unificado)', () => {
       expect(postCall).toBeDefined()
       expect(JSON.parse(postCall![1]!.body!)).toEqual({
         name: 'Estudos',
+        color: '#A855F7',
         allowed_providers: ['claude'],
         claude_accounts: ['pessoal'],
       })

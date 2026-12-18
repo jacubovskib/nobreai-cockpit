@@ -7,6 +7,7 @@ import type { AccountsResp, Company, PlatformAccount, Project } from '../../api/
 
 interface Suggestion { path: string; rel: string; name: string; source: string }
 import { isGroup } from '../../app/project'
+import { SPACE_COLOR_PALETTE, spaceColor } from '../../app/spaceColor'
 import { AGENTS, agentInfo } from '../../ui/agents'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from '../card/shared'
 import { useAccounts } from './Accounts'
@@ -29,15 +30,17 @@ const subBox: CSSProperties = {
 
 interface SpaceDraft {
   name: string
+  color: string
   restrict: boolean
   providers: string[]
   claudeAccounts: string[]
 }
 
 function toSpaceDraft(c?: Company): SpaceDraft {
-  if (!c) return { name: '', restrict: false, providers: ['claude'], claudeAccounts: [] }
+  if (!c) return { name: '', color: SPACE_COLOR_PALETTE[0].hex, restrict: false, providers: ['claude'], claudeAccounts: [] }
   return {
     name: c.name,
+    color: spaceColor(c) ?? SPACE_COLOR_PALETTE[0].hex,
     restrict: c.allowed_providers.length > 0,
     providers: c.allowed_providers.length > 0 ? [...c.allowed_providers] : ['claude'],
     claudeAccounts: [...(c.claude_accounts ?? [])],
@@ -58,7 +61,7 @@ function SpaceForm({
   submitLabel: string
   busy: boolean
   error: unknown
-  onSubmit(body: { name: string; allowed_providers: string[]; claude_accounts?: string[] }): void
+  onSubmit(body: { name: string; color: string; allowed_providers: string[]; claude_accounts?: string[] }): void
   onCancel(): void
 }) {
   const [d, setD] = useState<SpaceDraft>(() => toSpaceDraft(initial))
@@ -98,8 +101,9 @@ function SpaceForm({
       onSubmit={(e) => {
         e.preventDefault()
         if (!valid || busy) return
-        const body: { name: string; allowed_providers: string[]; claude_accounts?: string[] } = {
+        const body: { name: string; color: string; allowed_providers: string[]; claude_accounts?: string[] } = {
           name: d.name.trim(),
+          color: d.color,
           allowed_providers: d.restrict ? d.providers : [],
         }
         if (accounts?.managed) {
@@ -108,16 +112,51 @@ function SpaceForm({
         onSubmit(body)
       }}
     >
-      <label style={{ ...field, maxWidth: 360 }}>
-        Nome do espaço
-        <input
-          style={input}
-          value={d.name}
-          onChange={(e) => setD({ ...d, name: e.target.value })}
-          placeholder="Ex.: Pessoal, Estudos, Labs"
-          required
-        />
-      </label>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-end' }}>
+        <label style={{ ...field, flex: 1, minWidth: 220, maxWidth: 360 }}>
+          Nome do espaço
+          <input
+            style={input}
+            value={d.name}
+            onChange={(e) => setD({ ...d, name: e.target.value })}
+            placeholder="Ex.: Pessoal, Estudos, Labs"
+            required
+          />
+        </label>
+
+        <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <legend style={{ ...muted, marginBottom: 2, fontSize: 13 }}>Cor nas abas de terminal</legend>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+            {SPACE_COLOR_PALETTE.map((c) => {
+              const selected = d.color.toLowerCase() === c.hex.toLowerCase()
+              return (
+                <button
+                  key={c.hex}
+                  type="button"
+                  aria-label={`Cor ${c.label}`}
+                  aria-pressed={selected}
+                  title={c.label}
+                  onClick={() => setD({ ...d, color: c.hex })}
+                  style={{
+                    width: 24, height: 24, borderRadius: '50%', padding: 0, cursor: 'pointer',
+                    background: c.hex,
+                    border: selected ? '2px solid #fff' : '2px solid transparent',
+                    boxShadow: selected ? `0 0 0 2px ${c.hex}` : 'none',
+                  }}
+                />
+              )
+            })}
+            <input
+              type="color"
+              aria-label="Cor personalizada"
+              title="Escolher outra cor"
+              value={d.color}
+              onChange={(e) => setD({ ...d, color: e.target.value })}
+              style={{ width: 28, height: 28, padding: 0, border: '1px solid var(--border)', borderRadius: 6, background: 'transparent', cursor: 'pointer' }}
+            />
+          </div>
+        </fieldset>
+      </div>
 
       <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
         <legend style={{ ...muted, marginBottom: 4 }}>Agentes permitidos</legend>
@@ -534,7 +573,7 @@ function SpaceCard({
   ])
 
   const update = useMutation({
-    mutationFn: (body: { name: string; allowed_providers: string[]; claude_accounts?: string[] }) =>
+    mutationFn: (body: { name: string; color: string; allowed_providers: string[]; claude_accounts?: string[] }) =>
       patch<Company>(`/api/companies/${space.id}`, body),
     onSuccess: async () => {
       setEditing(false)
@@ -556,12 +595,14 @@ function SpaceCard({
 
   const otherSpaces = allSpaces.filter((c) => c.id !== space.id)
   const linkedPlatforms = platformAccounts.filter((pa) => (pa.companies ?? []).includes(space.id))
+  const accent = spaceColor(space) ?? '#4F8CFF'
 
   return (
-    <article aria-label={`Espaço ${space.name}`} style={cardBox}>
+    <article aria-label={`Espaço ${space.name}`} style={{ ...cardBox, borderLeft: `3px solid ${accent}` }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: '50%', background: accent, flexShrink: 0 }} />
             <strong style={{ fontSize: 15.5 }}>{space.name}</strong>
             <span className="badge">{projects.length} {projects.length === 1 ? 'projeto' : 'projetos'}</span>
             {space.allowed_providers.length === 0 ? (
@@ -719,7 +760,7 @@ export function SpacesAndProjects({ companies, projects }: { companies: Company[
   ])
 
   const createSpace = useMutation({
-    mutationFn: (body: { name: string; allowed_providers: string[]; claude_accounts?: string[] }) => post<Company>('/api/companies', body),
+    mutationFn: (body: { name: string; color: string; allowed_providers: string[]; claude_accounts?: string[] }) => post<Company>('/api/companies', body),
     onSuccess: async () => {
       setAddingSpace(false)
       await refresh()

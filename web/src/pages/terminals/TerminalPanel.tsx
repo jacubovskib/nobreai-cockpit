@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Link } from 'react-router-dom'
 import { customTitle, isLive, type TerminalInfo } from '../../api/terminals'
-import type { Project } from '../../api/types'
+import type { Company, Project } from '../../api/types'
 import { useWithProject } from '../../app/project'
+import { hexToRgba, spaceColor } from '../../app/spaceColor'
 import { ProjectTag } from '../../ui/ProjectTag'
 import { agentInfo } from '../../ui/agents'
 import { AgentIcon } from '../../ui/AgentIcon'
@@ -16,8 +17,13 @@ import { CtxChip } from './TileContext'
 import { TileInput } from './TileInput'
 import { inputFor } from './inputRegistry'
 import { RUN_MAX_FONT, isRun } from './panelModel'
+import { ACTIVITY_META, type TerminalActivity } from './terminalActivity'
+import { SpaceBadge, TerminalStateBadge } from './TerminalStateBadge'
 
-export interface PanelTab { t: TerminalInfo; label: string; project: Project | null; cardKey: string; sessionId?: string; ctxPct: number | null }
+export interface PanelTab {
+  t: TerminalInfo; label: string; project: Project | null; company?: Company | null
+  activity?: TerminalActivity; cardKey: string; sessionId?: string; ctxPct: number | null
+}
 export interface TerminalPanelProps {
   tabs: PanelTab[]; active: string; projects: Project[]; ctxLimit: number
   swapped?: { from: string; to: string }[]
@@ -325,17 +331,26 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, swapped = [], 
           transition: reduced ? 'none' : 'transform 180ms ease-out',
         }}
       >
-        <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+        <header
+          style={{
+            display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 12px',
+            borderBottom: '1px solid var(--border)', fontSize: 13,
+            borderTop: spaceColor(cur.company) ? `3px solid ${spaceColor(cur.company)}` : undefined,
+            background: spaceColor(cur.company) ? hexToRgba(spaceColor(cur.company)!, 0.10) : undefined,
+          }}
+        >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
             <AgentIcon agent={t.agent} />
             {/* Sem título do usuário o rótulo repetiria o card do link ao lado. */}
             {customTitle(t) ? cur.label : agent.name}
           </span>
+          {cur.company && <SpaceBadge company={cur.company} />}
           <ProjectTag project={cur.project} projects={projects} />
           {cur.cardKey
             ? <Link to={withP(`/cards/${cur.cardKey}`)} className="mono">{cur.cardKey}</Link>
             : <span style={{ color: 'var(--text-2)' }}>sem card</span>}
           <AccountPicker terminalId={t.id} account={t.account} agent={t.agent} cardKey={cur.cardKey} />
+          {cur.activity && cur.activity !== 'ended' && <TerminalStateBadge state={cur.activity} />}
           <span role="status" style={{ color: stateColor }}>{stateText}</span>
           {!ended && cur.ctxPct !== null && <CtxChip pct={cur.ctxPct} limit={ctxLimit} />}
 
@@ -365,20 +380,41 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, swapped = [], 
             <button ref={closeBtn} type="button" style={btn} onClick={onClose}>Fechar</button>
           </div>
         </header>
-        <div ref={strip} role="tablist" aria-label="Terminais" onKeyDown={onStripKey} style={{ position: 'relative', display: 'flex', gap: 4, padding: '4px 8px', overflowX: 'auto', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
+        <div ref={strip} role="tablist" aria-label="Terminais" onKeyDown={onStripKey} style={{ position: 'relative', display: 'flex', gap: 6, padding: '6px 8px', overflowX: 'auto', borderBottom: '1px solid var(--border)', fontSize: 13 }}>
           {tabs.map((x) => {
             const on = x.t.id === t.id
             const onRight = splitOpen && secondaryTab?.t.id === x.t.id
             const off = !isLive(x.t) || endedHere(x.t.id)
+            const accent = spaceColor(x.company)
+            const act = x.activity
+            const tabBorder = act === 'waiting'
+              ? 'rgba(245, 158, 11, 0.85)'
+              : act === 'done' && !on
+                ? 'rgba(34, 197, 94, 0.7)'
+                : on
+                  ? (accent ? hexToRgba(accent, 0.75) : '#4A505D')
+                  : onRight
+                    ? (accent ? hexToRgba(accent, 0.55) : '#38517A')
+                    : accent ? hexToRgba(accent, 0.30) : 'transparent'
+            const tabBg = accent
+              ? hexToRgba(accent, on ? 0.24 : onRight ? 0.16 : 0.08)
+              : on ? '#2A2F3A' : onRight ? '#1A2232' : 'transparent'
+            const tipParts = [x.label, x.company ? `Espaço: ${x.company.name}` : '', act ? ACTIVITY_META[act].label : ''].filter(Boolean)
             return (
               <span
                 key={x.t.id}
                 data-tab-id={x.t.id}
                 data-active={on ? '1' : undefined}
+                data-space-color={accent ?? undefined}
+                data-activity={act ?? undefined}
+                className={act === 'waiting' ? 'term-attention-waiting' : undefined}
                 style={{
                   display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', borderRadius: 6,
-                  border: `1px solid ${on ? '#4A505D' : onRight ? '#38517A' : 'transparent'}`,
-                  background: on ? '#2A2F3A' : onRight ? '#1A2232' : 'transparent',
+                  borderTop: accent ? `3px solid ${accent}` : `1px solid ${tabBorder}`,
+                  borderRight: `1px solid ${tabBorder}`,
+                  borderBottom: `1px solid ${tabBorder}`,
+                  borderLeft: `1px solid ${tabBorder}`,
+                  background: tabBg,
                 }}
               >
                 <button
@@ -386,13 +422,30 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, swapped = [], 
                   role="tab"
                   aria-selected={on}
                   tabIndex={on ? 0 : -1}
-                  title={x.label}
+                  title={tipParts.join(' · ')}
                   onClick={() => onTabClick(x.t.id)}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 28, padding: '0 4px 0 8px', border: 0, background: 'transparent', font: 'inherit', cursor: 'pointer', color: off ? 'var(--text-2)' : 'var(--text)' }}
                 >
+                  {accent && (
+                    <span
+                      aria-hidden="true"
+                      style={{ width: 7, height: 7, borderRadius: '50%', background: accent, flexShrink: 0 }}
+                    />
+                  )}
                   <AgentIcon agent={x.t.agent} size={12} />
                   <span style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{x.label}</span>
-                  {off && <>{' '}<span style={{ fontSize: 12 }}>encerrado</span></>}
+                  {act && (act === 'waiting' || act === 'working' || act === 'done') && (
+                    <>{' '}<TerminalStateBadge state={act} compact /></>
+                  )}
+                  {act === 'idle' && (
+                    <span
+                      data-terminal-state="idle"
+                      title="Idle"
+                      aria-hidden="true"
+                      style={{ width: 6, height: 6, borderRadius: '50%', background: '#8B949E', opacity: 0.7, flexShrink: 0 }}
+                    />
+                  )}
+                  {off && act !== 'done' && <>{' '}<span style={{ fontSize: 12 }}>encerrado</span></>}
                 </button>
                 <button
                   type="button"

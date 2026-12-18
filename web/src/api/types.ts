@@ -83,6 +83,8 @@ export interface Session {
   pid_dead_at: string | null
   // parent_session_id: vazio na principal; na filha (segunda janela), o id da principal.
   parent_session_id: string
+  active_s?: number | null
+  turn_started_at?: string | null
 }
 
 export interface DomainEvent {
