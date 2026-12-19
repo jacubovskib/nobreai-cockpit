@@ -71,7 +71,7 @@
 .team-scard:hover { color: var(--text); border-color: var(--brand-border); transform: translateY(-1px); box-shadow: var(--shadow-md); text-decoration: none; }
 .team-scard-question { border-color: var(--warn-border); }
 .team-scard-top { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-3); }
-.team-scard-key { font-weight: 600; color: var(--text-2); font-size: 11.5px; }
+.team-scard-key { font-weight: 600; color: var(--text-2); font-size: 11.5px; white-space: nowrap; }
 .team-badge.team-scard-points { margin-left: auto; padding: 1px 7px; font-size: 11px; }
 .team-scard-title { font-size: 13.5px; font-weight: 600; line-height: 1.38; }
 .team-scard-epic { font-size: 11.5px; font-weight: 500; }

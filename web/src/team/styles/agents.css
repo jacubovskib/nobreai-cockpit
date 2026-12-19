@@ -20,7 +20,7 @@
 .team-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 /* Cinco colunas; em tela estreita rolam de lado em vez de espremer os cartões. */
-.team-agents-cols { display: grid; grid-template-columns: repeat(5, minmax(220px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 6px; }
+.team-agents-cols { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 12px; align-items: start; overflow-x: auto; padding-bottom: 6px; }
 .team-agents-col {
   display: flex; flex-direction: column; gap: 9px; min-width: 0; padding: 10px; border-radius: 13px;
   background: var(--surface-2); border: 1px solid var(--border-subtle);
