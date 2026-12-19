@@ -1,10 +1,8 @@
-import type { CSSProperties } from 'react'
 import { activityParts, doAgente, storyCreatedEvent } from '../activity'
 import { horaCurta } from '../signal'
 import type { ActivityEvent, Member, StoryView } from '../types'
-import { agente, panel } from '../ui'
-
-const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
+import { Panel, agente } from '../ui'
+import '../styles/story.css'
 
 // Linhas da atividade: a criação da história (montada do item) e os eventos do servidor,
 // em ordem de hora. Devolver vários cards de uma vez gera linhas iguais na mesma hora:
@@ -26,20 +24,20 @@ export function linhasAtividade(s: StoryView, membros: Member[]) {
 export function Activity({ s, membros, tz, now = new Date() }: { s: StoryView; membros: Member[]; tz?: string; now?: Date }) {
   const linhas = linhasAtividade(s, membros)
   return (
-    <section aria-label="Atividade" style={panel}>
-      <h2 style={{ margin: 0, fontSize: 15 }}>Atividade</h2>
-      <ol style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <Panel aria-label="Atividade" title="Atividade">
+      <ol className="team-activity">
         {linhas.map(({ e, quem, oque }, i) => {
-          const cor = (doAgente(e.origin) && agente(e.agent)?.cor) || 'var(--text-2)'
+          const cor = (doAgente(e.origin) && agente(e.agent)?.cor) || undefined
           return (
-            <li key={i} style={{ listStyle: 'none', display: 'flex', gap: 8, alignItems: 'baseline', fontSize: 13 }}>
-              <span style={{ ...sub, minWidth: 92 }}>{horaCurta(e.at, tz, now)}</span>
-              <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 4, background: cor, flex: 'none', alignSelf: 'center' }} />
+            <li key={i} className="team-activity-row">
+              <span className="team-activity-time">{horaCurta(e.at, tz, now)}</span>
+              {/* A cor do agente é dado: entra em linha. */}
+              <span aria-hidden="true" className="team-dot" style={cor ? { background: cor } : undefined} />
               <span><strong>{quem}</strong> {oque}</span>
             </li>
           )
         })}
       </ol>
-    </section>
+    </Panel>
   )
 }

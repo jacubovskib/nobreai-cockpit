@@ -1,29 +1,23 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { errText, teamApi } from '../api'
 import { useStoryMutation } from '../queries'
 import { LIMITS, type Me, type StoryView } from '../types'
-import { ErrorLine, SOON_2B, btn, btnPrimary, input, label, panel, pode } from '../ui'
+import { Button, ErrorLine, Modal, SOON_2B, pode } from '../ui'
+import '../styles/story.css'
 
 export const AVISO_SEM_REVISAO = 'nenhum card de implementação chegou a Revisão; aceitar mesmo assim?'
 const MOTIVO_VAZIO = 'explique por que está devolvendo'
-const texto = { margin: 0, fontSize: 13, color: 'var(--text-2)' } as const
 
-// Diálogo da história: título ligado ao diálogo e foco no primeiro campo ou botão
-// (ou no marcado com data-autofocus). Esc fecha, menos com o pedido pendente.
-export function Dialogo({ titulo, ocupado, onFechar, children }: { titulo: string; ocupado: boolean; onFechar: () => void; children: ReactNode }) {
-  const id = useId()
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const el = ref.current
-    ;(el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>('textarea, button'))?.focus()
-  }, [])
+// Diálogo da história sobre o Modal: foco no primeiro campo ou botão (ou no marcado
+// com data-autofocus). Esc e clique fora fecham, menos com o pedido pendente.
+export function Dialogo({ titulo, ocupado, onFechar, children, largo = false }: {
+  titulo: string; ocupado: boolean; onFechar: () => void; children: ReactNode; largo?: boolean
+}) {
   return (
-    <div className="team-overlay" onKeyDown={(e) => { if (e.key === 'Escape' && !ocupado) onFechar() }}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-labelledby={id} style={{ ...panel, width: 'min(480px, 92vw)' }}>
-        <h2 id={id} style={{ margin: 0, fontSize: 16 }}>{titulo}</h2>
-        {children}
-      </div>
-    </div>
+    <Modal label={titulo} onClose={onFechar} canClose={!ocupado} className={largo ? 'team-dialog team-dialog-wide' : 'team-dialog'}>
+      <h2 className="team-dialog-title">{titulo}</h2>
+      {children}
+    </Modal>
   )
 }
 
@@ -65,16 +59,16 @@ export function Actions({ s, me }: { s: StoryView; me: Me | undefined }) {
   const ocupado = aceitar.isPending || devolver.isPending || cancelar.isPending || reabrir.isPending
 
   return (
-    <section aria-label="Ações do item" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        {podeAceitar && <button type="button" style={btnPrimary} disabled={ocupado} onClick={() => abrir('aceitar')}>Aceitar</button>}
-        {podeDevolver && <button type="button" style={btn} disabled={ocupado} onClick={() => abrir('devolver')}>Devolver</button>}
-        {podeReabrir && <button type="button" style={btn} disabled={ocupado} onClick={() => reabrir.mutate()}>Reabrir</button>}
+    <section aria-label="Ações do item" className="team-story-actions">
+      <div className="team-actions">
+        {podeAceitar && <Button variant="primary" disabled={ocupado} onClick={() => abrir('aceitar')}>Aceitar</Button>}
+        {podeDevolver && <Button disabled={ocupado} onClick={() => abrir('devolver')}>Devolver</Button>}
+        {podeReabrir && <Button disabled={ocupado} onClick={() => reabrir.mutate()}>Reabrir</Button>}
         {podeCancelar && (
           <>
-            <button type="button" style={btn} disabled={ocupado || item.synced} aria-describedby={item.synced ? 'cancelar-aviso' : undefined}
-              onClick={() => abrir('cancelar')}>Cancelar item</button>
-            {item.synced && <span id="cancelar-aviso" style={texto}>{SOON_2B}</span>}
+            <Button disabled={ocupado || item.synced} aria-describedby={item.synced ? 'cancelar-aviso' : undefined}
+              onClick={() => abrir('cancelar')}>Cancelar item</Button>
+            {item.synced && <span id="cancelar-aviso" className="team-note">{SOON_2B}</span>}
           </>
         )}
       </div>
@@ -84,34 +78,34 @@ export function Actions({ s, me }: { s: StoryView; me: Me | undefined }) {
         // Em Revisão, a confirmação simples; fora dela, o aviso é a própria pergunta (D12).
         <Dialogo titulo={s.state === 'revisao' ? `Aceitar ${key} e mover para Concluído?` : AVISO_SEM_REVISAO} ocupado={aceitar.isPending} onFechar={fechar}>
           <ErrorLine text={aceitar.isError ? errText(aceitar.error) : ''} />
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button type="button" style={btn} disabled={aceitar.isPending} onClick={fechar}>Voltar</button>
-            <button type="button" style={btnPrimary} disabled={aceitar.isPending} onClick={() => aceitar.mutate(undefined, { onSuccess: fechar })}>Aceitar</button>
+          <div className="team-dialog-foot">
+            <Button disabled={aceitar.isPending} onClick={fechar}>Voltar</Button>
+            <Button variant="primary" disabled={aceitar.isPending} onClick={() => aceitar.mutate(undefined, { onSuccess: fechar })}>Aceitar</Button>
           </div>
         </Dialogo>
       )}
 
       {aberta === 'devolver' && (
         <Dialogo titulo={`Devolver ${key} ao dev`} ocupado={devolver.isPending} onFechar={fechar}>
-          <p style={texto}>O motivo vira uma pergunta para o dev no card de implementação em revisão.</p>
-          <label style={label} htmlFor="devolver-motivo">Motivo</label>
-          <textarea id="devolver-motivo" data-autofocus style={{ ...input, minHeight: 80 }} maxLength={LIMITS.question} value={motivo}
+          <p className="team-note">O motivo vira uma pergunta para o dev no card de implementação em revisão.</p>
+          <label className="team-field-label" htmlFor="devolver-motivo">Motivo</label>
+          <textarea id="devolver-motivo" data-autofocus className="team-input" maxLength={LIMITS.question} value={motivo}
             onChange={(e) => setMotivo(e.target.value)} />
           <ErrorLine text={erroMotivo || (devolver.isError ? errText(devolver.error) : '')} />
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button type="button" style={btn} disabled={devolver.isPending} onClick={fechar}>Voltar</button>
-            <button type="button" style={btnPrimary} disabled={devolver.isPending} onClick={enviarDevolucao}>Devolver</button>
+          <div className="team-dialog-foot">
+            <Button disabled={devolver.isPending} onClick={fechar}>Voltar</Button>
+            <Button variant="primary" disabled={devolver.isPending} onClick={enviarDevolucao}>Devolver</Button>
           </div>
         </Dialogo>
       )}
 
       {aberta === 'cancelar' && (
         <Dialogo titulo={`Cancelar ${key}?`} ocupado={cancelar.isPending} onFechar={fechar}>
-          <p style={texto}>O item sai do sprint e do backlog.</p>
+          <p className="team-note">O item sai do sprint e do backlog.</p>
           <ErrorLine text={cancelar.isError ? errText(cancelar.error) : ''} />
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button type="button" style={btn} disabled={cancelar.isPending} onClick={fechar}>Voltar</button>
-            <button type="button" style={btnPrimary} disabled={cancelar.isPending} onClick={() => cancelar.mutate(undefined, { onSuccess: fechar })}>Cancelar item</button>
+          <div className="team-dialog-foot">
+            <Button disabled={cancelar.isPending} onClick={fechar}>Voltar</Button>
+            <Button variant="primary" disabled={cancelar.isPending} onClick={() => cancelar.mutate(undefined, { onSuccess: fechar })}>Cancelar item</Button>
           </div>
         </Dialogo>
       )}

@@ -1,0 +1,121 @@
+/* Sprint ativo (pages/Sprint.tsx): resumo, filtros, quadro de quatro colunas e lista. Só tokens de theme.css. */
+
+.team-self-start { align-self: flex-start; }
+.team-sprint-titlerow { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 2px; }
+
+/* Faixa de resumo. */
+.team-sprint-summary {
+  display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 14px; padding: 14px 16px; border-radius: 13px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm);
+}
+.team-sprint-cell { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding-right: 14px; border-right: 1px solid var(--border); }
+.team-sprint-cell:last-child { border-right: 0; padding-right: 0; }
+.team-sprint-goal { font-size: 13.5px; line-height: 1.45; }
+.team-sprint-figure { font-size: 13px; color: var(--text); }
+.team-sprint-figure strong { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; }
+.team-sprint-review { color: var(--review-text); font-size: 12px; }
+.team-sprint-hint { font-size: 12px; color: var(--text-2); }
+.team-sprint-warn { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; color: var(--warn-text); }
+.team-sprint-warn svg { flex: none; }
+.team-sprint-partial { margin-left: 6px; font-family: inherit; font-size: 11px; color: var(--text-3); }
+.team-sprint-bar { display: flex; height: 100%; }
+.team-sprint-bar-ok { background: var(--ok); }
+.team-sprint-bar-review { background: var(--review); }
+
+/* Filtros e alternância quadro/lista. */
+.team-sprint-controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.team-sprint-chips, .team-sprint-right { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.team-sprint-chips .team-eyebrow { margin-right: 4px; }
+.team-sprint-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+.team-sprint-chip {
+  height: 28px; padding: 0 11px; border-radius: 99px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+  font: inherit; font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap;
+  transition: background 120ms, border-color 120ms, color 120ms;
+}
+.team-sprint-chip:hover { border-color: var(--border-strong); color: var(--text); }
+.team-sprint-chip:focus-visible, .team-seg-btn:focus-visible, .team-scard:focus-visible, .team-sprint-rowlink:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.team-sprint-chip-on { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); font-weight: 600; }
+.team-sprint-chip-warn.team-sprint-chip-on { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-text); }
+.team-input.team-sprint-epic { width: auto; max-width: 220px; height: 30px; padding: 0 9px; font-size: 12px; }
+.team-seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--border); }
+.team-seg-btn {
+  height: 25px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text-2);
+  font: inherit; font-size: 12px; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+}
+.team-seg-btn[aria-pressed='true'] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-sm); }
+
+/* Quadro. */
+.team-sprint-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.team-sprint-col {
+  background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 13px; padding: 11px;
+  display: flex; flex-direction: column; gap: 9px; min-width: 0; min-height: 180px;
+}
+.team-sprint-colhead { display: flex; flex-direction: column; gap: 2px; padding: 2px 3px 4px; }
+.team-sprint-coltitle { margin: 0; font-size: 12.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+.team-sprint-colmeta { margin-left: auto; font-size: 11.5px; font-weight: 400; color: var(--text-3); }
+.team-sprint-coldica { font-size: 11.5px; color: var(--text-3); line-height: 1.35; }
+.team-sprint-colempty {
+  margin: 0; padding: 20px 8px; text-align: center; font-size: 12px; color: var(--text-3);
+  border: 1px dashed var(--border); border-radius: 9px;
+}
+.team-sprint-dot-neutral { background: var(--text-3); }
+.team-sprint-dot-brand { background: var(--brand); }
+.team-sprint-dot-review { background: var(--review); }
+.team-sprint-dot-ok { background: var(--ok); }
+
+/* Cartão da história: é um link, então a cor do texto é fixada aqui. */
+.team-scard {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 11px; padding: 12px 13px;
+  display: flex; flex-direction: column; gap: 8px; color: var(--text); text-decoration: none; box-shadow: var(--shadow-sm);
+  transition: border-color 130ms, transform 130ms, box-shadow 130ms;
+}
+.team-scard:hover { color: var(--text); border-color: var(--brand-border); transform: translateY(-1px); box-shadow: var(--shadow-md); text-decoration: none; }
+.team-scard-question { border-color: var(--warn-border); }
+.team-scard-top { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--text-3); }
+.team-scard-key { font-weight: 600; color: var(--text-2); font-size: 11.5px; }
+.team-badge.team-scard-points { margin-left: auto; padding: 1px 7px; font-size: 11px; }
+.team-scard-title { font-size: 13.5px; font-weight: 600; line-height: 1.38; }
+.team-scard-epic { font-size: 11.5px; font-weight: 500; }
+.team-scard-alert {
+  display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 7px; background: var(--warn-soft);
+  border: 1px solid var(--warn-border); color: var(--warn-text); font-size: 11.5px; font-weight: 500;
+}
+.team-scard-foot {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding-top: 7px; border-top: 1px solid var(--border-subtle);
+  font-size: 11.5px; color: var(--text-2);
+}
+.team-scard-cost { margin-left: auto; color: var(--text-3); }
+.team-scard-signal { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); }
+.team-sprint-owner { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.team-sprint-agent {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 600;
+  background: var(--surface-2); border: 1px solid var(--border); white-space: nowrap;
+}
+
+/* Lista. */
+.team-sprint-table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 13px; box-shadow: var(--shadow-sm); }
+.team-sprint-table { width: 100%; min-width: 860px; border-collapse: collapse; font-size: 12.5px; }
+.team-sprint-table th {
+  text-align: left; padding: 10px 14px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+  color: var(--text-3); border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+.team-sprint-table td { padding: 10px 14px; border-bottom: 1px solid var(--border-subtle); vertical-align: middle; }
+.team-sprint-table tr:last-child td { border-bottom: 0; }
+.team-sprint-table tbody tr:hover { background: var(--surface-hover); }
+.team-sprint-rowmain { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.team-sprint-rowlink { display: inline-flex; align-items: baseline; gap: 8px; color: var(--text); text-decoration: none; font-size: 13px; }
+.team-sprint-rowlink:hover { color: var(--brand); }
+.team-sprint-rowtype { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
+
+@media (max-width: 1180px) {
+  .team-sprint-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .team-sprint-cell:nth-child(2n) { border-right: 0; padding-right: 0; }
+  .team-sprint-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 759px) {
+  .team-sprint-summary { grid-template-columns: minmax(0, 1fr); }
+  .team-sprint-cell { border-right: 0; padding-right: 0; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+  .team-sprint-cell:last-child { border-bottom: 0; padding-bottom: 0; }
+  .team-sprint-board { grid-template-columns: minmax(0, 1fr); }
+  .team-sprint-col { min-height: 0; }
+}

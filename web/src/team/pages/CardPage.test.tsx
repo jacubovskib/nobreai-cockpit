@@ -38,7 +38,23 @@ describe('CardPage', () => {
     expect(screen.queryByText(/tokens/)).toBeNull()
     expect(screen.queryByText(/US\$/)).toBeNull()
   })
-  it('salva só o campo alterado', async () => {
+  it('usa a moldura da história: título, faixa de metadados, coluna principal e lateral', async () => {
+  mockFetch(base({ 'GET /api/cards/PRD-1': detail(card({ priority: 'alta', points: 3 })) }))
+  wrap(ui, '/card/PRD-1')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Login social' })).toBeInTheDocument()
+  const meta = screen.getByRole('group', { name: 'Metadados' })
+  expect(meta).toHaveTextContent('Tarefa')
+  expect(meta).toHaveTextContent('Prioridade alta')
+  expect(meta).toHaveTextContent('Pontos 3')
+  const lateral = screen.getByRole('complementary', { name: 'Lateral do card' })
+  expect(within(lateral).getByRole('region', { name: 'Classificação' })).toBeInTheDocument()
+  expect(within(lateral).getByRole('region', { name: 'Do dev' })).toBeInTheDocument()
+  expect(within(lateral).queryByRole('region', { name: 'Do produto' })).toBeNull()
+  expect(screen.getByRole('region', { name: 'Do produto' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '← Board' })).toHaveAttribute('href', '/agentes')
+})
+
+it('salva só o campo alterado', async () => {
     const f = mockFetch(base({ 'PATCH /api/cards/PRD-1': { card: card(), changes: [] } }))
     wrap(ui, '/card/PRD-1')
     const goal = await screen.findByLabelText('Objetivo')

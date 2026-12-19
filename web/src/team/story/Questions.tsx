@@ -1,4 +1,4 @@
-import { useId, useState, type CSSProperties } from 'react'
+import { useId, useState } from 'react'
 import { errText, teamApi } from '../api'
 import { doAgente } from '../activity'
 import { copyText } from '../clipboard'
@@ -6,10 +6,8 @@ import { origemCurta } from '../origin'
 import { useStoryMutation } from '../queries'
 import { horaCurta } from '../signal'
 import { LIMITS, type Card, type Member, type Question, type StoryView } from '../types'
-import { ErrorLine, agente, btn, btnPrimary, input, label, panel, ultimoAgente } from '../ui'
-
-const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
-const mini: CSSProperties = { ...btn, minHeight: 30, padding: '0 10px' }
+import { Badge, Button, ErrorLine, Panel, agente, ultimoAgente } from '../ui'
+import '../styles/story.css'
 
 // Card de dispositivo: tem dono; a resposta só chega a ele com a descida (fatia 4).
 const cardDeDispositivo = (c: Card | undefined) => !!c && (c.owner_member_id != null || !!c.local_key)
@@ -37,6 +35,7 @@ function Pergunta({ s, q, card, nomeDe, poNome, tz, now }: {
   const cabeca = doAg
     ? `${ag} de ${nomeDe(card?.owner_member_id ?? q.author_id)}${chave ? ` · ${chave}` : ''} · ${hora}`
     : `${nomeDe(q.author_id)} · ${origemCurta(q.origin)} · ${hora}`
+  const corAg = doAg ? agente(ultimoAgente(card))?.cor : undefined
   const fechada = respondida(q)
   const estado = fechada ? 'respondida'
     : q.addressed_to === 'dev' ? 'esperando o dev'
@@ -50,31 +49,32 @@ function Pergunta({ s, q, card, nomeDe, poNome, tz, now }: {
   }
 
   return (
-    <li style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6, padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-        <span style={{ ...sub, color: doAg ? agente(ultimoAgente(card))?.cor ?? 'var(--text-2)' : 'var(--text-2)' }}>{cabeca}</span>
-        <span style={{ ...sub, marginLeft: 'auto', color: fechada ? 'var(--ok)' : 'var(--warn)' }}>{estado}</span>
+    <li className={aberta ? 'team-q-card team-q-card-open' : 'team-q-card'}>
+      <div className="team-q-head">
+        {/* A cor do agente é dado: entra em linha. */}
+        <span className="team-q-who" style={corAg ? { color: corAg } : undefined}>{cabeca}</span>
+        <Badge tone={fechada ? 'ok' : 'warn'} className="team-q-state">{estado}</Badge>
       </div>
-      <span style={{ whiteSpace: 'pre-wrap' }}>{q.text}</span>
+      <span className="team-pre">{q.text}</span>
       {fechada && (
-        <div style={{ borderLeft: '3px solid var(--ok)', paddingLeft: 10, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          <span style={sub}>{`${nomeDe(q.answered_by)}${q.answered_at ? ` · ${horaCurta(q.answered_at, tz, now)}` : ''}`}</span>
-          <span style={{ whiteSpace: 'pre-wrap' }}>{q.answer}</span>
-          {aCaminho && <span style={sub}>{`a caminho do ${chave}`}</span>}
+        <div className="team-q-answer">
+          <span className="team-note">{`${nomeDe(q.answered_by)}${q.answered_at ? ` · ${horaCurta(q.answered_at, tz, now)}` : ''}`}</span>
+          <span className="team-pre">{q.answer}</span>
+          {aCaminho && <span className="team-note">{`a caminho do ${chave}`}</span>}
         </div>
       )}
       {aberta && (
         <>
-          <label style={label} htmlFor={`${id}-resp`}>Sua resposta</label>
-          <textarea id={`${id}-resp`} style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={resposta}
+          <label className="team-field-label" htmlFor={`${id}-resp`}>Sua resposta</label>
+          <textarea id={`${id}-resp`} className="team-input" maxLength={LIMITS.question} value={resposta}
             placeholder="Escreva para o agente e para o dev…" onChange={(e) => setResposta(e.target.value)} />
           <ErrorLine text={responder.isError ? errText(responder.error) : ''} />
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <button type="button" style={btnPrimary} disabled={responder.isPending || resposta.trim() === ''}
-              onClick={() => responder.mutate(resposta, { onSuccess: () => setResposta('') })}>Responder e enviar ao card</button>
-            <button type="button" style={btn} onClick={copiar}>Perguntar ao meu agente</button>
-            {copia === 'ok' && <span role="status" style={{ ...sub, color: 'var(--ok)' }}>Copiado; cole no seu assistente</span>}
-            {copia === 'fail' && <span role="status" style={{ ...sub, color: 'var(--warn)' }}>Não foi possível copiar; use Copiar como markdown na lateral.</span>}
+          <div className="team-actions">
+            <Button variant="primary" disabled={responder.isPending || resposta.trim() === ''}
+              onClick={() => responder.mutate(resposta, { onSuccess: () => setResposta('') })}>Responder e enviar ao card</Button>
+            <Button onClick={copiar}>Perguntar ao meu agente</Button>
+            {copia === 'ok' && <span role="status" className="team-note team-note-ok">Copiado; cole no seu assistente</span>}
+            {copia === 'fail' && <span role="status" className="team-note team-note-warn">Não foi possível copiar; use Copiar como markdown na lateral.</span>}
           </div>
         </>
       )}
@@ -93,19 +93,19 @@ function PerguntarAoDev({ s }: { s: StoryView }) {
     teamApi(`/api/cards/${encodeURIComponent(alvo.key)}/questions`, { method: 'POST', body: { text, addressed_to: 'dev' } }))
   const fechar = () => { enviar.reset(); setTexto(''); setAberto(false) }
   if (!aberto) {
-    return <button type="button" style={{ ...mini, alignSelf: 'flex-start' }} onClick={() => setAberto(true)}>Perguntar ao dev</button>
+    return <Button size="sm" className="team-self-start" onClick={() => setAberto(true)}>Perguntar ao dev</Button>
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={label} htmlFor={`${id}-dev`}>Pergunta para o dev</label>
-      <span id={`${id}-dica`} style={sub}>{`vai para ${chaveDo(alvo)}`}</span>
-      <textarea id={`${id}-dev`} aria-describedby={`${id}-dica`} autoFocus style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question}
+    <div className="team-story-form">
+      <label className="team-field-label" htmlFor={`${id}-dev`}>Pergunta para o dev</label>
+      <span id={`${id}-dica`} className="team-note">{`vai para ${chaveDo(alvo)}`}</span>
+      <textarea id={`${id}-dev`} aria-describedby={`${id}-dica`} autoFocus className="team-input" maxLength={LIMITS.question}
         value={texto} onChange={(e) => setTexto(e.target.value)} />
       <ErrorLine text={enviar.isError ? errText(enviar.error) : ''} />
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" style={btnPrimary} disabled={enviar.isPending || texto.trim() === ''}
-          onClick={() => enviar.mutate(texto, { onSuccess: fechar })}>Enviar ao dev</button>
-        <button type="button" style={btn} disabled={enviar.isPending} onClick={fechar}>Cancelar</button>
+      <div className="team-actions">
+        <Button variant="primary" disabled={enviar.isPending || texto.trim() === ''}
+          onClick={() => enviar.mutate(texto, { onSuccess: fechar })}>Enviar ao dev</Button>
+        <Button disabled={enviar.isPending} onClick={fechar}>Cancelar</Button>
       </div>
     </div>
   )
@@ -121,20 +121,17 @@ export function Questions({ s, membros, poId, tz, now = new Date() }: {
   const cards = new Map<number, Card>([[s.item.id, s.item], ...s.impl.map((c) => [c.id, c] as [number, Card])])
   const poNome = poId == null ? '' : membros.find((m) => m.id === poId)?.name ?? ''
   return (
-    <section aria-label="Perguntas entre produto e dev" style={panel}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 15 }}>Perguntas entre produto e dev</h2>
-        <span style={sub}>a resposta volta para o card do agente</span>
-      </div>
-      {s.questions.length === 0 && <p style={{ ...sub, margin: 0 }}>Nenhuma pergunta ainda.</p>}
+    <Panel aria-label="Perguntas entre produto e dev" title="Perguntas entre produto e dev"
+      actions={<span className="team-note">a resposta volta para o card do agente</span>}>
+      {s.questions.length === 0 && <p className="team-note">Nenhuma pergunta ainda.</p>}
       {s.questions.length > 0 && (
-        <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <ul className="team-q-list">
           {s.questions.map((q) => (
             <Pergunta key={q.id} s={s} q={q} card={cards.get(q.card_id)} nomeDe={nomeDe} poNome={poNome} tz={tz} now={now} />
           ))}
         </ul>
       )}
       {!s.item.canceled_at && <PerguntarAoDev s={s} />}
-    </section>
+    </Panel>
   )
 }

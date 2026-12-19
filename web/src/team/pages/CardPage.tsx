@@ -6,9 +6,10 @@ import { PasteMarkdown, type Parsed } from '../PasteMarkdown'
 import { cardDetailQuery, sprintBoardKey, storyKey, useMe, useMembers, useSprintBoard } from '../queries'
 import { COLUMNS, LIMITS, type BacklogView, type Card, type CardDetail, type CardType, type DevSession, type Member, type Me, type Priority, type Question } from '../types'
 import {
-  ClassFields, CUSTO_RESTRITO, ErrorLine, PRIORITY_LABEL, SOON_2B, SyncNotice, TYPE_ICON, TYPE_LABEL, VEM_DO_DEV, btn, btnPrimary,
-  doDispositivo, draftOf, duration, input, label, panel, parsePoints, pode, splitLabels, usd, useEpics, when,
+  Badge, Button, ClassFields, CUSTO_RESTRITO, ErrorLine, PRIORITY_LABEL, Panel, SOON_2B, SyncNotice, TYPE_ICON, TYPE_LABEL, VEM_DO_DEV,
+  doDispositivo, draftOf, duration, parsePoints, pode, splitLabels, usd, useEpics, when,
 } from '../ui'
+import '../styles/story.css'
 
 type Names = Record<string, Member>
 
@@ -39,21 +40,21 @@ function ProductField({ id, text, field, limit, multiline, cardKey, names, canEd
   const Tag = multiline ? 'textarea' : 'input'
   const dirty = draft !== field.value
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={label} htmlFor={`f-${id}`}>{text}</label>
-      <Tag id={`f-${id}`} style={{ ...input, minHeight: multiline ? 90 : undefined }} value={draft} maxLength={limit} readOnly={!canEdit}
+    <div className="team-field">
+      <label className="team-field-label" htmlFor={`f-${id}`}>{text}</label>
+      <Tag id={`f-${id}`} className={multiline ? 'team-input team-area-md' : 'team-input'} value={draft} maxLength={limit} readOnly={!canEdit}
         onChange={(e) => setDraft(e.target.value)} />
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+      <div className="team-field-foot">
         {canEdit && (
-          <button type="button" style={btn} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
+          <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
             Salvar {text.toLowerCase()}
-          </button>
+          </Button>
         )}
-        <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
+        <span className="team-note">
           editado por {nameOf(names, field.updated_by)} ({field.origin}) em {when(field.updated_at)}
         </span>
       </div>
-      {stale && <p role="status" style={{ margin: 0, color: 'var(--warn)', fontSize: 13 }}>Este campo mudou no servidor; salve para sobrescrever ou recarregue.</p>}
+      {stale && <p role="status" className="team-text team-text-warn">Este campo mudou no servidor; salve para sobrescrever ou recarregue.</p>}
       <ErrorLine text={error} />
     </div>
   )
@@ -74,15 +75,15 @@ function Assignee({ card, names, canEdit }: { card: Card; names: Names; canEdit:
     list.push({ id: card.assignee_id, name: nameOf(names, card.assignee_id) } as Member)
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={label} htmlFor="f-resp">Responsável</label>
-      <select id="f-resp" style={input} value={card.assignee_id ?? ''} disabled={card.synced || !canEdit}
+    <div className="team-field">
+      <label className="team-field-label" htmlFor="f-resp">Responsável</label>
+      <select id="f-resp" className="team-input" value={card.assignee_id ?? ''} disabled={card.synced || !canEdit}
         aria-describedby={card.synced ? 'f-resp-aviso' : undefined}
         onChange={(e) => change.mutate(e.target.value === '' ? null : Number(e.target.value))}>
         <option value="">sem responsável</option>
         {list.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
       </select>
-      {card.synced && <span id="f-resp-aviso" style={{ fontSize: 12, color: 'var(--text-2)' }}>{SOON_2B}</span>}
+      {card.synced && <span id="f-resp-aviso" className="team-note">{SOON_2B}</span>}
       <ErrorLine text={error} />
     </div>
   )
@@ -116,37 +117,36 @@ function Classification({ card, me }: { card: Card; me: Me | undefined }) {
     onError: (e) => setError(errText(e)),
   })
   return (
-    <section style={panel} aria-label="Classificação">
-      <h2 style={{ fontSize: 15 }}>Classificação</h2>
+    <Panel aria-label="Classificação" title="Classificação">
       {doDev ? (
         <>
-          <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px', fontSize: 13.5 }}>
-            <dt style={label}>Tipo</dt><dd style={{ margin: 0 }}>{TYPE_ICON[card.type]} {TYPE_LABEL[card.type]}</dd>
-            <dt style={label}>Prioridade</dt><dd style={{ margin: 0 }}>{PRIORITY_LABEL[card.priority]}</dd>
-            <dt style={label}>Pontos</dt><dd style={{ margin: 0 }}>{card.points == null ? 'sem pontos' : card.points.toLocaleString('pt-BR')}</dd>
-            <dt style={label}>Labels</dt><dd style={{ margin: 0 }}>{(card.labels ?? []).join(', ') || 'sem labels'}</dd>
-            <dt style={label}>Épico</dt>
-            <dd style={{ margin: 0 }}>{card.parent_key ? <Link to={`/card/${card.parent_key}`}>{card.parent_key}</Link> : 'sem épico'}</dd>
+          <dl className="team-kv">
+            <dt>Tipo</dt><dd>{TYPE_ICON[card.type]} {TYPE_LABEL[card.type]}</dd>
+            <dt>Prioridade</dt><dd>{PRIORITY_LABEL[card.priority]}</dd>
+            <dt>Pontos</dt><dd>{card.points == null ? 'sem pontos' : card.points.toLocaleString('pt-BR')}</dd>
+            <dt>Labels</dt><dd>{(card.labels ?? []).join(', ') || 'sem labels'}</dd>
+            <dt>Épico</dt>
+            <dd>{card.parent_key ? <Link to={`/card/${card.parent_key}`}>{card.parent_key}</Link> : 'sem épico'}</dd>
           </dl>
-          <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{VEM_DO_DEV}</span>
+          <span className="team-note">{VEM_DO_DEV}</span>
         </>
       ) : (
         <>
           <ClassFields draft={draft} onChange={setDraft} epics={epics}
             show={{ type: canEdit, priority: canEdit, labels: canEdit, epic: canEdit, points: canEstimate }} />
-          {card.parent_key && <span style={{ fontSize: 12 }}>Épico atual: <Link to={`/card/${card.parent_key}`}>{card.parent_key}</Link></span>}
+          {card.parent_key && <span className="team-note">Épico atual: <Link to={`/card/${card.parent_key}`}>{card.parent_key}</Link></span>}
           <ErrorLine text={error} />
           {(canEdit || canEstimate) && (
-            <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={save.isPending}
-              onClick={() => { setError(''); save.mutate() }}>Salvar classificação</button>
+            <Button variant="primary" className="team-self-start" disabled={save.isPending}
+              onClick={() => { setError(''); save.mutate() }}>Salvar classificação</Button>
           )}
         </>
       )}
       {card.type === 'epico' && (
         <div>
-          <h3 style={{ fontSize: 13.5, margin: '0 0 6px' }}>Filhas</h3>
-          {(card.children ?? []).length === 0 ? <span style={{ fontSize: 13, color: 'var(--text-2)' }}>sem filhas</span> : (
-            <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5 }}>
+          <h3 className="team-subhead">Filhas</h3>
+          {(card.children ?? []).length === 0 ? <span className="team-note">sem filhas</span> : (
+            <ul className="team-bullets">
               {(card.children ?? []).map((ch) => (
                 <li key={ch.key}>
                   <Link to={`/card/${ch.key}`}>{ch.key}</Link> {ch.title} · {COLUMNS.find((c) => c.id === ch.column)?.label ?? ch.column}
@@ -157,17 +157,15 @@ function Classification({ card, me }: { card: Card; me: Me | undefined }) {
           )}
         </div>
       )}
-    </section>
+    </Panel>
   )
 }
-
-const noteStyle = { margin: 0, fontSize: 13, color: 'var(--text-2)' } as const
 
 function DevGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
-      <strong style={{ fontSize: 13 }}>{title}</strong>
-      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{children}</ul>
+      <strong className="team-subhead">{title}</strong>
+      <ul className="team-bullets">{children}</ul>
     </div>
   )
 }
@@ -193,39 +191,38 @@ function DevSection({ card }: { card: Card }) {
   const has = d.last_seen || d.where_stopped || d.how_to_test || d.branch || d.cost_usd != null || d.cost_restricted || marks.length
     || d.decisions.length || d.files.length || d.todos.length || d.sessions.length
   return (
-    <section style={panel} aria-label="Do dev">
-      <h2 style={{ fontSize: 15 }}>Do dev</h2>
-      {!has && <p style={{ margin: 0, color: 'var(--text-2)' }}>ainda sem notícia do Cockpit do dev</p>}
-      {card.sync_stopped_at && <p style={{ margin: 0, color: 'var(--warn)' }}>⚠ sem sincronização desde {when(card.sync_stopped_at)}</p>}
-      {d.last_seen && <p style={{ margin: 0 }}>Última notícia: {when(d.last_seen)}</p>}
+    <Panel aria-label="Do dev" title="Do dev">
+      {!has && <p className="team-text team-muted">ainda sem notícia do Cockpit do dev</p>}
+      {card.sync_stopped_at && <p className="team-text team-text-warn">⚠ sem sincronização desde {when(card.sync_stopped_at)}</p>}
+      {d.last_seen && <p className="team-text">Última notícia: {when(d.last_seen)}</p>}
       {marks.length > 0 && (
-        <p style={{ margin: 0, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {marks.map((m) => <span key={m} className="badge">{m}</span>)}
+        <p className="team-text team-inline">
+          {marks.map((m) => <Badge key={m} tone="warn">{m}</Badge>)}
         </p>
       )}
-      {d.where_stopped && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Onde parei: {d.where_stopped}</p>}
-      {d.how_to_test && <p style={{ margin: 0, whiteSpace: 'pre-wrap' }}>Como testar: {d.how_to_test}</p>}
-      {d.branch && <p style={{ margin: 0 }}>Branch: <span className="mono">{d.branch}</span></p>}
+      {d.where_stopped && <p className="team-text team-pre">Onde parei: {d.where_stopped}</p>}
+      {d.how_to_test && <p className="team-text team-pre">Como testar: {d.how_to_test}</p>}
+      {d.branch && <p className="team-text">Branch: <span className="team-mono">{d.branch}</span></p>}
       {d.cost_restricted
-        ? <p style={{ margin: 0 }}>Custo: {CUSTO_RESTRITO}</p>
-        : d.cost_usd != null && <p style={{ margin: 0 }}>Custo: {usd(d.cost_usd)}</p>}
+        ? <p className="team-text">Custo: {CUSTO_RESTRITO}</p>
+        : d.cost_usd != null && <p className="team-text">Custo: {usd(d.cost_usd)}</p>}
       {d.decisions.length > 0 && (
         <DevGroup title="Decisões">
-          {d.decisions.map((x, i) => <li key={i} style={{ whiteSpace: 'pre-wrap' }}>{x.what} — {x.why}</li>)}
+          {d.decisions.map((x, i) => <li key={i}>{x.what} — {x.why}</li>)}
         </DevGroup>
       )}
       {d.files.length > 0 && (
         <DevGroup title="Arquivos essenciais">
           {d.files.map((f, i) => (
-            <li key={i} style={{ whiteSpace: 'pre-wrap' }}>
-              <span className="mono">{f.path}</span>{f.lines && ` (${f.lines})`} — {f.why}
+            <li key={i}>
+              <span className="team-mono">{f.path}</span>{f.lines && ` (${f.lines})`} — {f.why}
             </li>
           ))}
         </DevGroup>
       )}
       {d.todos.length > 0 && (
         <DevGroup title="Pendências">
-          {d.todos.map((t, i) => <li key={i} style={{ listStyle: 'none', marginLeft: -18 }}>{t.done ? '☑' : '☐'} {t.text}</li>)}
+          {d.todos.map((t, i) => <li key={i} className="team-todo">{t.done ? '☑' : '☐'} {t.text}</li>)}
         </DevGroup>
       )}
       {d.sessions.length > 0 && (
@@ -233,7 +230,7 @@ function DevSection({ card }: { card: Card }) {
           {d.sessions.map((x, i) => <li key={i}>{sessionLine(x)}</li>)}
         </DevGroup>
       )}
-    </section>
+    </Panel>
   )
 }
 
@@ -250,33 +247,33 @@ function QuestionItem({ q, cardKey, names }: { q: Question; cardKey: string; nam
   const close = () => { send.reset(); setOpen(false) }
   const closed = q.answer !== ''
   return (
-    <li style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, border: '1px solid var(--border)', borderRadius: 8, listStyle: 'none' }}>
-      <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
+    <li className={closed ? 'team-q-card' : 'team-q-card team-q-card-open'}>
+      <span className="team-q-who">
         {nameOf(names, q.author_id)} ({q.asked_by_side === 'dev' ? 'dev' : 'produto'}) para {q.addressed_to === 'dev' ? 'o dev' : 'produto'} em {when(q.created_at)}
       </span>
-      <span style={{ whiteSpace: 'pre-wrap' }}>{q.text}</span>
+      <span className="team-pre">{q.text}</span>
       {closed ? (
-        <span style={{ whiteSpace: 'pre-wrap', borderLeft: '3px solid var(--ok)', paddingLeft: 10 }}>
+        <span className="team-q-answer team-pre">
           {q.answer}
-          <span style={{ display: 'block', fontSize: 12, color: 'var(--text-2)' }}>
+          <span className="team-note">
             {nameOf(names, q.answered_by)} em {q.answered_at ? when(q.answered_at) : ''}
           </span>
         </span>
       ) : q.from_device ? (
-        <span style={noteStyle}>{SOON_2B}</span>
+        <span className="team-note">{SOON_2B}</span>
       ) : open ? (
         <>
-          <label style={label} htmlFor={`a-${q.id}`}>Resposta</label>
-          <textarea id={`a-${q.id}`} style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={answer} onChange={(e) => setAnswer(e.target.value)} />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={btnPrimary} disabled={send.isPending || answer.trim() === ''}
-              onClick={() => send.mutate(undefined, { onSuccess: () => { close(); setAnswer('') } })}>Enviar resposta</button>
-            <button type="button" style={btn} disabled={send.isPending} onClick={close}>Cancelar</button>
+          <label className="team-field-label" htmlFor={`a-${q.id}`}>Resposta</label>
+          <textarea id={`a-${q.id}`} className="team-input team-area-sm" maxLength={LIMITS.question} value={answer} onChange={(e) => setAnswer(e.target.value)} />
+          <div className="team-actions">
+            <Button variant="primary" disabled={send.isPending || answer.trim() === ''}
+              onClick={() => send.mutate(undefined, { onSuccess: () => { close(); setAnswer('') } })}>Enviar resposta</Button>
+            <Button disabled={send.isPending} onClick={close}>Cancelar</Button>
           </div>
           <ErrorLine text={send.isError ? errText(send.error) : ''} />
         </>
       ) : (
-        <button type="button" style={{ ...btn, alignSelf: 'flex-start' }} onClick={() => setOpen(true)}>Responder</button>
+        <Button size="sm" className="team-self-start" onClick={() => setOpen(true)}>Responder</Button>
       )}
     </li>
   )
@@ -294,19 +291,18 @@ function Questions({ detail }: { detail: CardDetail }) {
     onError: (e) => setError(errText(e)),
   })
   return (
-    <section style={panel} aria-label="Perguntas">
-      <h2 style={{ fontSize: 15 }}>Perguntas</h2>
-      {detail.questions.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhuma pergunta ainda.</p>}
-      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <Panel aria-label="Perguntas" title="Perguntas">
+      {detail.questions.length === 0 && <p className="team-note">Nenhuma pergunta ainda.</p>}
+      <ul className="team-q-list">
         {detail.questions.map((q) => <QuestionItem key={q.id} q={q} cardKey={key} names={names} />)}
       </ul>
-      <label style={label} htmlFor="nova-pergunta">Nova pergunta</label>
-      <textarea id="nova-pergunta" style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={text} onChange={(e) => setText(e.target.value)} />
+      <label className="team-field-label" htmlFor="nova-pergunta">Nova pergunta</label>
+      <textarea id="nova-pergunta" className="team-input team-area-sm" maxLength={LIMITS.question} value={text} onChange={(e) => setText(e.target.value)} />
       <ErrorLine text={error} />
-      <button type="button" style={{ ...btn, alignSelf: 'flex-start' }} disabled={ask.isPending || text.trim() === ''} onClick={() => ask.mutate()}>
+      <Button className="team-self-start" disabled={ask.isPending || text.trim() === ''} onClick={() => ask.mutate()}>
         Perguntar ao dev
-      </button>
-    </section>
+      </Button>
+    </Panel>
   )
 }
 
@@ -336,31 +332,30 @@ function ReviewActions({ card, me }: { card: Card; me: Me | undefined }) {
   // A coluna do épico da web segue as filhas: o servidor recusa devolver (P3).
   const epicoDaWeb = card.type === 'epico' && !doDispositivo(card)
   return (
-    <section style={panel} aria-label="Revisão">
-      <h2 style={{ fontSize: 15 }}>Revisão</h2>
-      <div style={{ display: 'flex', gap: 8 }}>
-        {!approving && pode(me, 'aceitar') && <button type="button" style={btnPrimary} disabled={busy} onClick={() => show(true, false)}>Aprovar</button>}
-        {!returning && !approving && !epicoDaWeb && pode(me, 'devolver') && <button type="button" style={btn} disabled={busy} onClick={() => show(false, true)}>Devolver</button>}
+    <Panel aria-label="Revisão" title="Revisão">
+      <div className="team-actions">
+        {!approving && pode(me, 'aceitar') && <Button variant="primary" disabled={busy} onClick={() => show(true, false)}>Aprovar</Button>}
+        {!returning && !approving && !epicoDaWeb && pode(me, 'devolver') && <Button disabled={busy} onClick={() => show(false, true)}>Devolver</Button>}
       </div>
       {approving && (
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="team-inline">
           <span>Aprovar e mover para Concluído?</span>
-          <button type="button" style={btnPrimary} disabled={approve.isPending} onClick={() => approve.mutate(undefined, { onSuccess: done })}>Confirmar</button>
-          <button type="button" style={btn} disabled={busy} onClick={() => show(false, false)}>Cancelar</button>
+          <Button variant="primary" disabled={approve.isPending} onClick={() => approve.mutate(undefined, { onSuccess: done })}>Confirmar</Button>
+          <Button disabled={busy} onClick={() => show(false, false)}>Cancelar</Button>
         </div>
       )}
       {returning && (
         <>
-          <label style={label} htmlFor="motivo">Motivo</label>
-          <textarea id="motivo" style={{ ...input, minHeight: 70 }} maxLength={LIMITS.question} value={reason} onChange={(e) => setReason(e.target.value)} />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={btnPrimary} disabled={giveBack.isPending} onClick={submitReturn}>Enviar devolução</button>
-            <button type="button" style={btn} disabled={busy} onClick={() => show(false, false)}>Cancelar</button>
+          <label className="team-field-label" htmlFor="motivo">Motivo</label>
+          <textarea id="motivo" className="team-input team-area-sm" maxLength={LIMITS.question} value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div className="team-actions">
+            <Button variant="primary" disabled={giveBack.isPending} onClick={submitReturn}>Enviar devolução</Button>
+            <Button disabled={busy} onClick={() => show(false, false)}>Cancelar</Button>
           </div>
         </>
       )}
       <ErrorLine text={error || serverError} />
-    </section>
+    </Panel>
   )
 }
 
@@ -390,15 +385,15 @@ function CopyMarkdown({ cardKey }: { cardKey: string }) {
     }
   }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-        <button type="button" style={btn} onClick={copy}>Copiar como markdown</button>
-        {state === 'ok' && <span role="status" style={{ color: 'var(--ok)' }}>Copiado</span>}
+    <div className="team-field">
+      <div className="team-inline">
+        <Button onClick={copy}>Copiar como markdown</Button>
+        {state === 'ok' && <span role="status" className="team-note team-note-ok">Copiado</span>}
       </div>
       {state === 'fail' && (
         <>
-          <p role="status" style={{ margin: 0, color: 'var(--warn)' }}>Não foi possível copiar. Selecione o texto abaixo e copie.</p>
-          <textarea aria-label="Markdown do card" readOnly style={{ ...input, minHeight: 160, fontFamily: 'var(--mono)' }} value={md} />
+          <p role="status" className="team-text team-text-warn">Não foi possível copiar. Selecione o texto abaixo e copie.</p>
+          <textarea aria-label="Markdown do card" readOnly className="team-input team-mono team-area-lg" value={md} />
         </>
       )}
       <ErrorLine text={error} />
@@ -430,20 +425,20 @@ function PasteOnCard({ card }: { card: Card }) {
   const names: Record<keyof Fields, string> = { title: 'Título', goal: 'Objetivo', done_when: 'Pronto quando' }
   const keys = preview ? (Object.keys(preview) as (keyof Fields)[]) : []
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+    <div className="team-field">
       <PasteMarkdown onParsed={onParsed} disabled={save.isPending} />
       {preview && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, border: '1px solid var(--border)', borderRadius: 8 }}>
-          {keys.length === 0 && <span style={{ color: 'var(--text-2)' }}>Nada mudou em relação ao card.</span>}
+        <div className="team-box">
+          {keys.length === 0 && <span className="team-muted">Nada mudou em relação ao card.</span>}
           {keys.map((k) => (
             <div key={k}>
-              <strong style={{ fontSize: 13 }}>{names[k]}</strong>
-              <div style={{ whiteSpace: 'pre-wrap' }}>{preview[k]}</div>
+              <strong className="team-subhead">{names[k]}</strong>
+              <div className="team-pre">{preview[k]}</div>
             </div>
           ))}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={btnPrimary} disabled={keys.length === 0 || save.isPending} onClick={() => save.mutate(preview, { onSuccess: discard })}>Salvar campos colados</button>
-            <button type="button" style={btn} disabled={save.isPending} onClick={discard}>Descartar</button>
+          <div className="team-actions">
+            <Button variant="primary" disabled={keys.length === 0 || save.isPending} onClick={() => save.mutate(preview, { onSuccess: discard })}>Salvar campos colados</Button>
+            <Button disabled={save.isPending} onClick={discard}>Descartar</Button>
           </div>
           <ErrorLine text={save.isError ? errText(save.error) : ''} />
         </div>
@@ -473,23 +468,22 @@ function History({ detail }: { detail: CardDetail }) {
     return v === '' ? 'sem responsável' : nameOf(names, Number(v))
   }
   return (
-    <section style={panel} aria-label="Histórico">
-      <h2 style={{ fontSize: 15 }}>Histórico</h2>
-      {detail.changes.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Sem mudanças ainda.</p>}
-      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <Panel aria-label="Histórico" title="Histórico">
+      {detail.changes.length === 0 && <p className="team-note">Sem mudanças ainda.</p>}
+      <ul className="team-plain-list">
         {[...detail.changes].reverse().map((c) => (
-          <li key={c.id} style={{ listStyle: 'none', fontSize: 13 }}>
+          <li key={c.id} className="team-history-row">
             <strong>{nameOf(names, c.member_id)}</strong>{' '}
             {c.field === 'canceled' ? <>cancelou o card em {when(c.at)} ({c.origin})</> : (
               <>
                 mudou {FIELD_LABEL[c.field] ?? c.field} em {when(c.at)} ({c.origin}):
-                {' '}<span style={{ color: 'var(--text-2)' }}>{val(c.field, c.old)} → {val(c.field, c.new)}</span>
+                {' '}<span className="team-muted">{val(c.field, c.old)} → {val(c.field, c.new)}</span>
               </>
             )}
           </li>
         ))}
       </ul>
-    </section>
+    </Panel>
   )
 }
 
@@ -504,17 +498,17 @@ function Cancel({ card, me }: { card: Card; me: Me | undefined }) {
   const back = () => { cancel.reset(); setAsk(false) }
   if (card.canceled_at || !pode(me, 'cancelar')) return null
   return (
-    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+    <div className="team-inline">
       {!ask ? (
         <>
-          <button type="button" style={btn} disabled={card.synced} aria-describedby={card.synced ? 'cancel-aviso' : undefined} onClick={() => setAsk(true)}>Cancelar card</button>
-          {card.synced && <span id="cancel-aviso" style={noteStyle}>{SOON_2B}</span>}
+          <Button disabled={card.synced} aria-describedby={card.synced ? 'cancel-aviso' : undefined} onClick={() => setAsk(true)}>Cancelar card</Button>
+          {card.synced && <span id="cancel-aviso" className="team-note">{SOON_2B}</span>}
         </>
       ) : (
         <>
           <span>Cancelar este card?</span>
-          <button type="button" style={btnPrimary} disabled={cancel.isPending} onClick={() => cancel.mutate(undefined, { onSuccess: back })}>Confirmar cancelamento</button>
-          <button type="button" style={btn} disabled={cancel.isPending} onClick={back}>Voltar</button>
+          <Button variant="primary" disabled={cancel.isPending} onClick={() => cancel.mutate(undefined, { onSuccess: back })}>Confirmar cancelamento</Button>
+          <Button disabled={cancel.isPending} onClick={back}>Voltar</Button>
         </>
       )}
       <ErrorLine text={cancel.isError ? errText(cancel.error) : ''} />
@@ -527,7 +521,7 @@ function ImplementsLine({ storyKeyOf }: { storyKeyOf: string }) {
   const q = useQuery(cardDetailQuery(storyKeyOf))
   const title = q.data?.card.title.value
   return (
-    <p style={{ margin: 0, fontSize: 14 }}>
+    <p className="team-card-implements">
       Implementa <Link to={`/historia/${storyKeyOf}`}>{storyKeyOf}</Link>{title ? ` · ${title}` : ''}
     </p>
   )
@@ -566,22 +560,21 @@ function LooseActions({ card }: { card: Card }) {
   const busy = bring.isPending || link.isPending
   const error = bring.isError ? errText(bring.error) : link.isError ? errText(link.error) : ''
   return (
-    <section style={panel} aria-label="Card avulso">
-      <h2 style={{ fontSize: 15 }}>Card avulso</h2>
-      <p style={{ margin: 0, color: 'var(--text-2)', fontSize: 13 }}>Este card veio do dispositivo e ainda não está no produto.</p>
+    <Panel aria-label="Card avulso" title="Card avulso">
+      <p className="team-note">Este card veio do dispositivo e ainda não está no produto.</p>
       <div>
-        <button type="button" style={btnPrimary} disabled={busy} onClick={() => { link.reset(); bring.mutate() }}>Trazer para o backlog</button>
+        <Button variant="primary" disabled={busy} onClick={() => { link.reset(); bring.mutate() }}>Trazer para o backlog</Button>
       </div>
-      <label style={label} htmlFor="ligar-historia">Ligar a uma história</label>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <select id="ligar-historia" style={input} value={pick} onChange={(e) => setPick(e.target.value)}>
+      <label className="team-field-label" htmlFor="ligar-historia">Ligar a uma história</label>
+      <div className="team-inline">
+        <select id="ligar-historia" className="team-input team-grow" value={pick} onChange={(e) => setPick(e.target.value)}>
           <option value="">Escolha a história</option>
           {abertos.map((o) => <option key={o.key} value={o.key}>{o.key} · {o.title}</option>)}
         </select>
-        <button type="button" style={btn} disabled={busy || pick === ''} onClick={() => { bring.reset(); link.mutate(pick) }}>Ligar</button>
+        <Button disabled={busy || pick === ''} onClick={() => { bring.reset(); link.mutate(pick) }}>Ligar</Button>
       </div>
       <ErrorLine text={error} />
-    </section>
+    </Panel>
   )
 }
 
@@ -589,39 +582,57 @@ export function CardPage() {
   const { key = '' } = useParams()
   const q = useQuery(cardDetailQuery(key))
   const me = useMe().data
-  if (q.isPending) return <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
+  if (q.isPending) return <p className="team-loading">Carregando…</p>
   if (q.isError) return <ErrorLine text={errText(q.error)} />
   const detail = q.data
   const card = detail.card
   if (card.is_item) return <Navigate to={`/historia/${encodeURIComponent(card.key)}`} replace />
   const col = COLUMNS.find((c) => c.id === card.column)?.label ?? card.column
   const canEdit = podeEditar(me, card)
+  const revisar = card.column === 'revisao' && !card.canceled_at && (pode(me, 'aceitar') || pode(me, 'devolver'))
+  // Mesma moldura da história: cabeçalho, faixa de metadados, coluna principal e lateral.
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
-      <Link to="/agentes" style={{ fontSize: 13 }}>← Board</Link>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <span className="mono" style={{ color: 'var(--text-2)' }}>{card.key}</span>
-        <span className="badge">{col}</span>
-        {card.canceled_at && <span className="badge">cancelado</span>}
+    <div className="team-page">
+      <div className="team-story-detail">
+        <header className="team-story-head">
+          <Link to="/agentes" className="team-card-back">← Board</Link>
+          <div className="team-story-chips">
+            <Badge className="team-mono">{card.key}</Badge>
+            <Badge tone="brand">{col}</Badge>
+            {card.canceled_at && <Badge tone="warn">cancelado</Badge>}
+          </div>
+          <h1 className="team-page-title team-story-title">{card.title.value}</h1>
+          <div role="group" aria-label="Metadados" className="team-meta-ribbon">
+            <span className="team-meta-pill"><span aria-hidden="true">{TYPE_ICON[card.type]}</span> {TYPE_LABEL[card.type]}</span>
+            <span className="team-meta-pill">{`Prioridade ${PRIORITY_LABEL[card.priority].toLowerCase()}`}</span>
+            <span className="team-meta-pill">{`Pontos ${card.points == null ? '?' : card.points.toLocaleString('pt-BR')}`}</span>
+            <span className="team-meta-pill team-meta-pill-plain">{`Criado em ${when(card.created_at)}`}</span>
+          </div>
+          {card.story_key && <ImplementsLine storyKeyOf={card.story_key} />}
+          <SyncNotice />
+        </header>
+        <div className="team-story-grid">
+          <div className="team-story-col">
+            {ehAvulso(card) && pode(me, 'editar_backlog') && <LooseActions card={card} />}
+            <Panel aria-label="Do produto" title="Do produto">
+              <ProductField id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
+              <ProductField id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
+              <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
+              <Assignee card={card} names={detail.members_by_id} canEdit={canEdit} />
+              {canEdit && <PasteOnCard card={card} />}
+              <CopyMarkdown cardKey={card.key} />
+              <Cancel card={card} me={me} />
+            </Panel>
+            <Questions detail={detail} />
+            <History detail={detail} />
+          </div>
+          <aside aria-label="Lateral do card" className="team-story-col">
+            {revisar && <ReviewActions card={card} me={me} />}
+            <Classification key={`${card.type}|${card.priority}|${card.points}|${card.parent_id}|${(card.labels ?? []).join()}`} card={card} me={me} />
+            <DevSection card={card} />
+          </aside>
+        </div>
       </div>
-      {card.story_key && <ImplementsLine storyKeyOf={card.story_key} />}
-      <SyncNotice />
-      {ehAvulso(card) && pode(me, 'editar_backlog') && <LooseActions card={card} />}
-      <section style={panel} aria-label="Do produto">
-        <h2 style={{ fontSize: 15 }}>Do produto</h2>
-        <ProductField id="title" text="Título" field={card.title} limit={LIMITS.title} multiline={false} cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
-        <ProductField id="goal" text="Objetivo" field={card.goal} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
-        <ProductField id="done_when" text="Pronto quando" field={card.done_when} limit={LIMITS.long} multiline cardKey={card.key} names={detail.members_by_id} canEdit={canEdit} />
-        <Assignee card={card} names={detail.members_by_id} canEdit={canEdit} />
-        {canEdit && <PasteOnCard card={card} />}
-        <CopyMarkdown cardKey={card.key} />
-        <Cancel card={card} me={me} />
-      </section>
-      <Classification key={`${card.type}|${card.priority}|${card.points}|${card.parent_id}|${(card.labels ?? []).join()}`} card={card} me={me} />
-      {card.column === 'revisao' && !card.canceled_at && (pode(me, 'aceitar') || pode(me, 'devolver')) && <ReviewActions card={card} me={me} />}
-      <DevSection card={card} />
-      <Questions detail={detail} />
-      <History detail={detail} />
     </div>
   )
 }
