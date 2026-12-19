@@ -152,6 +152,16 @@
 /* Fundo do body acompanha o tema também na rolagem elástica. */
 body:has(.team-root[data-theme='light']) { background: #f5f7fb; color-scheme: light; }
 body:has(.team-root[data-theme='dark']) { background: #0b0d12; }
+/* A rolagem da página é do html, que tokens.css deixa em color-scheme escuro: sem isto a
+   barra fica escura e larga no tema claro. Fina e na cor do tema, como as barras internas
+   (pseudo-elementos, e não scrollbar-color, que é herdado e desligaria as barras internas). */
+html:has(.team-root[data-theme='light']) { color-scheme: light; }
+html:has(.team-root)::-webkit-scrollbar { width: 7px; height: 7px; }
+html:has(.team-root)::-webkit-scrollbar-track { background: transparent; }
+html:has(.team-root)::-webkit-scrollbar-thumb { border-radius: 99px; background: rgba(255, 255, 255, 0.15); }
+html:has(.team-root[data-theme='light'])::-webkit-scrollbar-thumb { background: #cbd5e1; }
+/* Gaveta da história aberta: a página de trás não rola nem mostra a barra dela. */
+html:has(.team-story-drawer) { overflow: hidden; }
 
 /* tokens.css fixa a cor dos links para o fundo escuro; aqui segue o tema.
    :where mantém a especificidade de tokens.css, para uma classe no link

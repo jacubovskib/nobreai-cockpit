@@ -39,6 +39,9 @@
   background: linear-gradient(180deg, var(--warn-soft), transparent 80%), var(--bg-elevated);
   display: flex; flex-direction: column; gap: 8px; min-width: 0;
 }
+/* História pronta para aceite: mesma linha, sem o alerta de pergunta. */
+.team-pulse-action.team-pulse-review { border-color: var(--review-border); background: var(--bg-elevated); }
+.team-pulse-review-foot { display: flex; gap: 8px; align-items: center; }
 .team-pulse-action-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; }
 .team-pulse-time { margin-left: auto; color: var(--text-3); white-space: nowrap; }
 .team-pulse-action-title { font-weight: 600; font-size: 13.5px; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }

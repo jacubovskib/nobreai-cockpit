@@ -74,13 +74,21 @@ export function Fila({ itens, membros, tz, now }: { itens: SprintBoardItem[]; me
   const semTexto = comPergunta.filter((_, n) => historias[n]?.isError && !historias[n]?.data)
   const carregando = historias.some((h) => h.isPending)
   const total = perguntas.length + semTexto.reduce((n, i) => n + i.product_questions, 0)
+  // Histórias que o agente declarou prontas: decisão de produto também (aceitar ou devolver).
+  // Com pergunta aberta a história já está na fila acima; não repete.
+  const revisoes = itens.filter((i) => i.state === 'revisao' && i.product_questions === 0)
 
   return (
     <Panel aria-label="Fila de decisão de produto" title="Fila de decisão de produto"
-      actions={total > 0 ? <Badge tone="warn">{plural(total, 'pergunta', 'perguntas')}</Badge> : undefined}>
+      actions={total > 0 || revisoes.length > 0 ? (
+        <>
+          {total > 0 && <Badge tone="warn">{plural(total, 'pergunta', 'perguntas')}</Badge>}
+          {revisoes.length > 0 && <Badge tone="review">{plural(revisoes.length, 'revisão', 'revisões')}</Badge>}
+        </>
+      ) : undefined}>
       {carregando && <p className="team-pulse-note">Carregando perguntas…</p>}
       {!carregando && total === 0 && <p className="team-pulse-note">Nenhuma pergunta esperando produto.</p>}
-      {total > 0 && (
+      {(total > 0 || revisoes.length > 0) && (
         <ul className="team-pulse-list">
           {perguntas.map(({ s, q }) => <Pergunta key={q.id} s={s} q={q} nomeDe={nomeDe} tz={tz} now={now} />)}
           {semTexto.map((i) => (
@@ -91,6 +99,20 @@ export function Fila({ itens, membros, tz, now }: { itens: SprintBoardItem[]; me
               </div>
               <Link to={linkHistoria(i.key)} className="team-pulse-action-title">{i.title}</Link>
               <p className="team-pulse-note">Não foi possível carregar as perguntas aqui. <Link to={linkHistoria(i.key)}>Abrir história</Link></p>
+            </li>
+          ))}
+          {revisoes.map((i) => (
+            <li key={`rev-${i.key}`} className="team-pulse-action team-pulse-review">
+              <div className="team-pulse-action-head">
+                <Badge tone="review">Pronta para aceite</Badge>
+                <span className="team-mono team-faint">{i.key}</span>
+                {i.agent && <AgentTag agent={i.agent} />}
+                <span className="team-pulse-time">{i.points == null ? 'sem estimativa' : `${i.points} pts`}</span>
+              </div>
+              <Link to={linkHistoria(i.key)} className="team-pulse-action-title">{i.title}</Link>
+              <div className="team-pulse-review-foot">
+                <Link to={linkHistoria(i.key)} className={buttonClass()}>Revisar</Link>
+              </div>
             </li>
           ))}
         </ul>

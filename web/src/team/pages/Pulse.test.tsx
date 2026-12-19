@@ -76,6 +76,16 @@ describe('Pulse', () => {
     expect(within(fila).getByRole('button', { name: 'Enviar resposta' })).toBeDisabled()
   })
 
+  it('história em revisão sem pergunta entra na fila como pronta para aceite', async () => {
+    const itens = sprintBoardFixture.items.map((i, n) => (n === 0 ? { ...i, key: 'PRD-9', title: 'Exportar fatura', state: 'revisao' as const, product_questions: 0 } : i))
+    mockFetch({ ...base, 'GET /api/sprint': board({ items: itens }) })
+    wrap(<Pulse />, '/pulse')
+    const fila = await screen.findByRole('region', { name: 'Fila de decisão de produto' })
+    expect(await within(fila).findByText('Pronta para aceite')).toBeInTheDocument()
+    expect(within(fila).getByRole('link', { name: 'Exportar fatura' })).toHaveAttribute('href', '/historia/PRD-9')
+    expect(within(fila).getByRole('link', { name: 'Revisar' })).toHaveAttribute('href', '/historia/PRD-9')
+  })
+
   it('pergunta respondida ou endereçada ao dev fica fora da fila', async () => {
     const q = storyFixture.questions[0]
     mockFetch({ ...base, 'GET /api/cards/PRD-2/story': { ...storyFixture, questions: [
