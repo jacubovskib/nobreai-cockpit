@@ -80,6 +80,13 @@ describe('Login', () => {
     await enter()
     await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/))
   })
+  it('mostra a marca e um único título', async () => {
+    mockFetch({ 'GET /api/setup/status': () => ({ status: 404, body: { error: 'não encontrado' } }) })
+    wrap(<Login />, '/login')
+    expect(await screen.findByText('Nobre Teams')).toBeInTheDocument()
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Entrar'])
+    expect(screen.getByRole('main')).toBeInTheDocument()
+  })
 })
 
 describe('voltaPara', () => {

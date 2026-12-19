@@ -1,0 +1,8 @@
+/* Colagem de markdown (PasteMarkdown): usada na Nova história e na página do card. */
+.team-paste { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.team-paste-open { align-self: flex-start; }
+.team-paste-field { display: flex; flex-direction: column; }
+.team-paste-select { max-width: 260px; }
+textarea.team-input.team-paste-text { min-height: 180px; font-family: var(--mono); font-size: 12.5px; }
+.team-paste-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.team-paste-open:disabled, .team-paste-actions .team-btn:disabled { opacity: 0.55; cursor: not-allowed; }

@@ -1,0 +1,51 @@
+/* Telas de entrada (login, setup, convite, redefinir senha) e o cartão de ligar dispositivo. */
+.team-auth {
+  min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 32px 16px;
+  background: radial-gradient(circle at 50% 0%, var(--brand-soft), transparent 58%), var(--bg);
+}
+/* A marca repete a da barra lateral; as classes são próprias porque shell.css não carrega nestas rotas. */
+.team-auth-brand { display: flex; align-items: center; gap: 11px; }
+.team-auth-mark {
+  width: 38px; height: 38px; border-radius: 11px; background: var(--brand-grad); color: var(--on-brand); display: grid; place-items: center;
+  font-weight: 700; font-size: 15px; letter-spacing: -0.04em; box-shadow: 0 3px 12px var(--brand-glow); flex: none;
+}
+.team-auth-brand-info { display: flex; flex-direction: column; }
+.team-auth-brand-title { font-weight: 700; font-size: 17px; letter-spacing: -0.02em; line-height: 1.2; }
+.team-auth-brand-sub { font-size: 12px; color: var(--text-3); }
+
+.team-auth-card {
+  width: min(400px, 100%); background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 16px;
+  box-shadow: var(--shadow-md); padding: 26px; display: flex; flex-direction: column; gap: 14px; animation: team-fade-up 160ms ease;
+}
+.team-auth-card-wide { width: min(520px, 100%); }
+.team-auth-head { display: flex; flex-direction: column; gap: 5px; }
+.team-auth-title { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.25; }
+.team-auth-text { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.team-auth-text strong { color: var(--text); font-weight: 600; }
+.team-auth-text-strong { color: var(--text); font-size: 14px; }
+.team-auth-field { display: flex; flex-direction: column; }
+.team-auth-hint { margin-top: 5px; font-size: 12px; color: var(--text-3); }
+.team-btn.team-auth-submit { width: 100%; height: 38px; font-size: 13.5px; margin-top: 2px; }
+.team-btn.team-auth-submit:disabled { opacity: 0.6; cursor: not-allowed; }
+.team-auth-alt { text-align: center; font-size: 13px; }
+.team-auth-loading { margin: 0; color: var(--text-2); font-size: 13px; }
+
+/* Cartão de dispositivo: código em destaque e aviso antes de confirmar. */
+.team-auth-code {
+  display: inline-block; padding: 2px 9px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border);
+  color: var(--text); font-size: 13px; letter-spacing: 0.04em;
+}
+.team-auth-warn {
+  margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); border: 1px solid var(--warn-border);
+  color: var(--warn-text); font-size: 13px; line-height: 1.5;
+}
+.team-auth-ok {
+  margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--ok-soft); border: 1px solid var(--ok-border);
+  color: var(--ok-text); font-size: 13px; font-weight: 500;
+}
+.team-auth-expired { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text); }
+
+@media (max-width: 759px) {
+  .team-auth { justify-content: flex-start; padding: 28px 14px; }
+  .team-auth-card { padding: 20px 18px; }
+}
