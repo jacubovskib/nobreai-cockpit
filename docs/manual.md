@@ -940,6 +940,14 @@ O autor da ação nunca é notificado e membros removidos não recebem avisos. O
 
 No Cockpit local, os avisos `triage_done` e `triage_error` não são duplicados porque a triagem já aparece pelo fluxo próprio. Na aba **Configuração › Terminais e som**, também é possível ativar avisos sonoros para quando um agente começa a implementar, fica aguardando você ou conclui. Os selos de estado nas abas, na grade e no painel de terminais (`Aguardando`, `Trabalhando`, `Terminou` e `Idle`) mostram o estado de cada terminal.
 
+### Sincronização nos dois sentidos (Produto ↔ Engenharia)
+
+Nos projetos ligados ao servidor do time, a sincronização funciona nos dois sentidos:
+
+- **Engenharia → Produto:** cards locais, progresso (`Onde parei`, plano, decisões, arquivos, sessões), perguntas (`nobre ask --produto`) e respostas do dev sobem automaticamente para o `nobre-team`. Quando o dev começa a trabalhar em um card nascido no Produto e atribuído a ele, o dispositivo adota o card no servidor sem duplicar.
+- **Produto → Engenharia:** cards ativos atribuídos a você (nos projetos ligados) descem para o board local com título, objetivo, critérios de aceite (em *Pronto quando*) e perguntas; atualizações de escopo, aprovações/devoluções de coluna e respostas de Produto (`nobre ask --produto`) voltam automaticamente para o card local sem gerar reenvio em loop.
+- **Conectar e vincular pela interface:** em **Configuração › Time** do Cockpit local, é possível conectar ao servidor do time (Device Flow com código e link de aprovação no navegador), desconectar e ligar/desligar projetos diretamente pela tela, sem precisar do CLI. O menu lateral também mostra o membro conectado (ou o aviso para reconectar se o dispositivo for revogado).
+
 ## Desinstalar
 
 Quem instalou pelo script:

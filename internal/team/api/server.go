@@ -149,6 +149,7 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 
 	// Dispositivo (nobred): só Authorization: Bearer, nunca cookie.
 	mux.HandleFunc("GET /api/sync/v1/projects", s.device(s.syncProjects))
+	mux.HandleFunc("GET /api/sync/v1/cards", s.device(s.syncCards))
 	mux.HandleFunc("POST /api/sync/v1/heartbeat", s.device(s.syncHeartbeat))
 	mux.HandleFunc("PUT /api/sync/v1/cards/{local_id}", s.device(s.syncPush))
 	mux.HandleFunc("POST /api/sync/v1/unlink", s.device(s.syncUnlink))

@@ -62,10 +62,13 @@ type Todo struct {
 }
 
 // Question é uma pergunta do dev; LocalID é o id dela no nobred.
+// ServerID, quando preenchido, aponta para uma pergunta que nasceu no servidor
+// do time (produto -> dev) e foi respondida localmente.
 type Question struct {
-	LocalID int64  `json:"local_id"`
-	Text    string `json:"text"`
-	Answer  string `json:"answer"`
+	LocalID  int64  `json:"local_id"`
+	ServerID int64  `json:"server_id,omitempty"`
+	Text     string `json:"text"`
+	Answer   string `json:"answer"`
 	// Campos novos, todos opcionais: um nobred antigo não manda.
 	AddressedTo string     `json:"addressed_to,omitempty"` // "" = dev
 	AskedAt     *time.Time `json:"asked_at,omitempty"`

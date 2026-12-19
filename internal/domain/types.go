@@ -224,6 +224,9 @@ type Question struct {
 	AddressedTo string     `json:"addressed_to"`
 	AskedAt     time.Time  `json:"asked_at"`
 	AnsweredAt  *time.Time `json:"answered_at"`
+	// ServerQuestionID guarda o id da pergunta no servidor do time, quando
+	// sincronizada (evita duplicar e liga a resposta local à pergunta remota).
+	ServerQuestionID int64 `json:"server_question_id,omitempty"`
 }
 
 // ForProduct diz se a pergunta é para produto: a resposta vem do servidor do time.
