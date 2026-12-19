@@ -1,0 +1,117 @@
+/* Backlog e planejamento (NAC-202). Os seletores levam um nível a mais que os de
+   team.css, para valer qualquer que seja a ordem de carga dos dois arquivos. */
+
+.team-page > .team-backlog { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 18px; align-items: start; }
+.team-backlog-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+/* Resumo no alto da página. */
+.team-backlog-resumo { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0; }
+.team-backlog-stat {
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 13px; border: 1px solid var(--border);
+  background: var(--surface); box-shadow: var(--shadow-sm); min-width: 0;
+}
+.team-backlog-stat dt { order: 2; font-size: 11.5px; color: var(--text-2); }
+.team-backlog-stat dd { order: 1; margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+
+.team-backlog-erro { margin: 0; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--err-border); background: var(--err-soft); color: var(--err-text); font-size: 13px; }
+.team-backlog-erro-campo { margin: 0; color: var(--err-text); font-size: 12px; }
+
+/* Cabeçalho de bloco (sprint planejado e backlog). */
+.team-backlog-head { display: flex; align-items: center; justify-content: space-between; gap: 10px 12px; flex-wrap: wrap; }
+.team-backlog-head-titulo { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; min-width: 0; }
+.team-backlog-h2 { margin: 0; font-size: 15.5px; font-weight: 700; letter-spacing: -0.01em; }
+.team-backlog-nota { margin: 0; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.team-backlog-filtros { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.team-backlog-busca { position: relative; display: flex; align-items: center; color: var(--text-3); }
+.team-backlog-busca svg { position: absolute; left: 9px; pointer-events: none; }
+.team-backlog-busca .team-input { width: 220px; height: 31px; padding: 0 10px 0 29px; font-size: 12.5px; }
+.team-backlog .team-btn[aria-pressed='true'] { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); font-weight: 600; }
+.team-backlog-meta-sprint { margin: 0; font-size: 13px; color: var(--text-2); }
+.team-backlog-lista { display: flex; flex-direction: column; gap: 7px; }
+.team-backlog-vazio-linha { margin: 0; padding: 12px; text-align: center; font-size: 12.5px; color: var(--text-3); border: 1px dashed var(--border); border-radius: 9px; }
+.team-backlog-sem-resultado { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-2); }
+.team-backlog-sem-resultado p { margin: 0; }
+
+/* Linha: tipo, título com origem e épico, dados (prontidão, pontos, responsável) e menu. */
+.team-backlog .team-backlog-row {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; position: relative;
+  padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-elevated); cursor: pointer;
+  transition: border-color 120ms, background 120ms;
+}
+.team-backlog .team-backlog-row:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.team-backlog .team-backlog-row[aria-current='true'] { border-color: var(--brand); background: var(--brand-soft); }
+.team-backlog .team-backlog-row:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.team-backlog .team-backlog-row[draggable='true'] { cursor: grab; }
+.team-backlog-tipo { text-align: center; font-size: 12px; color: var(--text-3); }
+.team-backlog-tipo-historia { color: var(--brand); }
+.team-backlog-tipo-bug { color: var(--err); }
+.team-backlog-tipo-epico { color: var(--review); }
+.team-backlog-main { min-width: 0; }
+.team-backlog-titulo { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.team-backlog-key { flex: none; font-size: 11.5px; color: var(--text-3); text-decoration: none; }
+.team-backlog-key:hover { color: var(--brand); text-decoration: underline; }
+.team-backlog-nome { font-weight: 600; font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-backlog-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin-top: 2px; font-size: 11.5px; color: var(--text-3); }
+.team-backlog-epico { display: inline-flex; align-items: center; gap: 5px; color: var(--text-2); }
+.team-backlog-epico .team-dot { width: 7px; height: 7px; }
+.team-backlog-info { display: flex; align-items: center; gap: 8px; }
+.team-backlog-sem-dono { width: 22px; text-align: center; font-size: 12px; color: var(--text-3); }
+.team-backlog-menu-wrap { display: flex; }
+.team-backlog-menu {
+  position: absolute; right: 8px; top: calc(100% + 4px); z-index: 5; min-width: 190px; padding: 5px; display: flex; flex-direction: column; gap: 1px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-md);
+}
+.team-backlog-menu button {
+  height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: 12.5px;
+  text-align: left; cursor: pointer;
+}
+.team-backlog-menu button:hover:not(:disabled) { background: var(--surface-2); }
+.team-backlog-menu button:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+.team-backlog-menu button:disabled { color: var(--text-3); cursor: default; }
+
+/* Painel de refinamento: acompanha a rolagem, abaixo da barra de topo. */
+/* O limite de altura deixa o rodapé do painel alcançável em janela baixa. */
+.team-backlog .team-backlog-refino { position: sticky; top: 70px; gap: 14px; max-height: calc(100vh - 86px); overflow-y: auto; }
+.team-backlog-refino-head h2 { margin: 0; }
+.team-backlog-refino-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.team-backlog-refino-id { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px; color: var(--text-3); }
+.team-backlog-refino-titulo { display: block; font-size: 15px; font-weight: 700; line-height: 1.35; }
+.team-backlog-bloco { display: flex; flex-direction: column; gap: 7px; }
+.team-backlog-bloco .team-field-label { margin: 0; }
+.team-backlog-h3 { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.team-backlog-fib { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.team-backlog-fib button {
+  height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-elevated); color: var(--text); font: inherit;
+  font-weight: 600; font-size: 12.5px; cursor: pointer; transition: border-color 120ms, color 120ms, background 120ms;
+}
+.team-backlog-fib button:hover { border-color: var(--brand); color: var(--brand); }
+.team-backlog-fib button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.team-backlog-fib button[aria-pressed='true'] { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.team-backlog-pontos { display: flex; gap: 8px; }
+.team-backlog-pontos .team-input { flex: 1 1 0; min-width: 0; }
+.team-backlog-largo { width: 100%; }
+.team-backlog-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; font-size: 12.5px; }
+.team-backlog-checks li { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
+.team-backlog-checks li.ok { color: var(--text); }
+.team-backlog-checks li > span:first-child { width: 14px; text-align: center; font-weight: 700; color: var(--warn-text); }
+.team-backlog-checks li.ok > span:first-child { color: var(--ok-text); }
+.team-backlog-rodape { display: flex; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.team-backlog-rodape .team-btn { flex: 1 1 0; }
+.team-backlog-origens { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.team-backlog-origens p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.team-backlog-origens-lista { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Com a barra lateral aberta sobra pouco: o painel desce para baixo da lista. */
+@media (max-width: 1280px) {
+  .team-page > .team-backlog { grid-template-columns: minmax(0, 1fr); }
+  .team-backlog .team-backlog-refino { position: static; max-height: none; overflow-y: visible; }
+}
+/* No celular a linha quebra em duas, para o título não ficar espremido; o menu fica na primeira. */
+@media (max-width: 759px) {
+  .team-backlog .team-backlog-row { grid-template-columns: 20px minmax(0, 1fr) auto; row-gap: 7px; }
+  .team-backlog-info { grid-column: 2 / -1; grid-row: 2; flex-wrap: wrap; }
+  .team-backlog-menu-wrap { grid-column: 3; grid-row: 1; }
+  .team-backlog-nome { white-space: normal; }
+  .team-backlog-busca, .team-backlog-busca .team-input { width: 100%; }
+  .team-backlog-filtros { width: 100%; }
+}
