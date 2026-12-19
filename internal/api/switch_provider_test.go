@@ -428,3 +428,183 @@ func TestTrocaClaudeParaCodexComCard(t *testing.T) {
 		t.Fatalf("argv do codex = %q", argsGot)
 	}
 }
+
+func TestTrocaAgenteEmTerminalAgyECodexSemSessaoPID(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	m.company.AllowedProviders = []string{"claude", "agy", "codex"}
+	if _, err := m.st.UpdateCompany(m.company); err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	codexEnvOut := filepath.Join(tmp, "codex-env.out")
+	codexArgsOut := filepath.Join(tmp, "codex-args.out")
+	codexBin := filepath.Join(binDir, "codex")
+	if fakeExes {
+		codexBin = installFake(t, codexBin, fakeSpec{Mode: "envout", Out: codexEnvOut, ArgsOut: codexArgsOut})
+	} else {
+		script := "#!/bin/sh\n" +
+			"echo \"$CLAUDE_CONFIG_DIR|$NOBRE_RESUME\" > " + codexEnvOut + "\n" +
+			"printf '%s\\n' \"$@\" > " + codexArgsOut + "\n" +
+			"sleep 30\n"
+		if err := os.WriteFile(codexBin, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	codexAd := codex.New(m.st, adapter.Deps{Now: func() time.Time { return m.now }})
+	codexAd.SetPaths(codex.Paths{Home: filepath.Join(tmp, "codex-home"), SearchPATH: func() string { return binDir }})
+	t.Cleanup(codexAd.Wait)
+	claudeAd, _ := m.s.deps.Agents.Get("claude")
+	kiroAd, _ := m.s.deps.Agents.Get("kiro")
+	agyAd, _ := m.s.deps.Agents.Get("agy")
+	m.s.deps.Agents = agents.New(claudeAd, kiroAd, agyAd, codexAd)
+
+	// 1. Terminal Antigravity SEM nenhuma sessão registrada no banco (ex.: recém-aberto ou servidor compartilhado).
+	agyTm, err := m.mgr.Start(pty.StartSpec{
+		Argv:   []string{"sleep", "30"},
+		Dir:    m.projDir,
+		Agent:  "agy",
+		Origin: termOriginPlatform,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2. Terminal Codex SEM sessão registrada no banco, mas ligado a um card via CardKey.
+	codexTm, err := m.mgr.Start(pty.StartSpec{
+		Argv:    []string{"sleep", "30"},
+		Dir:     m.projDir,
+		Agent:   "codex",
+		CardKey: m.cardKey,
+		Origin:  termOriginPlatform,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opts := m.getOptions(t)
+	taAgy, ok := opts[agyTm.Info().ID]
+	if !ok || taAgy.Agent != "agy" {
+		t.Fatalf("terminal agy sem sessão deveria listar opções: %+v", opts)
+	}
+	hasCodex, hasClaude := false, false
+	for _, o := range taAgy.Options {
+		if o.Agent == "codex" {
+			hasCodex = true
+		}
+		if o.Agent == "claude" {
+			hasClaude = true
+		}
+	}
+	if !hasCodex || !hasClaude {
+		t.Fatalf("terminal agy deveria listar claude e codex: %+v", taAgy.Options)
+	}
+
+	taCodex, ok := opts[codexTm.Info().ID]
+	if !ok || taCodex.Agent != "codex" {
+		t.Fatalf("terminal codex sem sessão deveria listar opções: %+v", opts)
+	}
+	hasAgy := false
+	for _, o := range taCodex.Options {
+		if o.Agent == "agy" {
+			hasAgy = true
+		}
+	}
+	if !hasAgy {
+		t.Fatalf("terminal codex deveria listar agy: %+v", taCodex.Options)
+	}
+
+	// 3. Troca Antigravity (sem sessão) -> Codex
+	rec := m.post(t, "/api/account-switches", map[string]any{
+		"terminal_id": agyTm.Info().ID,
+		"to_agent":    "codex",
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST agy->codex = %d %s", rec.Code, rec.Body)
+	}
+	swKeyAgy := termSwitchID(agyTm.Info().ID)
+	deadline := time.Now().Add(5 * time.Second)
+	var swAgy accounts.Switch
+	for time.Now().Before(deadline) {
+		if cur, ok := m.s.deps.Switches.Get(swKeyAgy); ok && cur.State == accounts.SwitchDone {
+			swAgy = cur
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if swAgy.State != accounts.SwitchDone || swAgy.NewTerminalID == "" {
+		t.Fatalf("troca agy->codex não concluiu: %+v", swAgy)
+	}
+	newCodexTm, ok := m.mgr.Get(swAgy.NewTerminalID)
+	if !ok || newCodexTm.Info().Agent != "codex" || newCodexTm.Info().Dir != m.projDir {
+		t.Fatalf("novo terminal codex = %+v", newCodexTm.Info())
+	}
+	if got := readFileWait(t, codexArgsOut); !strings.Contains(got, "trocou de Antigravity para Codex") {
+		t.Fatalf("prompt do codex = %q", got)
+	}
+
+	// 4. Troca Codex (sem sessão, com CardKey) -> Antigravity preserva CardKey e NOBRE_RESUME
+	rec = m.post(t, "/api/account-switches", map[string]any{
+		"terminal_id": codexTm.Info().ID,
+		"to_agent":    "agy",
+	})
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("POST codex->agy = %d %s", rec.Code, rec.Body)
+	}
+	swKeyCodex := termSwitchID(codexTm.Info().ID)
+	deadline = time.Now().Add(5 * time.Second)
+	var swCodex accounts.Switch
+	for time.Now().Before(deadline) {
+		if cur, ok := m.s.deps.Switches.Get(swKeyCodex); ok && cur.State == accounts.SwitchDone {
+			swCodex = cur
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if swCodex.State != accounts.SwitchDone || swCodex.NewTerminalID == "" {
+		t.Fatalf("troca codex->agy não concluiu: %+v", swCodex)
+	}
+	newAgyTm, ok := m.mgr.Get(swCodex.NewTerminalID)
+	if !ok || newAgyTm.Info().Agent != "agy" || newAgyTm.Info().CardKey != m.cardKey {
+		t.Fatalf("novo terminal agy = %+v", newAgyTm.Info())
+	}
+	if envGot := strings.TrimSpace(readFileWait(t, m.agyEnvOut)); !strings.HasSuffix(envGot, "|"+m.cardKey) {
+		t.Fatalf("NOBRE_RESUME ausente ao sair do Codex sem sessão: %q", envGot)
+	}
+}
+
+func TestAccountOptionsAgySessaoServidorCompartilhado(t *testing.T) {
+	m := newMultiProviderEnv(t)
+	m.company.AllowedProviders = []string{"claude", "agy"}
+	if _, err := m.st.UpdateCompany(m.company); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(m.projDir, "sub")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Terminal agy com PID X, enquanto a sessão no banco foi registrada com PID Y (servidor compartilhado do agy).
+	agyTm, err := m.mgr.Start(pty.StartSpec{Argv: []string{"sleep", "30"}, Dir: dir, Agent: "agy", Origin: termOriginPlatform})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.st.StartSession(domain.Session{
+		ID: "agy:shared", Agent: "agy", ProviderSessionID: "conv-shared",
+		ProjectID: &m.proj.ID, PID: agyTm.Info().PID + 99999, Cwd: dir,
+		StartedAt: m.now, LastEventAt: m.now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := m.getOptions(t)
+	ta, ok := opts[agyTm.Info().ID]
+	if !ok {
+		t.Fatalf("terminal agy deveria aparecer mesmo com PID do servidor compartilhado: %+v", opts)
+	}
+	if ta.SessionID != "agy:shared" {
+		t.Fatalf("esperava casar sessão agy:shared pelo diretório único, veio %q", ta.SessionID)
+	}
+}
