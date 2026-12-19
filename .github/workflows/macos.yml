@@ -1,12 +1,14 @@
 # Garante que o Cockpit roda no macOS: suíte Go, instalação com o launchd de
 # verdade (nobre setup), Makefile e o ciclo de uma sessão de ponta a ponta com
 # um agente falso instalado como o Claude Code nativo.
+#
+# Roda só em release (tag v*) ou à mão (workflow_dispatch): os runners de macOS
+# têm fila longa e chegaram a cancelar o job de PRs sem executar nenhum passo.
 name: macOS
 
 on:
   push:
-    branches: [main, "feat/macos"]
-  pull_request:
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
