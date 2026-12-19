@@ -1,0 +1,175 @@
+/* Tokens do Nobre Teams (NAC-202). Ficam sob .team-root para não mexer no
+   Cockpit local, que usa os de styles/tokens.css. Cor em hex só aqui. */
+.team-root[data-theme='dark'] {
+  --bg: #0b0d12;
+  --bg-elevated: #0f1219;
+  --sidebar: #0e1117;
+  --surface: #131720;
+  --surface-2: #191f2c;
+  --surface-3: #222939;
+  --surface-hover: #1d2433;
+  --glass: rgba(14, 17, 23, 0.84);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --border-subtle: rgba(255, 255, 255, 0.05);
+
+  --text: #eef1f7;
+  --text-2: #9ba3b4;
+  --text-3: #687182;
+
+  --brand: #4f8bff;
+  --brand-hover: #3b7bff;
+  --brand-soft: rgba(79, 139, 255, 0.14);
+  --brand-border: rgba(79, 139, 255, 0.34);
+  --brand-grad: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+
+  --ok: #10b981;
+  --ok-text: #34d399;
+  --ok-soft: rgba(16, 185, 129, 0.13);
+  --ok-border: rgba(16, 185, 129, 0.32);
+
+  --warn: #f59e0b;
+  --warn-text: #fbbf24;
+  --warn-soft: rgba(245, 158, 11, 0.13);
+  --warn-border: rgba(245, 158, 11, 0.34);
+
+  --review: #8b5cf6;
+  --review-text: #a78bfa;
+  --review-soft: rgba(139, 92, 246, 0.14);
+  --review-border: rgba(139, 92, 246, 0.34);
+
+  --err: #f43f5e;
+  --err-text: #fb7185;
+  --err-soft: rgba(244, 63, 94, 0.13);
+  --err-border: rgba(244, 63, 94, 0.32);
+
+  --claude: #3b82f6;
+  --codex: #f97316;
+  --agy: #8b5cf6;
+  --kiro: #10b981;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 20px 56px rgba(0, 0, 0, 0.6);
+  --backdrop: rgba(4, 6, 10, 0.68);
+  --code-bg: #090b10;
+  color-scheme: dark;
+
+  /* Nomes antigos, ainda usados pelas telas não refeitas. */
+  --nav-text: #c3c8d2;
+  --nav-active: #222939;
+  --on-brand: #ffffff;
+  --on-warn: #0b0d12;
+  --nav-on: #dbeafe;
+  --brand-glow: rgba(79, 139, 255, 0.3);
+  --link-hover: #8fb4ff;
+}
+
+.team-root[data-theme='light'] {
+  --bg: #f5f7fb;
+  --bg-elevated: #ffffff;
+  --sidebar: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f1f5f9;
+  --surface-3: #e2e8f0;
+  --surface-hover: #f8fafc;
+  --glass: rgba(255, 255, 255, 0.88);
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --border-subtle: #f1f5f9;
+
+  --text: #0f172a;
+  --text-2: #475569;
+  --text-3: #64748b;
+
+  --brand: #2563eb;
+  --brand-hover: #1d4ed8;
+  --brand-soft: rgba(37, 99, 235, 0.09);
+  --brand-border: rgba(37, 99, 235, 0.28);
+  --brand-grad: linear-gradient(135deg, #2563eb 0%, #7c3aed 100%);
+
+  --ok: #059669;
+  --ok-text: #047857;
+  --ok-soft: rgba(5, 150, 105, 0.1);
+  --ok-border: rgba(5, 150, 105, 0.28);
+
+  --warn: #d97706;
+  --warn-text: #b45309;
+  --warn-soft: rgba(217, 119, 6, 0.1);
+  --warn-border: rgba(217, 119, 6, 0.3);
+
+  --review: #7c3aed;
+  --review-text: #6d28d9;
+  --review-soft: rgba(124, 58, 237, 0.1);
+  --review-border: rgba(124, 58, 237, 0.28);
+
+  --err: #e11d48;
+  --err-text: #be123c;
+  --err-soft: rgba(225, 29, 72, 0.09);
+  --err-border: rgba(225, 29, 72, 0.28);
+
+  --claude: #2563eb;
+  --codex: #ea580c;
+  --agy: #7c3aed;
+  --kiro: #059669;
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 20px 50px rgba(15, 23, 42, 0.16);
+  --backdrop: rgba(15, 23, 42, 0.42);
+  --code-bg: #f1f5f9;
+  color-scheme: light;
+
+  --nav-text: #475569;
+  --nav-active: #e2e8f0;
+  --on-brand: #ffffff;
+  --on-warn: #ffffff;
+  --nav-on: #2563eb;
+  --brand-glow: rgba(37, 99, 235, 0.22);
+  --link-hover: #1d4ed8;
+}
+
+/* Cores do avatar: a classe sai do id do membro (ui.tsx). */
+.team-root {
+  --avatar-0: linear-gradient(135deg, #2563eb, #7c3aed);
+  --avatar-1: linear-gradient(135deg, #0891b2, #2563eb);
+  --avatar-2: linear-gradient(135deg, #059669, #0891b2);
+  --avatar-3: linear-gradient(135deg, #d97706, #dc2626);
+  --avatar-4: linear-gradient(135deg, #7c3aed, #db2777);
+  --avatar-5: linear-gradient(135deg, #db2777, #ea580c);
+  --avatar-6: linear-gradient(135deg, #4f46e5, #0891b2);
+  --avatar-7: linear-gradient(135deg, #65a30d, #059669);
+  --on-avatar: #ffffff;
+}
+
+/* A raiz ocupa a tela toda: é ela que pinta o fundo do tema. */
+.team-root {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  transition: background 180ms ease, color 180ms ease;
+}
+/* Fundo do body acompanha o tema também na rolagem elástica. */
+body:has(.team-root[data-theme='light']) { background: #f5f7fb; color-scheme: light; }
+body:has(.team-root[data-theme='dark']) { background: #0b0d12; }
+
+/* tokens.css fixa a cor dos links para o fundo escuro; aqui segue o tema.
+   :where mantém a especificidade de tokens.css, para uma classe no link
+   (.team-sprint-card, .team-btn) continuar mandando na cor. */
+:where(.team-root) a { color: var(--brand); }
+:where(.team-root) a:hover { color: var(--link-hover); }
+.team-root ::-webkit-scrollbar { width: 7px; height: 7px; }
+.team-root ::-webkit-scrollbar-track { background: transparent; }
+.team-root ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+
+@keyframes team-pulse-live {
+  0%, 100% { box-shadow: 0 0 0 0 var(--ok-border); opacity: 1; }
+  50% { box-shadow: 0 0 0 5px transparent; opacity: 0.85; }
+}
+@keyframes team-fade-up {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .team-root, .team-root * { animation: none !important; transition: none !important; }
+}
