@@ -1,35 +1,24 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { teamApi } from '../api'
+import { IconAssistant, IconCheck, IconSend } from '../icons'
 import { triagesKey, useMarkTriageSeen, useMembers, useProjects, useTriages } from '../queries'
 import type { Card, CardTriage, ChatDraft, ChatMessage, ChatResponse } from '../types'
-import { btn, btnPrimary } from '../ui'
+import { Badge, Button, EmptyState, Panel, Tabs, type Tone } from '../ui'
+import '../styles/assistant.css'
 
-const panel = {
-  background: 'var(--surface)',
-  border: '1px solid var(--border)',
-  borderRadius: 10,
-  padding: 16,
-} as const
+const STATUS_TONE: Record<CardTriage['status'], Tone> = { pending: 'neutral', summarizing: 'brand', done: 'ok', error: 'err' }
 
-const input = {
-  width: '100%',
-  padding: '8px 10px',
-  borderRadius: 8,
-  border: '1px solid var(--border)',
-  background: 'var(--bg)',
-  color: 'var(--text)',
-  font: 'inherit',
-  boxSizing: 'border-box' as const,
-} as const
+// Começos de conversa: só preenchem o campo, quem envia é a pessoa.
+const SUGESTOES = [
+  { rotulo: 'Nova funcionalidade', texto: 'Quero pedir uma nova funcionalidade: ' },
+  { rotulo: 'Relatar um bug', texto: 'Encontrei um problema que precisa de correção: ' },
+  { rotulo: 'Melhorar algo que já existe', texto: 'Quero melhorar algo que já existe no produto: ' },
+]
 
-const label = {
-  display: 'block',
-  fontSize: 12,
-  color: 'var(--text-2)',
-  marginBottom: 4,
-} as const
+// Retorno que ainda pede atenção do produto: terminou (pronto ou erro) e não foi visto. Mesma conta do sino.
+const naoVisto = (t: CardTriage) => (t.status === 'done' || t.status === 'error') && !t.seen_by_product_at
 
 function statusLabel(s: CardTriage['status']) {
   switch (s) {
@@ -54,6 +43,9 @@ export function ProductChat() {
   const [sending, setSending] = useState(false)
   const [chatErr, setChatErr] = useState('')
   const [agentUsed, setAgentUsed] = useState('')
+  const [tab, setTab] = useState('rascunho')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const logRef = useRef<HTMLDivElement>(null)
 
   // Campos do rascunho de card
   const [title, setTitle] = useState('')
@@ -78,12 +70,20 @@ export function ProductChat() {
     }
   }, [assigneeId, members.data])
 
+  // A conversa acompanha a última mensagem.
+  useEffect(() => {
+    const el = logRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages, sending])
+
   function applyDraft(d: ChatDraft) {
     setTitle(d.title || '')
     setGoal(d.goal || '')
     setType(d.type || 'historia')
     const crit = d.criteria && d.criteria.length > 0 ? d.criteria : (d.done_when ? [d.done_when] : [])
     setCriteriaText(crit.join('\n'))
+    // O rascunho novo precisa estar à vista, mesmo se a pessoa estava nos retornos.
+    setTab('rascunho')
   }
 
   async function sendMessage(e: React.FormEvent) {
@@ -146,173 +146,179 @@ export function ProductChat() {
   }
 
   const triageList = triages.data ?? []
+  const pendentes = triageList.filter(naoVisto).length
+  const conversaVazia = !messages.some((m) => m.role === 'user')
+
+  function usarSugestao(texto: string) {
+    setText(texto)
+    inputRef.current?.focus()
+  }
+
+  const rascunho = (
+    <form onSubmit={dispatchCard} className="team-assist-form">
+      <div>
+        <h2 className="team-section-title">Card para enviar ao engenheiro</h2>
+        <p className="team-assist-hint">O assistente preenche pelos dados da conversa; ajuste o que quiser antes de enviar.</p>
+      </div>
+
+      <div>
+        <label className="team-field-label" htmlFor="chat-title">Título</label>
+        <input id="chat-title" className="team-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Preenchido pelo chat ou digite aqui" />
+      </div>
+
+      <div className="team-assist-form-grid">
+        <div>
+          <label className="team-field-label" htmlFor="chat-type">Tipo</label>
+          <select id="chat-type" className="team-input" value={type} onChange={(e) => setType(e.target.value as 'historia' | 'bug' | 'tarefa')}>
+            <option value="historia">História</option>
+            <option value="tarefa">Tarefa</option>
+            <option value="bug">Bug</option>
+          </select>
+        </div>
+        <div>
+          <label className="team-field-label" htmlFor="chat-proj">Projeto</label>
+          <select id="chat-proj" className="team-input" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            <option value="">Sem projeto</option>
+            {(projects.data ?? []).map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="team-field-label" htmlFor="chat-eng">Engenheiro</label>
+          <select id="chat-eng" className="team-input" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
+            {(members.data ?? []).map((m) => (
+              <option key={m.id} value={m.id}>{m.name}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label className="team-field-label" htmlFor="chat-goal">Objetivo</label>
+        <textarea id="chat-goal" className="team-input" rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} />
+      </div>
+
+      <div>
+        <label className="team-field-label" htmlFor="chat-criteria">Critérios de aceite (um por linha)</label>
+        <textarea id="chat-criteria" className="team-input" rows={3} value={criteriaText} onChange={(e) => setCriteriaText(e.target.value)} />
+      </div>
+
+      {dispatchErr && <p role="alert" className="team-assist-error">{dispatchErr}</p>}
+      {dispatchOk && <p role="status" className="team-assist-ok">{dispatchOk}</p>}
+
+      <Button type="submit" variant="primary" icon={<IconSend size={14} />} disabled={dispatching || !title.trim() || !assigneeId}>
+        {dispatching ? 'Criando…' : 'Criar e notificar eng'}
+      </Button>
+    </form>
+  )
+
+  const retornos = triageList.length === 0 ? (
+    <EmptyState icon={<IconAssistant size={18} />} title="Sem retornos por enquanto">
+      Nenhum card enviado ainda. Quando você enviar um card, o agente do engenheiro analisa o repositório e devolve o resumo aqui.
+    </EmptyState>
+  ) : (
+    <div className="team-assist-triages">
+      {triageList.map((t) => (
+        <article key={t.id} className={`team-assist-triage${t.status === 'done' && !t.seen_by_product_at ? ' team-assist-triage-unread' : ''}`}>
+          <div className="team-assist-triage-head">
+            <Link to={`/historia/${t.card_key}`} className="team-assist-triage-link">
+              {t.card_key} · {t.card_title}
+            </Link>
+            <Badge tone={STATUS_TONE[t.status]}>{statusLabel(t.status)}</Badge>
+          </div>
+          <div className="team-assist-triage-meta">
+            Eng: {t.assignee_name}{t.project_name ? ` · ${t.project_name}` : ''}
+          </div>
+          {t.summary && <div className="team-assist-triage-summary">{t.summary}</div>}
+          {t.error && <div className="team-assist-error">{t.error}</div>}
+          {naoVisto(t) && (
+            <div>
+              <Button size="sm" icon={<IconCheck size={13} />} onClick={() => markSeen.mutate(t.id)}>
+                Marcar como visto
+              </Button>
+            </div>
+          )}
+        </article>
+      ))}
+    </div>
+  )
 
   return (
-    <div style={{ maxWidth: 1120, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
+    <div className="team-page">
+      <header className="team-page-head">
         <div>
-          <h1 style={{ margin: 0, fontSize: 22 }}>Assistente de Produto</h1>
-          <p style={{ margin: '4px 0 0', fontSize: 13, color: 'var(--text-2)' }}>
+          <h1 className="team-page-title">Assistente de Produto</h1>
+          <p className="team-page-sub">
             Converse para refinar um pedido, envie o card para um engenheiro e receba o resumo técnico do agente local.
           </p>
         </div>
-        {agentUsed && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>CLI ativo: <code>{agentUsed}</code></span>}
       </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: 16, alignItems: 'start' }}>
-        {/* Coluna do chat */}
-        <section style={{ ...panel, display: 'flex', flexDirection: 'column', gap: 12, minHeight: 460 }}>
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 440, overflowY: 'auto', paddingRight: 4 }}>
-            {messages.map((m, idx) => (
-              <div
-                key={idx}
-                style={{
-                  alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                  maxWidth: '88%',
-                  padding: '10px 12px',
-                  borderRadius: 10,
-                  background: m.role === 'user' ? 'var(--accent)' : 'var(--bg)',
-                  color: m.role === 'user' ? '#0e1014' : 'var(--text)',
-                  border: m.role === 'user' ? 'none' : '1px solid var(--border)',
-                  whiteSpace: 'pre-wrap',
-                  fontSize: 14,
-                  lineHeight: 1.45,
-                }}
-              >
-                {m.content}
-              </div>
-            ))}
-            {sending && (
-              <div style={{ fontSize: 13, color: 'var(--text-2)', fontStyle: 'italic' }}>
-                Assistente pensando…
-              </div>
-            )}
+      <div className="team-assist-layout">
+        <section className="team-card team-assist-chat" aria-label="Conversa com o assistente">
+          <div className="team-assist-chat-head">
+            <div className="team-row">
+              <span className="team-assist-mark"><IconAssistant size={15} /></span>
+              <h2 className="team-section-title">Conversa</h2>
+            </div>
+            {agentUsed && <span className="team-assist-cli">CLI ativo: <code>{agentUsed}</code></span>}
           </div>
 
-          {chatErr && <p role="alert" style={{ margin: 0, color: 'var(--err)', fontSize: 13 }}>{chatErr}</p>}
+          <div ref={logRef} className="team-assist-messages" role="log" aria-label="Mensagens">
+            {messages.map((m, idx) => (
+              <div key={idx} className={`team-assist-msg team-assist-msg-${m.role}`}>{m.content}</div>
+            ))}
+            {sending && <p className="team-assist-thinking">Assistente pensando…</p>}
+          </div>
 
-          <form onSubmit={sendMessage} style={{ display: 'flex', gap: 8 }}>
+          {conversaVazia && (
+            <div className="team-assist-suggestions" role="group" aria-label="Sugestões para começar">
+              {SUGESTOES.map((s) => (
+                <Button key={s.rotulo} size="xs" className="team-assist-chip" onClick={() => usarSugestao(s.texto)}>{s.rotulo}</Button>
+              ))}
+            </div>
+          )}
+
+          {chatErr && <p role="alert" className="team-assist-error">{chatErr}</p>}
+
+          <form onSubmit={sendMessage} className="team-assist-composer">
             <input
+              ref={inputRef}
+              className="team-input"
               aria-label="Mensagem para o assistente"
               placeholder="Ex.: Precisamos de um botão para exportar relatórios em CSV…"
+              autoComplete="off"
               value={text}
               onChange={(e) => setText(e.target.value)}
               disabled={sending}
-              style={{ ...input, flex: 1 }}
             />
-            <button type="submit" disabled={sending || !text.trim()} style={btnPrimary}>
+            <Button type="submit" variant="primary" disabled={sending || !text.trim()}>
               {sending ? 'Enviando…' : 'Enviar'}
-            </button>
+            </Button>
           </form>
         </section>
 
-        {/* Coluna do card + retorno dos agentes */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <form onSubmit={dispatchCard} style={{ ...panel, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <strong style={{ fontSize: 15 }}>Card para enviar ao engenheiro</strong>
-
-            <div>
-              <label style={label} htmlFor="chat-title">Título</label>
-              <input id="chat-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Preenchido pelo chat ou digite aqui" style={input} />
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-              <div>
-                <label style={label} htmlFor="chat-type">Tipo</label>
-                <select id="chat-type" value={type} onChange={(e) => setType(e.target.value as 'historia' | 'bug' | 'tarefa')} style={input}>
-                  <option value="historia">História</option>
-                  <option value="tarefa">Tarefa</option>
-                  <option value="bug">Bug</option>
-                </select>
-              </div>
-              <div>
-                <label style={label} htmlFor="chat-proj">Projeto</label>
-                <select id="chat-proj" value={projectId} onChange={(e) => setProjectId(e.target.value)} style={input}>
-                  <option value="">Sem projeto</option>
-                  {(projects.data ?? []).map((p) => (
-                    <option key={p.id} value={p.id}>{p.name}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label style={label} htmlFor="chat-eng">Engenheiro</label>
-                <select id="chat-eng" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} style={input}>
-                  {(members.data ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>{m.name}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label style={label} htmlFor="chat-goal">Objetivo</label>
-              <textarea id="chat-goal" rows={2} value={goal} onChange={(e) => setGoal(e.target.value)} style={input} />
-            </div>
-
-            <div>
-              <label style={label} htmlFor="chat-criteria">Critérios de aceite (um por linha)</label>
-              <textarea id="chat-criteria" rows={3} value={criteriaText} onChange={(e) => setCriteriaText(e.target.value)} style={input} />
-            </div>
-
-            {dispatchErr && <p role="alert" style={{ margin: 0, color: 'var(--err)', fontSize: 13 }}>{dispatchErr}</p>}
-            {dispatchOk && <p role="status" style={{ margin: 0, color: 'var(--ok)', fontSize: 13 }}>{dispatchOk}</p>}
-
-            <button type="submit" disabled={dispatching || !title.trim() || !assigneeId} style={btnPrimary}>
-              {dispatching ? 'Criando…' : 'Criar e notificar eng'}
-            </button>
-          </form>
-
-          <section style={{ ...panel, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <strong style={{ fontSize: 15 }}>Retornos dos agentes ({triageList.length})</strong>
-            {triageList.length === 0 ? (
-              <p style={{ margin: 0, fontSize: 13, color: 'var(--text-2)' }}>
-                Nenhum card enviado ainda. Quando você enviar um card, o agente do engenheiro analisa o repositório e devolve o resumo aqui.
-              </p>
-            ) : (
-              triageList.map((t) => (
-                <article
-                  key={t.id}
-                  style={{
-                    padding: 12,
-                    borderRadius: 8,
-                    border: t.status === 'done' && !t.seen_by_product_at ? '1px solid var(--ok)' : '1px solid var(--border)',
-                    background: 'var(--bg)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 6,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <Link to={`/historia/${t.card_key}`} style={{ fontWeight: 600, color: 'var(--text)' }}>
-                      {t.card_key} · {t.card_title}
-                    </Link>
-                    <span style={{ fontSize: 12, color: t.status === 'done' ? 'var(--ok)' : t.status === 'error' ? 'var(--err)' : 'var(--text-2)' }}>
-                      {statusLabel(t.status)}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                    Eng: {t.assignee_name}{t.project_name ? ` · ${t.project_name}` : ''}
-                  </div>
-                  {t.summary && (
-                    <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.45, marginTop: 4 }}>
-                      {t.summary}
-                    </div>
-                  )}
-                  {t.error && (
-                    <div style={{ fontSize: 13, color: 'var(--err)' }}>{t.error}</div>
-                  )}
-                  {(t.status === 'done' || t.status === 'error') && !t.seen_by_product_at && (
-                    <div>
-                      <button type="button" style={btn} onClick={() => markSeen.mutate(t.id)}>
-                        Marcar como visto
-                      </button>
-                    </div>
-                  )}
-                </article>
-              ))
-            )}
-          </section>
-        </div>
+        <Panel>
+          <Tabs
+            label="Rascunho e retorno dos agentes"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { id: 'rascunho', label: 'Rascunho', content: rascunho },
+              {
+                id: 'retorno',
+                label: (
+                  <>
+                    Retorno dos agentes
+                    {pendentes > 0 && <Badge tone="ok" aria-label={`${pendentes} ${pendentes === 1 ? 'não visto' : 'não vistos'}`}>{pendentes}</Badge>}
+                  </>
+                ),
+                content: retornos,
+              },
+            ]}
+          />
+        </Panel>
       </div>
     </div>
   )
