@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { teamApi } from '../api'
-import { IconAgents, IconAssistant, IconBacklog, IconPlus, IconSearch, IconSprint, IconTeam } from '../icons'
+import { IconAgents, IconAssistant, IconBacklog, IconPlus, IconPulse, IconSearch, IconSprint, IconTeam } from '../icons'
 import type { Card, Me } from '../types'
 import { Modal, podeCriarItem, podeVerTime } from '../ui'
 
@@ -13,6 +13,7 @@ const MAX_CARDS = 20
 // Rotas que a pessoa pode abrir; as mesmas da barra lateral e do topo.
 function rotas(me: Me | undefined): Entrada[] {
   const out: Entrada[] = [
+    { id: 'r-pulse', icon: <IconPulse />, label: 'Pulse do time', meta: 'Produto', to: '/pulse' },
     { id: 'r-sprint', icon: <IconSprint />, label: 'Sprint ativo', meta: 'Produto', to: '/sprint' },
     { id: 'r-backlog', icon: <IconBacklog />, label: 'Backlog', meta: 'Produto', to: '/backlog' },
     { id: 'r-chat', icon: <IconAssistant />, label: 'Assistente', meta: 'Produto', to: '/chat' },

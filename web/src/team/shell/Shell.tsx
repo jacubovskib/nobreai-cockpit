@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { teamFetch } from '../api'
-import { IconAgents, IconAssistant, IconBacklog, IconLogout, IconMenu, IconMoon, IconPlus, IconSearch, IconSprint, IconSun, IconTeam } from '../icons'
+import { IconAgents, IconAssistant, IconBacklog, IconLogout, IconMenu, IconMoon, IconPlus, IconPulse, IconSearch, IconSprint, IconSun, IconTeam } from '../icons'
 import { InboxBell, triagensNaoVistas } from '../pages/InboxBell'
 import { useMe, useSettings, useTeamStatus, useTriages } from '../queries'
 import { Avatar, Button, buttonClass, podeCriarItem, podeVerTime } from '../ui'
@@ -71,6 +71,7 @@ export function Shell() {
         <nav className="team-nav" aria-label="Principal">
           <div className="team-section">
             <span className="team-nav-label">Produto</span>
+            <NavLink to="/pulse" className={navClass}><IconPulse />Pulse do time</NavLink>
             <NavLink to="/sprint" className={navClass}><IconSprint />Sprint ativo</NavLink>
             <NavLink to="/backlog" className={navClass}><IconBacklog />Backlog</NavLink>
             <NavLink to="/chat" className={navClass}>

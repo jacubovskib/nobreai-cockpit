@@ -14,23 +14,24 @@ describe('App', () => {
     const nav = await screen.findByRole('navigation', { name: 'Principal' })
     expect(nav).toHaveTextContent('Produto')
     expect(nav).toHaveTextContent('Engenharia')
+    expect(within(nav).getByRole('link', { name: 'Pulse do time' })).toHaveAttribute('href', '/pulse')
     expect(within(nav).getByRole('link', { name: 'Backlog' })).toHaveAttribute('href', '/backlog')
     expect(within(nav).getByRole('link', { name: 'Board dos agentes' })).toHaveAttribute('href', '/agentes')
     expect(screen.getByText('time · servidor do time')).toBeInTheDocument()
     expect(await screen.findByText('Nobre Dev')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Roadmap|Relatórios/ })).toBeNull()
   })
-  it('/ vai para /sprint com sprint ativo', async () => {
+  it('/ vai para /pulse com sprint ativo', async () => {
     mockFetch({ ...base, 'GET /api/me': beto, 'GET /api/sprint': sprintBoardFixture })
     wrap(<App />, '/')
-    expect(await screen.findByRole('heading', { level: 1, name: 'Sprint 1 · Nobre Dev' })).toBeInTheDocument()
-    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/sprint$/)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Pulse do time · Nobre Dev' })).toBeInTheDocument()
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/pulse$/)
   })
-  it('/ vai para /agentes sem sprint ativo', async () => {
+  it('/ vai para /pulse sem sprint ativo', async () => {
     mockFetch({ ...base, 'GET /api/me': beto, 'GET /api/sprint': () => ({ status: 204, headers: { 'X-Sprint-Planejado': '2' } }) })
     wrap(<App />, '/')
-    expect(await screen.findByRole('heading', { name: 'Board dos agentes' })).toBeInTheDocument()
-    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/agentes$/)
+    expect(await screen.findByRole('heading', { level: 1, name: /^Pulse do time/ })).toBeInTheDocument()
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/pulse$/)
   })
   it('barra lateral mostra Sprint ativo antes de Backlog', async () => {
     mockFetch({ ...base, 'GET /api/me': beto })
@@ -61,7 +62,7 @@ describe('App', () => {
     a.unmount()
     mockFetch({ ...rotas, 'GET /api/me': beto })
     wrap(<App />, '/')
-    await screen.findByRole('heading', { name: 'Board dos agentes' })
+    await screen.findByRole('heading', { level: 1, name: /^Pulse do time/ })
     expect(screen.queryByRole('link', { name: 'Time' })).toBeNull()
   })
   it('link de novo item aparece por can, não por papel', async () => {
@@ -72,20 +73,20 @@ describe('App', () => {
     a.unmount()
     mockFetch({ ...rotas, 'GET /api/me': { ...ana, can: ['configurar_time'] } })
     wrap(<App />, '/')
-    await screen.findByRole('heading', { name: 'Board dos agentes' })
+    await screen.findByRole('heading', { level: 1, name: /^Pulse do time/ })
     expect(screen.queryByRole('link', { name: 'Nova história' })).toBeNull()
   })
-  it('logado em /login vai para o board', async () => {
+  it('logado em /login vai para a página inicial', async () => {
     mockFetch({ 'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [], 'GET /api/sprint': () => ({ status: 204 }) })
     wrap(<App />, '/login')
-    expect(await screen.findByRole('heading', { name: 'Board dos agentes' })).toBeInTheDocument()
-    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/agentes$/)
+    expect(await screen.findByRole('heading', { level: 1, name: /^Pulse do time/ })).toBeInTheDocument()
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/pulse$/)
   })
   it('logado em /login?volta= com tab não sai do site', async () => {
     mockFetch({ 'GET /api/me': ana, 'GET /api/projects': [], 'GET /api/members': [ana], 'GET /api/cards': [], 'GET /api/sprint': () => ({ status: 204 }) })
     wrap(<App />, '/login?volta=%2F%09%2Fevil.com')
-    expect(await screen.findByRole('heading', { name: 'Board dos agentes' })).toBeInTheDocument()
-    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/agentes$/)
+    expect(await screen.findByRole('heading', { level: 1, name: /^Pulse do time/ })).toBeInTheDocument()
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/pulse$/)
   })
   it('logado em /login?volta= do próprio site volta para a página', async () => {
     mockFetch({ 'GET /api/me': ana, 'GET /api/device/code/AB-12': { name: 'notebook-ana' } })
@@ -221,7 +222,7 @@ describe('App', () => {
       await userEvent.keyboard('{Control>}k{/Control}')
       const dlg = screen.getByRole('dialog', { name: 'Busca rápida' })
       expect(within(dlg).getByRole('combobox', { name: 'Buscar tela ou card' })).toHaveFocus()
-      for (const nome of ['Sprint ativo', 'Backlog', 'Assistente', 'Board dos agentes', 'Time', 'Nova história']) {
+      for (const nome of ['Pulse do time', 'Sprint ativo', 'Backlog', 'Assistente', 'Board dos agentes', 'Time', 'Nova história']) {
         expect(within(dlg).getByRole('option', { name: new RegExp(nome) })).toBeInTheDocument()
       }
       expect(await within(dlg).findByRole('option', { name: /PRD-2.*Recuperar senha/ })).toBeInTheDocument()
@@ -290,6 +291,8 @@ describe('App', () => {
       await screen.findByRole('navigation', { name: 'Principal' })
       await userEvent.keyboard('{Control>}k{/Control}')
       const marcada = () => screen.getByRole('option', { selected: true })
+      expect(marcada()).toHaveTextContent('Pulse do time')
+      await userEvent.keyboard('{ArrowDown}')
       expect(marcada()).toHaveTextContent('Sprint ativo')
       await userEvent.keyboard('{ArrowDown}')
       expect(marcada()).toHaveTextContent('Backlog')

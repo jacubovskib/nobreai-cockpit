@@ -1,0 +1,101 @@
+/* Pulse do time (pages/Pulse.tsx). Só tokens de theme.css. */
+
+.team-pulse-hero {
+  border-radius: 15px; padding: 20px 22px; border: 1px solid var(--border); box-shadow: var(--shadow-sm);
+  background:
+    radial-gradient(circle at 88% 20%, var(--review-soft), transparent 44%),
+    radial-gradient(circle at 12% 90%, var(--brand-soft), transparent 46%),
+    var(--surface);
+  display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap;
+}
+.team-pulse-hero-left { display: flex; flex-direction: column; gap: 6px; max-width: 760px; min-width: 0; }
+.team-pulse-kicker { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.team-pulse-note { margin: 0; font-size: 13px; color: var(--text-2); }
+.team-pulse-warn { color: var(--warn-text); }
+
+/* Indicadores. */
+.team-pulse-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.team-pulse-kpi {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 13px; padding: 15px 16px; box-shadow: var(--shadow-sm);
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.team-pulse-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-2); font-size: 12px; font-weight: 500; min-height: 22px; }
+.team-pulse-kpi-val { font-size: 23px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.15; }
+.team-pulse-kpi-val small { font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--text-3); }
+.team-pulse-kpi-text { font-size: 17px; }
+.team-pulse-kpi-foot { font-size: 11.5px; color: var(--text-2); display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+
+/* Duas colunas: decisões e agentes à esquerda, atenção e épicos à direita. */
+.team-pulse-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; align-items: start; }
+.team-pulse-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+
+.team-pulse-list, .team-pulse-rows, .team-pulse-live-grid { list-style: none; margin: 0; padding: 0; }
+.team-pulse-list { display: flex; flex-direction: column; gap: 10px; }
+
+/* Linha da fila de decisão. */
+.team-pulse-action {
+  padding: 13px 14px; border-radius: 11px; border: 1px solid var(--warn-border);
+  background: linear-gradient(180deg, var(--warn-soft), transparent 80%), var(--bg-elevated);
+  display: flex; flex-direction: column; gap: 8px; min-width: 0;
+}
+.team-pulse-action-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; }
+.team-pulse-time { margin-left: auto; color: var(--text-3); white-space: nowrap; }
+.team-pulse-action-title { font-weight: 600; font-size: 13.5px; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.team-pulse-action-title:hover { color: var(--brand); }
+.team-pulse-question { margin: 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-pulse-answer { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.team-pulse-answer .team-input { flex: 1 1 220px; width: auto; height: 34px; padding-top: 0; padding-bottom: 0; }
+.team-pulse-answer .team-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Selo do agente. */
+.team-pulse-agent { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.team-pulse-agent-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.team-pulse-agent-claude { color: var(--claude); }
+.team-pulse-agent-codex { color: var(--codex); }
+.team-pulse-agent-kiro { color: var(--kiro); }
+.team-pulse-agent-agy { color: var(--agy); }
+
+/* Agentes ao vivo. */
+.team-pulse-live-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.team-pulse-live-card {
+  padding: 13px 14px; border-radius: 11px; border: 1px solid var(--border); background: var(--bg-elevated);
+  display: flex; flex-direction: column; gap: 8px; min-width: 0; transition: border-color 140ms;
+}
+.team-pulse-live-card:hover { border-color: var(--brand-border); }
+.team-pulse-stopped {
+  margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.45; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+.team-pulse-live-foot { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); min-width: 0; }
+.team-pulse-story-link { margin-left: auto; white-space: nowrap; font-size: 11.5px; }
+
+/* Épicos e atenção: linhas separadas por um fio. */
+.team-pulse-rows > li { padding: 10px 0; border-bottom: 1px solid var(--border-subtle); }
+.team-pulse-rows > li:first-child { padding-top: 0; }
+.team-pulse-rows > li:last-child { border-bottom: 0; padding-bottom: 0; }
+.team-pulse-epic { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.team-pulse-epic-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; min-width: 0; }
+.team-pulse-row-title { font-size: 13px; font-weight: 600; color: var(--text); text-decoration: none; }
+.team-pulse-row-title:hover { color: var(--brand); }
+.team-pulse-epic-count { margin-left: auto; color: var(--text-2); white-space: nowrap; }
+
+.team-pulse-attn { display: flex; gap: 10px; font-size: 12.5px; min-width: 0; }
+.team-pulse-attn-icon { color: var(--warn-text); flex: none; padding-top: 1px; }
+.team-pulse-attn-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.team-pulse-attn-link { overflow-wrap: anywhere; }
+
+@media (max-width: 1100px) {
+  .team-pulse-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .team-pulse-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .team-pulse-hero { padding: 16px; }
+  .team-pulse-time { margin-left: 0; }
+  .team-pulse-answer .team-input { flex-basis: 100%; }
+}
+@media (max-width: 520px) {
+  .team-pulse-kpis { grid-template-columns: minmax(0, 1fr); }
+}

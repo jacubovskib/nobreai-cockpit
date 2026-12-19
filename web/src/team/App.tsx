@@ -1,5 +1,5 @@
 import { Navigate, Route, Routes, useSearchParams } from 'react-router-dom'
-import { useMe, useSprintBoard } from './queries'
+import { useMe } from './queries'
 import { Admin } from './pages/Admin'
 import { AcceptInvite } from './pages/AcceptInvite'
 import { Backlog } from './pages/Backlog'
@@ -9,6 +9,7 @@ import { Device } from './pages/Device'
 import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
 import { ProductChat } from './pages/ProductChat'
+import { Pulse } from './pages/Pulse'
 import { ResetPassword } from './pages/ResetPassword'
 import { Setup } from './pages/Setup'
 import { Sprint } from './pages/Sprint'
@@ -17,7 +18,7 @@ import { Shell } from './shell/Shell'
 import { voltaPara } from './ui'
 import { ThemeRoot } from './useTheme'
 
-// Quem já está logado e abre /login vai para o board.
+// Quem já está logado e abre /login vai para a página de volta (por padrão, a inicial).
 function LoginRoute() {
   const me = useMe(true)
   const [params] = useSearchParams()
@@ -25,12 +26,8 @@ function LoginRoute() {
   return <Login />
 }
 
-// A página inicial vai para o Sprint ativo; sem sprint ativo, para o board dos agentes.
-function Home() {
-  const sb = useSprintBoard()
-  if (sb.isPending) return <p className="team-loading">Carregando…</p>
-  return <Navigate to={sb.data?.board ? '/sprint' : '/agentes'} replace />
-}
+// A página inicial é o Pulse do time, com ou sem sprint ativo.
+const Home = () => <Navigate to="/pulse" replace />
 
 const Soon = ({ text }: { text: string }) => <p className="placeholder">{text}</p>
 
@@ -45,6 +42,7 @@ export function App() {
         <Route path="/redefinir/:token" element={<ResetPassword />} />
         <Route element={<Shell />}>
           <Route path="/" element={<Home />} />
+          <Route path="/pulse" element={<Pulse />} />
           <Route path="/agentes" element={<Board />} />
           <Route path="/sprint" element={<Sprint />} />
           <Route path="/backlog" element={<Backlog />} />
