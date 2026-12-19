@@ -35,7 +35,6 @@
 }
 .team-newcard-foot-actions { display: flex; justify-content: flex-end; }
 .team-btn.team-newcard-create { min-width: 120px; height: 36px; }
-.team-btn.team-newcard-create:disabled { opacity: 0.55; cursor: not-allowed; }
 
 @media (max-width: 759px) {
   .team-card.team-newcard-panel { padding: 6px 14px 16px; }

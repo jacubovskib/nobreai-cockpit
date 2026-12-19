@@ -5,4 +5,3 @@
 .team-paste-select { max-width: 260px; }
 textarea.team-input.team-paste-text { min-height: 180px; font-family: var(--mono); font-size: 12.5px; }
 .team-paste-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.team-paste-open:disabled, .team-paste-actions .team-btn:disabled { opacity: 0.55; cursor: not-allowed; }

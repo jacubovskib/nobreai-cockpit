@@ -46,7 +46,6 @@
 .team-pulse-question { margin: 0; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .team-pulse-answer { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .team-pulse-answer .team-input { flex: 1 1 220px; width: auto; height: 34px; padding-top: 0; padding-bottom: 0; }
-.team-pulse-answer .team-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
 /* Selo do agente. */
 .team-pulse-agent { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--text-2); white-space: nowrap; }

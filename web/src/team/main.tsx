@@ -7,7 +7,6 @@ import '../styles/tokens.css'
 import './theme.css'
 import './styles/base.css'
 import './styles/shell.css'
-import './team.css'
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: 5000, refetchOnWindowFocus: true } },

@@ -1,15 +1,6 @@
 /* Detalhe da história (página e gaveta), moldura do card e diálogos. Só tokens de theme.css. */
 
-.team-self-start { align-self: flex-start; }
-.team-note { margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.45; }
-.team-note-ok { color: var(--ok-text); }
-.team-note-warn { color: var(--warn-text); }
-.team-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .team-partial { margin-left: 6px; }
-
-/* Épico: a cor vem em --team-epic (dado, em linha); sem ela, o tom neutro. */
-.team-epic { color: var(--team-epic, var(--text-2)); display: inline-flex; align-items: center; gap: 5px; }
-.team-epic-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 
 /* Moldura: cabeçalho, faixa de metadados, coluna principal e lateral. */
 .team-story-detail { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -99,7 +90,6 @@ a.team-impl-key { color: var(--brand); }
 .team-plan-seg { flex: 1; border-radius: 3px; background: var(--surface-3); }
 .team-plan-seg[data-feita='true'] { background: var(--ok); }
 .team-btn.team-side-project { height: auto; min-height: 34px; padding: 7px 12px; white-space: normal; text-align: left; justify-content: flex-start; }
-.team-story-detail .team-btn:disabled, .team-dialog .team-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .team-effort-row { display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; }
 
 /* Diálogos (Modal de ui.tsx). */
@@ -133,23 +123,10 @@ a.team-impl-key { color: var(--brand); }
 /* Página do card (/card/:key) na mesma moldura. */
 .team-card-back { font-size: 12.5px; align-self: flex-start; }
 .team-card-implements { margin: 0; font-size: 14px; }
-.team-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.team-field .team-field-label { margin-bottom: 0; }
 .team-field-foot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .team-input.team-area-sm { min-height: 70px; }
 .team-input.team-area-md { min-height: 90px; }
 .team-input.team-area-lg { min-height: 160px; }
-.team-text { margin: 0; font-size: 13.5px; }
-.team-text-warn { color: var(--warn-text); }
-.team-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.team-kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13.5px; }
-.team-kv dt { font-size: 12px; color: var(--text-2); font-weight: 500; }
-.team-kv dd { margin: 0; }
-.team-subhead { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
-.team-bullets { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; }
-.team-bullets li { white-space: pre-wrap; }
-.team-bullets li.team-todo { list-style: none; margin-left: -18px; }
-.team-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-elevated); }
 .team-history-row { font-size: 13px; }
 
 @media (max-width: 1180px) {

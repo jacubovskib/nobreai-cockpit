@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { teamApi } from './api'
 import { useProjects } from './queries'
@@ -10,30 +10,14 @@ export const pode = (me: Me | undefined, a: Action) => !!me?.can?.includes(a)
 export const podeCriarItem = (me: Me | undefined) => pode(me, 'editar_backlog') || pode(me, 'editar_epico')
 export const podeVerTime = (me: Me | undefined) => me?.role === 'admin' || pode(me, 'configurar_time')
 
-// Estilos em linha das telas ainda não refeitas (tokens de theme.css). Telas novas usam as primitivas do fim do arquivo.
-export const panel: CSSProperties = {
-  background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 16,
-  display: 'flex', flexDirection: 'column', gap: 10,
-}
-export const input: CSSProperties = {
-  background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 8,
-  padding: '8px 10px', font: 'inherit', width: '100%',
-}
-export const btn: CSSProperties = {
-  background: 'var(--surface-2)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 8,
-  padding: '0 14px', minHeight: 36, font: 'inherit', cursor: 'pointer',
-}
-export const btnPrimary: CSSProperties = { ...btn, background: 'var(--brand)', borderColor: 'var(--brand)', color: 'var(--on-brand)' }
-export const label: CSSProperties = { fontSize: 12, color: 'var(--text-2)', fontWeight: 500 }
-
 export function ErrorLine({ text }: { text: string }) {
-  return text ? <p role="alert" style={{ margin: 0, color: 'var(--err)', fontSize: 13 }}>{text}</p> : null
+  return text ? <p role="alert" className="team-error-line">{text}</p> : null
 }
 
 // Aviso até a sincronização (plano 2): os cards ainda não chegam ao Cockpit do dev.
 export function SyncNotice() {
   return (
-    <p role="note" style={{ margin: 0, fontSize: 12, color: 'var(--text-2)' }}>
+    <p role="note" className="team-note">
       O Cockpit do dev ainda não recebe os cards: a sincronização chega na próxima etapa.
     </p>
   )
@@ -148,44 +132,43 @@ export function ClassFields({ draft, onChange, epics, show = {}, typesOff = [] }
   draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: EpicOption[]; show?: Partial<Record<ClassField, boolean>>; typesOff?: CardType[]
 }) {
   const set = (o: Partial<ClassDraft>) => onChange({ ...draft, ...o })
-  const col: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
   const on = (f: ClassField) => show[f] !== false
   return (
     <>
       {on('type') && (
-        <div style={col}>
-          <label style={label} htmlFor="c-tipo">Tipo</label>
-          <select id="c-tipo" style={input} value={draft.type} onChange={(e) => set({ type: e.target.value as CardType })}>
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-tipo">Tipo</label>
+          <select id="c-tipo" className="team-input" value={draft.type} onChange={(e) => set({ type: e.target.value as CardType })}>
             {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k} disabled={typesOff.includes(k)}>{TYPE_LABEL[k]}</option>)}
           </select>
         </div>
       )}
       {on('priority') && (
-        <div style={col}>
-          <label style={label} htmlFor="c-prio">Prioridade</label>
-          <select id="c-prio" style={input} value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-prio">Prioridade</label>
+          <select id="c-prio" className="team-input" value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
             {(Object.keys(PRIORITY_LABEL) as Priority[]).map((k) => <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>)}
           </select>
         </div>
       )}
       {on('points') && (
-        <div style={col}>
-          <label style={label} htmlFor="c-pontos">Pontos</label>
-          <input id="c-pontos" style={input} type="number" step={0.5} min={0} list="c-pontos-sugestoes" value={draft.points}
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-pontos">Pontos</label>
+          <input id="c-pontos" className="team-input" type="number" step={0.5} min={0} list="c-pontos-sugestoes" value={draft.points}
             onChange={(e) => set({ points: e.target.value })} />
           <datalist id="c-pontos-sugestoes">{POINT_SUGGESTIONS.map((n) => <option key={n} value={n} />)}</datalist>
         </div>
       )}
       {on('labels') && (
-        <div style={col}>
-          <label style={label} htmlFor="c-labels">Labels (separadas por vírgula ou espaço)</label>
-          <input id="c-labels" style={input} value={draft.labels} onChange={(e) => set({ labels: e.target.value })} />
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-labels">Labels (separadas por vírgula ou espaço)</label>
+          <input id="c-labels" className="team-input" value={draft.labels} onChange={(e) => set({ labels: e.target.value })} />
         </div>
       )}
       {on('epic') && draft.type !== 'epico' && (
-        <div style={col}>
-          <label style={label} htmlFor="c-epico">Épico</label>
-          <select id="c-epico" style={input} value={draft.epic} onChange={(e) => set({ epic: e.target.value })}>
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-epico">Épico</label>
+          <select id="c-epico" className="team-input" value={draft.epic} onChange={(e) => set({ epic: e.target.value })}>
             <option value="">sem épico</option>
             {epics.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>

@@ -1,6 +1,5 @@
 /* Sprint ativo (pages/Sprint.tsx): resumo, filtros, quadro de quatro colunas e lista. Só tokens de theme.css. */
 
-.team-self-start { align-self: flex-start; }
 .team-sprint-titlerow { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 2px; }
 
 /* Faixa de resumo. */

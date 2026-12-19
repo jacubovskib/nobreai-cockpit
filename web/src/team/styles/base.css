@@ -40,6 +40,7 @@
 a.team-btn:hover { color: var(--text); text-decoration: none; }
 a.team-btn-primary:hover { color: var(--on-brand); }
 a.team-btn-danger:hover { color: var(--err-text); }
+.team-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
 /* Selo. */
 .team-badge {
@@ -136,3 +137,27 @@ textarea.team-input { resize: vertical; min-height: 74px; line-height: 1.5; }
   border: 1px solid var(--border-strong); border-radius: 16px; box-shadow: var(--shadow-lg); padding: 20px 22px;
   display: flex; flex-direction: column; gap: 14px; animation: team-fade-up 160ms ease; outline: none;
 }
+
+/* Utilitários de texto e formulário usados por várias telas. */
+.team-self-start { align-self: flex-start; }
+.team-note { margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.45; }
+.team-error-line { margin: 0; font-size: 13px; color: var(--err-text); }
+.team-note-ok { color: var(--ok-text); }
+.team-note-warn { color: var(--warn-text); }
+.team-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Épico: a cor vem em --team-epic (dado, em linha); sem ela, o tom neutro. */
+.team-epic { color: var(--team-epic, var(--text-2)); display: inline-flex; align-items: center; gap: 5px; }
+.team-epic-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.team-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.team-field .team-field-label { margin-bottom: 0; }
+.team-text { margin: 0; font-size: 13.5px; }
+.team-text-warn { color: var(--warn-text); }
+.team-inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.team-kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13.5px; }
+.team-kv dt { font-size: 12px; color: var(--text-2); font-weight: 500; }
+.team-kv dd { margin: 0; }
+.team-subhead { margin: 0 0 6px; font-size: 13px; font-weight: 600; }
+.team-bullets { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; }
+.team-bullets li { white-space: pre-wrap; }
+.team-bullets li.team-todo { list-style: none; margin-left: -18px; }
+.team-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-elevated); }

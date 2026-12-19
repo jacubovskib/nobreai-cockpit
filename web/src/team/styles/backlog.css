@@ -1,5 +1,4 @@
-/* Backlog e planejamento (NAC-202). Os seletores levam um nível a mais que os de
-   team.css, para valer qualquer que seja a ordem de carga dos dois arquivos. */
+/* Backlog e planejamento (NAC-202). Só tokens de theme.css. */
 
 .team-page > .team-backlog { display: grid; grid-template-columns: minmax(0, 1fr) 344px; gap: 18px; align-items: start; }
 .team-backlog-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }

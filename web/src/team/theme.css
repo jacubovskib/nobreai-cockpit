@@ -155,7 +155,7 @@ body:has(.team-root[data-theme='dark']) { background: #0b0d12; }
 
 /* tokens.css fixa a cor dos links para o fundo escuro; aqui segue o tema.
    :where mantém a especificidade de tokens.css, para uma classe no link
-   (.team-sprint-card, .team-btn) continuar mandando na cor. */
+   (.team-btn, .team-nav-item) continuar mandando na cor. */
 :where(.team-root) a { color: var(--brand); }
 :where(.team-root) a:hover { color: var(--link-hover); }
 .team-root ::-webkit-scrollbar { width: 7px; height: 7px; }
