@@ -13,6 +13,7 @@ export const ESTADO_LABEL: Record<ProductState, string> = { a_fazer: 'A fazer', 
 
 export const ESTADO_TOM: Record<ProductState, Tone> = { a_fazer: 'neutral', em_andamento: 'brand', revisao: 'review', concluido: 'ok' }
 // Cor do épico (nome da paleta) como variável CSS: é dado, por isso entra em linha.
+// Vai no ponto (.team-epic-dot), nunca no texto: os tons não têm contraste no tema claro.
 export const corDoEpico = (nome: string | undefined): CSSProperties | undefined => {
   const tom = CORES.find((c) => c.nome === nome)?.tom
   return tom ? ({ '--team-epic': tom } as CSSProperties) : undefined
@@ -173,7 +174,7 @@ export function Header({ s, me, membros, poId, tz, naGaveta = false }: {
         <li><Badge className="team-mono">{key}</Badge></li>
         <li><Badge><span aria-hidden="true">{TYPE_ICON[item.type]}</span> {TYPE_LABEL[item.type]}</Badge></li>
         <li><Badge tone={ESTADO_TOM[s.state]}>{ESTADO_LABEL[s.state]}</Badge></li>
-        {item.parent_id != null && <li><Badge className="team-epic" style={corDoEpico(epico?.epic_color)}>{tituloEpico}</Badge></li>}
+        {item.parent_id != null && <li><Badge className="team-epic"><span aria-hidden="true" className="team-epic-dot" style={corDoEpico(epico?.epic_color)} />{tituloEpico}</Badge></li>}
         {cancelado && <li><Badge tone="warn">cancelado</Badge></li>}
       </ul>
       <Titulo className="team-page-title team-story-title">{item.title.value}</Titulo>

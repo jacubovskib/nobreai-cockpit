@@ -386,7 +386,7 @@ export function Admin() {
           <p className="team-page-sub">Configuração, pessoas, projetos e dispositivos do time.</p>
         </div>
       </div>
-      <Tabs label="Seções do time" tabs={tabs} value={aba} onChange={setAba} />
+      <Tabs keepMounted label="Seções do time" tabs={tabs} value={aba} onChange={setAba} />
     </div>
   )
 }

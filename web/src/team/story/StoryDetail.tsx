@@ -36,7 +36,7 @@ function Objetivo({ item, editavel }: { item: Card; editavel: boolean }) {
       ) : (
         <>
           <label className="team-field-label" htmlFor="story-objetivo">Objetivo</label>
-          <textarea id="story-objetivo" className="team-input team-story-goal-edit" maxLength={LIMITS.long} value={rascunho} onChange={(e) => setRascunho(e.target.value)} />
+          <textarea id="story-objetivo" className="team-input team-story-goal-edit" maxLength={LIMITS.long} value={rascunho} data-unsaved={rascunho !== goal || undefined} onChange={(e) => setRascunho(e.target.value)} />
           <ErrorLine text={salvar.isError ? errText(salvar.error) : ''} />
           <div className="team-actions">
             <Button variant="primary" disabled={salvar.isPending || rascunho === goal}

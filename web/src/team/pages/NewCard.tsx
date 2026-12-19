@@ -213,7 +213,7 @@ export function NewCard() {
         </div>
       </header>
       <Panel className="team-newcard-panel" aria-label="Pedido">
-        <Tabs label="Forma de criar" value={tab} onChange={setTab}
+        <Tabs keepMounted label="Forma de criar" value={tab} onChange={setTab}
           tabs={[{ id: 'form', label: 'Formulário', content: form }, { id: 'markdown', label: 'Colar Markdown', content: markdown }]} />
       </Panel>
     </div>

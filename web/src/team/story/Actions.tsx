@@ -9,7 +9,8 @@ export const AVISO_SEM_REVISAO = 'nenhum card de implementação chegou a Revis�
 const MOTIVO_VAZIO = 'explique por que está devolvendo'
 
 // Diálogo da história sobre o Modal: foco no primeiro campo ou botão (ou no marcado
-// com data-autofocus). Esc e clique fora fecham, menos com o pedido pendente.
+// com data-autofocus). Esc e clique fora fecham, menos com o pedido pendente ou com
+// texto em edição dentro dele (data-unsaved, veja Modal).
 export function Dialogo({ titulo, ocupado, onFechar, children, largo = false }: {
   titulo: string; ocupado: boolean; onFechar: () => void; children: ReactNode; largo?: boolean
 }) {
@@ -89,7 +90,7 @@ export function Actions({ s, me }: { s: StoryView; me: Me | undefined }) {
         <Dialogo titulo={`Devolver ${key} ao dev`} ocupado={devolver.isPending} onFechar={fechar}>
           <p className="team-note">O motivo vira uma pergunta para o dev no card de implementação em revisão.</p>
           <label className="team-field-label" htmlFor="devolver-motivo">Motivo</label>
-          <textarea id="devolver-motivo" data-autofocus className="team-input" maxLength={LIMITS.question} value={motivo}
+          <textarea id="devolver-motivo" data-autofocus className="team-input" maxLength={LIMITS.question} value={motivo} data-unsaved={motivo !== '' || undefined}
             onChange={(e) => setMotivo(e.target.value)} />
           <ErrorLine text={erroMotivo || (devolver.isError ? errText(devolver.error) : '')} />
           <div className="team-dialog-foot">

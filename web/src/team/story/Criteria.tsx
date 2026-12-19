@@ -42,6 +42,8 @@ export function Criteria({ s, me, nomeDe }: { s: StoryView; me: Me | undefined; 
     ;[out[i], out[j]] = [out[j], out[i]]
     return out
   })
+  // Edição com mudança ainda não salva (texto, ordem, novos ou removidos): segura a gaveta (veja Modal).
+  const mudou = !!linhas && (linhas.length !== lista.length || linhas.some((l, i) => l.id !== lista[i].id || l.text !== lista[i].text))
   const enviar = () => {
     const body = (linhas ?? []).map((l) => ({ ...(l.id != null && { id: l.id }), text: l.text.trim() })).filter((l) => l.text !== '')
     salvar.mutate(body, { onSuccess: () => setLinhas(null) })
@@ -63,7 +65,7 @@ export function Criteria({ s, me, nomeDe }: { s: StoryView; me: Me | undefined; 
           <Button size="sm" className="team-self-start"
             onClick={() => { setLinhas([...linhas, { k: prox, text: '' }]); setProx(prox + 1) }}>Acrescentar critério</Button>
           <ErrorLine text={salvar.isError ? errText(salvar.error) : ''} />
-          <div className="team-actions">
+          <div className="team-actions" data-unsaved={mudou || undefined}>
             <Button variant="primary" disabled={salvar.isPending} onClick={enviar}>Salvar critérios</Button>
             <Button disabled={salvar.isPending} onClick={() => { salvar.reset(); setLinhas(null) }}>Cancelar</Button>
           </div>

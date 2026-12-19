@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { Pulse, saudacao } from './Pulse'
+import { storyKey } from '../queries'
 import { ana, beto, card, dev, field, mockFetch, sprintBoardFixture, storyFixture, wrap } from '../testutil'
 import type { SprintBoard } from '../types'
 
@@ -214,5 +215,20 @@ describe('Pulse', () => {
     wrap(<Pulse />, '/pulse')
     expect(await screen.findByRole('alert')).toHaveTextContent('erro interno')
     expect(screen.getByRole('region', { name: 'Épicos' })).toBeInTheDocument()
+  })
+
+  it('recarga da história que falha, com a pergunta já na tela: a pergunta aparece uma vez só', async () => {
+    let falha = false
+    mockFetch({ ...base, 'GET /api/cards/PRD-2/story': () => (falha ? { status: 500, body: { error: 'erro interno' } } : { body: storyFixture }) })
+    const { qc } = wrap(<Pulse />, '/pulse')
+    const fila = await screen.findByRole('region', { name: 'Fila de decisão de produto' })
+    await within(fila).findByText('O link vale para qualquer navegador?')
+    falha = true
+    await qc.refetchQueries({ queryKey: storyKey('PRD-2') })
+    await waitFor(() => expect(qc.getQueryState(storyKey('PRD-2'))?.status).toBe('error'))
+    expect(within(fila).getByText('1 pergunta')).toBeInTheDocument()
+    expect(within(fila).getAllByRole('listitem')).toHaveLength(1)
+    expect(within(fila).getByLabelText('Resposta para PRD-2')).toBeInTheDocument()
+    expect(within(fila).queryByText(/Não foi possível carregar as perguntas aqui/)).toBeNull()
   })
 })

@@ -1,6 +1,8 @@
-import { screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useNavigate } from 'react-router-dom'
 import { Sprint } from './Sprint'
+import { sprintBoardKey } from '../queries'
 import { CAN_MEMBRO, ana, beto, mockFetch, sprintBoardFixture, storyFixture, wrap } from '../testutil'
 import type { SprintBoard, SprintBoardItem } from '../types'
 
@@ -271,6 +273,29 @@ describe('Sprint ativo', () => {
     expect(coluna('Concluído')).toHaveTextContent('Nenhuma história com esse filtro.')
   })
 
+  it('épico: a cor fica só no ponto; o nome usa a cor de texto do tema (quadro e lista)', async () => {
+    mockFetch(routes())
+    wrap(<Sprint />)
+    await screen.findByRole('heading', { level: 1, name: 'Sprint 1 · Nobre Dev' })
+    const confere = (dentro: HTMLElement) => {
+      const nome = within(dentro).getByText('Acesso')
+      expect(nome.getAttribute('style')).toBeNull()
+      const ponto = nome.querySelector('.team-epic-dot') as HTMLElement
+      expect(ponto).toHaveAttribute('aria-hidden', 'true')
+      expect(ponto.style.getPropertyValue('--team-epic')).toBe('#4a7fd4')
+    }
+    confere(cartao('PRD-1'))
+    await userEvent.click(screen.getByRole('button', { name: 'Lista' }))
+    confere(screen.getByRole('link', { name: 'PRD-1 Login social' }).closest('tr')!)
+  })
+
+  it('sem dado nenhum, o erro ao carregar ocupa a tela', async () => {
+    mockFetch(routes(base, { 'GET /api/sprint': () => ({ status: 500, body: { error: 'falhou no servidor' } }) }))
+    wrap(<Sprint />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('falhou no servidor')
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull()
+  })
+
   describe('gaveta da história', () => {
     const comHistoria = () => routes(base, {
       'GET /api/cards/PRD-2/story': storyFixture,
@@ -370,6 +395,141 @@ describe('Sprint ativo', () => {
       expect(await within(dlg).findByRole('alert')).toBeInTheDocument()
       await userEvent.click(within(dlg).getByRole('button', { name: 'Fechar' }))
       expect(loc()).toBe('/sprint')
+    })
+
+    it('recarga do sprint que falha mantém o quadro e a gaveta, com o aviso no topo', async () => {
+      let falha = false
+      mockFetch({ ...comHistoria(), 'GET /api/sprint': () => (falha ? { status: 500, body: { error: 'falhou no servidor' } } : { body: base }) })
+      const { qc } = wrap(<Sprint />, '/sprint?historia=PRD-2')
+      const dlg = await screen.findByRole('dialog', { name: 'História PRD-2' })
+      const resposta = await within(dlg).findByRole('textbox', { name: 'Sua resposta' })
+      await userEvent.type(resposta, 'Vale sim')
+      falha = true
+      await qc.refetchQueries({ queryKey: sprintBoardKey })
+      await waitFor(() => expect(qc.getQueryState(sprintBoardKey)?.status).toBe('error'))
+      expect(screen.getByRole('dialog', { name: 'História PRD-2' })).toBeInTheDocument()
+      expect(within(screen.getByRole('dialog', { name: 'História PRD-2' })).getByLabelText('Sua resposta')).toHaveValue('Vale sim')
+      expect(resposta).toBeInTheDocument()
+      await userEvent.click(within(dlg).getByRole('button', { name: 'Fechar' }))
+      expect(screen.getByRole('alert')).toHaveTextContent('falhou no servidor')
+      expect(screen.getByRole('heading', { level: 1, name: 'Sprint 1 · Nobre Dev' })).toBeInTheDocument()
+      expect(cartao('PRD-2')).toBeInTheDocument()
+    })
+
+    it('fechar a gaveta não deixa a história no histórico: Voltar não reabre', async () => {
+      function Voltar() {
+        const nav = useNavigate()
+        return <button type="button" onClick={() => nav(-1)}>voltar no histórico</button>
+      }
+      mockFetch(comHistoria())
+      wrap(<><Sprint /><Voltar /></>, '/sprint')
+      await screen.findByRole('heading', { level: 1, name: 'Sprint 1 · Nobre Dev' })
+      await userEvent.click(cartao('PRD-2'))
+      await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Fechar' }))
+      expect(loc()).toBe('/sprint')
+      await userEvent.click(screen.getByRole('button', { name: 'voltar no histórico' }))
+      expect(loc()).toBe('/sprint')
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    describe('texto em edição', () => {
+      const abre = async () => {
+        mockFetch(comHistoria())
+        wrap(<Sprint />, '/sprint?historia=PRD-2')
+        const dlg = await screen.findByRole('dialog', { name: 'História PRD-2' })
+        await within(dlg).findByRole('heading', { level: 2, name: 'Recuperar senha' })
+        return dlg
+      }
+      const fundo = (dlg: HTMLElement) => dlg.parentElement!
+      // Clique no fundo e Esc (com o foco fora do campo) não fecham; o botão Fechar fecha.
+      const naoFecha = async (dlg: HTMLElement) => {
+        await userEvent.click(fundo(dlg))
+        expect(screen.getByRole('dialog', { name: 'História PRD-2' })).toBeInTheDocument()
+        dlg.focus()
+        await userEvent.keyboard('{Escape}')
+        expect(screen.getByRole('dialog', { name: 'História PRD-2' })).toBeInTheDocument()
+        // Com o foco perdido para o body, o Esc do documento também não fecha.
+        ;(document.activeElement as HTMLElement).blur()
+        await userEvent.keyboard('{Escape}')
+        expect(screen.getByRole('dialog', { name: 'História PRD-2' })).toBeInTheDocument()
+        expect(loc()).toBe('/sprint?historia=PRD-2')
+      }
+
+      it('"Sua resposta" com texto: clique fora e Esc não fecham; Fechar fecha', async () => {
+        const dlg = await abre()
+        const campo = within(dlg).getByRole('textbox', { name: 'Sua resposta' })
+        await userEvent.type(campo, 'Vale sim')
+        await naoFecha(dlg)
+        expect(campo).toHaveValue('Vale sim')
+        await userEvent.click(within(dlg).getByRole('button', { name: 'Fechar' }))
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(loc()).toBe('/sprint')
+      })
+
+      it('"Perguntar ao dev" com texto segura a gaveta', async () => {
+        const dlg = await abre()
+        await userEvent.click(within(dlg).getByRole('button', { name: 'Perguntar ao dev' }))
+        await userEvent.type(within(dlg).getByRole('textbox', { name: 'Pergunta para o dev' }), 'Falta o quê?')
+        await naoFecha(dlg)
+        expect(within(dlg).getByRole('textbox', { name: 'Pergunta para o dev' })).toHaveValue('Falta o quê?')
+      })
+
+      it('objetivo alterado segura a gaveta', async () => {
+        const dlg = await abre()
+        await userEvent.click(within(dlg).getByRole('button', { name: 'Editar objetivo' }))
+        await userEvent.type(within(dlg).getByRole('textbox', { name: 'Objetivo' }), ' e mais')
+        await naoFecha(dlg)
+        expect(within(dlg).getByRole('textbox', { name: 'Objetivo' })).toHaveValue('Entrar com Google e mais')
+      })
+
+      it('critérios alterados seguram a gaveta', async () => {
+        const dlg = await abre()
+        await userEvent.click(within(dlg).getByRole('button', { name: 'Editar critérios' }))
+        await userEvent.type(within(dlg).getByRole('textbox', { name: 'Critério 2' }), ' cravada')
+        await naoFecha(dlg)
+        expect(within(dlg).getByRole('textbox', { name: 'Critério 2' })).toHaveValue('Link expira em 1 hora cravada')
+      })
+
+      it('editor aberto sem mudança não segura a gaveta', async () => {
+        const dlg = await abre()
+        await userEvent.click(within(dlg).getByRole('button', { name: 'Editar critérios' }))
+        await userEvent.click(fundo(dlg))
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+
+      it('Esc dentro de um campo de texto só tira o foco do campo; o seguinte fecha se nada mudou', async () => {
+        const dlg = await abre()
+        const campo = within(dlg).getByRole('textbox', { name: 'Sua resposta' })
+        await userEvent.click(campo)
+        await userEvent.keyboard('{Escape}')
+        expect(screen.getByRole('dialog', { name: 'História PRD-2' })).toBeInTheDocument()
+        expect(campo).not.toHaveFocus()
+        expect(dlg).toContainElement(document.activeElement as HTMLElement)
+        await userEvent.keyboard('{Escape}')
+        expect(screen.queryByRole('dialog')).toBeNull()
+      })
+
+      it('Devolver com motivo digitado: clique fora e Esc não fecham o diálogo; Voltar fecha', async () => {
+        const gaveta = await abre()
+        await userEvent.click(within(gaveta).getByRole('button', { name: 'Devolver' }))
+        const dlg = screen.getByRole('dialog', { name: 'Devolver PRD-2 ao dev' })
+        await userEvent.type(within(dlg).getByRole('textbox', { name: 'Motivo' }), 'O link não expira')
+        // fireEvent: o fundo do diálogo fica dentro da gaveta, e o clique não pode chegar a mais nada.
+        fireEvent.mouseDown(fundo(dlg))
+        await userEvent.keyboard('{Escape}')
+        expect(within(screen.getByRole('dialog', { name: 'Devolver PRD-2 ao dev' })).getByRole('textbox', { name: 'Motivo' })).toHaveValue('O link não expira')
+        await userEvent.click(within(dlg).getByRole('button', { name: 'Voltar' }))
+        expect(screen.queryByRole('dialog', { name: 'Devolver PRD-2 ao dev' })).toBeNull()
+        expect(screen.getByRole('dialog', { name: 'História PRD-2' })).toBeInTheDocument()
+      })
+
+      it('Devolver sem motivo fecha com clique fora', async () => {
+        const gaveta = await abre()
+        await userEvent.click(within(gaveta).getByRole('button', { name: 'Devolver' }))
+        fireEvent.mouseDown(fundo(screen.getByRole('dialog', { name: 'Devolver PRD-2 ao dev' })))
+        expect(screen.queryByRole('dialog', { name: 'Devolver PRD-2 ao dev' })).toBeNull()
+        expect(screen.getByRole('dialog', { name: 'História PRD-2' })).toBeInTheDocument()
+      })
     })
   })
 })

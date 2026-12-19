@@ -86,6 +86,33 @@ describe('primitivas do visual novo', () => {
     expect(screen.getByRole('tab', { name: 'Geral' })).toHaveAttribute('aria-selected', 'true')
   })
 
+  function Campo({ nome }: { nome: string }) {
+    const [t, setT] = useState('')
+    return <input aria-label={nome} value={t} onChange={(e) => setT(e.target.value)} />
+  }
+  function TabsGuardaDemo() {
+    const [v, setV] = useState('a')
+    return (
+      <Tabs keepMounted label="Guarda" value={v} onChange={setV} tabs={[
+        { id: 'a', label: 'A', content: <Campo nome="Campo A" /> },
+        { id: 'b', label: 'B', content: <Campo nome="Campo B" /> },
+      ]} />
+    )
+  }
+  it('Tabs keepMounted: a aba inativa fica montada e escondida, e guarda o que foi digitado', async () => {
+    render(<TabsGuardaDemo />)
+    await userEvent.type(screen.getByRole('textbox', { name: 'Campo A' }), 'rascunho')
+    await userEvent.click(screen.getByRole('tab', { name: 'B' }))
+    // Só o painel ativo está na árvore de acessibilidade; o outro continua no DOM, com hidden.
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+    expect(screen.getByRole('tabpanel', { name: 'B' })).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: 'Campo A' })).toBeNull()
+    expect(screen.getByLabelText('Campo A')).not.toBeVisible()
+    expect(screen.getByLabelText('Campo A').closest('[role="tabpanel"]')).toHaveAttribute('hidden')
+    await userEvent.click(screen.getByRole('tab', { name: 'A' }))
+    expect(screen.getByRole('textbox', { name: 'Campo A' })).toHaveValue('rascunho')
+  })
+
   function ModalDemo({ canClose = true }: { canClose?: boolean }) {
     const [open, setOpen] = useState(false)
     return (
@@ -130,5 +157,25 @@ describe('primitivas do visual novo', () => {
     await userEvent.keyboard('{Escape}')
     await userEvent.click(container.querySelector('.team-modal-backdrop')!)
     expect(screen.getByRole('dialog', { name: 'Confirmar' })).toBeInTheDocument()
+  })
+  it('Modal: com texto não salvo dentro (data-unsaved), Esc e o clique no fundo não fecham', async () => {
+    function Demo() {
+      const [open, setOpen] = useState(true)
+      const [t, setT] = useState('')
+      return open ? (
+        <Modal label="Rascunho" onClose={() => setOpen(false)}>
+          <textarea aria-label="Texto" value={t} data-unsaved={t !== '' || undefined} onChange={(e) => setT(e.target.value)} />
+        </Modal>
+      ) : null
+    }
+    const { container } = render(<Demo />)
+    const txt = screen.getByRole('textbox', { name: 'Texto' })
+    await userEvent.type(txt, 'não perder')
+    await userEvent.keyboard('{Escape}')
+    await userEvent.click(container.querySelector('.team-modal-backdrop')!)
+    expect(screen.getByRole('textbox', { name: 'Texto' })).toHaveValue('não perder')
+    await userEvent.clear(txt)
+    await userEvent.click(container.querySelector('.team-modal-backdrop')!)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })

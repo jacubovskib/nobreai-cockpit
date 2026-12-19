@@ -238,8 +238,10 @@ export function Panel({ title, actions, className, children, ...rest }: Omit<HTM
 
 export interface TabItem { id: string; label: ReactNode; content: ReactNode }
 // Abas controladas: setas, Home e End trocam de aba; só a ativa entra na ordem do Tab.
-export function Tabs({ label, tabs, value, onChange, className }: {
-  label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; className?: string
+// keepMounted: os painéis inativos continuam montados, com hidden (fora da tela e da
+// árvore de acessibilidade), para não perder o que a pessoa digitava neles.
+export function Tabs({ label, tabs, value, onChange, className, keepMounted = false }: {
+  label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; className?: string; keepMounted?: boolean
 }) {
   const base = useId()
   const list = useRef<HTMLDivElement>(null)
@@ -264,9 +266,12 @@ export function Tabs({ label, tabs, value, onChange, className }: {
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`${base}-p-${atual.id}`} aria-labelledby={`${base}-t-${atual.id}`} tabIndex={0} className="team-tabpanel">
-        {atual.content}
-      </div>
+      {/* Sem keepMounted o painel é um só (chave fixa): trocar de aba reaproveita o mesmo nó, como antes. */}
+      {(keepMounted ? tabs : [atual]).map((t) => (
+        <div key={keepMounted ? t.id : 'painel'} role="tabpanel" id={`${base}-p-${t.id}`} aria-labelledby={`${base}-t-${t.id}`} tabIndex={0} hidden={t.id !== atual.id} className="team-tabpanel">
+          {t.content}
+        </div>
+      ))}
     </div>
   )
 }
@@ -294,11 +299,16 @@ export function EmptyState({ icon, title, children, action, className }: { icon?
   )
 }
 
+// Texto em edição ainda não salvo dentro de el: quem edita marca um elemento com data-unsaved.
+export const temNaoSalvo = (el: Element | null | undefined) => !!el?.querySelector('[data-unsaved]')
+
 const FOCAVEIS = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 // Diálogo modal: prende o foco, fecha com Esc ou clique fora e devolve o foco a
 // quem abriu. Fica dentro da .team-root (sem portal), onde os tokens existem.
 // top: encosta no alto da tela (paleta de comandos). canClose=false segura o
-// fechamento enquanto uma ação está em andamento.
+// fechamento enquanto uma ação está em andamento. Com texto em edição dentro dele
+// (um elemento marcado com data-unsaved por quem edita), Esc e o clique fora também
+// não fecham: só um botão do próprio diálogo.
 export function Modal({ label, onClose, children, className, top = false, canClose = true }: {
   label: string; onClose: () => void; children: ReactNode; className?: string; top?: boolean; canClose?: boolean
 }) {
@@ -310,10 +320,11 @@ export function Modal({ label, onClose, children, className, top = false, canClo
     alvo?.focus()
     return () => { if (antes?.isConnected) antes.focus() }
   }, [])
+  const podeSair = () => canClose && !temNaoSalvo(box.current)
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.stopPropagation()
-      if (canClose) onClose()
+      if (podeSair()) onClose()
       return
     }
     if (e.key !== 'Tab' || !box.current) return
@@ -325,7 +336,7 @@ export function Modal({ label, onClose, children, className, top = false, canClo
     else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus() }
   }
   return (
-    <div className={cx('team-modal-backdrop', top && 'team-modal-top')} onMouseDown={(e) => { if (e.target === e.currentTarget && canClose) onClose() }} onKeyDown={onKey}>
+    <div className={cx('team-modal-backdrop', top && 'team-modal-top')} onMouseDown={(e) => { if (e.target === e.currentTarget && podeSair()) onClose() }} onKeyDown={onKey}>
       <div ref={box} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={cx('team-modal', className)}>
         {children}
       </div>

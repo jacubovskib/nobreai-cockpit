@@ -14,7 +14,8 @@ const base = (extra: Record<string, unknown> = {}) => ({
 const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
   f.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method).map((c) => JSON.parse((c[1] as RequestInit).body as string))
 
-// Com abas, só o conteúdo da aba ativa está no DOM: cada teste abre a sua antes de verificar.
+// Com abas, só o conteúdo da aba ativa está visível e acessível (as outras ficam montadas, com hidden):
+// cada teste abre a sua antes de verificar.
 const abrir = async (nome: string) => userEvent.click(await screen.findByRole('tab', { name: nome }))
 const MEMBROS = 'Membros e convites'
 
@@ -293,7 +294,8 @@ describe('Admin', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Convidar' }))
     await screen.findByLabelText(/Link do convite/)
     await abrir('Projetos')
-    expect(screen.queryByLabelText(/Link do convite/)).toBeNull()
+    // As abas ficam montadas (keepMounted): a inativa está escondida, não ausente.
+    expect(screen.getByLabelText(/Link do convite/)).not.toBeVisible()
     await abrir(MEMBROS)
     expect(await screen.findByLabelText(/Link do convite/)).toHaveValue('https://t/convite/abc')
   })
@@ -361,5 +363,31 @@ describe('Admin', () => {
     await userEvent.click(within(sec).getByRole('button', { name: 'Confirmar revogação' }))
     await waitFor(() => expect(f.mock.calls.some((c) => c[0] === '/api/devices/5/revoke' && (c[1] as RequestInit).method === 'POST')).toBe(true))
     await waitFor(() => expect(within(sec).getAllByText('revogado')).toHaveLength(2))
+  })
+  it('trocar de aba não perde o que estava sendo editado nas outras', async () => {
+    mockFetch(base())
+    wrap(<Admin />)
+    await userEvent.type(await screen.findByLabelText('Nome do time'), ' novo')
+    await abrir(MEMBROS)
+    await userEvent.type(screen.getByRole('textbox', { name: 'E-mail do convidado' }), 'c@x.com')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Papel' }), 'admin')
+    await abrir('Projetos')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Nome do novo projeto' }), 'web')
+    await userEvent.type(screen.getByRole('textbox', { name: 'URL do repositório' }), 'github.com/o/web')
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar api' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Nome do projeto' }), '-v2')
+    await abrir('Dispositivos')
+    // Só a aba ativa é visível e está na árvore de acessibilidade.
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+    expect(screen.queryByRole('textbox', { name: 'Nome do projeto' })).toBeNull()
+    await abrir('Projetos')
+    expect(screen.getByRole('textbox', { name: 'Nome do projeto' })).toHaveValue('api-v2')
+    expect(screen.getByRole('textbox', { name: 'Nome do novo projeto' })).toHaveValue('web')
+    expect(screen.getByRole('textbox', { name: 'URL do repositório' })).toHaveValue('github.com/o/web')
+    await abrir(MEMBROS)
+    expect(screen.getByRole('textbox', { name: 'E-mail do convidado' })).toHaveValue('c@x.com')
+    expect(screen.getByRole('combobox', { name: 'Papel' })).toHaveValue('admin')
+    await abrir('Geral')
+    expect(screen.getByRole('textbox', { name: 'Nome do time' })).toHaveValue('Time X novo')
   })
 })

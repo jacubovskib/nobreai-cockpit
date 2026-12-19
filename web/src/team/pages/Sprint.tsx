@@ -144,7 +144,7 @@ function Cartao({ i, ctx }: { i: SprintBoardItem; ctx: Contexto }) {
         <Badge className="team-num team-scard-points">{i.points == null ? '?' : `${num(i.points)} pts`}</Badge>
       </div>{' '}
       <span className="team-scard-title">{i.title}</span>{' '}
-      {i.epic_key && <><span className="team-epic team-scard-epic" style={corDoEpico(i.epic_color)}><span aria-hidden="true" className="team-epic-dot" />{i.epic_title}</span>{' '}</>}
+      {i.epic_key && <><span className="team-epic team-scard-epic"><span aria-hidden="true" className="team-epic-dot" style={corDoEpico(i.epic_color)} />{i.epic_title}</span>{' '}</>}
       {i.product_questions > 0 && (
         <><span className="team-scard-alert"><span aria-hidden="true">?</span> Agente perguntou: falta resposta de produto</span>{' '}</>
       )}
@@ -188,7 +188,7 @@ function Lista({ itens, ctx, filtrando }: { itens: SprintBoardItem[]; ctx: Conte
                   </div>
                 </td>
                 <td><Badge tone={col?.tom}>{col?.label ?? i.state}</Badge></td>
-                <td>{i.epic_key ? <span className="team-epic" style={corDoEpico(i.epic_color)}>{i.epic_title}</span> : <span className="team-faint">–</span>}</td>
+                <td>{i.epic_key ? <span className="team-epic"><span aria-hidden="true" className="team-epic-dot" style={corDoEpico(i.epic_color)} />{i.epic_title}</span> : <span className="team-faint">–</span>}</td>
                 <td><Responsavel i={i} membros={ctx.membros} /></td>
                 <td>{agente(i.agent) ? <Agente nome={i.agent} /> : <span className="team-faint">–</span>}</td>
                 <td className="team-num">{i.points == null ? '?' : `${num(i.points)} pts`}</td>
@@ -221,11 +221,15 @@ export function Sprint() {
   const [encerrando, setEncerrando] = useState(false)
 
   if (q.isPending) return <p className="team-loading">Carregando…</p>
-  if (q.isError) return <ErrorLine text={errText(q.error)} />
+  // Sem dado nenhum, o erro ocupa a tela. Com dado em cache (a recarga falhou), o quadro
+  // e a gaveta continuam, e o erro vira um aviso no topo.
+  if (!q.data) return <ErrorLine text={errText(q.error)} />
+  const aviso = q.isError ? <ErrorLine text={errText(q.error)} /> : null
   const b = q.data.board
   if (!b) {
     return (
       <div className="team-page">
+        {aviso}
         <div>
           <span className="team-eyebrow">Produto / Sprint ativo</span>
           <h1 className="team-page-title">Nenhum sprint ativo</h1>
@@ -256,7 +260,8 @@ export function Sprint() {
   const chip = (ativo: boolean) => (ativo ? 'team-sprint-chip team-sprint-chip-on' : 'team-sprint-chip')
   const podeCriar = pode(me.data, 'editar_backlog')
 
-  // A gaveta vive na URL: abrir acrescenta ?historia=KEY; fechar tira só esse parâmetro.
+  // A gaveta vive na URL: abrir acrescenta ?historia=KEY; fechar tira só esse parâmetro,
+  // trocando a entrada do histórico (Voltar do navegador não reabre a história).
   const aberta = params.get('historia') ?? ''
   const abrir = (key: string) => {
     const p = new URLSearchParams(params)
@@ -266,12 +271,13 @@ export function Sprint() {
   const fechar = () => {
     const p = new URLSearchParams(params)
     p.delete('historia')
-    setParams(p)
+    setParams(p, { replace: true })
   }
   const ctx: Contexto = { membros: lista, now: new Date(), tz: settings.data?.timezone, abrir }
 
   return (
     <div className="team-page">
+      {aviso}
       <header className="team-page-head">
         <div>
           <span className="team-eyebrow">Produto / Sprint ativo</span>

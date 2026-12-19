@@ -94,6 +94,7 @@ a.team-btn-danger:hover { color: var(--err-text); }
 .team-tab:hover { color: var(--text); }
 .team-tab[aria-selected='true'] { color: var(--brand); border-bottom-color: var(--brand); font-weight: 600; }
 .team-tabpanel { min-width: 0; }
+.team-tabpanel[hidden] { display: none; }
 
 /* Barra de progresso. */
 .team-progress { height: 7px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
@@ -147,9 +148,10 @@ textarea.team-input { resize: vertical; min-height: 74px; line-height: 1.5; }
 .team-note-ok { color: var(--ok-text); }
 .team-note-warn { color: var(--warn-text); }
 .team-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* Épico: a cor vem em --team-epic (dado, em linha); sem ela, o tom neutro. */
-.team-epic { color: var(--team-epic, var(--text-2)); display: inline-flex; align-items: center; gap: 5px; }
-.team-epic-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+/* Épico: o nome fica na cor de texto do tema; a cor do épico (--team-epic, dado, em linha)
+   vai só no ponto, porque os tons da paleta não têm contraste de texto no tema claro. */
+.team-epic { color: var(--text-2); display: inline-flex; align-items: center; gap: 5px; }
+.team-epic-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--team-epic, currentColor); flex: none; }
 .team-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .team-field .team-field-label { margin-bottom: 0; }
 .team-text { margin: 0; font-size: 13.5px; }

@@ -70,7 +70,8 @@ export function Fila({ itens, membros, tz, now }: { itens: SprintBoardItem[]; me
     .flatMap((h) => (h.data ? h.data.questions.filter(aberta).map((q) => ({ s: h.data, q })) : []))
     .sort((a, b) => quando(a.q).localeCompare(quando(b.q)))
   // Histórias que não carregaram: sem o texto, sobra o número do resumo e o link.
-  const semTexto = comPergunta.filter((_, n) => historias[n]?.isError)
+  // Recarga que falha com a história em cache não conta: as perguntas dela já estão acima.
+  const semTexto = comPergunta.filter((_, n) => historias[n]?.isError && !historias[n]?.data)
   const carregando = historias.some((h) => h.isPending)
   const total = perguntas.length + semTexto.reduce((n, i) => n + i.product_questions, 0)
 

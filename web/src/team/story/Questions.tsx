@@ -66,7 +66,7 @@ function Pergunta({ s, q, card, nomeDe, poNome, tz, now }: {
       {aberta && (
         <>
           <label className="team-field-label" htmlFor={`${id}-resp`}>Sua resposta</label>
-          <textarea id={`${id}-resp`} className="team-input" maxLength={LIMITS.question} value={resposta}
+          <textarea id={`${id}-resp`} className="team-input" maxLength={LIMITS.question} value={resposta} data-unsaved={resposta !== '' || undefined}
             placeholder="Escreva para o agente e para o dev…" onChange={(e) => setResposta(e.target.value)} />
           <ErrorLine text={responder.isError ? errText(responder.error) : ''} />
           <div className="team-actions">
@@ -100,7 +100,7 @@ function PerguntarAoDev({ s }: { s: StoryView }) {
       <label className="team-field-label" htmlFor={`${id}-dev`}>Pergunta para o dev</label>
       <span id={`${id}-dica`} className="team-note">{`vai para ${chaveDo(alvo)}`}</span>
       <textarea id={`${id}-dev`} aria-describedby={`${id}-dica`} autoFocus className="team-input" maxLength={LIMITS.question}
-        value={texto} onChange={(e) => setTexto(e.target.value)} />
+        value={texto} data-unsaved={texto !== '' || undefined} onChange={(e) => setTexto(e.target.value)} />
       <ErrorLine text={enviar.isError ? errText(enviar.error) : ''} />
       <div className="team-actions">
         <Button variant="primary" disabled={enviar.isPending || texto.trim() === ''}
