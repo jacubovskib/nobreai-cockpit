@@ -913,14 +913,38 @@ nobre-team invite --public-url https://time.exemplo.com --email voce@exemplo.com
 # imprime https://time.exemplo.com/convite/<token> (vale 7 dias, uso único)
 ```
 
-Na web do time, a página inicial é o **Sprint ativo** (`/sprint`): o resumo do sprint e as
-histórias por estado, com Encerrar. Sem sprint ativo, ela abre o board dos agentes (`/agentes`).
-Cada história abre a página **História** (`/historia/<KEY>`), com os critérios de aceite,
-Aceitar, Devolver e Reabrir, as perguntas entre produto e dev, a atividade e o esforço.
+### Web do time (Nobre Teams)
+
+A web do servidor do time leva a marca **Nobre Teams**. O tema é escuro ou claro: o botão
+**Claro**/**Escuro** da barra de topo alterna, e a escolha fica guardada no navegador (começa no
+escuro). Na mesma barra ficam a busca rápida (`Ctrl+K`, ou `⌘K` no macOS), que leva a uma tela ou
+abre uma história ou card pela chave ou pelo título, o sino da [caixa de entrada](#caixa-de-entrada-notificações-produto--engenharia)
+e o botão **Nova história**, para quem pode criar.
+
+A barra lateral agrupa as telas:
+
+| Grupo | Tela | Endereço | O que tem |
+|---|---|---|---|
+| Produto | **Pulse do time** | `/pulse` | Página inicial (`/` leva a ela, com ou sem sprint ativo): indicadores do sprint (pontos aceitos, em revisão, dias, custo de IA), a fila de decisão de produto, os agentes ao vivo, os épicos e o que pede atenção. Na fila, cada pergunta aberta para produto pode ser respondida ali mesmo |
+| Produto | **Sprint ativo** | `/sprint` | Resumo do sprint e as histórias por estado, com **Encerrar sprint**. Filtros por responsável, por épico e **Só com pergunta para produto**; visão em **Quadro** ou **Lista**. Sem sprint ativo, a tela aponta para o Backlog |
+| Produto | **Backlog** | `/backlog` | Próximo sprint e backlog, com busca por chave ou título, resumo (histórias, pontos, prontas para sprint) e o painel **Refinamento** da história clicada |
+| Produto | **Assistente** | `/chat` | Conversa com o assistente de produto, com as abas **Rascunho** (o card a enviar) e **Retorno dos agentes** (resumos e erros de triagem) |
+| Engenharia | **Board dos agentes** | `/agentes` | Cards de engenharia como chegam dos Cockpits dos devs, com filtros por projeto, responsável e agente, **Só ao vivo** e **Cancelados** |
+| Gestão | **Time** | `/time` | Abas **Geral**, **Membros e convites**, **Projetos** e **Dispositivos**; cada aba só aparece para quem pode usá-la |
+
+No Sprint ativo, clicar numa história abre a gaveta lateral (`/sprint?historia=<KEY>`), sem sair
+do quadro; **Tela cheia** leva à página **História** (`/historia/<KEY>`). A história tem os
+critérios de aceite, Aceitar, Devolver e Reabrir, as perguntas entre produto e dev, a atividade e
+o esforço. A página do card (`/card/<KEY>`) usa a mesma moldura.
+
+**Nova história** (`/novo`) tem duas abas: **Formulário** e **Colar Markdown**, que lê o markdown
+escrito pelo seu assistente e preenche o formulário para você conferir antes de criar.
 
 ### Caixa de entrada (notificações Produto ↔ Engenharia)
 
-O servidor do time mantém uma caixa de entrada por membro, exibida no **sino** do cabeçalho da web do time e sincronizada para o **banner** do Cockpit local (`nobred`). Marcar um aviso como lido em qualquer um dos lados reflete no outro. Avisos já lidos com mais de 90 dias são removidos automaticamente.
+O servidor do time mantém uma caixa de entrada por membro, exibida no **sino** da barra de topo da web do time e sincronizada para o **banner** do Cockpit local (`nobred`). Marcar um aviso como lido em qualquer um dos lados reflete no outro. Avisos já lidos com mais de 90 dias são removidos automaticamente.
+
+Na web, o sino abre um painel com duas listas: **Retorno dos agentes** (resumos e erros de triagem que produto ainda não viu, com **Abrir história** e **Dispensar**) e **Avisos**. O número no sino soma os avisos não lidos e esses retornos. Os mesmos retornos ficam na aba **Retorno dos agentes** do Assistente.
 
 O autor da ação nunca é notificado e membros removidos não recebem avisos. O "produto" do card é quem o atribuiu (`assigned_by`, ou quem o criou quando não há atribuição) e o engenheiro é o responsável (`assignee_id`):
 

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, errText, teamApi } from '../api'
-import { ErrorLine, btnPrimary, input, label, panel, voltaPara } from '../ui'
+import { Button, ErrorLine, voltaPara } from '../ui'
+import { AuthCard, AuthField, AuthFrame } from './AuthFrame'
 
 export function Login() {
   const nav = useNavigate()
@@ -38,16 +39,13 @@ export function Login() {
   }
 
   return (
-    <main style={{ maxWidth: 380, margin: '12vh auto', padding: 16 }}>
-      <form onSubmit={submit} style={panel}>
-        <h1 style={{ fontSize: 20 }}>Entrar</h1>
-        <label style={label} htmlFor="email">E-mail</label>
-        <input id="email" type="email" autoComplete="username" required style={input} value={email} onChange={(e) => setEmail(e.target.value)} />
-        <label style={label} htmlFor="senha">Senha</label>
-        <input id="senha" type="password" autoComplete="current-password" required style={input} value={password} onChange={(e) => setPassword(e.target.value)} />
+    <AuthFrame>
+      <AuthCard title="Entrar" lead="Acesse o espaço do seu time." onSubmit={submit}>
+        <AuthField id="email" label="E-mail" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+        <AuthField id="senha" label="Senha" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         <ErrorLine text={error} />
-        <button type="submit" style={btnPrimary} disabled={busy}>Entrar</button>
-      </form>
-    </main>
+        <Button type="submit" variant="primary" className="team-auth-submit" disabled={busy}>Entrar</Button>
+      </AuthCard>
+    </AuthFrame>
   )
 }

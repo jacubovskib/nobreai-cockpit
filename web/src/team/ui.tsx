@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useEffect, useId, useRef, type ButtonHTMLAttributes, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { teamApi } from './api'
 import { useProjects } from './queries'
@@ -6,31 +6,18 @@ import type { Action, Card, CardType, Me, Priority } from './types'
 
 export const CUSTO_RESTRITO = 'custo visível só ao dono e ao admin'
 export const pode = (me: Me | undefined, a: Action) => !!me?.can?.includes(a)
-
-// Estilos compartilhados das telas do time (mesmos tokens do Cockpit local).
-export const panel: CSSProperties = {
-  background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, padding: 16,
-  display: 'flex', flexDirection: 'column', gap: 10,
-}
-export const input: CSSProperties = {
-  background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: 8,
-  padding: '8px 10px', font: 'inherit', width: '100%',
-}
-export const btn: CSSProperties = {
-  background: 'var(--nav-active)', color: '#fff', border: '1px solid var(--border)', borderRadius: 8,
-  padding: '0 14px', minHeight: 36, font: 'inherit', cursor: 'pointer',
-}
-export const btnPrimary: CSSProperties = { ...btn, background: '#2a4a82', borderColor: '#3b63a8' }
-export const label: CSSProperties = { fontSize: 12, color: 'var(--text-2)', fontWeight: 500 }
+// Quem vê "Nova história" e quem vê a tela do Time (barra lateral, topo e paleta).
+export const podeCriarItem = (me: Me | undefined) => pode(me, 'editar_backlog') || pode(me, 'editar_epico')
+export const podeVerTime = (me: Me | undefined) => me?.role === 'admin' || pode(me, 'configurar_time')
 
 export function ErrorLine({ text }: { text: string }) {
-  return text ? <p role="alert" style={{ margin: 0, color: 'var(--err)', fontSize: 13 }}>{text}</p> : null
+  return text ? <p role="alert" className="team-error-line">{text}</p> : null
 }
 
 // Aviso até a sincronização (plano 2): os cards ainda não chegam ao Cockpit do dev.
 export function SyncNotice() {
   return (
-    <p role="note" style={{ margin: 0, fontSize: 12, color: 'var(--text-2)' }}>
+    <p role="note" className="team-note">
       O Cockpit do dev ainda não recebe os cards: a sincronização chega na próxima etapa.
     </p>
   )
@@ -145,44 +132,43 @@ export function ClassFields({ draft, onChange, epics, show = {}, typesOff = [] }
   draft: ClassDraft; onChange: (d: ClassDraft) => void; epics: EpicOption[]; show?: Partial<Record<ClassField, boolean>>; typesOff?: CardType[]
 }) {
   const set = (o: Partial<ClassDraft>) => onChange({ ...draft, ...o })
-  const col: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
   const on = (f: ClassField) => show[f] !== false
   return (
     <>
       {on('type') && (
-        <div style={col}>
-          <label style={label} htmlFor="c-tipo">Tipo</label>
-          <select id="c-tipo" style={input} value={draft.type} onChange={(e) => set({ type: e.target.value as CardType })}>
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-tipo">Tipo</label>
+          <select id="c-tipo" className="team-input" value={draft.type} onChange={(e) => set({ type: e.target.value as CardType })}>
             {(Object.keys(TYPE_LABEL) as CardType[]).map((k) => <option key={k} value={k} disabled={typesOff.includes(k)}>{TYPE_LABEL[k]}</option>)}
           </select>
         </div>
       )}
       {on('priority') && (
-        <div style={col}>
-          <label style={label} htmlFor="c-prio">Prioridade</label>
-          <select id="c-prio" style={input} value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-prio">Prioridade</label>
+          <select id="c-prio" className="team-input" value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
             {(Object.keys(PRIORITY_LABEL) as Priority[]).map((k) => <option key={k} value={k}>{PRIORITY_LABEL[k]}</option>)}
           </select>
         </div>
       )}
       {on('points') && (
-        <div style={col}>
-          <label style={label} htmlFor="c-pontos">Pontos</label>
-          <input id="c-pontos" style={input} type="number" step={0.5} min={0} list="c-pontos-sugestoes" value={draft.points}
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-pontos">Pontos</label>
+          <input id="c-pontos" className="team-input" type="number" step={0.5} min={0} list="c-pontos-sugestoes" value={draft.points}
             onChange={(e) => set({ points: e.target.value })} />
           <datalist id="c-pontos-sugestoes">{POINT_SUGGESTIONS.map((n) => <option key={n} value={n} />)}</datalist>
         </div>
       )}
       {on('labels') && (
-        <div style={col}>
-          <label style={label} htmlFor="c-labels">Labels (separadas por vírgula ou espaço)</label>
-          <input id="c-labels" style={input} value={draft.labels} onChange={(e) => set({ labels: e.target.value })} />
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-labels">Labels (separadas por vírgula ou espaço)</label>
+          <input id="c-labels" className="team-input" value={draft.labels} onChange={(e) => set({ labels: e.target.value })} />
         </div>
       )}
       {on('epic') && draft.type !== 'epico' && (
-        <div style={col}>
-          <label style={label} htmlFor="c-epico">Épico</label>
-          <select id="c-epico" style={input} value={draft.epic} onChange={(e) => set({ epic: e.target.value })}>
+        <div className="team-field">
+          <label className="team-field-label" htmlFor="c-epico">Épico</label>
+          <select id="c-epico" className="team-input" value={draft.epic} onChange={(e) => set({ epic: e.target.value })}>
             <option value="">sem épico</option>
             {epics.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
@@ -197,3 +183,163 @@ export const CORES: { nome: string; tom: string }[] = [
   { nome: 'azul', tom: '#4a7fd4' }, { nome: 'verde', tom: '#3fa66b' }, { nome: 'roxo', tom: '#8b62d1' }, { nome: 'laranja', tom: '#d98a3d' },
   { nome: 'rosa', tom: '#d1629b' }, { nome: 'ciano', tom: '#3aa7b8' }, { nome: 'amarelo', tom: '#c9b03a' }, { nome: 'cinza', tom: '#8a8f98' },
 ]
+
+// ---- Primitivas do visual novo (NAC-202); as classes team-* ficam em styles/base.css. ----
+
+const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
+
+export type ButtonVariant = 'default' | 'primary' | 'ghost' | 'danger'
+export type ButtonSize = 'md' | 'sm' | 'xs'
+// Classes do botão, para dar a mesma aparência a um <Link>.
+export const buttonClass = (variant: ButtonVariant = 'default', size: ButtonSize = 'md', extra?: string) =>
+  cx('team-btn', variant !== 'default' && `team-btn-${variant}`, size !== 'md' && `team-btn-${size}`, extra)
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> { variant?: ButtonVariant; size?: ButtonSize; icon?: ReactNode }
+export function Button({ variant, size, icon, className, children, type = 'button', ...rest }: ButtonProps) {
+  return <button type={type} className={buttonClass(variant, size, className)} {...rest}>{icon}{children}</button>
+}
+
+export type Tone = 'neutral' | 'brand' | 'ok' | 'warn' | 'err' | 'review'
+export function Badge({ tone = 'neutral', className, children, ...rest }: HTMLAttributes<HTMLSpanElement> & { tone?: Tone }) {
+  return <span className={cx('team-badge', tone !== 'neutral' && `team-badge-${tone}`, className)} {...rest}>{children}</span>
+}
+
+// Iniciais do nome: primeira e última palavra ("Ana Lima" = "AL"; "Ana" = "A").
+export function iniciais(name: string) {
+  const p = name.trim().split(/\s+/).filter(Boolean)
+  if (p.length === 0) return '?'
+  return (p.length === 1 ? p[0][0] : p[0][0] + p[p.length - 1][0]).toUpperCase()
+}
+const AVATAR_CORES = 8
+// Avatar com as iniciais; a cor sai do id do membro (o servidor não guarda cor).
+// É decorativo, a não ser que receba label (aí vira imagem com nome).
+export function Avatar({ id, name, size = 'md', label, className }: { id: number; name: string; size?: 'md' | 'sm' | 'xs'; label?: string; className?: string }) {
+  const cor = ((id % AVATAR_CORES) + AVATAR_CORES) % AVATAR_CORES
+  const cls = cx('team-avatar', `team-avatar-c${cor}`, size !== 'md' && `team-avatar-${size}`, className)
+  return label
+    ? <span role="img" aria-label={label} title={label} className={cls}>{iniciais(name)}</span>
+    : <span aria-hidden="true" title={name} className={cls}>{iniciais(name)}</span>
+}
+
+// Cartão de superfície; com title vira uma seção com cabeçalho (e ações à direita).
+export function Panel({ title, actions, className, children, ...rest }: Omit<HTMLAttributes<HTMLElement>, 'title'> & { title?: ReactNode; actions?: ReactNode }) {
+  return (
+    <section className={cx('team-card', className)} {...rest}>
+      {(title || actions) && (
+        <div className="team-card-head">
+          {title && <h2 className="team-section-title">{title}</h2>}
+          {actions && <div className="team-actions">{actions}</div>}
+        </div>
+      )}
+      {children}
+    </section>
+  )
+}
+
+export interface TabItem { id: string; label: ReactNode; content: ReactNode }
+// Abas controladas: setas, Home e End trocam de aba; só a ativa entra na ordem do Tab.
+// keepMounted: os painéis inativos continuam montados, com hidden (fora da tela e da
+// árvore de acessibilidade), para não perder o que a pessoa digitava neles.
+export function Tabs({ label, tabs, value, onChange, className, keepMounted = false }: {
+  label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; className?: string; keepMounted?: boolean
+}) {
+  const base = useId()
+  const list = useRef<HTMLDivElement>(null)
+  const atual = tabs.find((t) => t.id === value) ?? tabs[0]
+  function onKey(e: KeyboardEvent) {
+    const i = tabs.findIndex((t) => t.id === atual?.id)
+    const n = e.key === 'ArrowRight' ? (i + 1) % tabs.length : e.key === 'ArrowLeft' ? (i - 1 + tabs.length) % tabs.length
+      : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1
+    if (n < 0) return
+    e.preventDefault()
+    onChange(tabs[n].id)
+    list.current?.querySelectorAll<HTMLElement>('[role="tab"]')[n]?.focus()
+  }
+  if (!atual) return null
+  return (
+    <div className={cx('team-tabs', className)}>
+      <div ref={list} role="tablist" aria-label={label} className="team-tablist" onKeyDown={onKey}>
+        {tabs.map((t) => (
+          <button key={t.id} type="button" role="tab" id={`${base}-t-${t.id}`} aria-controls={`${base}-p-${t.id}`} aria-selected={t.id === atual.id}
+            tabIndex={t.id === atual.id ? 0 : -1} className="team-tab" onClick={() => onChange(t.id)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {/* Sem keepMounted o painel é um só (chave fixa): trocar de aba reaproveita o mesmo nó, como antes. */}
+      {(keepMounted ? tabs : [atual]).map((t) => (
+        <div key={keepMounted ? t.id : 'painel'} role="tabpanel" id={`${base}-p-${t.id}`} aria-labelledby={`${base}-t-${t.id}`} tabIndex={0} hidden={t.id !== atual.id} className="team-tabpanel">
+          {t.content}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Barra de progresso: value de 0 a max. label é o nome acessível.
+export function Progress({ value, max = 100, tone = 'brand', label, className }: { value: number; max?: number; tone?: Exclude<Tone, 'neutral'>; label: string; className?: string }) {
+  const v = Math.min(Math.max(value, 0), max)
+  const pct = max > 0 ? (v / max) * 100 : 0
+  return (
+    <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={v} className={cx('team-progress', className)}>
+      {/* A largura é dado, não estilo: por isso fica em linha. */}
+      <div className={`team-progress-fill team-progress-${tone}`} style={{ width: `${pct}%` }} />
+    </div>
+  )
+}
+
+export function EmptyState({ icon, title, children, action, className }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode; className?: string }) {
+  return (
+    <div className={cx('team-empty', className)}>
+      {icon && <span className="team-empty-icon">{icon}</span>}
+      <strong className="team-empty-title">{title}</strong>
+      {children && <p className="team-empty-text">{children}</p>}
+      {action}
+    </div>
+  )
+}
+
+// Texto em edição ainda não salvo dentro de el: quem edita marca um elemento com data-unsaved.
+export const temNaoSalvo = (el: Element | null | undefined) => !!el?.querySelector('[data-unsaved]')
+
+const FOCAVEIS = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+// Diálogo modal: prende o foco, fecha com Esc ou clique fora e devolve o foco a
+// quem abriu. Fica dentro da .team-root (sem portal), onde os tokens existem.
+// top: encosta no alto da tela (paleta de comandos). canClose=false segura o
+// fechamento enquanto uma ação está em andamento. Com texto em edição dentro dele
+// (um elemento marcado com data-unsaved por quem edita), Esc e o clique fora também
+// não fecham: só um botão do próprio diálogo.
+export function Modal({ label, onClose, children, className, top = false, canClose = true }: {
+  label: string; onClose: () => void; children: ReactNode; className?: string; top?: boolean; canClose?: boolean
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const antes = document.activeElement as HTMLElement | null
+    const el = box.current
+    const alvo = el?.querySelector<HTMLElement>('[data-autofocus]') ?? el?.querySelector<HTMLElement>(FOCAVEIS) ?? el
+    alvo?.focus()
+    return () => { if (antes?.isConnected) antes.focus() }
+  }, [])
+  const podeSair = () => canClose && !temNaoSalvo(box.current)
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      if (podeSair()) onClose()
+      return
+    }
+    if (e.key !== 'Tab' || !box.current) return
+    const f = Array.from(box.current.querySelectorAll<HTMLElement>(FOCAVEIS))
+    if (f.length === 0) { e.preventDefault(); box.current.focus(); return }
+    const first = f[0], last = f[f.length - 1]
+    const at = document.activeElement
+    if (e.shiftKey && (at === first || at === box.current)) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus() }
+  }
+  return (
+    <div className={cx('team-modal-backdrop', top && 'team-modal-top')} onMouseDown={(e) => { if (e.target === e.currentTarget && podeSair()) onClose() }} onKeyDown={onKey}>
+      <div ref={box} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} className={cx('team-modal', className)}>
+        {children}
+      </div>
+    </div>
+  )
+}

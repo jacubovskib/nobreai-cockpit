@@ -1,11 +1,9 @@
-import { useState, type CSSProperties } from 'react'
+import { useState } from 'react'
 import { errText, teamApi } from '../api'
 import { useStoryMutation } from '../queries'
 import { LIMITS, type Criterion, type Me, type StoryView } from '../types'
-import { ErrorLine, btn, btnPrimary, input, panel, pode } from '../ui'
-
-const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
-const mini: CSSProperties = { ...btn, minHeight: 30, padding: '0 10px' }
+import { Badge, Button, ErrorLine, Panel, pode } from '../ui'
+import '../styles/story.css'
 
 // Nota do critério (Tela 3): marcado, "aceito por {quem marcou}"; sem marca, a nota do
 // agente ou, sem ela, "falta aceite de produto". "verificado pelo agente" chega na fatia 4.
@@ -44,54 +42,53 @@ export function Criteria({ s, me, nomeDe }: { s: StoryView; me: Me | undefined; 
     ;[out[i], out[j]] = [out[j], out[i]]
     return out
   })
+  // Edição com mudança ainda não salva (texto, ordem, novos ou removidos): segura a gaveta (veja Modal).
+  const mudou = !!linhas && (linhas.length !== lista.length || linhas.some((l, i) => l.id !== lista[i].id || l.text !== lista[i].text))
   const enviar = () => {
     const body = (linhas ?? []).map((l) => ({ ...(l.id != null && { id: l.id }), text: l.text.trim() })).filter((l) => l.text !== '')
     salvar.mutate(body, { onSuccess: () => setLinhas(null) })
   }
 
   return (
-    <section aria-label="Critérios de aceite" style={panel}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 15 }}>Critérios de aceite</h2>
-        <span style={{ ...sub, marginLeft: 'auto' }}>{`${feitos} de ${lista.length}`}</span>
-      </div>
+    <Panel aria-label="Critérios de aceite" title="Critérios de aceite"
+      actions={<Badge tone={lista.length > 0 && feitos === lista.length ? 'ok' : 'neutral'}>{`${feitos} de ${lista.length}`}</Badge>}>
       {linhas ? (
         <>
           {linhas.map((l, i) => (
-            <div key={l.k} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input aria-label={`Critério ${i + 1}`} style={input} maxLength={LIMITS.long} value={l.text} onChange={(e) => muda(i, { text: e.target.value })} />
-              <button type="button" style={mini} aria-label={`Subir critério ${i + 1}`} disabled={i === 0} onClick={() => troca(i, i - 1)}>Subir</button>
-              <button type="button" style={mini} aria-label={`Descer critério ${i + 1}`} disabled={i === linhas.length - 1} onClick={() => troca(i, i + 1)}>Descer</button>
-              <button type="button" style={mini} aria-label={`Remover critério ${i + 1}`} onClick={() => setLinhas(linhas.filter((_, j) => j !== i))}>Remover</button>
+            <div key={l.k} className="team-criterion-edit">
+              <input aria-label={`Critério ${i + 1}`} className="team-input" maxLength={LIMITS.long} value={l.text} onChange={(e) => muda(i, { text: e.target.value })} />
+              <Button size="sm" aria-label={`Subir critério ${i + 1}`} disabled={i === 0} onClick={() => troca(i, i - 1)}>Subir</Button>
+              <Button size="sm" aria-label={`Descer critério ${i + 1}`} disabled={i === linhas.length - 1} onClick={() => troca(i, i + 1)}>Descer</Button>
+              <Button size="sm" aria-label={`Remover critério ${i + 1}`} onClick={() => setLinhas(linhas.filter((_, j) => j !== i))}>Remover</Button>
             </div>
           ))}
-          <button type="button" style={{ ...mini, alignSelf: 'flex-start' }}
-            onClick={() => { setLinhas([...linhas, { k: prox, text: '' }]); setProx(prox + 1) }}>Acrescentar critério</button>
+          <Button size="sm" className="team-self-start"
+            onClick={() => { setLinhas([...linhas, { k: prox, text: '' }]); setProx(prox + 1) }}>Acrescentar critério</Button>
           <ErrorLine text={salvar.isError ? errText(salvar.error) : ''} />
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" style={btnPrimary} disabled={salvar.isPending} onClick={enviar}>Salvar critérios</button>
-            <button type="button" style={btn} disabled={salvar.isPending} onClick={() => { salvar.reset(); setLinhas(null) }}>Cancelar</button>
+          <div className="team-actions" data-unsaved={mudou || undefined}>
+            <Button variant="primary" disabled={salvar.isPending} onClick={enviar}>Salvar critérios</Button>
+            <Button disabled={salvar.isPending} onClick={() => { salvar.reset(); setLinhas(null) }}>Cancelar</Button>
           </div>
         </>
       ) : (
         <>
-          {lista.length === 0 && <p style={{ ...sub, margin: 0 }}>Sem critérios ainda.</p>}
-          <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {lista.length === 0 && <p className="team-note">Sem critérios ainda.</p>}
+          <ul className="team-criteria">
             {lista.map((c) => (
-              <li key={c.id} style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-                  <input type="checkbox" checked={!!c.checked_at} disabled={!podeMarcar || marcar.isPending}
+              <li key={c.id} className={c.checked_at ? 'team-criterion team-criterion-done' : 'team-criterion'}>
+                <label className="team-criterion-label">
+                  <input type="checkbox" className="team-criterion-check" checked={!!c.checked_at} disabled={!podeMarcar || marcar.isPending}
                     onChange={() => marcar.mutate({ id: c.id, checked: !c.checked_at })} />
                   <span>{c.text}</span>
                 </label>
-                <span style={{ ...sub, marginLeft: 24, color: c.checked_at ? 'var(--text)' : 'var(--text-2)' }}>{nota(c, nomeDe)}</span>
+                <span className="team-criterion-note">{nota(c, nomeDe)}</span>
               </li>
             ))}
           </ul>
           <ErrorLine text={marcar.isError ? errText(marcar.error) : ''} />
-          {podeEditar && <button type="button" style={{ ...mini, alignSelf: 'flex-start' }} onClick={editar}>Editar critérios</button>}
+          {podeEditar && <Button size="sm" className="team-self-start" onClick={editar}>Editar critérios</Button>}
         </>
       )}
-    </section>
+    </Panel>
   )
 }

@@ -14,6 +14,11 @@ const base = (extra: Record<string, unknown> = {}) => ({
 const bodies = (f: ReturnType<typeof mockFetch>, method: string) =>
   f.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === method).map((c) => JSON.parse((c[1] as RequestInit).body as string))
 
+// Com abas, só o conteúdo da aba ativa está visível e acessível (as outras ficam montadas, com hidden):
+// cada teste abre a sua antes de verificar.
+const abrir = async (nome: string) => userEvent.click(await screen.findByRole('tab', { name: nome }))
+const MEMBROS = 'Membros e convites'
+
 describe('Admin', () => {
   it('lista convites pendentes e Revogar chama DELETE e remove a linha', async () => {
     let lista = [
@@ -25,6 +30,7 @@ describe('Admin', () => {
       'DELETE /api/invites/7': () => { lista = lista.filter((i) => i.id !== 7); return { status: 204 } },
     }))
     wrap(<Admin />)
+    await abrir(MEMBROS)
     expect(await screen.findByText('novo@x.com')).toBeInTheDocument()
     expect(screen.getByText('outro@x.com')).toBeInTheDocument()
     const g = screen.getByRole('group', { name: 'Convites pendentes' })
@@ -42,15 +48,18 @@ describe('Admin', () => {
   it('sem convites pendentes mostra a mensagem', async () => {
     mockFetch(base({ 'GET /api/invites': [] }))
     wrap(<Admin />)
+    await abrir(MEMBROS)
     expect(await screen.findByText('Nenhum convite pendente')).toBeInTheDocument()
   })
   it('lista membros com papel e projetos', async () => {
     mockFetch(base())
     wrap(<Admin />)
+    await abrir(MEMBROS)
     const m = await screen.findByRole('region', { name: 'Membros' })
     expect(await within(m).findByText('Ana')).toBeInTheDocument()
-    expect(within(m).getAllByText('admin', { selector: '.badge' })).toHaveLength(1)
-    expect(within(m).getAllByText('membro', { selector: '.badge' })).toHaveLength(1)
+    expect(within(m).getAllByText('admin', { selector: '.team-badge' })).toHaveLength(1)
+    expect(within(m).getAllByText('membro', { selector: '.team-badge' })).toHaveLength(1)
+    await abrir('Projetos')
     const p = screen.getByRole('region', { name: 'Projetos' })
     expect(await within(p).findByText('api')).toBeInTheDocument()
     expect(within(p).getByText('github.com/o/api')).toBeInTheDocument()
@@ -59,6 +68,7 @@ describe('Admin', () => {
   it('convidar mostra o link e copia', async () => {
     const f = mockFetch(base({ 'POST /api/invites': { link: 'https://t/convite/abc' } }))
     wrap(<Admin />)
+    await abrir(MEMBROS)
     const write = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true })
     await userEvent.type(await screen.findByLabelText('E-mail do convidado'), 'c@x.com')
@@ -71,6 +81,7 @@ describe('Admin', () => {
   it('o link do convite pode ser dispensado', async () => {
     mockFetch(base({ 'POST /api/invites': { link: 'https://t/convite/abc' } }))
     wrap(<Admin />)
+    await abrir(MEMBROS)
     const write = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true })
     await userEvent.type(await screen.findByLabelText('E-mail do convidado'), 'c@x.com')
@@ -88,6 +99,7 @@ describe('Admin', () => {
     vi.stubGlobal('confirm', confirm)
     const f = mockFetch(base({ 'DELETE /api/members/2': () => ({ status: 204, text: '' }) }))
     wrap(<Admin />)
+    await abrir(MEMBROS)
     await userEvent.click(await screen.findByRole('button', { name: 'Remover Beto' }))
     expect(f.mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === 'DELETE')).toBe(false)
     expect(screen.getByText('Remover Beto?')).toBeInTheDocument()
@@ -103,6 +115,7 @@ describe('Admin', () => {
       'DELETE /api/members/2': async () => { await g.wait; return { status: 409, body: { error: 'Beto não pôde sair' } } },
     }))
     wrap(<Admin />)
+    await abrir(MEMBROS)
     const m = await screen.findByRole('region', { name: 'Membros' })
     await userEvent.click(await within(m).findByRole('button', { name: 'Remover Beto' }))
     await userEvent.click(within(m).getByRole('button', { name: 'Confirmar remoção' }))
@@ -117,6 +130,7 @@ describe('Admin', () => {
   it('remover membro atualiza membros e cards', async () => {
     mockFetch(base({ 'DELETE /api/members/2': () => ({ status: 204, text: '' }) }))
     const { qc } = wrap(<Admin />)
+    await abrir(MEMBROS)
     const inv = vi.spyOn(qc, 'invalidateQueries')
     await userEvent.click(await screen.findByRole('button', { name: 'Remover Beto' }))
     await userEvent.click(screen.getByRole('button', { name: 'Confirmar remoção' }))
@@ -126,6 +140,7 @@ describe('Admin', () => {
   it('erro do servidor ao remover aparece na página', async () => {
     mockFetch(base({ 'DELETE /api/members/2': () => ({ status: 409, body: { error: 'não dá para remover o último administrador' } }) }))
     wrap(<Admin />)
+    await abrir(MEMBROS)
     await userEvent.click(await screen.findByRole('button', { name: 'Remover Beto' }))
     await userEvent.click(screen.getByRole('button', { name: 'Confirmar remoção' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('último administrador')
@@ -133,6 +148,7 @@ describe('Admin', () => {
   it('o admin não tem o botão de remover a si mesmo', async () => {
     mockFetch(base())
     wrap(<Admin />)
+    await abrir(MEMBROS)
     const m = await screen.findByRole('region', { name: 'Membros' })
     expect(await within(m).findByRole('button', { name: 'Remover Beto' })).toBeInTheDocument()
     expect(within(m).queryByRole('button', { name: 'Remover Ana' })).toBeNull()
@@ -141,6 +157,7 @@ describe('Admin', () => {
   it('cadastrar projeto mostra o erro de repositório duplicado', async () => {
     mockFetch(base({ 'POST /api/projects': () => ({ status: 409, body: { error: 'esse repositório já é um projeto do time' } }) }))
     wrap(<Admin />)
+    await abrir('Projetos')
     await userEvent.type(await screen.findByLabelText('Nome do novo projeto'), 'outro')
     await userEvent.type(screen.getByLabelText('URL do repositório'), 'github.com/o/api')
     await userEvent.click(screen.getByRole('button', { name: 'Cadastrar projeto' }))
@@ -149,6 +166,7 @@ describe('Admin', () => {
   it('editar projeto envia só o campo alterado', async () => {
     const f = mockFetch(base({ 'PATCH /api/projects/1': proj }))
     wrap(<Admin />)
+    await abrir('Projetos')
     await userEvent.click(await screen.findByRole('button', { name: 'Editar api' }))
     const n = screen.getByLabelText('Nome do projeto')
     await userEvent.clear(n)
@@ -163,6 +181,7 @@ describe('Admin', () => {
     const g = gate()
     const f = mockFetch(base({ 'PATCH /api/projects/1': async () => { await g.wait; return { status: 400, body: { error: 'nome recusado' } } } }))
     wrap(<Admin />)
+    await abrir('Projetos')
     const p = await screen.findByRole('region', { name: 'Projetos' })
     await userEvent.click(await within(p).findByRole('button', { name: 'Editar api' }))
     const n = within(p).getByLabelText('Nome do projeto')
@@ -237,10 +256,63 @@ describe('Admin', () => {
     wrap(<Admin />)
     expect(await screen.findByRole('region', { name: 'Configuração do time' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Membros' })).toBeNull()
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Geral'])
+  })
+  it('admin vê as quatro abas e começa em Geral', async () => {
+    mockFetch(base())
+    wrap(<Admin />)
+    expect(await screen.findByRole('region', { name: 'Configuração do time' })).toBeInTheDocument()
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Geral', 'Membros e convites', 'Projetos', 'Dispositivos'])
+    expect(screen.getByRole('tab', { name: 'Geral' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('region', { name: 'Membros' })).toBeNull()
+  })
+  it('trocar de aba guarda a aba na URL e ?aba= abre direto nela', async () => {
+    mockFetch(base())
+    const { unmount } = wrap(<Admin />)
+    await abrir('Dispositivos')
+    expect(screen.getByTestId('loc')).toHaveTextContent('/?aba=dispositivos')
+    expect(await screen.findByRole('region', { name: 'Dispositivos' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Configuração do time' })).toBeNull()
+    await abrir('Geral')
+    expect(screen.getByTestId('loc')).toHaveTextContent(/^\/$/)
+    unmount()
+    wrap(<Admin />, '/?aba=projetos')
+    expect(await screen.findByRole('region', { name: 'Projetos' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Projetos' })).toHaveAttribute('aria-selected', 'true')
+  })
+  it('aba sem permissão na URL cai na primeira que a pessoa pode ver', async () => {
+    mockFetch(base({ 'GET /api/me': { ...beto, can: [...CAN_MEMBRO, 'configurar_time'] } }))
+    wrap(<Admin />, '/?aba=membros')
+    expect(await screen.findByRole('region', { name: 'Configuração do time' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Membros' })).toBeNull()
+  })
+  it('o link do convite continua lá depois de ir a outra aba e voltar', async () => {
+    mockFetch(base({ 'POST /api/invites': { link: 'https://t/convite/abc' } }))
+    wrap(<Admin />)
+    await abrir(MEMBROS)
+    await userEvent.type(await screen.findByLabelText('E-mail do convidado'), 'c@x.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Convidar' }))
+    await screen.findByLabelText(/Link do convite/)
+    await abrir('Projetos')
+    // As abas ficam montadas (keepMounted): a inativa está escondida, não ausente.
+    expect(screen.getByLabelText(/Link do convite/)).not.toBeVisible()
+    await abrir(MEMBROS)
+    expect(await screen.findByLabelText(/Link do convite/)).toHaveValue('https://t/convite/abc')
+  })
+  it('membros mostram avatar e convite pendente leva o selo', async () => {
+    mockFetch(base({ 'GET /api/invites': [{ id: 7, email: 'novo@x.com', role: 'membro', created_at: '2026-12-01T10:00:00Z', expires_at: '2026-12-08T10:00:00Z' }] }))
+    wrap(<Admin />)
+    await abrir(MEMBROS)
+    const m = await screen.findByRole('region', { name: 'Membros' })
+    await within(m).findByText('Beto')
+    expect(m.querySelectorAll('.team-avatar')).toHaveLength(2)
+    const g = screen.getByRole('group', { name: 'Convites pendentes' })
+    expect(await within(g).findByText('pendente')).toBeInTheDocument()
   })
   it('membro comum não vê a aba Time', async () => {
     mockFetch({ 'GET /api/me': beto, 'GET /api/projects': [], 'GET /api/members': [], 'GET /api/cards': [] })
-    wrap(<App />, '/')
+    // "/" agora leva ao Pulse; o board fica em /agentes.
+    wrap(<App />, '/agentes')
     await screen.findByRole('heading', { name: 'Board dos agentes' })
     expect(screen.queryByRole('link', { name: 'Time' })).toBeNull()
   })
@@ -258,6 +330,7 @@ describe('Admin', () => {
       'POST /api/devices/5/revoke': async () => { await g.wait; return { status: 409, body: { error: 'não deu para revogar' } } },
     }))
     wrap(<Admin />)
+    await abrir('Dispositivos')
     const sec = await screen.findByRole('region', { name: 'Dispositivos' })
     await userEvent.click(await within(sec).findByRole('button', { name: 'Revogar notebook-beto' }))
     await userEvent.click(within(sec).getByRole('button', { name: 'Confirmar revogação' }))
@@ -278,6 +351,7 @@ describe('Admin', () => {
       'POST /api/devices/5/revoke': () => ({ status: 204 }),
     }))
     wrap(<Admin />)
+    await abrir('Dispositivos')
     const sec = await screen.findByRole('region', { name: 'Dispositivos' })
     expect(await within(sec).findByText('notebook-beto')).toBeInTheDocument()
     expect(within(sec).getAllByText('Beto')).toHaveLength(2)
@@ -289,5 +363,31 @@ describe('Admin', () => {
     await userEvent.click(within(sec).getByRole('button', { name: 'Confirmar revogação' }))
     await waitFor(() => expect(f.mock.calls.some((c) => c[0] === '/api/devices/5/revoke' && (c[1] as RequestInit).method === 'POST')).toBe(true))
     await waitFor(() => expect(within(sec).getAllByText('revogado')).toHaveLength(2))
+  })
+  it('trocar de aba não perde o que estava sendo editado nas outras', async () => {
+    mockFetch(base())
+    wrap(<Admin />)
+    await userEvent.type(await screen.findByLabelText('Nome do time'), ' novo')
+    await abrir(MEMBROS)
+    await userEvent.type(screen.getByRole('textbox', { name: 'E-mail do convidado' }), 'c@x.com')
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Papel' }), 'admin')
+    await abrir('Projetos')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Nome do novo projeto' }), 'web')
+    await userEvent.type(screen.getByRole('textbox', { name: 'URL do repositório' }), 'github.com/o/web')
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar api' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Nome do projeto' }), '-v2')
+    await abrir('Dispositivos')
+    // Só a aba ativa é visível e está na árvore de acessibilidade.
+    expect(screen.getAllByRole('tabpanel')).toHaveLength(1)
+    expect(screen.queryByRole('textbox', { name: 'Nome do projeto' })).toBeNull()
+    await abrir('Projetos')
+    expect(screen.getByRole('textbox', { name: 'Nome do projeto' })).toHaveValue('api-v2')
+    expect(screen.getByRole('textbox', { name: 'Nome do novo projeto' })).toHaveValue('web')
+    expect(screen.getByRole('textbox', { name: 'URL do repositório' })).toHaveValue('github.com/o/web')
+    await abrir(MEMBROS)
+    expect(screen.getByRole('textbox', { name: 'E-mail do convidado' })).toHaveValue('c@x.com')
+    expect(screen.getByRole('combobox', { name: 'Papel' })).toHaveValue('admin')
+    await abrir('Geral')
+    expect(screen.getByRole('textbox', { name: 'Nome do time' })).toHaveValue('Time X novo')
   })
 })

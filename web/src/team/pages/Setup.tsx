@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, errText, teamApi } from '../api'
-import { ErrorLine, btnPrimary, input, label, panel } from '../ui'
+import { Button, ErrorLine, buttonClass } from '../ui'
+import { AuthCard, AuthField, AuthFrame } from './AuthFrame'
 
 // Configuração inicial: cria o primeiro administrador com o token de boot do log do servidor.
 export function Setup() {
@@ -39,32 +40,25 @@ export function Setup() {
   const concluido = status.error instanceof ApiError && status.error.status === 404
 
   return (
-    <main style={{ maxWidth: 380, margin: '12vh auto', padding: 16 }}>
+    <AuthFrame>
       {status.isPending ? (
-        <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
+        <p className="team-auth-loading">Carregando…</p>
       ) : concluido ? (
-        <div style={panel}>
-          <h1 style={{ fontSize: 20 }}>Configuração inicial já concluída</h1>
-          <Link to="/login">Ir para o login</Link>
-        </div>
+        <AuthCard title="Configuração inicial já concluída" lead="Este servidor já tem um administrador.">
+          <Link to="/login" className={buttonClass('primary', 'md', 'team-auth-submit')}>Ir para o login</Link>
+        </AuthCard>
       ) : (
-        <form onSubmit={submit} style={panel}>
-          <h1 style={{ fontSize: 20 }}>Configuração inicial</h1>
-          <p style={{ margin: 0, color: 'var(--text-2)' }}>Crie o primeiro administrador com o token de boot que o servidor mostrou no log.</p>
-          <label style={label} htmlFor="token">Token de boot</label>
-          <input id="token" required autoComplete="off" style={input} value={token} onChange={(e) => setToken(e.target.value)} />
-          <label style={label} htmlFor="nome">Nome</label>
-          <input id="nome" required style={input} value={name} onChange={(e) => setName(e.target.value)} />
-          <label style={label} htmlFor="email">E-mail</label>
-          <input id="email" type="email" autoComplete="username" required style={input} value={email} onChange={(e) => setEmail(e.target.value)} />
-          <label style={label} htmlFor="senha">Senha</label>
-          <input id="senha" type="password" autoComplete="new-password" required minLength={10} style={input} value={password} onChange={(e) => setPassword(e.target.value)} />
-          <span style={{ color: 'var(--text-2)', fontSize: 12 }}>Mínimo de 10 caracteres.</span>
+        <AuthCard title="Configuração inicial" lead="Crie o primeiro administrador com o token de boot que o servidor mostrou no log." onSubmit={submit}>
+          <AuthField id="token" label="Token de boot" required autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+          <AuthField id="nome" label="Nome" required value={name} onChange={(e) => setName(e.target.value)} />
+          <AuthField id="email" label="E-mail" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          <AuthField id="senha" label="Senha" type="password" autoComplete="new-password" required minLength={10} hint="Mínimo de 10 caracteres."
+            value={password} onChange={(e) => setPassword(e.target.value)} />
           <ErrorLine text={error} />
-          <button type="submit" style={btnPrimary} disabled={busy}>Criar administrador</button>
-          <Link to="/login?entrar=1">Já tenho conta</Link>
-        </form>
+          <Button type="submit" variant="primary" className="team-auth-submit" disabled={busy}>Criar administrador</Button>
+          <Link to="/login?entrar=1" className="team-auth-alt">Já tenho conta</Link>
+        </AuthCard>
       )}
-    </main>
+    </AuthFrame>
   )
 }

@@ -376,4 +376,14 @@ describe('História', () => {
     expect(within(lateral).getByRole('region', { name: 'Cards de implementação' })).toHaveTextContent('Plano · 2 de 4 tarefas')
     expect(within(lateral).getByRole('region', { name: 'Esforço até agora' })).toHaveTextContent('agente trabalhando 30min · parado esperando o dev 30min')
   })
+
+  it('épico no cabeçalho: a cor fica só no ponto, o nome usa a cor de texto do tema', async () => {
+    mockFetch(routes())
+    render()
+    const chips = await screen.findByRole('list', { name: 'Classificação' })
+    const nome = await within(chips).findByText('Acesso')
+    await waitFor(() => expect(nome.querySelector<HTMLElement>('.team-epic-dot')?.style.getPropertyValue('--team-epic')).toBe('#4a7fd4'))
+    expect(nome.getAttribute('style')).toBeNull()
+    expect(nome.querySelector('.team-epic-dot')).toHaveAttribute('aria-hidden', 'true')
+  })
 })

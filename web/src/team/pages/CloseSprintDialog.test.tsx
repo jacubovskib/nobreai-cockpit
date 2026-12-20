@@ -42,4 +42,14 @@ describe('CloseSprintDialog', () => {
     await userEvent.click(within(dlg).getByRole('button', { name: 'Encerrar' }))
     await waitFor(() => expect(enviado).toEqual({ items: { 'PRD-3': 'backlog', 'PRD-4': 'next' } }))
   })
+
+  it('o foco começa em Cancelar e Esc fecha', async () => {
+    mockFetch({})
+    const onClose = vi.fn()
+    wrap(<CloseSprintDialog sprint={sprintBoardFixture.sprint} items={[p1, p2, p3]} onClose={onClose} />)
+    const dlg = screen.getByRole('dialog', { name: 'Encerrar Sprint 1' })
+    expect(within(dlg).getByRole('button', { name: 'Cancelar' })).toHaveFocus()
+    await userEvent.keyboard('{Escape}')
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
 })

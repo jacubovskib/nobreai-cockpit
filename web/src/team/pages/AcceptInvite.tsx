@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
-import { ErrorLine, btnPrimary, input, label, panel } from '../ui'
+import { Button, ErrorLine } from '../ui'
+import { AuthCard, AuthField, AuthFrame } from './AuthFrame'
 
 export function AcceptInvite() {
   const { token = '' } = useParams()
@@ -34,23 +35,20 @@ export function AcceptInvite() {
   }
 
   return (
-    <main style={{ maxWidth: 380, margin: '12vh auto', padding: 16 }}>
-      <form onSubmit={submit} style={panel}>
-        <h1 style={{ fontSize: 20 }}>Criar sua conta</h1>
-        {invite.isPending && <p style={{ margin: 0, color: 'var(--text-2)' }}>Carregando…</p>}
+    <AuthFrame>
+      <AuthCard title="Criar sua conta" onSubmit={submit}>
+        {invite.isPending && <p className="team-auth-loading">Carregando…</p>}
         {invite.isError && <ErrorLine text={errText(invite.error)} />}
         {invite.data && (
           <>
-            <p style={{ margin: 0, color: 'var(--text-2)' }}>Convite para <strong style={{ color: 'var(--text)' }}>{invite.data.email}</strong></p>
-            <label style={label} htmlFor="nome">Nome</label>
-            <input id="nome" required style={input} value={name} onChange={(e) => setName(e.target.value)} />
-            <label style={label} htmlFor="senha">Senha</label>
-            <input id="senha" type="password" autoComplete="new-password" required style={input} value={password} onChange={(e) => setPassword(e.target.value)} />
+            <p className="team-auth-text">Convite para <strong>{invite.data.email}</strong></p>
+            <AuthField id="nome" label="Nome" required value={name} onChange={(e) => setName(e.target.value)} />
+            <AuthField id="senha" label="Senha" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
             <ErrorLine text={error} />
-            <button type="submit" style={btnPrimary} disabled={busy}>Criar conta</button>
+            <Button type="submit" variant="primary" className="team-auth-submit" disabled={busy}>Criar conta</Button>
           </>
         )}
-      </form>
-    </main>
+      </AuthCard>
+    </AuthFrame>
   )
 }

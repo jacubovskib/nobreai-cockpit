@@ -12,10 +12,11 @@ const item = (o: object = {}): InboxItem => ({
 })
 
 // Servidor falso com estado: ler muda a próxima resposta de GET /api/inbox.
-function server(initial: InboxItem[]) {
+function server(initial: InboxItem[], triages?: object[]) {
   let items = initial
   const unread = () => items.filter((i) => !i.read_at).length
   const f = mockFetch({
+    ...(triages ? { 'GET /api/triages': triages } : {}),
     'GET /api/inbox': () => ({ body: { items, unread: unread() } }),
     'POST /api/inbox/1/read': () => {
       items = items.map((i) => (i.id === 1 ? { ...i, read_at: new Date().toISOString() } : i))
@@ -83,5 +84,26 @@ describe('InboxBell', () => {
     expect(screen.getByRole('dialog', { name: 'Avisos' })).toBeInTheDocument()
     await userEvent.keyboard('{Escape}')
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('fora do painel: clicar fecha', async () => {
+    server([item()])
+    wrap(<InboxBell />)
+    await userEvent.click(await screen.findByRole('button', { name: '1 aviso não lido' }))
+    expect(screen.getByRole('dialog', { name: 'Avisos' })).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('loc'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('soma as triagens não vistas aos avisos e mostra as duas listas', async () => {
+    server([item()], [{
+      id: 7, card_id: 2, card_key: 'PRD-2', card_title: 'Recuperar senha', project_id: 1, project_name: 'Produto', assignee_id: 2, assignee_name: 'Beto',
+      status: 'done', summary: 'Falta definir a validade do link.', error: '', requested_by: 1, requested_by_name: 'Ana',
+      requested_at: '2026-11-22T08:00:00Z', started_at: null, completed_at: '2026-11-22T08:01:00Z', seen_by_product_at: null,
+    }])
+    wrap(<InboxBell />)
+    await userEvent.click(await screen.findByRole('button', { name: '2 avisos não lidos' }))
+    expect(screen.getByText('Resumo do agente de Beto para PRD-2 (Recuperar senha)')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Abrir história' })).toHaveAttribute('href', '/historia/PRD-2')
+    expect(screen.getByRole('button', { name: 'Dispensar' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /PRD-1/ })).toHaveAttribute('href', '/card/PRD-1')
   })
 })
