@@ -1,6 +1,7 @@
+import { TeamRoom } from './personas/Personas'
 import { Link, useParams } from 'react-router-dom'
 import { useMemo } from 'react'
-import { useCards, useProjects, useSessions, useTotals } from '../api/queries'
+import { useSettings, useCards, useProjects, useSessions, useTotals } from '../api/queries'
 import type { CardSummary, Project, SessionWithUsage } from '../api/types'
 import { familyIds, useWithProject, withProject } from '../app/project'
 import { Credits, Money } from '../ui/Money'
@@ -13,6 +14,7 @@ import { buildRows, contextLine, GROUPS, sessionProject, stateLabel, timeline } 
 
 // Cronograma das entregas do projeto da rota (não usa o seletor da barra lateral).
 export function ProjectPage() {
+  const settings = useSettings()
   const withP = useWithProject()
   const { id } = useParams()
   const projects = useProjects()
@@ -41,6 +43,7 @@ export function ProjectPage() {
         </div>
         <Link to={withProject('/board', project.id)} style={btn}>Ver no board</Link>
       </header>
+      {settings.data?.orchestration && <TeamRoom key={project.id} project={project.id} />}
       {isParent && <ByApp project={project} list={list} cards={cards.data ?? []} totals={totals} sessions={sessions} />}
       {GROUPS.map((g) => {
         const group = items.filter((i) => i.group === g.id)

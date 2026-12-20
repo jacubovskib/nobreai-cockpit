@@ -332,6 +332,7 @@ function Limits({ limits, agents: AGENT_IDS }: { limits: Limit[]; agents: string
 
 // ---- Criação de cards ----
 function CardCreation({ settings }: { settings: Settings }) {
+  const [orch, setOrch] = useState(settings.orchestration ?? false)
   const save = useSaveSettings(settings)
   const [on, setOn] = useState(settings.reminder_edit_threshold > 0)
   const [n, setN] = useState(String(settings.reminder_edit_threshold > 0 ? settings.reminder_edit_threshold : 3))
@@ -346,10 +347,11 @@ function CardCreation({ settings }: { settings: Settings }) {
     const m = parseNum(mem)
     if (!(Number.isInteger(m) && m >= 0 && m <= 2000)) return setBad(new Error('O limite das memórias deve ficar entre 0 e 2000 tokens.'))
     setBad(null)
-    save.mutate({ reminder_edit_threshold: on ? v : 0, agent_creates_cards: creates, inject_paused_cards: inject, memory_budget_tokens: m, plan_patterns: patterns.split('\n').map((l) => l.trim()).filter(Boolean) })
+    save.mutate({ orchestration: orch, reminder_edit_threshold: on ? v : 0, agent_creates_cards: creates, inject_paused_cards: inject, memory_budget_tokens: m, plan_patterns: patterns.split('\n').map((l) => l.trim()).filter(Boolean) })
   }
   return (
     <Section id="cards" title="Criação de cards" hint="Toda sessão é registrada, com tokens e custo. Um card só nasce quando o trabalho precisa de histórico.">
+      <label style={check}><input type="checkbox" checked={orch} onChange={e => setOrch(e.target.checked)} /> Ativar personas e simulação de orquestração nos projetos e cards</label>
       <label style={check}>
         <input type="checkbox" checked disabled />
         <span>Quando eu pedir<br /><span style={muted}>“crie um card para isso”, <span className="mono">nobre start</span> ou um ID com <span className="mono">nobre resume</span> (sempre ativo)</span></span>

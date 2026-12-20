@@ -1093,3 +1093,168 @@ terminal. O daemon o procura no `PATH` do seu shell de login.
 **Os cards não aparecem.** Confira `make status`; veja `make logs`; confirme
 que o repositório está em `nobre project list` e que o Claude Code mostra os
 hooks em **Configuração → Agentes detectados**.
+
+## Personas e simulação de orquestração
+
+A opção começa desligada. Em **Configuração → Criação de cards**, marque **Ativar personas e simulação de orquestração nos projetos e cards** e salve. Desmarcar e salvar oculta as telas e bloqueia a API de orquestração. As versões continuam no banco local.
+
+1. Abra o projeto em **Projetos**. Na **Sala da equipe**, escolha **Criar persona** e informe um nome, função e rota padrão. O avatar aceita um emoji. Fontes são caminhos existentes dentro da pasta do projeto. Nunca inclua chaves, senhas ou tokens nas instruções.
+2. Salve e clique em **Ativar v1**. Repita para Principal, Arquitetura, Engenharia e QA. Há uma versão ativa por função no projeto. A versão anterior continua ativa depois de editar até você ativar a nova. É possível arquivar uma persona que não tenha versão ativa.
+3. Em Engenharia, personalize backend, frontend e revisão se precisar. Uma área vazia usa a rota padrão. O ID de conta 0 indica a padrão. Um ID explícito precisa corresponder a uma rota de execução autorizada pelo operador do projeto.
+4. Abra um card desse projeto e expanda **Orquestrar · Simulação e execução**. Escolha escopo, autonomia e cenário. O teto em dólares é opcional. Clique em **Simular**. A lista segue a ordem de dependências. Uma etapa bloqueada mostra o que precisa ser configurado.
+5. Para testar, use um card de convites. Simule as duas áreas e depois apenas backend. Em **QA pede ajuste**, veja a correção e a repetição de revisão e testes. Em **Engenharia sem cota**, confira a alternativa definida ou o bloqueio.
+
+N1 pede aprovações após escopo, contrato e entrega. N2, o padrão, pede aprovação do contrato e da entrega. N3 mantém a aprovação final. São indicações na prévia. A simulação não cria terminais, não executa comandos no projeto, não envia perguntas e não usa créditos.
+
+A estimativa usa preços locais por modelo e uma hipótese fixa de 1.000 tokens de entrada e 500 de saída por etapa. Sem preço, a estimativa fica desconhecida. Com teto informado, a rota sem preço é descartada. O aviso de excesso compara a soma conhecida ao teto. Leituras locais de cota esgotada com reinício futuro podem excluir a rota padrão. A ausência de leitura não confirma disponibilidade. No piloto configurado, a prévia também lê o HEAD do Git para detectar mudanças da base.
+
+### Cobertura dos provedores na Fatia 0
+
+| Integração | O que foi exercitado | Limite atual |
+| --- | --- | --- |
+| Codex, Claude, Antigravity e Kiro | Montagem dos argumentos pelo adaptador e eventos de transporte simulado | Sem execução real, isolamento e medição por versão ainda precisam de validação |
+| LiteLLM | HTTP local, fluxo de texto, medição e interrupção | Nenhuma chamada a uma conta paga |
+| MCP | Servidor em memória por tentativa, escopo e repetição de entrega | Consulta e perguntas recebem funções locais, sem ligação ao chat do time |
+| OpenTelemetry | SQLite e indisponibilidade do coletor OTLP | Instrumentação de etapa isolada, sem coletor externo em produção |
+
+### Execução no piloto local
+
+O botão **Iniciar execução** só aparece depois de uma prévia válida. O piloto roda em projetos Git locais sem vínculo com o servidor do time. Comece em um repositório descartável. O daemon de demonstração permanece em simulação.
+
+**Preparar o projeto com LiteLLM**
+
+Para usar CLIs ou APIs diretamente, veja a seção de rotas por persona abaixo. A configuração simples a seguir continua disponível.
+
+1. Configure um serviço compatível com LiteLLM em um endereço IP de loopback com HTTP, rota `/v1/chat/completions`, streaming e retorno de uso. O serviço precisa aceitar requisições locais sem chave de provedor no Cockpit. Confira onde ele processa os dados. Um proxy local pode encaminhar conteúdo a um provedor externo e gerar cobranças.
+2. Defina o mesmo modelo e a rota `litellm` com conta padrão para todas as etapas. Cadastre preços positivos de entrada e saída por milhão de tokens no Cockpit. Confira a política da empresa.
+3. No diretório que contém o banco do daemon, crie `orchestration/<id-do-projeto>.json`. O número aparece no endereço da página do projeto. O campo `project` deve ser idêntico ao caminho cadastrado. Mantenha essa configuração fora do repositório.
+4. Configure uma identidade por chave pessoal. Use uma chave aleatória longa e distinta por pessoa, com pelo menos 32 caracteres. Grave em `sha256` o resumo SHA-256 hexadecimal da chave sem quebra de linha. A pessoa digita a chave original no card. Os marcadores no exemplo são inválidos de propósito. O papel vem desse arquivo e é conferido pelo daemon em cada ação. A leitura do histórico continua acessível na interface local.
+
+```json
+{
+  "project": "/caminho/para/convites",
+  "endpoint": "http://127.0.0.1:4000/v1/chat/completions",
+  "model": "modelo-do-piloto",
+  "files": {
+    "README.md": "read",
+    "internal/invites.go": "back",
+    "web/src/Invites.tsx": "front"
+  },
+  "signers": [
+    {"name": "Ana", "role": "Tecnologia", "sha256": "<hash individual de Ana>"},
+    {"name": "Bia", "role": "Produto", "sha256": "<hash individual de Bia>"},
+    {"name": "Caio", "role": "Negócio", "sha256": "<hash individual de Caio>"}
+  ]
+}
+```
+
+Use até 40 arquivos de texto com no máximo 128 KiB somados. Os caminhos devem ser relativos ao repositório. Arquivos ocultos e links simbólicos não são aceitos. O modelo recebe objetivo, critérios, instruções da persona, histórico das etapas e conteúdo dos arquivos autorizados. A lista de fontes da persona restringe os arquivos lidos diretamente. Se vazia, valem os arquivos configurados no projeto. A área `read` permite apenas leitura. Engenharia pode criar arquivos ou substituir o conteúdo completo dos caminhos declarados para sua área. Não inclua segredos.
+
+**Acompanhar a execução**
+
+No card, escolha o cenário normal, um teto em USD, a autonomia e o escopo. Simule, confira os arquivos e use a chave de Tecnologia para iniciar. Se a configuração mudou, refaça a prévia. Um segundo início no mesmo card é recusado enquanto houver uma execução ativa.
+
+O daemon cria um worktree em `worktrees/run-<id>` ao lado do banco, com um branch `orch/run-…` a partir do HEAD registrado. Mudanças não commitadas do checkout principal não entram nessa base. O histórico mostra etapa, responsáveis, decisões e custo. A reserva estimada considera o tamanho do pedido e até 4.096 tokens de saída. A medição depende da contagem fornecida pelo serviço. Uma chamada interrompida pode manter saldo reservado até conferência.
+
+As perguntas bloqueantes aguardam resposta no próprio card. Responder a uma pergunta não aprova a entrega. A aprovação final exige Produto e Tecnologia em todos os níveis. Revise o worktree antes de aprovar. Se os arquivos autorizados mudarem enquanto uma aprovação estiver pendente, o daemon invalida a entrega. **Pedir ajuste** exige justificativa. A terceira reprovação de revisão ou QA pausa o fluxo.
+
+**Pausar** impede o início da próxima etapa. **Cancelar** interrompe a chamada em andamento e preserva os arquivos. Após reinício durante uma etapa ou resultado incerto, confira o worktree e o consumo antes de cancelar e iniciar outra execução. As decisões pendentes sobrevivem ao reinício. Concluir a execução mantém o card e o branch para revisão humana. Não há commit, merge ou publicação automática.
+
+**Limites do piloto** — por padrão, o QA faz análise estática. No Linux, também pode executar testes autorizados conforme a seção de QA isolado. Confira os testes que ficaram fora do escopo antes de aprovar. O piloto não abre terminais interativos nem encaminha perguntas para o chat do time. Não há aprovação por conta do servidor do time nesta versão.
+
+### Rotas por persona · CLI e API direta
+
+O LiteLLM é opcional. Em **Projeto → Sala da equipe**, escolha a modalidade de cada rota, o provedor, o modelo e a conta. A primeira rota é a principal. Use **Subir prioridade** para ordenar as demais. Salve a versão e ative-a. Uma equipe pode ter Principal no Codex, Arquitetura no Claude Code e QA em uma API direta.
+
+**Autorização para troca automática**
+
+- Toda alternativa de API começa bloqueada. Marque a autorização na própria alternativa se aceitar uma possível cobrança. Trocar modelo, conta ou provedor exige autorizar novamente. Uma rota de API promovida à primeira posição passa a ser a principal e será apresentada para confirmação no início da execução.
+- Informe o teto em USD no card. O teto opcional de cada persona é cumulativo durante a execução, inclusive correções, mudanças de área e trocas de conta. O primeiro limite atingido interrompe o despacho. Uma cobrança já iniciada pode ultrapassar a reserva estimada. Os limites efetivos do provedor continuam valendo.
+- A troca só ocorre antes da partida, por exemplo, se faltar o executável ou a chave, a cota estiver esgotada ou a política barrar a rota. Resposta interrompida, medição ausente ou saída inválida suspendem a execução para conferência. Não há nova chamada automática depois de um possível consumo.
+- O histórico mostra as rotas usadas. A medição converte tokens em USD pelo preço do modelo. Em assinatura CLI, esse valor é uma estimativa de consumo equivalente, e não uma fatura da assinatura. Cadastre preços positivos para entrada e saída e preços de cache quando aplicáveis. Se o mesmo modelo tiver preços diferentes por provedor, use identificadores distintos no catálogo e no serviço.
+
+**Configurar as rotas no daemon**
+
+No arquivo `orchestration/<id-do-projeto>.json`, mantenha `project`, `files` e `signers` do exemplo anterior. Substitua os campos globais `endpoint` e `model` por uma lista `routes`. Cada combinação de provedor, modelo e conta é única por projeto. Este fragmento exemplifica quatro rotas. Ajuste caminhos e nomes conforme a instalação.
+
+```json
+{
+  "routes": [
+    {"provider":"codex","model":"modelo-codex","account_id":0,"binary":"/opt/bin/codex"},
+    {"provider":"claude","model":"modelo-claude","account_id":2,"binary":"/opt/bin/claude","account_home":"/opt/contas/claude-equipe"},
+    {"provider":"openai","model":"modelo-openai","account_id":7,"endpoint":"https://api.openai.com/v1/chat/completions","credential_env":"NOBRE_ORCH_OPENAI_EQUIPE"},
+    {"provider":"ollama","model":"modelo-local","account_id":0,"endpoint":"http://127.0.0.1:11434/v1/chat/completions"}
+  ]
+}
+```
+
+A conta 0 é a padrão. Os demais números identificam contas de execução no arquivo deste projeto. Não reutilize tokens das contas de integração do GitHub ou Trello. Defina o valor de cada chave apenas no ambiente do daemon. No JSON indique só o nome da variável, com prefixo `NOBRE_ORCH_`. Reinicie o serviço se mudar o ambiente. A interface e o histórico não precisam do segredo. Use apenas servidores e executáveis de confiança. Revise as permissões em **Configuração → Empresas** antes de liberar uma API externa. O conteúdo autorizado, incluindo histórico, pode sair da máquina.
+
+| Provedor | Endpoint ou transporte |
+| --- | --- |
+| `openai` | `https://api.openai.com/v1/chat/completions` |
+| `anthropic` | `https://api.anthropic.com/v1/messages` |
+| `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai/chat/completions` |
+| `azure` | `https://<recurso>.openai.azure.com/openai/v1/chat/completions`, com o nome da implantação como modelo |
+| `ollama` | Loopback por IP, caminho `/v1/chat/completions` |
+| `compatible` | URL completa terminada em `/chat/completions`, resposta JSON com uso de tokens |
+| `litellm` | URL terminada em `/chat/completions`, fluxo SSE com uso de tokens |
+| `codex`, `claude` | Executável absoluto em `binary`. Para conta específica, informe `account_home` absoluto |
+| `agy`, `kiro` | Adaptador externo em `binary`, com `bridge` igual a `true` |
+
+OpenAI, Anthropic, Gemini e Azure exigem `credential_env`. O transporte HTTP sem TLS só é aceito em IP de loopback. O cliente não segue redirecionamentos. A prévia exclui rotas incompatíveis com o cadastro do daemon.
+
+**Transporte de CLI**
+
+Codex e Claude Code são chamados em modo não interativo em diretório temporário com instruções na entrada padrão. Configure a conta da assinatura no próprio CLI. O daemon não injeta chaves de API do ambiente nesses processos. Verifique a forma de cobrança da conta selecionada no próprio provedor antes de iniciar. As opções disponíveis dependem da versão instalada. Codex usa JSONL e sandbox de leitura. Claude usa saída JSON e ferramentas desabilitadas. As alterações são aplicadas pelo Cockpit no worktree após validar o resultado.
+
+Para Kiro e Antigravity, o operador precisa fornecer um adaptador executável. O Cockpit não presume compatibilidade com a saída interativa desses CLIs. O adaptador recebe na entrada padrão um objeto JSON com `model`, `prompt` e `maximum_micro_usd`. Se houver uma pasta de conta, recebe também `NOBRE_ORCH_ACCOUNT_HOME`. Ele deve respeitar o limite, executar de forma isolada, encerrar com sucesso e devolver somente JSON. Exemplo de saída para uma etapa de análise:
+
+```json
+{"result":"{\"summary\":\"Critérios conferidos\",\"outcome\":\"pass\"}","usage":{"input_tokens":120,"output_tokens":40}}
+```
+
+A validação automatizada usa servidores locais, respostas de contrato e subprocessos descartáveis. Valide a versão, o isolamento e a cobrança de cada provedor com um card de teste antes de adotar a rota em um projeto real.
+
+Referências de integração consultadas para os formatos de requisição e endpoints — [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create), [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create), [Gemini com interface OpenAI](https://ai.google.dev/gemini-api/docs/openai), [Azure OpenAI v1](https://learn.microsoft.com/en-us/azure/ai-foundry/openai/api-version-lifecycle) e [Ollama com interface OpenAI](https://docs.ollama.com/api/openai-compatibility).
+
+### QA executável em cópia isolada
+
+No Linux, o operador do projeto pode incluir testes na etapa de QA. Sem `checks`, o card informa que o QA é estático. Com testes configurados, o Cockpit executa os testes antes da avaliação do modelo de QA. O modelo não escolhe comandos ou arquivos de teste.
+
+No arquivo `orchestration/<id-do-projeto>.json`, acrescente os testes a `files` com permissão `read` e defina `checks`. Preserve os demais campos da configuração. Exemplo de fragmento para um projeto de convites:
+
+```json
+{
+  "files": {
+    "invites.py": "back",
+    "test_invites.py": "read",
+    "web/invites.js": "front",
+    "web/invites.test.js": "read"
+  },
+  "checks": [
+    {"file": "test_invites.py", "target": "back", "seconds": 15},
+    {"file": "web/invites.test.js", "target": "front", "seconds": 20}
+  ]
+}
+```
+
+Use somente testes revisados e já presentes no commit de base. Cada teste tem uma área responsável pela correção. A prévia inclui os testes do escopo escolhido. Se o projeto exige testes e nenhum se aplica à área escolhida, o início fica indisponível. São aceitos até 12 testes, com prazo individual entre 1 e 120 segundos.
+
+| Arquivo | Execução |
+| --- | --- |
+| `.py` | Python 3 e classes de teste do módulo padrão `unittest` |
+| `.js`, `.mjs`, `.cjs` | Node com `--test` e relatório TAP |
+| `_test.go` | Testes Go do pacote da pasta do arquivo, sem cgo e sem baixar módulos |
+
+**Ambiente necessário.** O piloto foi validado em Linux com Bubblewrap, namespaces de usuário disponíveis e `prlimit` em `/usr/bin`. Também são necessários o Python em `/usr/bin/python3`, Node no PATH do daemon ou o SDK Go no GOROOT reconhecido pelo daemon, conforme o teste. O teste recebe uma cópia temporária de leitura dos arquivos declarados em `files` e espaço temporário para escrita. Inclua os módulos, fixtures e manifestos necessários no escopo. A cópia exclui o repositório Git e o restante do checkout. O ambiente não herda as variáveis do daemon e não tem acesso à rede externa. As restrições de arquivos do piloto continuam valendo. Essa etapa cobre testes pequenos e autocontidos, sem instalação de dependências e sem serviços externos.
+
+**Interpretar o resultado.** O card registra nome, área, duração, horário e identificador da versão testada. A saída bruta não é enviada ao modelo. Uma falha interrompe a sequência de testes e devolve a etapa à área correspondente. Depois da correção, o motor repete a revisão e os testes aplicáveis, preservando a implementação da outra área. Na terceira reprovação, a execução pausa para intervenção. O histórico distingue versões anteriores da versão atual.
+
+Se faltar o runtime, o arquivo de teste, o isolamento ou um resultado válido, ou se houver timeout, confira o ambiente antes de cancelar e iniciar novamente. O piloto não executa o comando diretamente no checkout como alternativa. O QA do modelo e as aprovações humanas continuam obrigatórios conforme a autonomia escolhida.
+
+Para reproduzir a integração Linux com Go, Node e Python instalados:
+
+```sh
+NOBRE_TEST_BWRAP=1 go test ./internal/orchestrator/runner ./internal/api -run TestQA -count=1
+```

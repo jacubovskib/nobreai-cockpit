@@ -9,13 +9,16 @@ interface Suggestion { path: string; rel: string; name: string; source: string }
 import { isGroup } from '../../app/project'
 import { SPACE_COLOR_PALETTE, spaceColor } from '../../app/spaceColor'
 import { AGENTS, agentInfo } from '../../ui/agents'
+import { apiProviders } from '../../api/personas'
 import { ErrorLine, btn, btnPrimary, h2, input, muted, panel } from '../card/shared'
 import { useAccounts } from './Accounts'
 import { AddProject } from './AddProject'
 
 export const SWITCH_OFF_TEXT = 'Troca automática desligada (limite 0 em Configuração › Contas)'
 
-const PROVIDER_IDS = Object.keys(AGENTS)
+// Provedores de API do orquestrador entram na restrição do espaço ao lado dos agentes de CLI.
+const PROVIDER_IDS = [...Object.keys(AGENTS), ...Object.keys(apiProviders)]
+const providerInfo = (id: string) => apiProviders[id] ? { name: 'API · ' + apiProviders[id], color: '#61988b' } : agentInfo(id)
 const field: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: 'var(--text-2)' }
 const smallBtn: CSSProperties = { ...btn, minHeight: 30, padding: '0 10px', fontSize: 12.5 }
 const dangerBtn: CSSProperties = { ...smallBtn, borderColor: 'rgba(229, 83, 75, 0.5)', color: 'var(--err)' }
@@ -171,7 +174,7 @@ function SpaceForm({
         {d.restrict && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, paddingLeft: 24 }}>
             {PROVIDER_IDS.map((id) => {
-              const info = agentInfo(id)
+              const info = providerInfo(id)
               return (
                 <label key={id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5 }}>
                   <input type="checkbox" checked={d.providers.includes(id)} onChange={() => toggleProvider(id)} />
@@ -609,7 +612,7 @@ function SpaceCard({
               <span style={{ ...muted, fontSize: 12.5 }}>Todos os agentes</span>
             ) : (
               space.allowed_providers.map((id) => {
-                const info = agentInfo(id)
+                const info = providerInfo(id)
                 return (
                   <span key={id} className="badge" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                     <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: 2, background: info.color }} />
