@@ -8,7 +8,7 @@
 
 ## 1. Persistir personas e ativação por projeto
 
-- [x] Em `internal/store/personas_test.go` cobrir banco novo, atualização com projetos existentes e reabertura. A migração 040 parte da 039. As migrações 041 e 042 acrescentam prévias e instrumentação.
+- [x] Em `internal/store/personas_test.go` cobrir banco novo, atualização com projetos existentes e reabertura. A migração 042 parte da 039 (renumerada: a main usa 040 e 041 com o NAC-146 e o NAC-196). As migrações 043 e 044 acrescentam prévias e instrumentação.
 - [x] Em `internal/domain` e `internal/store/personas.go` modelar personas, persona_versions e project_personas. Usar IDs de projeto do banco local e restringir acesso ao projeto na primeira entrega. Guardar função, nome, retrato opcional, instruções, fontes e rotas por área. Persistir apenas referências de conta. Criar índices únicos para revisão por persona e seleção por projeto e função.
 - [x] Criar perfil e primeira revisão em transação. Ao editar, exigir revisão esperada, preservar a anterior e deixar a seleção ativa intacta até ativação explícita. Impedir seleção cruzada entre projetos e arquivamento de versão ativa sem desativação ou substituição.
 - [x] Adicionar opção de orquestração desligada por padrão em `internal/store/settings.go` e no tipo Settings. Testar gravação e leitura sem afetar preferências existentes.
