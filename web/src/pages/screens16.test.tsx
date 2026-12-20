@@ -198,7 +198,7 @@ describe('Config', () => {
   it('adicionar projeto abre o seletor de pastas', async () => {
     mock({ ...routes, '/api/fs/dirs': { path: '/h', parent: '', dirs: [{ name: 'w', path: '/h/w', git: false, registered: false }] } })
     wrap(<Config />, '/config#projetos')
-    fireEvent.click(await screen.findByRole('button', { name: 'Adicionar projeto' }))
+    fireEvent.click(await screen.findByRole('button', { name: '+ Adicionar projeto' }))
     expect(await screen.findByRole('button', { name: /^w\// })).toBeInTheDocument()
     expect(screen.getByLabelText('Colar caminho')).toBeInTheDocument()
   })

@@ -7,7 +7,12 @@ export const useHealth = () =>
   useQuery({ queryKey: ['health'], queryFn: () => get<Health>('/api/health'), refetchInterval: 15000, retry: false })
 
 export const useTeam = () =>
-  useQuery({ queryKey: ['team'], queryFn: () => get<TeamInfo>('/api/team') })
+  useQuery({
+    queryKey: ['team'],
+    queryFn: () => get<TeamInfo>('/api/team'),
+    retry: false,
+    refetchInterval: (q) => (q.state.data?.status?.login?.state === 'pendente' ? 2000 : false),
+  })
 
 export const useSettings = () =>
   useQuery({ queryKey: ['settings'], queryFn: () => get<Settings>('/api/settings') })
@@ -230,6 +235,9 @@ export const useSessionContext = (id: string) =>
 export interface TeamNotification {
   id: number
   triage_id: number
+  // 'triage' (resumo do agente) ou um aviso da caixa de entrada do time:
+  // card_assigned, question_answered, blocked, scope_changed...
+  kind: string
   card_key: string
   project_path: string
   project_name: string

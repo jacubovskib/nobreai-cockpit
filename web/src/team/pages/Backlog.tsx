@@ -1,15 +1,19 @@
-import { useState, type CSSProperties } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
+import { IconAlert, IconBacklog, IconExternal, IconPlus, IconSearch } from '../icons'
 import { origemTexto } from '../origin'
 import { useMe, useMembers } from '../queries'
-import type { BacklogRow, BacklogView, Member, Sprint } from '../types'
-import { CORES, ErrorLine, btn, btnPrimary, input, label, panel, parsePoints, pode, TYPE_ICON, TYPE_LABEL } from '../ui'
+import type { BacklogRow, BacklogView, Member, ReadyState, Sprint } from '../types'
+import { Avatar, Badge, Button, CORES, EmptyState, Panel, POINT_SUGGESTIONS, Progress, buttonClass, parsePoints, pode, TYPE_ICON, TYPE_LABEL, type Tone } from '../ui'
+import '../styles/backlog.css'
 
-const TOM_PRONTO: Record<string, string> = { verde: 'var(--ok)', amarela: 'var(--warn)', cinza: 'var(--text-2)' }
-const pts = (p: number | null) => (p == null ? '?' : `${p.toLocaleString('pt-BR')} pts`)
-const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
+const TOM_PRONTO: Record<ReadyState['tone'], Tone> = { verde: 'ok', amarela: 'warn', cinza: 'neutral' }
+const num = (n: number) => n.toLocaleString('pt-BR')
+const pts = (p: number | null) => (p == null ? '?' : `${num(p)} pts`)
+const Erro = ({ text, campo }: { text: string; campo?: boolean }) =>
+  (text ? <p role="alert" className={campo ? 'team-backlog-erro-campo' : 'team-backlog-erro'}>{text}</p> : null)
 
 type Bloco = 'sprint' | 'backlog'
 interface MoveBody { key: string; before_key?: string; after_key?: string; sprint_id?: number }
@@ -27,6 +31,7 @@ export function Backlog() {
   const membros = useMembers()
   const q = useQuery({ queryKey: ['backlog'], queryFn: () => teamApi<BacklogView>('/api/backlog') })
   const [soProntas, setSoProntas] = useState(false)
+  const [busca, setBusca] = useState('')
   const [sel, setSel] = useState('')
   const [menu, setMenu] = useState('')
   const [arrastando, setArrastando] = useState('')
@@ -46,15 +51,27 @@ export function Backlog() {
     onSuccess: () => { setErro(''); return refresh() }, onError: falha,
   })
 
-  if (q.isPending || me.isPending) return <p className="placeholder">Carregando…</p>
-  if (q.isError) return <ErrorLine text={errText(q.error)} />
+  if (q.isPending || me.isPending) return <p className="team-loading" role="status">Carregando…</p>
+  if (q.isError) {
+    return (
+      <div className="team-page" role="alert">
+        <EmptyState icon={<IconAlert size={20} />} title="Não foi possível carregar o backlog"
+          action={<Button size="sm" onClick={() => q.refetch()}>Tentar outra vez</Button>}>
+          {errText(q.error)}
+        </EmptyState>
+      </div>
+    )
+  }
   const v = q.data
   const podeMover = pode(me.data, 'editar_backlog')
   const porId = new Map<number, Member>((membros.data ?? []).map((m) => [m.id, m]))
   const sprint = v.planned?.sprint
   const itensSprint = v.planned?.items ?? []
   const numero = sprint?.number ?? (v.active ? v.active.number + 1 : 1)
-  const visiveis = soProntas ? v.backlog.filter((r) => r.ready.ready) : v.backlog
+  // A busca e o "só prontas" valem só para o bloco do backlog; subir, descer e soltar usam os vizinhos visíveis.
+  const termo = busca.trim().toLowerCase()
+  const visiveis = v.backlog.filter((r) => (!soProntas || r.ready.ready)
+    && (termo === '' || r.key.toLowerCase().includes(termo) || r.title.toLowerCase().includes(termo)))
   const todas = [...itensSprint, ...v.backlog]
   const selecionada = todas.find((r) => r.key === sel)
   const chaves = (b: Bloco, completo = true) => (b === 'sprint' ? itensSprint : completo ? v.backlog : visiveis).map((r) => r.key)
@@ -91,7 +108,7 @@ export function Backlog() {
 
   function linha(r: BacklogRow, b: Bloco) {
     const dono = r.assignee_id == null ? undefined : porId.get(r.assignee_id)
-    const cor = CORES.find((c) => c.nome === r.epic?.color)?.tom ?? 'var(--text-2)'
+    const cor = CORES.find((c) => c.nome === r.epic?.color)?.tom
     return (
       <div
         key={r.key} role="article" aria-label={r.key} draggable={podeMover} className="team-backlog-row"
@@ -101,114 +118,177 @@ export function Backlog() {
         onDragOver={(e) => { if (podeMover) e.preventDefault() }}
         onDrop={(e) => { e.preventDefault(); e.stopPropagation(); soltar(b, r.key) }}
         onClick={() => setSel(r.key)} onDoubleClick={() => nav(`/card/${r.key}`)}>
-        <span title={TYPE_LABEL[r.type]} aria-label={TYPE_LABEL[r.type]}>{TYPE_ICON[r.type]}</span>
-        <div style={{ minWidth: 0 }}>
-          <div><Link to={`/card/${r.key}`} onClick={(e) => e.stopPropagation()} style={{ color: 'var(--text-2)', marginRight: 8 }}>{r.key}</Link>{r.title}</div>
-          <div style={sub}>{origemTexto(r, porId)}</div>
+        <span className={`team-backlog-tipo team-backlog-tipo-${r.type}`} title={TYPE_LABEL[r.type]} aria-label={TYPE_LABEL[r.type]}>{TYPE_ICON[r.type]}</span>
+        <div className="team-backlog-main">
+          <div className="team-backlog-titulo">
+            <Link to={`/card/${r.key}`} className="team-backlog-key team-mono" onClick={(e) => e.stopPropagation()}>{r.key}</Link>
+            <span className="team-backlog-nome">{r.title}</span>
+          </div>
+          <div className="team-backlog-sub">
+            <span>{origemTexto(r, porId)}</span>
+            {r.epic && (
+              <span className="team-backlog-epico">
+                {/* A cor do épico é dado (paleta fixa do servidor): vai só no ponto, o texto fica no token. */}
+                <span className="team-dot" aria-hidden="true" style={cor ? { background: cor } : undefined} />{r.epic.title}
+              </span>
+            )}
+          </div>
         </div>
-        <div className="team-backlog-meta">
-          <span style={{ ...sub, color: r.epic ? cor : 'var(--text-2)' }}>{r.epic ? r.epic.title : ''}</span>
-          <span style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-            <span aria-hidden style={{ color: TOM_PRONTO[r.ready.tone] ?? 'var(--text-2)' }}>● </span>{r.ready.text}
-          </span>
-          <span style={{ fontSize: 13, whiteSpace: 'nowrap' }}>{pts(r.points)}</span>
-          <span title={dono?.name} style={{ fontSize: 12, minWidth: 18, textAlign: 'center' }}>{dono ? dono.name.charAt(0).toUpperCase() : '–'}</span>
+        <div className="team-backlog-info">
+          <Badge tone={TOM_PRONTO[r.ready.tone] ?? 'neutral'}>{r.ready.text}</Badge>
+          <Badge className="team-num">{pts(r.points)}</Badge>
+          {dono ? <Avatar id={dono.id} name={dono.name} size="sm" label={dono.name} />
+            : <span className="team-backlog-sem-dono" title="sem responsável" aria-label="sem responsável">–</span>}
         </div>
         {podeMover && (
-          <>
-            <button type="button" className="team-backlog-acoes" style={{ ...btn, minHeight: 28, padding: '0 8px' }} aria-label={`Ações de ${r.key}`} aria-haspopup="menu" aria-expanded={menu === r.key}
-              onClick={(e) => { e.stopPropagation(); setMenu(menu === r.key ? '' : r.key) }}>⋯</button>
+          <div className="team-backlog-menu-wrap">
+            <Button variant="ghost" size="xs" aria-label={`Ações de ${r.key}`} aria-haspopup="menu" aria-expanded={menu === r.key}
+              onClick={(e) => { e.stopPropagation(); setMenu(menu === r.key ? '' : r.key) }}>⋯</Button>
             {menu === r.key && (
-              <div role="menu" onClick={(e) => e.stopPropagation()}
-                style={{ position: 'absolute', right: 8, top: '100%', zIndex: 5, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, padding: 4, display: 'flex', flexDirection: 'column' }}>
+              <div role="menu" className="team-backlog-menu" onClick={(e) => e.stopPropagation()}>
                 {acoes(r, b).map((a) => (
-                  <button key={a.texto} type="button" role="menuitem" disabled={a.off} onClick={a.run}
-                    style={{ ...btn, background: 'transparent', border: 'none', textAlign: 'left', opacity: a.off ? 0.5 : 1 }}>{a.texto}</button>
+                  <button key={a.texto} type="button" role="menuitem" disabled={a.off} onClick={a.run}>{a.texto}</button>
                 ))}
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     )
   }
 
   const capacidade = itensSprint.reduce((s, r) => s + (r.points ?? 0), 0)
+  const acima = v.velocity != null && capacidade > v.velocity
   const podeNovo = podeMover || pode(me.data, 'editar_epico')
+  const filtrando = soProntas || termo !== ''
+  const noSprint = !!selecionada && itensSprint.some((r) => r.key === selecionada.key)
+  // Atalho do painel: a mesma ação do menu da linha (vai para o fim do outro bloco).
+  const moverSel = !selecionada || !podeMover ? null
+    : noSprint ? acoes(selecionada, 'sprint').find((a) => a.texto === 'Voltar ao backlog')
+    : sprint ? acoes(selecionada, 'backlog')[0] : null
   return (
-    <div className="team-backlog">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <header style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={sub}>Produto / Backlog</span>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-            <h1 style={{ margin: 0, fontSize: 22 }}>Backlog e planejamento</h1>
-            {podeNovo && (
-              <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-                <Link to="/novo" style={{ ...btn, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Colar markdown</Link>
-                <Link to="/novo" style={{ ...btnPrimary, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Nova história</Link>
-                <Link to="/novo?tipo=epico" style={{ ...btn, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Novo épico</Link>
-              </span>
-            )}
+    <div className="team-page">
+      <header className="team-page-head">
+        <div>
+          <span className="team-eyebrow">Produto / Backlog</span>
+          <h1 className="team-page-title">Backlog e planejamento</h1>
+          <p className="team-page-sub">Arraste histórias para o Sprint {numero}. A estimativa do agente olha cards parecidos já entregues.</p>
+        </div>
+        {podeNovo && (
+          <div className="team-actions">
+            <Link to="/novo" className={buttonClass()}>Colar markdown</Link>
+            <Link to="/novo?tipo=epico" className={buttonClass()}>Novo épico</Link>
+            <Link to="/novo" className={buttonClass('primary')}><IconPlus size={14} />Nova história</Link>
           </div>
-          <p style={{ ...sub, margin: 0 }}>Arraste histórias para o Sprint {numero}. A estimativa do agente olha cards parecidos já entregues.</p>
-        </header>
-        <ErrorLine text={erro} />
+        )}
+      </header>
 
-        <section aria-label={`Sprint ${numero} · próximo`} style={panel}
-          onDragOver={(e) => { if (podeMover && sprint) e.preventDefault() }} onDrop={(e) => { e.preventDefault(); soltar('sprint') }}>
-          {sprint ? (
-            <>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-                <h2 style={{ margin: 0, fontSize: 16 }}>Sprint {sprint.number} · próximo</h2>
-                <span style={sub}>
-                  {v.velocity == null ? `${capacidade.toLocaleString('pt-BR')} pts · sem velocidade medida ainda`
-                    : `${capacidade.toLocaleString('pt-BR')} de ${v.velocity.toLocaleString('pt-BR')} pts · velocidade média das últimas 3 sprints`}
-                </span>
-                {pode(me.data, 'iniciar_sprint') && (
-                  <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
-                    {v.active && <span style={sub}>encerre o Sprint {v.active.number} antes</span>}
-                    <button type="button" style={btnPrimary} disabled={!!v.active || iniciar.isPending}
-                      title={v.active ? `encerre o Sprint ${v.active.number} antes` : undefined} onClick={() => iniciar.mutate(sprint.id)}>Iniciar sprint</button>
-                  </span>
+      <dl className="team-backlog-resumo" aria-label="Resumo do backlog">
+        <div className="team-backlog-stat"><dt>histórias no backlog</dt><dd>{num(v.summary.count)}</dd></div>
+        <div className="team-backlog-stat"><dt>pontos estimados</dt><dd>{num(v.summary.points)}</dd></div>
+        <div className="team-backlog-stat"><dt>prontas para sprint</dt><dd>{num(v.summary.ready)}</dd></div>
+        {v.velocity != null && <div className="team-backlog-stat"><dt>velocidade média (3 sprints)</dt><dd>{num(v.velocity)} pts</dd></div>}
+      </dl>
+      <Erro text={erro} />
+
+      <div className="team-backlog">
+        <div className="team-backlog-col">
+          <Panel aria-label={`Sprint ${numero} · próximo`}
+            onDragOver={(e) => { if (podeMover && sprint) e.preventDefault() }} onDrop={(e) => { e.preventDefault(); soltar('sprint') }}>
+            {sprint ? (
+              <>
+                <div className="team-backlog-head">
+                  <div className="team-backlog-head-titulo">
+                    <h2 className="team-backlog-h2">Sprint {sprint.number} · próximo</h2>
+                    <span className="team-backlog-nota">
+                      {v.velocity == null ? `${num(capacidade)} pts · sem velocidade medida ainda`
+                        : `${num(capacidade)} de ${num(v.velocity)} pts · velocidade média das últimas 3 sprints`}
+                    </span>
+                  </div>
+                  {pode(me.data, 'iniciar_sprint') && (
+                    <div className="team-actions">
+                      {v.active && <span className="team-backlog-nota">encerre o Sprint {v.active.number} antes</span>}
+                      <Button variant="primary" size="sm" disabled={!!v.active || iniciar.isPending}
+                        title={v.active ? `encerre o Sprint ${v.active.number} antes` : undefined} onClick={() => iniciar.mutate(sprint.id)}>Iniciar sprint</Button>
+                    </div>
+                  )}
+                </div>
+                {v.velocity != null && v.velocity > 0 && (
+                  <Progress value={capacidade} max={v.velocity} tone={acima ? 'warn' : 'brand'} label="Capacidade do sprint" />
+                )}
+                <MetaSprint key={`${sprint.id}|${sprint.goal ?? ''}`} sprint={sprint} editavel={pode(me.data, 'editar_sprint')} onSaved={refresh} onError={falha} />
+                <div className="team-backlog-lista">
+                  {itensSprint.map((r) => linha(r, 'sprint'))}
+                  {itensSprint.length === 0 && <p className="team-backlog-vazio-linha">Nenhuma história no sprint ainda.</p>}
+                </div>
+              </>
+            ) : (
+              <div className="team-backlog-head">
+                <h2 className="team-backlog-h2">Sprint {numero} · próximo</h2>
+                {pode(me.data, 'planejar_sprint') && (
+                  <Button variant="primary" size="sm" disabled={planejar.isPending} onClick={() => planejar.mutate()}>Planejar o próximo sprint</Button>
                 )}
               </div>
-              <MetaSprint key={`${sprint.id}|${sprint.goal ?? ''}`} sprint={sprint} editavel={pode(me.data, 'editar_sprint')} onSaved={refresh} onError={falha} />
-              {itensSprint.length === 0 && <p style={{ ...sub, margin: 0 }}>Nenhuma história no sprint ainda.</p>}
-              {itensSprint.map((r) => linha(r, 'sprint'))}
-            </>
-          ) : (
-            <>
-              <h2 style={{ margin: 0, fontSize: 16 }}>Sprint {numero} · próximo</h2>
-              {pode(me.data, 'planejar_sprint') && (
-                <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={planejar.isPending} onClick={() => planejar.mutate()}>Planejar o próximo sprint</button>
-              )}
-            </>
-          )}
-        </section>
+            )}
+          </Panel>
 
-        <section aria-label="Backlog" style={panel}
-          onDragOver={(e) => { if (podeMover) e.preventDefault() }} onDrop={(e) => { e.preventDefault(); soltar('backlog') }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>
-            <h2 style={{ margin: 0, fontSize: 16 }}>Backlog</h2>
-            <span style={sub}>{v.summary.count} histórias · {v.summary.points.toLocaleString('pt-BR')} pts estimados · {v.summary.ready} prontas</span>
-            <button type="button" style={{ ...btn, marginLeft: 'auto', background: soProntas ? '#2a4a82' : btn.background }} aria-pressed={soProntas} onClick={() => setSoProntas(!soProntas)}>Só prontas para sprint</button>
-          </div>
-          {visiveis.map((r) => linha(r, 'backlog'))}
-          {visiveis.length === 0 && <p style={{ ...sub, margin: 0 }}>Nenhuma história no backlog.</p>}
-        </section>
-      </div>
-
-      <aside role="complementary" aria-label="Refinamento" style={panel}>
-        <h2 style={{ margin: 0, fontSize: 16 }}>Refinamento</h2>
-        {selecionada ? (
-          <Refino key={selecionada.key} r={selecionada} editavel={pode(me.data, 'estimar')} onSaved={() => { refresh(); qc.invalidateQueries({ queryKey: ['card', selecionada.key] }) }} />
-        ) : <p style={{ ...sub, margin: 0 }}>Clique numa história para refinar.</p>}
-        <h3 style={{ margin: '8px 0 0', fontSize: 13 }}>De onde vêm as histórias</h3>
-        <p style={{ ...sub, margin: 0 }}>Produto escreve no assistente que preferir. O Cockpit recebe pelo conector MCP ou pelo markdown colado, e a história entra aqui com a origem anotada.</p>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {v.origins.map((o) => <span key={o} style={{ ...sub, border: '1px solid var(--border)', borderRadius: 12, padding: '2px 8px' }}>{o}</span>)}
+          <Panel aria-label="Backlog"
+            onDragOver={(e) => { if (podeMover) e.preventDefault() }} onDrop={(e) => { e.preventDefault(); soltar('backlog') }}>
+            <div className="team-backlog-head">
+              <div className="team-backlog-head-titulo">
+                <h2 className="team-backlog-h2">Backlog</h2>
+                <span className="team-backlog-nota">{v.summary.count} histórias · {num(v.summary.points)} pts estimados · {v.summary.ready} prontas</span>
+              </div>
+              <div className="team-backlog-filtros">
+                <label className="team-backlog-busca">
+                  <IconSearch size={14} />
+                  <input type="search" className="team-input" aria-label="Buscar no backlog" placeholder="Buscar por chave ou título…"
+                    value={busca} onChange={(e) => setBusca(e.target.value)} />
+                </label>
+                <Button size="sm" aria-pressed={soProntas} onClick={() => setSoProntas(!soProntas)}>Só prontas para sprint</Button>
+              </div>
+            </div>
+            {v.backlog.length === 0 ? (
+              <EmptyState icon={<IconBacklog size={20} />} title="Nenhuma história no backlog">
+                As histórias criadas pelo time ou recebidas dos assistentes aparecem aqui, na ordem de prioridade.
+              </EmptyState>
+            ) : (
+              <div className="team-backlog-lista">
+                {visiveis.map((r) => linha(r, 'backlog'))}
+                {visiveis.length === 0 && (
+                  <div className="team-backlog-sem-resultado">
+                    <p>Nenhuma história com esse filtro.</p>
+                    {filtrando && <Button variant="ghost" size="xs" onClick={() => { setBusca(''); setSoProntas(false) }}>Limpar filtros</Button>}
+                  </div>
+                )}
+              </div>
+            )}
+          </Panel>
         </div>
-      </aside>
+
+        <aside role="complementary" aria-label="Refinamento" className="team-card team-backlog-refino">
+          <div className="team-backlog-refino-head">
+            <h2 className="team-eyebrow">Refinamento</h2>
+            {selecionada && <Link to={`/card/${selecionada.key}`} className={buttonClass('ghost', 'xs')}>Abrir completa<IconExternal size={12} /></Link>}
+          </div>
+          {selecionada ? (
+            <Refino key={selecionada.key} r={selecionada} origem={origemTexto(selecionada, porId)} editavel={pode(me.data, 'estimar')}
+              onSaved={() => { refresh(); qc.invalidateQueries({ queryKey: ['card', selecionada.key] }) }}
+              rodape={moverSel && (
+                <div className="team-backlog-rodape">
+                  <Button size="sm" variant={noSprint ? 'default' : 'primary'} disabled={mover.isPending} onClick={moverSel.run}>{moverSel.texto}</Button>
+                </div>
+              )} />
+          ) : <p className="team-backlog-meta-sprint">Clique numa história para refinar.</p>}
+          <div className="team-backlog-origens">
+            <h3 className="team-backlog-h3">De onde vêm as histórias</h3>
+            <p>Produto escreve no assistente que preferir. O Cockpit recebe pelo conector MCP ou pelo markdown colado, e a história entra aqui com a origem anotada.</p>
+            <div className="team-backlog-origens-lista">
+              {v.origins.map((o) => <Badge key={o}>{o}</Badge>)}
+            </div>
+          </div>
+        </aside>
+      </div>
     </div>
   )
 }
@@ -219,17 +299,17 @@ function MetaSprint({ sprint, editavel, onSaved, onError }: { sprint: Sprint; ed
     mutationFn: () => teamApi(`/api/sprints/${sprint.id}`, { method: 'PATCH', body: { goal } }),
     onSuccess: onSaved, onError,
   })
-  if (!editavel) return <p style={{ margin: 0 }}>{sprint.goal || 'Sem meta ainda.'}</p>
+  if (!editavel) return <p className="team-backlog-meta-sprint">{sprint.goal || 'Sem meta ainda.'}</p>
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <label style={label} htmlFor="meta-sprint">Meta do sprint</label>
-      <input id="meta-sprint" style={input} value={goal} onChange={(e) => setGoal(e.target.value)}
+    <div className="team-backlog-bloco">
+      <label className="team-field-label" htmlFor="meta-sprint">Meta do sprint</label>
+      <input id="meta-sprint" className="team-input" value={goal} onChange={(e) => setGoal(e.target.value)}
         onBlur={() => { if (goal !== (sprint.goal ?? '')) salvar.mutate() }} />
     </div>
   )
 }
 
-function Refino({ r, editavel, onSaved }: { r: BacklogRow; editavel: boolean; onSaved: () => void }) {
+function Refino({ r, origem, editavel, onSaved, rodape }: { r: BacklogRow; origem: string; editavel: boolean; onSaved: () => void; rodape?: ReactNode }) {
   const [txt, setTxt] = useState(r.points == null ? '' : String(r.points))
   const [erro, setErro] = useState('')
   const salvar = useMutation({
@@ -243,23 +323,39 @@ function Refino({ r, editavel, onSaved }: { r: BacklogRow; editavel: boolean; on
   }
   return (
     <>
-      <div style={sub}>{r.key}</div>
-      <strong>{r.title}</strong>
+      <div>
+        <div className="team-backlog-refino-id"><span className="team-mono">{r.key}</span><span>{origem}</span></div>
+        <strong className="team-backlog-refino-titulo">{r.title}</strong>
+      </div>
       {editavel && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <label style={label} htmlFor="ref-pontos">Pontos</label>
-          <input id="ref-pontos" style={input} inputMode="decimal" value={txt} onChange={(e) => setTxt(e.target.value)} />
-          <button type="button" style={btn} disabled={salvar.isPending} onClick={envia}>Salvar pontos</button>
-          <ErrorLine text={erro} />
+        <div className="team-backlog-bloco">
+          <label className="team-field-label" htmlFor="ref-pontos">Pontos</label>
+          {/* Os atalhos só preenchem o campo; quem grava é "Salvar pontos". */}
+          <div className="team-backlog-fib" role="group" aria-label="Sugestões de pontos">
+            {POINT_SUGGESTIONS.map((n) => (
+              <button key={n} type="button" aria-pressed={parsePoints(txt) === n} onClick={() => setTxt(String(n))}>{n}</button>
+            ))}
+          </div>
+          <div className="team-backlog-pontos">
+            <input id="ref-pontos" className="team-input" inputMode="decimal" value={txt} onChange={(e) => setTxt(e.target.value)} />
+            <Button disabled={salvar.isPending} onClick={envia}>Salvar pontos</Button>
+          </div>
+          <Erro text={erro} campo />
         </div>
       )}
-      <button type="button" style={btn} disabled title="disponível com a estimativa do agente">Pedir estimativa ao agente do responsável</button>
-      <h3 style={{ margin: '8px 0 0', fontSize: 13 }}>Pronta para sprint quando</h3>
-      <ul style={{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
-        {r.ready.checks.map((c) => (
-          <li key={c.label} style={{ color: c.ok ? 'var(--ok)' : 'var(--warn)' }}><span aria-hidden>{c.ok ? '✓' : '!'}</span> {c.label}</li>
-        ))}
-      </ul>
+      <Button className="team-backlog-largo" disabled title="disponível com a estimativa do agente">Pedir estimativa ao agente do responsável</Button>
+      <div className="team-backlog-bloco">
+        <div className="team-backlog-refino-head">
+          <h3 className="team-backlog-h3">Pronta para sprint quando</h3>
+          <Badge tone={TOM_PRONTO[r.ready.tone] ?? 'neutral'}>{r.ready.text}</Badge>
+        </div>
+        <ul className="team-backlog-checks">
+          {r.ready.checks.map((c) => (
+            <li key={c.label} className={c.ok ? 'ok' : undefined}><span aria-hidden>{c.ok ? '✓' : '!'}</span> {c.label}</li>
+          ))}
+        </ul>
+      </div>
+      {rodape}
     </>
   )
 }

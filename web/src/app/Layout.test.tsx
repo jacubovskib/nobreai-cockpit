@@ -154,3 +154,28 @@ describe('Seletor de projeto', () => {
     })
   })
 })
+
+describe('Banner de avisos do time', () => {
+  const base = { '/api/health': { ok: true, version: 'v0.1.0' }, '/api/settings': { demo: false } }
+  const n = (id: number, kind: string, title: string, extra: Record<string, unknown> = {}) => ({
+    id, triage_id: 0, kind, card_key: 'PRD-3', project_path: '', project_name: '', title, goal: '', done_when: '',
+    requested_by: '', status: 'done', summary: '', error: '', received_at: '2026-12-09T10:00:00Z', completed_at: null, read_at: null, ...extra,
+  })
+
+  it('mostra o texto dos avisos da caixa de entrada além da triagem', async () => {
+    mockApi({
+      ...base,
+      '/api/team/notifications': [
+        n(1, 'question_answered', 'Ana respondeu a pergunta do PRD-3'),
+        n(2, 'card_assigned', 'Bia atribuiu o PRD-3 a você'),
+        n(3, 'triage', 'Exportar CSV', { summary: 'Resumo técnico do agente', requested_by: 'Ana' }),
+      ],
+    })
+    renderApp('/board')
+    expect(await screen.findByText(/Ana respondeu a pergunta do PRD-3/)).toBeInTheDocument()
+    expect(screen.getByText(/Bia atribuiu o PRD-3 a você/)).toBeInTheDocument()
+    expect(screen.getByText('Resumo técnico do agente')).toBeInTheDocument()
+    expect(screen.getByText('Resumo do agente pronto')).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Dispensar' })).toHaveLength(3)
+  })
+})

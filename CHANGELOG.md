@@ -20,6 +20,25 @@ Como escrever:
 
 ### Novidades
 
+- **Cor do espaço nas abas do terminal e indicadores de estado.** Cada espaço
+  agora tem cor configurável (paleta + cor personalizada em Configuração ›
+  Espaços e projetos, com fallback automático) exibida como destaque colorido nas
+  abas do painel, nos tiles da grade e na lista do Modo Foco. Cada terminal exibe
+  também o estado de atividade em tempo real — **Aguardando resposta** (destaque
+  âmbar pulsante ao detectar prompt interativo/permissão ou pergunta aberta no
+  card), **Trabalhando** (turno aberto ou saída ativa), **Terminou** (aviso verde
+  até ser visualizado) e **Idle** — com barra de resumo clicável no topo de
+  Terminais para saltar direto ao terminal que pede atenção. (NAC-203)
+- **Onboarding guiado e cadastro unificado de Espaços e projetos.** O termo
+  "Empresa" foi substituído por **Espaço** em toda a interface, filtros (`?espaco=`,
+  com compatibilidade para `?empresa=`) e mensagens de erro. Agora há um
+  assistente de **Primeiros passos** em 3 etapas (conectar agentes encontrados em
+  um clique, escolher pastas de projetos e organizar espaços/contas) acessível no
+  Overview e em Configuração › Primeiros passos. Em **Configuração › Espaços e
+  projetos**, tudo fica em um único lugar com CRUD completo: criar, editar e
+  remover espaços (escolhendo mover ou desvincular os projetos), vincular e
+  ordenar contas do Claude ali mesmo, e editar ou remover projetos e sub-projetos
+  preservando sessões e histórico de custos. (NAC-195)
 - **Codex CLI.** Quarto agente suportado (uma conta): ganchos, regra para o
   `nobre` rodar fora da área restrita, gasto estimado, medidor do plano e troca
   de agente. Depois do `nobre setup`, aprove os ganchos com `/hooks` no Codex.
@@ -57,9 +76,32 @@ Como escrever:
   quadro e importar de novo pode duplicar cards, um card excluído aqui volta na
   próxima importação, e uma conta do Trello usada por um quadro só pode ser
   excluída depois de desconectá-lo. (NAC-170)
+- **Nobre Teams: a web do servidor do time de cara nova.** Tema escuro e
+  claro, com a troca no topo (a escolha fica guardada no navegador). A barra
+  lateral agrupa as telas em Produto (Pulse do time, Sprint ativo, Backlog,
+  Assistente), Engenharia (Board dos agentes) e Gestão (Time). O topo ganha a
+  busca rápida de telas e cards (`Ctrl+K` / `⌘K`), a caixa de entrada num
+  painel que abre pelo sino e o botão "Nova história". A página inicial nova,
+  **Pulse do time** (`/pulse`), junta os indicadores do sprint, a fila de
+  decisão de produto (com a resposta ao agente e ao dev ali mesmo), os agentes
+  ao vivo, os épicos e o que pede atenção. No Sprint ativo há filtros por
+  responsável, por épico e "Só com pergunta para produto", a visão em quadro
+  ou lista, e a história abre numa gaveta lateral, com "Tela cheia" para a
+  página dela. O Backlog ganha busca, resumo e painel de refinamento; o
+  Assistente, as abas "Rascunho" e "Retorno dos agentes"; o Board dos agentes,
+  filtros por agente e "Só ao vivo"; o Time, as abas Geral, Membros e convites,
+  Projetos e Dispositivos; a Nova história, as abas "Formulário" e "Colar
+  Markdown". As telas de entrada (login, convite, primeiro acesso e
+  redefinição de senha) seguem o mesmo visual. (NAC-202)
 
 ### Atenção ao atualizar
 
+- Na web do servidor do time, a página inicial passa a ser o Pulse do time
+  (`/pulse`), com ou sem sprint ativo; antes era o Sprint ativo (`/sprint`) ou
+  o board dos agentes. Os retornos de triagem dos agentes deixam de aparecer
+  como avisos empilhados no topo: entram na contagem do sino e na aba "Retorno
+  dos agentes" do Assistente. "Nova história" saiu da barra lateral e foi para
+  o topo. Os endereços das telas e a API não mudaram. (NAC-202)
 - O banco do servidor do time passa por uma migração automática (006) no
   primeiro `serve`: a senha do membro vira opcional e nasce a tabela de
   identidades de login (`user_identities`), base para entrar por outros

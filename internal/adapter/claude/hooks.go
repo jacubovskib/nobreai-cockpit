@@ -34,6 +34,9 @@ type payload struct {
 	StopHookActive bool `json:"stop_hook_active"`
 	// SessionEnd.
 	Reason string `json:"reason"`
+	// Notification: permission_prompt, idle_prompt, auth_success...; ausente
+	// em versões antigas do Claude Code.
+	NotificationType string `json:"notification_type"`
 	// AgentID vem preenchido quando o hook dispara dentro de um subagente
 	// (que usa o session_id do agente principal).
 	AgentID string `json:"agent_id"`

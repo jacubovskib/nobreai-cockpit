@@ -4,7 +4,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 // Cada kind do stream invalida as queries cujo primeiro elemento da chave
 // está na lista. Kinds desconhecidos invalidam tudo.
 const KIND_KEYS: Record<string, string[]> = {
-  cards: ['cards', 'card', 'continue-preview', 'overview', 'events', 'worktrees'],
+  cards: ['cards', 'card', 'continue-preview', 'overview', 'events', 'worktrees', 'terminals'],
   // Sem 'context': sessions sai a cada hook, e o contexto medido sempre
   // publica usage.
   sessions: ['sessions', 'card', 'cards', 'overview', 'usage', 'events', 'worktrees', 'context-live', 'session-context', 'account-options'],

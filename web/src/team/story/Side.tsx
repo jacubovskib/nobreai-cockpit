@@ -1,27 +1,27 @@
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { copyText } from '../clipboard'
 import { ago } from '../signal'
 import type { CostView, Effort, ImplView, Member, StoryView } from '../types'
-import { CUSTO_RESTRITO, agente, btn, duration, input, panel, ultimoAgente, usd } from '../ui'
+import { Badge, Button, CUSTO_RESTRITO, Panel, agente, duration, ultimoAgente, usd, type Tone } from '../ui'
+import '../styles/story.css'
 import { Dialogo } from './Actions'
 
-const sub: CSSProperties = { fontSize: 12, color: 'var(--text-2)' }
-const titulo: CSSProperties = { margin: 0, fontSize: 13, textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-2)' }
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
-const parcial = (dica: string) => <span title={dica} style={{ ...sub, marginLeft: 6 }}>parcial</span>
+const parcial = (dica: string) => <span title={dica} className="team-note team-partial">parcial</span>
 
 export const NOTA_MARKDOWN = 'O markdown leva história, critérios, decisões e perguntas abertas. Cole no ChatGPT, Gemini ou qualquer assistente.'
 export const PRODUTO_VE = 'Sobe para o servidor do time: título, onde parei, plano, decisões, perguntas e custo. Prompts, transcript, comandos e código ficam na máquina do dev.'
 
 function Bloco({ nome, children }: { nome: string; children: ReactNode }) {
   return (
-    <section aria-label={nome} style={{ ...panel, gap: 8 }}>
-      <h2 style={titulo}>{nome}</h2>
+    <Panel aria-label={nome} title={nome} className="team-side-block">
       {children}
-    </section>
+    </Panel>
   )
 }
+
+const TOM_IMPL: Partial<Record<ImplView['status'], Tone>> = { ao_vivo: 'ok', sem_noticia: 'warn', revisao: 'review', concluido: 'ok', em_andamento: 'brand' }
 
 function estadoTexto(c: ImplView, now: Date): string {
   if (c.canceled_at) return 'cancelado'
@@ -41,11 +41,10 @@ function estadoTexto(c: ImplView, now: Date): string {
 function BarraPlano({ c }: { c: ImplView }) {
   const tarefas = c.plan?.tasks.length ? c.plan.tasks : Array.from({ length: c.plan?.total ?? 0 }, (_, i) => ({ status: i < (c.plan?.done ?? 0) ? 'concluida' : 'a_fazer' }))
   return (
-    <div aria-hidden="true" style={{ display: 'flex', gap: 2, height: 6 }}>
+    <div aria-hidden="true" className="team-plan-segs">
       {tarefas.map((t, i) => {
         const feita = t.status === 'concluida'
-        return <span key={i} data-testid="parte-plano" data-feita={String(feita)}
-          style={{ flex: 1, borderRadius: 2, background: feita ? 'var(--ok)' : 'var(--border)' }} />
+        return <span key={i} data-testid="parte-plano" data-feita={String(feita)} className="team-plan-seg" />
       })}
     </div>
   )
@@ -59,23 +58,24 @@ function CardImpl({ c, proprio, nomeDe, now }: { c: ImplView; proprio: boolean; 
   const custo = c.dev.cost_restricted ? CUSTO_RESTRITO : c.dev.cost_usd != null ? usd(c.dev.cost_usd) : ''
   const linha = [quem, c.dev.blocked_by ? `${sessoes} · bloqueado por ${c.dev.blocked_by}` : sessoes, custo].filter(Boolean).join(' · ')
   return (
-    <li style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4, paddingBottom: 8, borderBottom: '1px solid var(--border)' }}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+    <li className="team-impl">
+      <div className="team-impl-head">
         {/* O item que é o próprio card (P2) já é esta página: a chave fica como texto. */}
         {proprio
-          ? <span title={c.key} className="mono">{c.local_key || c.key}</span>
-          : <Link to={`/card/${encodeURIComponent(c.key)}`} title={c.key} className="mono" style={{ color: 'var(--text)' }}>{c.local_key || c.key}</Link>}
-        <span style={{ ...sub, marginLeft: 'auto' }}>{estadoTexto(c, now)}</span>
+          ? <span title={c.key} className="team-mono team-impl-key">{c.local_key || c.key}</span>
+          : <Link to={`/card/${encodeURIComponent(c.key)}`} title={c.key} className="team-mono team-impl-key">{c.local_key || c.key}</Link>}
+        <Badge tone={c.canceled_at ? 'neutral' : TOM_IMPL[c.status] ?? 'neutral'} className="team-impl-state">{estadoTexto(c, now)}</Badge>
       </div>
-      <span style={{ fontSize: 14 }}>{c.title.value}</span>
-      {c.dev.where_stopped.trim() && <span style={sub}>{`Onde parei: ${c.dev.where_stopped}`}</span>}
+      <span className="team-impl-title">{c.title.value}</span>
+      {c.dev.where_stopped.trim() && <span className="team-note">{`Onde parei: ${c.dev.where_stopped}`}</span>}
       {c.plan && c.plan.total > 0 && (
         <>
-          <span style={sub}>{`Plano · ${c.plan.done} de ${c.plan.total} tarefas`}</span>
+          <span className="team-note">{`Plano · ${c.plan.done} de ${c.plan.total} tarefas`}</span>
           <BarraPlano c={c} />
         </>
       )}
-      <span style={{ ...sub, color: ag?.cor ?? 'var(--text-2)' }}>{linha}</span>
+      {/* A cor do agente é dado: entra em linha. */}
+      <span className="team-note" style={ag ? { color: ag.cor } : undefined}>{linha}</span>
     </li>
   )
 }
@@ -97,19 +97,18 @@ function Levar({ s, nomeDe }: { s: StoryView; nomeDe: (id: number) => string }) 
   const [pacote, setPacote] = useState(false)
   return (
     <Bloco nome="Levar para um agente">
-      <button type="button" style={{ ...btn, textAlign: 'left', padding: '6px 12px' }} disabled>{projetarTexto(s, nomeDe)}</button>
-      <button type="button" style={btn} onClick={async () => setCopia((await copyText(s.markdown)) ? 'ok' : 'fail')}>
+      <Button className="team-side-project" disabled>{projetarTexto(s, nomeDe)}</Button>
+      <Button onClick={async () => setCopia((await copyText(s.markdown)) ? 'ok' : 'fail')}>
         {copia === 'ok' ? 'Markdown copiado' : 'Copiar como markdown'}
-      </button>
-      {copia === 'fail' && <span role="status" style={{ ...sub, color: 'var(--warn)' }}>Não foi possível copiar; abra o pacote de retomada e copie de lá.</span>}
-      <button type="button" style={btn} onClick={() => setPacote(true)}>Ver pacote de retomada</button>
-      <p style={{ ...sub, margin: 0 }}>{NOTA_MARKDOWN}</p>
+      </Button>
+      {copia === 'fail' && <span role="status" className="team-note team-note-warn">Não foi possível copiar; abra o pacote de retomada e copie de lá.</span>}
+      <Button onClick={() => setPacote(true)}>Ver pacote de retomada</Button>
+      <p className="team-note">{NOTA_MARKDOWN}</p>
       {pacote && (
-        <Dialogo titulo="Pacote de retomada" ocupado={false} onFechar={() => setPacote(false)}>
-          <textarea aria-label="Pacote de retomada" readOnly className="mono" value={s.package}
-            style={{ ...input, minHeight: 320, fontSize: 12, resize: 'vertical' }} />
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="button" style={btn} onClick={() => setPacote(false)}>Fechar</button>
+        <Dialogo titulo="Pacote de retomada" ocupado={false} onFechar={() => setPacote(false)} largo>
+          <textarea aria-label="Pacote de retomada" readOnly className="team-input team-mono team-package" value={s.package} />
+          <div className="team-dialog-foot">
+            <Button onClick={() => setPacote(false)}>Fechar</Button>
           </div>
         </Dialogo>
       )}
@@ -118,27 +117,26 @@ function Levar({ s, nomeDe }: { s: StoryView; nomeDe: (id: number) => string }) 
 }
 
 function Custo({ c }: { c: CostView }) {
-  if (c.cost_restricted || c.cost_usd == null) return <span style={sub}>{CUSTO_RESTRITO}</span>
+  if (c.cost_restricted || c.cost_usd == null) return <span className="team-note">{CUSTO_RESTRITO}</span>
   return <span>{usd(c.cost_usd)}{c.partial && parcial('parte do custo não é compartilhada')}</span>
 }
 
 // Esforço até agora: custo do item (M5), tempo em sessão (M9) e tokens, que seguem o custo (D52).
 function Esforco({ e }: { e: Effort }) {
-  const linha: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 2 }
   return (
     <Bloco nome="Esforço até agora">
-      <div style={linha}><span style={sub}>Custo de IA</span><Custo c={e.cost} /></div>
-      <div style={linha}>
-        <span style={sub}>Tempo em sessão</span>
+      <div className="team-effort-row"><span className="team-note">Custo de IA</span><Custo c={e.cost} /></div>
+      <div className="team-effort-row">
+        <span className="team-note">Tempo em sessão</span>
         <span>{duration(e.duration_s)}</span>
         {e.active_s != null && (
-          <span style={sub}>{`agente trabalhando ${duration(e.active_s)} · parado esperando o dev ${duration(Math.max(0, e.duration_s - e.active_s))}`}</span>
+          <span className="team-note">{`agente trabalhando ${duration(e.active_s)} · parado esperando o dev ${duration(Math.max(0, e.duration_s - e.active_s))}`}</span>
         )}
       </div>
-      <div style={linha}>
-        <span style={sub}>Tokens</span>
-        {e.tokens_restricted ? <span style={sub}>{CUSTO_RESTRITO}</span>
-          : e.tokens == null ? <span style={sub}>não compartilhados</span>
+      <div className="team-effort-row">
+        <span className="team-note">Tokens</span>
+        {e.tokens_restricted ? <span className="team-note">{CUSTO_RESTRITO}</span>
+          : e.tokens == null ? <span className="team-note">não compartilhados</span>
             : <span>{e.tokens.toLocaleString('pt-BR')}{e.tokens_partial && parcial('parte dos tokens não é compartilhada')}</span>}
       </div>
     </Bloco>
@@ -152,8 +150,8 @@ export function Side({ s, membros, now = new Date() }: { s: StoryView; membros: 
   return (
     <>
       <Bloco nome="Cards de implementação">
-        {s.impl.length === 0 ? <p style={{ ...sub, margin: 0 }}>Nenhum card de implementação ainda.</p> : (
-          <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {s.impl.length === 0 ? <p className="team-note">Nenhum card de implementação ainda.</p> : (
+          <ul className="team-impl-list">
             {s.impl.map((c) => <CardImpl key={c.id} c={c} proprio={c.id === s.item.id} nomeDe={nomeDe} now={now} />)}
           </ul>
         )}
@@ -161,7 +159,7 @@ export function Side({ s, membros, now = new Date() }: { s: StoryView; membros: 
       <Levar s={s} nomeDe={nomeDe} />
       <Esforco e={s.effort} />
       <Bloco nome="O que produto vê">
-        <p style={{ margin: 0, fontSize: 13 }}>{PRODUTO_VE}</p>
+        <p className="team-note">{PRODUTO_VE}</p>
       </Bloco>
     </>
   )

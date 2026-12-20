@@ -83,6 +83,8 @@ export interface Session {
   pid_dead_at: string | null
   // parent_session_id: vazio na principal; na filha (segunda janela), o id da principal.
   parent_session_id: string
+  active_s?: number | null
+  turn_started_at?: string | null
 }
 
 export interface DomainEvent {
@@ -188,6 +190,14 @@ export interface Settings {
   knowledge_go_to_source?: boolean
   knowledge_model?: string
   knowledge_max_usd?: number
+  // Som dos terminais: liga geral, volume (0 a 100) e um interruptor por
+  // estado. Opcionais: um daemon anterior não os manda, e a tela usa os
+  // padrões (som ligado, volume 60, só aguardando e concluído).
+  terminal_sound?: boolean
+  terminal_sound_volume?: number
+  terminal_sound_working?: boolean
+  terminal_sound_waiting?: boolean
+  terminal_sound_done?: boolean
 }
 
 // GET /api/sessions/{id}/context

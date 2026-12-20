@@ -257,7 +257,10 @@ func (s *Syncer) tick(ctx context.Context) {
 	if !s.sendPendingUnlinks(ctx, cl, cfg) || !s.pushOutbox(ctx, cl, cfg) {
 		return
 	}
+	s.pullCards(ctx, cl, cfg)
 	s.pullTriages(ctx, cl, cfg)
+	s.pullInbox(ctx, cl, cfg)
+	s.pushInboxReads(ctx, cl)
 	s.mu.Lock()
 	due := s.lastContact.IsZero() || s.now().Sub(s.lastContact) >= heartbeatGap
 	s.mu.Unlock()

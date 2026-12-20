@@ -132,6 +132,8 @@ type Session struct {
 	// ActiveS é o tempo, em segundos, em que o agente trabalhou: a soma dos
 	// turnos, do prompt do usuário ao fim do turno; nil = nenhum turno fechado.
 	ActiveS *int64 `json:"active_s"`
+	// TurnStartedAt é quando o turno atual começou (nil = sem turno aberto).
+	TurnStartedAt *time.Time `json:"turn_started_at,omitempty"`
 }
 
 // SeenConfig é o retrato da configuração visto por uma sessão.
@@ -222,6 +224,9 @@ type Question struct {
 	AddressedTo string     `json:"addressed_to"`
 	AskedAt     time.Time  `json:"asked_at"`
 	AnsweredAt  *time.Time `json:"answered_at"`
+	// ServerQuestionID guarda o id da pergunta no servidor do time, quando
+	// sincronizada (evita duplicar e liga a resposta local à pergunta remota).
+	ServerQuestionID int64 `json:"server_question_id,omitempty"`
 }
 
 // ForProduct diz se a pergunta é para produto: a resposta vem do servidor do time.

@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
-import { ErrorLine, btnPrimary, panel } from '../ui'
+import { Button, ErrorLine } from '../ui'
+import { AuthCard } from './AuthFrame'
 
 // Aprovação de um dispositivo: o dev roda `nobre team login`, abre esta página com o
 // código e confirma que o Cockpit dele pode falar com o servidor do time.
@@ -21,26 +22,26 @@ export function Device() {
     onSuccess: () => setDone(true),
   })
 
-  if (code !== '' && info.isPending) return <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
+  if (code !== '' && info.isPending) return <p className="team-auth-loading">Carregando…</p>
   const expired = code === '' || info.isError
+  // Já está dentro da casca logada: só o cartão, sem a moldura de tela cheia.
   return (
-    <section style={{ ...panel, maxWidth: 520 }} aria-label="Ligar dispositivo">
-      <h1 style={{ fontSize: 20 }}>Ligar dispositivo</h1>
+    <AuthCard title="Ligar dispositivo" label="Ligar dispositivo" wide>
       {done ? (
-        <p role="status" style={{ margin: 0, color: 'var(--ok)' }}>Pronto. Pode voltar ao terminal.</p>
+        <p role="status" className="team-auth-ok">Pronto. Pode voltar ao terminal.</p>
       ) : expired ? (
-        <p role="alert" style={{ margin: 0 }}>Este código venceu. Rode <code className="mono">nobre team login</code> de novo.</p>
+        <p role="alert" className="team-auth-expired">Este código venceu. Rode <code className="team-mono">nobre team login</code> de novo.</p>
       ) : (
         <>
-          <p style={{ margin: 0 }}>Ligar o Cockpit de <strong>{info.data?.name}</strong> à sua conta?</p>
-          <p style={{ margin: 0, color: 'var(--text-2)' }}>Código: <span className="mono">{code}</span></p>
-          <p style={{ margin: 0, color: 'var(--warn)' }}>
-            Só confirme se você acabou de rodar <code className="mono">nobre team login</code> e o código bate com o do terminal.
+          <p className="team-auth-text team-auth-text-strong">Ligar o Cockpit de <strong>{info.data?.name}</strong> à sua conta?</p>
+          <p className="team-auth-text">Código: <span className="team-mono team-auth-code">{code}</span></p>
+          <p className="team-auth-warn">
+            Só confirme se você acabou de rodar <code className="team-mono">nobre team login</code> e o código bate com o do terminal.
           </p>
           <ErrorLine text={approve.isError ? errText(approve.error) : ''} />
-          <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={approve.isPending} onClick={() => approve.mutate()}>Ligar</button>
+          <Button variant="primary" className="team-auth-submit" disabled={approve.isPending} onClick={() => approve.mutate()}>Ligar</Button>
         </>
       )}
-    </section>
+    </AuthCard>
   )
 }

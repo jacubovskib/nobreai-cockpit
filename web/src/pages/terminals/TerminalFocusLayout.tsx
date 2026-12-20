@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { get, post } from '../../api/client'
 import { customTitle, isLive, type TerminalInfo } from '../../api/terminals'
-import type { Project } from '../../api/types'
+import type { Company, Project } from '../../api/types'
 import { useWithProject } from '../../app/project'
+import { hexToRgba, spaceColor } from '../../app/spaceColor'
 import { agentInfo } from '../../ui/agents'
 import { AgentIcon } from '../../ui/AgentIcon'
 import { LazyTerminalView } from '../../ui/LazyTerminalView'
@@ -16,6 +17,8 @@ import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { TileInput } from './TileInput'
 import { EFFORT_OPTIONS, modelsForAgent, resolveLiveModel, supportsLiveModelSwitch } from './agentModels'
 import { isRun } from './panelModel'
+import type { TerminalActivity } from './terminalActivity'
+import { SpaceBadge, TerminalStateBadge } from './TerminalStateBadge'
 
 export interface ChatToolCall {
   name: string
@@ -43,6 +46,8 @@ export interface TerminalChatResponse {
 export interface FocusItem {
   t: TerminalInfo
   project: Project | null
+  company?: Company | null
+  activity?: TerminalActivity
   cardKey: string
   sessionId: string
   ctxPct: number | null
@@ -366,17 +371,35 @@ export function TerminalFocusLayout({
             const selected = it.t.id === cur.t.id
             const itLive = isLive(it.t)
             const itTitle = customTitle(it.t) || it.cardKey || agentInfo(it.t.agent).name
+            const itAccent = spaceColor(it.company)
+            const itAct = it.activity
+            const itemBorder = itAct === 'waiting'
+              ? 'rgba(245, 158, 11, 0.85)'
+              : itAct === 'done' && !selected
+                ? 'rgba(34, 197, 94, 0.65)'
+                : selected
+                  ? (itAccent ?? '#4E6AA8')
+                  : itAccent ? hexToRgba(itAccent, 0.28) : 'transparent'
+            const itemBg = itAccent
+              ? hexToRgba(itAccent, selected ? 0.22 : 0.08)
+              : selected ? '#1D2433' : 'transparent'
             return (
               <button
                 key={it.t.id}
                 type="button"
                 aria-current={selected ? 'true' : undefined}
+                data-space-color={itAccent ?? undefined}
+                data-activity={itAct ?? undefined}
+                className={itAct === 'waiting' ? 'term-attention-waiting' : undefined}
                 onClick={() => onSelect(it.t.id)}
                 style={{
-                  display: 'flex', flexDirection: 'column', gap: 4, textAlign: 'left',
+                  display: 'flex', flexDirection: 'column', gap: 5, textAlign: 'left',
                   padding: '9px 10px', borderRadius: 8, cursor: 'pointer', font: 'inherit',
-                  background: selected ? '#1D2433' : 'transparent',
-                  border: `1px solid ${selected ? '#4E6AA8' : 'transparent'}`,
+                  background: itemBg,
+                  borderTop: `1px solid ${itemBorder}`,
+                  borderRight: `1px solid ${itemBorder}`,
+                  borderBottom: `1px solid ${itemBorder}`,
+                  borderLeft: itAccent ? `3px solid ${itAccent}` : `1px solid ${itemBorder}`,
                   color: 'var(--text)',
                 }}
               >
@@ -385,7 +408,7 @@ export function TerminalFocusLayout({
                     aria-hidden="true"
                     style={{
                       width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
-                      background: itLive ? 'var(--ok)' : '#4B5563',
+                      background: itAccent ?? (itLive ? 'var(--ok)' : '#4B5563'),
                     }}
                   />
                   <AgentIcon agent={it.t.agent} size={14} />
@@ -394,7 +417,9 @@ export function TerminalFocusLayout({
                   </span>
                   {it.ctxPct !== null && <CtxChip pct={it.ctxPct} limit={ctxLimit} />}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-2)', paddingLeft: 14 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 11.5, color: 'var(--text-2)', paddingLeft: 14 }}>
+                  {it.company && <SpaceBadge company={it.company} compact />}
+                  {itAct && itAct !== 'ended' && <TerminalStateBadge state={itAct} compact />}
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {it.project ? it.project.name : shortDir(it.t.dir ?? '')}
                   </span>
@@ -416,12 +441,16 @@ export function TerminalFocusLayout({
         <header
           style={{
             display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-            padding: '10px 14px', borderBottom: '1px solid var(--border)', background: '#12151C',
+            padding: '10px 14px', borderBottom: '1px solid var(--border)',
+            borderTop: spaceColor(cur.company) ? `3px solid ${spaceColor(cur.company)}` : undefined,
+            background: spaceColor(cur.company) ? hexToRgba(spaceColor(cur.company)!, 0.12) : '#12151C',
           }}
         >
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, minWidth: 0 }}>
             <AgentIcon agent={cur.t.agent} size={16} />
             <strong style={{ fontSize: 14.5 }}>{title}</strong>
+            {cur.company && <SpaceBadge company={cur.company} />}
+            {cur.activity && cur.activity !== 'ended' && <TerminalStateBadge state={cur.activity} />}
             {cur.cardKey && (
               <Link to={withP(`/cards/${cur.cardKey}`)} className="badge mono" style={{ textDecoration: 'none' }}>
                 {cur.cardKey}

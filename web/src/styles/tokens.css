@@ -984,3 +984,33 @@ button:disabled { opacity: 0.5; cursor: not-allowed !important; }
   .sb-split { flex-direction: column; }
   .sb-list-pane { width: 100%; flex: none; max-height: 260px; border-right: 0; border-bottom: 1px solid var(--border); }
 }
+
+/* ---- Estados e destaque de cor nas abas e tiles de Terminais ---- */
+@keyframes termDotPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.55; }
+}
+@keyframes termWaitingGlow {
+  0%, 100% { box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.55), 0 0 12px rgba(245, 158, 11, 0.22); }
+  50% { box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.9), 0 0 18px rgba(245, 158, 11, 0.38); }
+}
+@keyframes termWorkingSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.term-attention-waiting {
+  animation: termWaitingGlow 1.8s ease-in-out infinite;
+}
+.term-dot-waiting {
+  animation: termDotPulse 1.2s ease-in-out infinite;
+}
+.term-dot-working {
+  animation: termWorkingSpin 1.1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .term-attention-waiting,
+  .term-dot-waiting,
+  .term-dot-working {
+    animation: none;
+  }
+}

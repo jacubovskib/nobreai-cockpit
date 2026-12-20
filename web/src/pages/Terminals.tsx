@@ -2,9 +2,10 @@ import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } f
 import { useQueryClient } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isLive, useTerminals, type TerminalInfo } from '../api/terminals'
-import { useAccountSwitches, useCards, useContextLive, useOverview, useProjects, useSettings } from '../api/queries'
-import type { ActiveSession, CardSummary, LiveContextSummary, Project } from '../api/types'
+import { useAccountSwitches, useCards, useCompanies, useContextLive, useOverview, useProjects, useSettings } from '../api/queries'
+import type { ActiveSession, CardSummary, Company, LiveContextSummary, Project } from '../api/types'
 import { useProjectFilter } from '../app/project'
+import { companyOfProject, spaceColor } from '../app/spaceColor'
 import { agentInfo } from '../ui/agents'
 import { GridTile } from './terminals/GridTile'
 import { NewTerminal } from './terminals/NewTerminal'
@@ -22,11 +23,13 @@ import { dropDraft } from './terminals/inputDrafts'
 import { liveSet } from './terminals/liveBudget'
 import { nextActive, panelStrip, tabLabel } from './terminals/panelModel'
 import { matchSessions } from './terminals/sessionMatch'
+import { ACTIVITY_META, computeTerminalActivity, type TerminalActivity } from './terminals/terminalActivity'
 import { useOnScreen } from './terminals/useOnScreen'
 import { usePageHidden } from './terminals/usePageHidden'
 
 // Listas vazias fixas: um [] novo a cada render quebraria o memo dos tiles.
 const NO_PROJECTS: Project[] = []
+const NO_COMPANIES: Company[] = []
 const NO_CARDS: CardSummary[] = []
 const NO_SESSIONS: ActiveSession[] = []
 const NO_CTX: LiveContextSummary[] = []
@@ -117,6 +120,8 @@ interface TileActions {
 
 interface SlotProps {
   t: TerminalInfo; project: Project | null; projects: Project[]
+  company?: Company | null
+  activity?: TerminalActivity
   span: number; h: number; cols: Cols; simple: boolean
   live: boolean; focused: boolean; dropMark: 'before' | 'after' | null
   actions: TileActions
@@ -162,9 +167,13 @@ const count: React.CSSProperties = { color: 'var(--text-2)' }
 const COLS: Cols[] = [1, 2, 3]
 
 export function Terminals() {
-  const { data, isPending, isError } = useTerminals()
+  const pageHidden = usePageHidden()
+  const pollTerminals = import.meta.env.MODE !== 'test' && !pageHidden ? 3000 : false
+  const { data, isPending, isError } = useTerminals(pollTerminals)
   const projectsQ = useProjects()
   const projects = projectsQ.data ?? NO_PROJECTS
+  const companiesQ = useCompanies()
+  const companies = Array.isArray(companiesQ.data) ? companiesQ.data : NO_COMPANIES
   const cardsQ = useCards()
   const cards = Array.isArray(cardsQ.data) ? cardsQ.data : NO_CARDS
   // Respostas fora do formato (ou com erro) deixam a grade sem medidor, sem lançar.
@@ -202,17 +211,24 @@ export function Terminals() {
   const [creatingForSplit, setCreatingForSplit] = useState(false)
   const [createPreset, setCreatePreset] = useState<'cheapest' | undefined>(undefined)
   const [focusView, setFocusView] = useState(false)
+  // seenAt registra quando o usuário focou/abriu cada terminal (para limpar o estado "Terminou").
+  const [seenAt, setSeenAt] = useState<Record<string, number>>({})
+  const seenInit = useRef(false)
   const qc = useQueryClient()
   const gridRef = useRef<HTMLDivElement>(null)
   const onScreen = useOnScreen(gridRef)
-  const pageHidden = usePageHidden()
   const maxCols = useMaxCols()
   const cols = Math.min(layout.cols, maxCols) as Cols
 
+  const markSeen = useCallback((id: string) => {
+    const now = Date.now()
+    setSeenAt((prev) => ({ ...prev, [id]: now }))
+  }, [])
+
   const actions = useMemo<TileActions>(() => ({
-    focus(id) { lastUsed.current[id] = Date.now(); setFocused(id) },
-    open(id) { lastUsed.current[id] = Date.now(); setFocused(id); setOpen(id) },
-    wake(id) { woken.current.add(id); lastUsed.current[id] = Date.now(); setFocused(id) },
+    focus(id) { lastUsed.current[id] = Date.now(); markSeen(id); setFocused(id) },
+    open(id) { lastUsed.current[id] = Date.now(); markSeen(id); setFocused(id); setOpen(id) },
+    wake(id) { woken.current.add(id); lastUsed.current[id] = Date.now(); markSeen(id); setFocused(id) },
     step(id, dir) { dispatch({ type: 'step', id, dir }) },
     full(id) { dispatch({ type: 'full', id }) },
     resize(id, size) { dispatch({ type: 'resize', id, size }) },
@@ -425,13 +441,81 @@ export function Terminals() {
   const targetCard = target ? meters.get(target.id)?.cardKey ?? '' : ''
 
   const openT = active === null ? undefined : list.find((t) => t.id === active)
+
+  // Inicializa terminais já encerrados como vistos na primeira carga para não piscar "Terminou" antigo.
+  useEffect(() => {
+    if (seenInit.current || !data) return
+    seenInit.current = true
+    const init: Record<string, number> = {}
+    const now = Date.now()
+    for (const t of data) {
+      if (!isLive(t)) init[t.id] = now
+    }
+    if (Object.keys(init).length > 0) setSeenAt((prev) => ({ ...init, ...prev }))
+  }, [data])
+
+  const cardByKey = useMemo(() => new Map(cards.map((c) => [c.key, c])), [cards])
+  const activityById = useMemo(() => {
+    const map = new Map<string, TerminalActivity>()
+    const now = Date.now()
+    for (const t of list) {
+      const m = meters.get(t.id)
+      const card = m?.cardKey ? cardByKey.get(m.cardKey) : undefined
+      const isFocusedNow = (open !== null && open === t.id) || (focusView && focused === t.id)
+      const effectiveSeen = isFocusedNow ? Math.max(seenAt[t.id] ?? 0, now) : (seenAt[t.id] ?? 0)
+      const hasOpenQuestion = card?.signal === 'aguardando_voce' || (card?.readiness?.items?.some((c) => c.rule === 'no_open_questions' && !c.ok) ?? false)
+      const res = computeTerminalActivity({
+        terminal: t,
+        session: matched.get(t.id),
+        openQuestions: hasOpenQuestion ? 1 : 0,
+        seenAt: effectiveSeen,
+        nowMs: now,
+      })
+      map.set(t.id, res.state)
+    }
+    return map
+  }, [list, meters, cardByKey, matched, seenAt, open, focusView, focused])
+
+  const activityCounts = useMemo(() => {
+    const counts: Record<TerminalActivity, string[]> = { waiting: [], working: [], done: [], idle: [], ended: [] }
+    for (const t of list) {
+      const st = activityById.get(t.id) ?? 'idle'
+      counts[st].push(t.id)
+    }
+    return counts
+  }, [list, activityById])
+
+  const jumpToActivity = useCallback((st: TerminalActivity) => {
+    const ids = activityCounts[st]
+    if (ids.length === 0) return
+    const curIdx = focused ? ids.indexOf(focused) : -1
+    const nextId = ids[(curIdx + 1) % ids.length]
+    dispatch({ type: 'tab', tab: 'all' })
+    setFilter('all')
+    if (open !== null) actions.open(nextId)
+    else {
+      actions.focus(nextId)
+      setScrollTo(nextId)
+    }
+  }, [activityCounts, focused, open, actions])
+
   const panelTabs = openT ? panelStrip(shown, gridAll, openT).map((t): PanelTab => {
     const x = placedById.get(t.id)
     const pid = x ? x.subId ?? x.rootId : null
     const project = pid === null ? null : projectById.get(pid) ?? null
+    const company = companyOfProject(project, companies)
     const m = meters.get(t.id)
     const cardKey = m?.cardKey ?? ''
-    return { t, label: tabLabel(t, cardKey, project?.name ?? ''), project, cardKey, sessionId: m?.sessionId, ctxPct: m?.ctxPct ?? null }
+    return {
+      t,
+      label: tabLabel(t, cardKey, project?.name ?? ''),
+      project,
+      company,
+      activity: activityById.get(t.id),
+      cardKey,
+      sessionId: m?.sessionId,
+      ctxPct: m?.ctxPct ?? null,
+    }
   }) : []
   // Ordem da faixa deste render: a próxima recarga escolhe o vizinho por ela.
   // Só com `open` já em dia: até o vizinho assumir, vale a faixa de antes.
@@ -507,12 +591,63 @@ export function Terminals() {
         <p role="status" style={{ margin: 0, color: 'var(--text-2)' }}>Este terminal não existe mais (encerrado e removido).</p>
       )}
       {list.length > 0 && (
+        <div role="status" aria-label="Resumo de atividade dos terminais" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+          {(['waiting', 'working', 'done', 'idle'] as const).map((st) => {
+            const n = activityCounts[st].length
+            const m = ACTIVITY_META[st]
+            return (
+              <button
+                key={st}
+                type="button"
+                disabled={n === 0}
+                onClick={() => jumpToActivity(st)}
+                className={st === 'waiting' && n > 0 ? 'term-attention-waiting' : undefined}
+                title={n > 0 ? `Ir para terminal: ${m.label}` : `Nenhum terminal em ${m.label}`}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 28, padding: '0 10px',
+                  borderRadius: 999, font: 'inherit', fontSize: 12, fontWeight: n > 0 && (st === 'waiting' || st === 'done') ? 600 : 500,
+                  cursor: n > 0 ? 'pointer' : 'default',
+                  color: n > 0 ? m.color : 'var(--text-2)',
+                  background: n > 0 ? m.bg : 'transparent',
+                  border: `1px solid ${n > 0 ? m.border : 'var(--border)'}`,
+                  opacity: n > 0 ? 1 : 0.6,
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className={st === 'waiting' && n > 0 ? 'term-dot-waiting' : undefined}
+                  style={{ width: 6, height: 6, borderRadius: '50%', background: n > 0 ? m.color : 'var(--text-2)' }}
+                />
+                <span>{m.label}</span>
+                <strong>{n}</strong>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {list.length > 0 && (
         <div role="tablist" aria-label="Projetos" style={groupStyle}>
-          {tabList.map((x) => (
-            <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} style={seg(tab === x.id)} onClick={() => dispatch({ type: 'tab', tab: x.id })}>
-              {x.name} <span style={count}>{x.count}</span>
-            </button>
-          ))}
+          {tabList.map((x) => {
+            const proj = typeof x.id === 'number' ? projectById.get(x.id) ?? null : null
+            const compColor = spaceColor(companyOfProject(proj, companies))
+            return (
+              <button
+                key={x.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === x.id}
+                style={{
+                  ...seg(tab === x.id),
+                  display: 'inline-flex', alignItems: 'center', gap: 6,
+                  boxShadow: compColor ? `inset 0 2px 0 ${compColor}` : undefined,
+                }}
+                onClick={() => dispatch({ type: 'tab', tab: x.id })}
+              >
+                {compColor && <span aria-hidden="true" style={{ width: 7, height: 7, borderRadius: '50%', background: compColor }} />}
+                {x.name} <span style={count}>{x.count}</span>
+              </button>
+            )
+          })}
         </div>
       )}
       {chipList.length > 0 && (
@@ -532,10 +667,13 @@ export function Terminals() {
           items={shown.map<FocusItem>((t) => {
             const x = placedById.get(t.id)
             const pid = x ? x.subId ?? x.rootId : null
+            const project = pid === null ? null : projectById.get(pid) ?? null
             const m = meters.get(t.id)!
             return {
               t,
-              project: pid === null ? null : projectById.get(pid) ?? null,
+              project,
+              company: companyOfProject(project, companies),
+              activity: activityById.get(t.id),
               cardKey: m.cardKey,
               sessionId: m.sessionId,
               ctxPct: m.ctxPct,
@@ -565,14 +703,17 @@ export function Terminals() {
         {!focusView && shown.map((t) => {
           const x = placedById.get(t.id)
           const pid = x ? x.subId ?? x.rootId : null
+          const project = pid === null ? null : projectById.get(pid) ?? null
           const s = sizeOf(layout, t.id)
           const m = meters.get(t.id)!
           return (
             <TileSlot
               key={t.id}
               t={t}
-              project={pid === null ? null : projectById.get(pid) ?? null}
+              project={project}
               projects={projects}
+              company={companyOfProject(project, companies)}
+              activity={activityById.get(t.id)}
               span={Math.min(s.span, cols)}
               h={s.h}
               cols={cols}

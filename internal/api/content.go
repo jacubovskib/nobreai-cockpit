@@ -117,7 +117,7 @@ func (s *server) addQuestion(w http.ResponseWriter, r *http.Request, c domain.Ca
 		return
 	}
 	s.recordEvent(sessionID, domain.EvQuestion, map[string]any{"id": q.ID, "text": q.Text})
-	s.publish("cards")
+	s.publish("cards", "terminals")
 	writeJSON(w, http.StatusCreated, q)
 }
 
@@ -175,6 +175,6 @@ func (s *server) patchQuestion(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err, "pergunta não encontrada")
 		return
 	}
-	s.publish("cards")
+	s.publish("cards", "terminals")
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "answer": in.Answer})
 }

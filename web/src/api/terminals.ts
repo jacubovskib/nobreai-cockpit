@@ -22,12 +22,23 @@ export interface TerminalInfo {
   // account: conta do Claude com que o terminal abriu (ausente fora do Claude
   // ou em terminal de antes do daemon reiniciar).
   account?: string
+  // activity: estado do agente (ausente = sem sinal); activity_at: quando mudou.
+  activity?: Activity
+  activity_at?: string
+  // Sinais de atividade em tempo real do PTY.
+  last_output_at?: string | null
+  last_input_at?: string | null
+  waiting_prompt?: boolean
 }
+
+// Estado de um terminal com agente. O daemon pode mandar um valor que esta UI
+// não conhece: activityOf o trata como sem sinal.
+export type Activity = 'implementando' | 'aguardando' | 'concluido'
 
 export const isLive = (t: TerminalInfo) => !t.ended_at
 
-export const useTerminals = () =>
-  useQuery({ queryKey: ['terminals'], queryFn: () => get<TerminalInfo[]>('/api/terminals'), retry: false })
+export const useTerminals = (refetchInterval: number | false = false) =>
+  useQuery({ queryKey: ['terminals'], queryFn: () => get<TerminalInfo[]>('/api/terminals'), retry: false, refetchInterval })
 
 // customTitle: o título que o usuário deu; o automático (card ou agente) vira ''.
 export const customTitle = (t: TerminalInfo): string =>

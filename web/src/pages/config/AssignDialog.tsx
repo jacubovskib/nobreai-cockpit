@@ -156,14 +156,14 @@ export function AssignDialog({ account, data, companies, projects, onClose }: { 
   return (
     <DialogShell title={`Atribuir “${account}” (Claude)`} pending={save.isPending} error={save.error} onSave={submit} onClose={onClose}>
       <fieldset style={group}>
-        <legend style={legend}>Empresas</legend>
-        {companies.length === 0 && <p style={{ ...muted, margin: 0 }}>Nenhuma empresa cadastrada.</p>}
+        <legend style={legend}>Espaços</legend>
+        {companies.length === 0 && <p style={{ ...muted, margin: 0 }}>Nenhum espaço cadastrado.</p>}
         {companies.map((c) => {
           const l = listOf(c)
           const ok = allowsClaude(c)
           const i = l.indexOf(account)
           const on = ok && i >= 0
-          const why = ok ? undefined : `A empresa ${c.name} não permite o Claude`
+          const why = ok ? undefined : `O espaço ${c.name} não permite o Claude`
           return (
             <div key={c.id} style={row}>
               <label title={why} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -185,7 +185,7 @@ export function AssignDialog({ account, data, companies, projects, onClose }: { 
           )
         })}
       </fieldset>
-      <ProjectPicker legend="Projetos (conta própria, no lugar da empresa)" projects={projects} chosen={chosen} onToggle={pick} note={note} />
+      <ProjectPicker legend="Projetos (conta própria, no lugar do espaço)" projects={projects} chosen={chosen} onToggle={pick} note={note} />
     </DialogShell>
   )
 }
@@ -206,8 +206,8 @@ export function PlatformAssignDialog({ account, label, companies, projects, onCl
   return (
     <DialogShell title={`Atribuir “${account.name}” (${label})`} pending={save.isPending} error={save.error} onSave={submit} onClose={onClose}>
       <fieldset style={group}>
-        <legend style={legend}>Empresas</legend>
-        {companies.length === 0 && <p style={{ ...muted, margin: 0 }}>Nenhuma empresa cadastrada.</p>}
+        <legend style={legend}>Espaços</legend>
+        {companies.length === 0 && <p style={{ ...muted, margin: 0 }}>Nenhum espaço cadastrado.</p>}
         {companies.map((c) => (
           <div key={c.id} style={row}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -218,7 +218,7 @@ export function PlatformAssignDialog({ account, label, companies, projects, onCl
         ))}
       </fieldset>
       <ProjectPicker
-        legend="Projetos (no lugar da empresa)" projects={projects} chosen={ps} onToggle={(id) => setPs((s) => toggled(s, id))}
+        legend="Projetos (no lugar do espaço)" projects={projects} chosen={ps} onToggle={(id) => setPs((s) => toggled(s, id))}
         note={(p) => (p.company_id != null ? compById.get(p.company_id)?.name ?? '' : '')}
       />
     </DialogShell>

@@ -186,7 +186,12 @@ describe('AccountSwitchBanner', () => {
     r.unmount()
 
     api([sw({ manual: true, state: 'running', from_agent: 'agy', to_agent: 'claude', to: 'nobretech', terminal_id: 't2', old_terminal_id: 't2' })])
-    renderBanner({ terminalId: 't2', simple: true })
+    const r2 = renderBanner({ terminalId: 't2', simple: true })
     expect(await screen.findByText('Trocando para Claude (nobretech)…')).toBeInTheDocument()
+    r2.unmount()
+
+    api([sw({ manual: true, state: 'running', from_agent: 'agy', to_agent: 'codex', to: '', terminal_id: 't3', old_terminal_id: 't3' })])
+    renderBanner({ terminalId: 't3', simple: true })
+    expect(await screen.findByText('Trocando para Codex…')).toBeInTheDocument()
   })
 })

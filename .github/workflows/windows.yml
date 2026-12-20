@@ -142,6 +142,32 @@ jobs:
           $bin = Join-Path $env:LOCALAPPDATA "nobreai-cockpit\bin"
           & (Join-Path $bin "nobre.exe") setup --remover
 
+      # Caminho do README: o texto chega ao iex como o irm entrega (um BOM
+      # continua lá, ao contrário de Get-Content) e a versão vem da última release.
+      - name: install.ps1 via iex no Windows PowerShell 5.1
+        if: success() || failure()
+        shell: powershell
+        run: |
+          $bytes = [IO.File]::ReadAllBytes((Join-Path $PWD "install.ps1"))
+          if ($bytes[0] -eq 0xEF) { throw "install.ps1 não pode ter BOM" }
+          $env:NOBRE_SKIP_SETUP = "1"
+          $env:NOBRE_BINDIR = Join-Path $env:RUNNER_TEMP "iex-powershell"
+          Invoke-Expression ([Text.Encoding]::UTF8.GetString($bytes))
+          if (-not (Test-Path (Join-Path $env:NOBRE_BINDIR "nobre.exe"))) { throw "nobre.exe não foi instalado" }
+
+      # Caminho do README: o texto chega ao iex como o irm entrega (um BOM
+      # continua lá, ao contrário de Get-Content) e a versão vem da última release.
+      - name: install.ps1 via iex no PowerShell 7
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $bytes = [IO.File]::ReadAllBytes((Join-Path $PWD "install.ps1"))
+          if ($bytes[0] -eq 0xEF) { throw "install.ps1 não pode ter BOM" }
+          $env:NOBRE_SKIP_SETUP = "1"
+          $env:NOBRE_BINDIR = Join-Path $env:RUNNER_TEMP "iex-pwsh"
+          Invoke-Expression ([Text.Encoding]::UTF8.GetString($bytes))
+          if (-not (Test-Path (Join-Path $env:NOBRE_BINDIR "nobre.exe"))) { throw "nobre.exe não foi instalado" }
+
       - name: log do nobred
         if: always()
         run: |

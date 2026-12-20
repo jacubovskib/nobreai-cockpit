@@ -1,13 +1,23 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
 import { copyText } from '../clipboard'
 import { useMe, useMembers, useProjects, useSettings } from '../queries'
 import type { TeamSettings } from '../queries'
 import type { Device, Member, PendingInvite, Project } from '../types'
-import { ErrorLine, btn, btnPrimary, input, label, panel, pode, when } from '../ui'
+import { Avatar, Badge, Button, EmptyState, ErrorLine, Panel, Tabs, pode, when, type TabItem } from '../ui'
+import { IconCopy, IconDevice, IconPlus } from '../icons'
+import '../styles/admin.css'
 
-const row = { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } as const
+function Field({ id, label, children, wide }: { id: string; label: string; children: ReactNode; wide?: boolean }) {
+  return (
+    <div className={wide ? 'team-admin-field team-admin-field-wide' : 'team-admin-field'}>
+      <label className="team-field-label" htmlFor={id}>{label}</label>
+      {children}
+    </div>
+  )
+}
 
 // Convites ainda não aceitos; o link só aparece na criação, aqui só dá para revogar.
 function PendingInvites() {
@@ -22,39 +32,46 @@ function PendingInvites() {
   const pick = (id: number | null) => { revoke.reset(); setRevoking(id) }
   const list = invites.data ?? []
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} role="group" aria-label="Convites pendentes">
-      <h3 style={{ fontSize: 14, margin: 0 }}>Convites pendentes</h3>
+    <div className="team-card team-admin-group" role="group" aria-label="Convites pendentes">
+      <h3 className="team-section-title">Convites pendentes</h3>
       {invites.isError && <ErrorLine text={errText(invites.error)} />}
-      {invites.isSuccess && list.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum convite pendente</p>}
-      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {list.map((i) => (
-          <li key={i.id} style={{ ...row, listStyle: 'none' }}>
-            <span>{i.email}</span>
-            <span className="badge">{i.role}</span>
-            <span style={{ color: 'var(--text-2)' }}>vale até {when(i.expires_at)}</span>
-            {revoking === i.id ? (
-              <>
-                <span>Revogar convite de {i.email}?</span>
-                <button type="button" style={btnPrimary} disabled={revoke.isPending} onClick={() => revoke.mutate(i.id, { onSuccess: () => setRevoking(null) })}>Confirmar revogação</button>
-                <button type="button" style={btn} disabled={revoke.isPending} onClick={() => pick(null)}>Voltar</button>
-              </>
-            ) : (
-              <button type="button" style={btn} aria-label={`Revogar convite de ${i.email}`} disabled={revoke.isPending} onClick={() => pick(i.id)}>Revogar</button>
-            )}
-          </li>
-        ))}
-      </ul>
+      {invites.isSuccess && list.length === 0 && <p className="team-admin-none">Nenhum convite pendente</p>}
+      {list.length > 0 && (
+        <ul className="team-admin-list">
+          {list.map((i) => (
+            <li key={i.id} className="team-admin-row">
+              <div className="team-admin-who">
+                <span className="team-admin-name">{i.email}</span>
+                <span className="team-admin-sub">vale até {when(i.expires_at)}</span>
+              </div>
+              <Badge tone={i.role === 'admin' ? 'brand' : 'neutral'}>{i.role}</Badge>
+              <Badge tone="warn">pendente</Badge>
+              <div className="team-admin-act">
+                {revoking === i.id ? (
+                  <>
+                    <span className="team-admin-confirm">Revogar convite de {i.email}?</span>
+                    <Button variant="danger" size="sm" disabled={revoke.isPending} onClick={() => revoke.mutate(i.id, { onSuccess: () => setRevoking(null) })}>Confirmar revogação</Button>
+                    <Button size="sm" disabled={revoke.isPending} onClick={() => pick(null)}>Voltar</Button>
+                  </>
+                ) : (
+                  <Button size="sm" aria-label={`Revogar convite de ${i.email}`} disabled={revoke.isPending} onClick={() => pick(i.id)}>Revogar</Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
       <ErrorLine text={revoke.isError ? errText(revoke.error) : ''} />
     </div>
   )
 }
 
-function Members({ meId }: { meId: number }) {
+// O link do convite mora no Admin: trocar de aba não pode perdê-lo, ele só aparece na criação.
+function Members({ meId, link, setLink }: { meId: number; link: string; setLink: (v: string) => void }) {
   const qc = useQueryClient()
   const members = useMembers()
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<'membro' | 'admin'>('membro')
-  const [link, setLink] = useState('')
   const [copy, setCopy] = useState<'' | 'ok' | 'fail'>('')
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<number | null>(null)
@@ -73,52 +90,66 @@ function Members({ meId }: { meId: number }) {
   const pick = (id: number | null) => { remove.reset(); setRemoving(id) }
   const active = (members.data ?? []).filter((m: Member) => !m.removed_at)
   return (
-    <section style={panel} aria-label="Membros">
-      <h2 style={{ fontSize: 15 }}>Membros</h2>
-      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {active.map((m) => (
-          <li key={m.id} style={{ ...row, listStyle: 'none' }}>
-            <span>{m.name} <span style={{ color: 'var(--text-2)' }}>({m.email})</span></span>
-            <span className="badge">{m.role}</span>
-            {/* O próprio admin não se remove (o servidor também recusa): outro admin faz isso. */}
-            {m.id === meId ? (
-              <span style={{ color: 'var(--text-2)' }}>(você)</span>
-            ) : removing === m.id ? (
-              <>
-                <span>Remover {m.name}?</span>
-                <button type="button" style={btnPrimary} disabled={remove.isPending} onClick={() => remove.mutate(m.id, { onSuccess: () => setRemoving(null) })}>Confirmar remoção</button>
-                <button type="button" style={btn} disabled={remove.isPending} onClick={() => pick(null)}>Voltar</button>
-              </>
-            ) : (
-              <button type="button" style={btn} aria-label={`Remover ${m.name}`} disabled={remove.isPending} onClick={() => pick(m.id)}>Remover</button>
-            )}
-          </li>
-        ))}
-      </ul>
-      <ErrorLine text={remove.isError ? errText(remove.error) : ''} />
-      <label style={label} htmlFor="c-email">E-mail do convidado</label>
-      <input id="c-email" type="email" style={input} value={email} onChange={(e) => setEmail(e.target.value)} />
-      <label style={label} htmlFor="c-papel">Papel</label>
-      <select id="c-papel" style={input} value={role} onChange={(e) => setRole(e.target.value as 'membro' | 'admin')}>
-        <option value="membro">membro</option>
-        <option value="admin">admin</option>
-      </select>
-      <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={invite.isPending || email.trim() === ''} onClick={() => invite.mutate()}>Convidar</button>
-      <ErrorLine text={error} />
-      {link && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <label style={label} htmlFor="c-link">Link do convite (vale 7 dias, uso único)</label>
-          <input id="c-link" readOnly style={input} value={link} onFocus={(e) => e.currentTarget.select()} />
-          <div style={row}>
-            <button type="button" style={btn} onClick={async () => setCopy((await copyText(link)) ? 'ok' : 'fail')}>Copiar link</button>
-            <button type="button" style={btn} onClick={() => { setLink(''); setCopy('') }}>Dispensar link</button>
-            {copy === 'ok' && <span role="status" style={{ color: 'var(--ok)' }}>Copiado</span>}
-            {copy === 'fail' && <span role="status" style={{ color: 'var(--warn)' }}>Não foi possível copiar; selecione o link acima.</span>}
-          </div>
+    <div className="team-stack team-admin-tab">
+      <Panel title="Membros" aria-label="Membros">
+        <ul className="team-admin-list">
+          {active.map((m) => (
+            <li key={m.id} className="team-admin-row">
+              <Avatar id={m.id} name={m.name} />
+              <div className="team-admin-who">
+                <span className="team-admin-name">{m.name}</span>
+                <span className="team-admin-sub">{m.email}</span>
+              </div>
+              <Badge tone={m.role === 'admin' ? 'brand' : 'neutral'}>{m.role}</Badge>
+              <div className="team-admin-act">
+                {/* O próprio admin não se remove (o servidor também recusa): outro admin faz isso. */}
+                {m.id === meId ? (
+                  <span className="team-muted">(você)</span>
+                ) : removing === m.id ? (
+                  <>
+                    <span className="team-admin-confirm">Remover {m.name}?</span>
+                    <Button variant="danger" size="sm" disabled={remove.isPending} onClick={() => remove.mutate(m.id, { onSuccess: () => setRemoving(null) })}>Confirmar remoção</Button>
+                    <Button size="sm" disabled={remove.isPending} onClick={() => pick(null)}>Voltar</Button>
+                  </>
+                ) : (
+                  <Button size="sm" aria-label={`Remover ${m.name}`} disabled={remove.isPending} onClick={() => pick(m.id)}>Remover</Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+        <ErrorLine text={remove.isError ? errText(remove.error) : ''} />
+      </Panel>
+      <div className="team-card team-admin-group" role="group" aria-label="Convidar">
+        <h3 className="team-section-title">Convidar</h3>
+        <div className="team-admin-form">
+          <Field id="c-email" label="E-mail do convidado" wide>
+            <input id="c-email" type="email" className="team-input" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </Field>
+          <Field id="c-papel" label="Papel">
+            <select id="c-papel" className="team-input" value={role} onChange={(e) => setRole(e.target.value as 'membro' | 'admin')}>
+              <option value="membro">membro</option>
+              <option value="admin">admin</option>
+            </select>
+          </Field>
+          <Button variant="primary" icon={<IconPlus size={14} />} disabled={invite.isPending || email.trim() === ''} onClick={() => invite.mutate()}>Convidar</Button>
         </div>
-      )}
+        <ErrorLine text={error} />
+        {link && (
+          <div className="team-admin-link">
+            <label className="team-field-label" htmlFor="c-link">Link do convite (vale 7 dias, uso único)</label>
+            <input id="c-link" readOnly className="team-input team-mono" value={link} onFocus={(e) => e.currentTarget.select()} />
+            <div className="team-actions">
+              <Button size="sm" icon={<IconCopy size={13} />} onClick={async () => setCopy((await copyText(link)) ? 'ok' : 'fail')}>Copiar link</Button>
+              <Button size="sm" variant="ghost" onClick={() => { setLink(''); setCopy('') }}>Dispensar link</Button>
+              {copy === 'ok' && <span role="status" className="team-admin-ok">Copiado</span>}
+              {copy === 'fail' && <span role="status" className="team-admin-warn">Não foi possível copiar; selecione o link acima.</span>}
+            </div>
+          </div>
+        )}
+      </div>
       <PendingInvites />
-    </section>
+    </div>
   )
 }
 
@@ -143,23 +174,31 @@ function ProjectItem({ p }: { p: Project }) {
   const close = () => { save.reset(); setEditing(false) }
   if (!editing) {
     return (
-      <li style={{ ...row, listStyle: 'none' }}>
-        <strong>{p.name}</strong>
-        <span className="mono" style={{ color: 'var(--text-2)' }}>{p.repo_url}</span>
-        <button type="button" style={btn} aria-label={`Editar ${p.name}`} onClick={() => { setName(p.name); setRepo(p.repo_url); setEditing(true) }}>Editar</button>
+      <li className="team-admin-row">
+        <div className="team-admin-who">
+          <strong className="team-admin-name">{p.name}</strong>
+          <span className="team-mono team-admin-sub">{p.repo_url}</span>
+        </div>
+        <div className="team-admin-act">
+          <Button size="sm" aria-label={`Editar ${p.name}`} onClick={() => { setName(p.name); setRepo(p.repo_url); setEditing(true) }}>Editar</Button>
+        </div>
       </li>
     )
   }
   const changed = name !== p.name || repo !== p.repo_url
   return (
-    <li style={{ listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={label} htmlFor={`pn-${p.id}`}>Nome do projeto</label>
-      <input id={`pn-${p.id}`} style={input} maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
-      <label style={label} htmlFor={`pr-${p.id}`}>Repositório</label>
-      <input id={`pr-${p.id}`} style={input} maxLength={500} value={repo} onChange={(e) => setRepo(e.target.value)} />
-      <div style={row}>
-        <button type="button" style={btnPrimary} disabled={!changed || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: close })}>Salvar projeto</button>
-        <button type="button" style={btn} disabled={save.isPending} onClick={close}>Cancelar</button>
+    <li className="team-admin-row team-admin-row-edit">
+      <div className="team-admin-form">
+        <Field id={`pn-${p.id}`} label="Nome do projeto">
+          <input id={`pn-${p.id}`} className="team-input" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        <Field id={`pr-${p.id}`} label="Repositório" wide>
+          <input id={`pr-${p.id}`} className="team-input team-mono" maxLength={500} value={repo} onChange={(e) => setRepo(e.target.value)} />
+        </Field>
+      </div>
+      <div className="team-actions">
+        <Button variant="primary" size="sm" disabled={!changed || save.isPending} onClick={() => save.mutate(undefined, { onSuccess: close })}>Salvar projeto</Button>
+        <Button size="sm" disabled={save.isPending} onClick={close}>Cancelar</Button>
       </div>
       <ErrorLine text={save.isError ? errText(save.error) : ''} />
     </li>
@@ -178,21 +217,27 @@ function Projects() {
     onError: (e) => setError(errText(e)),
   })
   return (
-    <section style={panel} aria-label="Projetos">
-      <h2 style={{ fontSize: 15 }}>Projetos</h2>
-      {projects.isSuccess && projects.data.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum projeto ainda.</p>}
-      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <Panel title="Projetos" aria-label="Projetos" className="team-admin-tab">
+      {projects.isSuccess && projects.data.length === 0 && <p className="team-admin-none">Nenhum projeto ainda.</p>}
+      <ul className="team-admin-list">
         {(projects.data ?? []).map((p) => <ProjectItem key={`${p.id}-${p.name}-${p.repo_url}`} p={p} />)}
       </ul>
-      <label style={label} htmlFor="p-nome">Nome do novo projeto</label>
-      <input id="p-nome" style={input} maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
-      <label style={label} htmlFor="p-repo">URL do repositório</label>
-      <input id="p-repo" style={input} maxLength={500} value={repo} onChange={(e) => setRepo(e.target.value)} />
-      <ErrorLine text={error} />
-      <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={create.isPending || name.trim() === '' || repo.trim() === ''} onClick={() => create.mutate()}>
-        Cadastrar projeto
-      </button>
-    </section>
+      <div className="team-admin-new">
+        <h3 className="team-section-title">Novo projeto</h3>
+        <div className="team-admin-form">
+          <Field id="p-nome" label="Nome do novo projeto">
+            <input id="p-nome" className="team-input" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field id="p-repo" label="URL do repositório" wide>
+            <input id="p-repo" className="team-input team-mono" maxLength={500} value={repo} onChange={(e) => setRepo(e.target.value)} />
+          </Field>
+          <Button variant="primary" icon={<IconPlus size={14} />} disabled={create.isPending || name.trim() === '' || repo.trim() === ''} onClick={() => create.mutate()}>
+            Cadastrar projeto
+          </Button>
+        </div>
+        <ErrorLine text={error} />
+      </div>
+    </Panel>
   )
 }
 
@@ -209,32 +254,42 @@ function Devices() {
   const pick = (id: number | null) => { revoke.reset(); setRevoking(id) }
   const list = devices.data ?? []
   return (
-    <section style={panel} aria-label="Dispositivos">
-      <h2 style={{ fontSize: 15 }}>Dispositivos</h2>
+    <Panel title="Dispositivos" aria-label="Dispositivos" className="team-admin-tab">
       {devices.isError && <ErrorLine text={errText(devices.error)} />}
-      {devices.isSuccess && list.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)' }}>Nenhum dispositivo ligado.</p>}
-      <ul style={{ margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {devices.isSuccess && list.length === 0 && (
+        <EmptyState icon={<IconDevice size={18} />} title="Nenhum dispositivo ligado.">O Cockpit de cada membro aparece aqui depois de ligado ao servidor do time.</EmptyState>
+      )}
+      <ul className="team-admin-list">
         {list.map((d) => (
-          <li key={d.id} style={{ ...row, listStyle: 'none' }}>
-            <span>{d.member_name}</span>
-            <strong>{d.name}</strong>
-            <span style={{ color: 'var(--text-2)' }}>ligado em {when(d.created_at)}</span>
-            <span style={{ color: 'var(--text-2)' }}>{d.last_seen_at ? `última notícia em ${when(d.last_seen_at)}` : 'sem notícia ainda'}</span>
-            <span className="badge">{d.revoked_at ? 'revogado' : 'ativo'}</span>
-            {!d.revoked_at && (revoking === d.id ? (
-              <>
-                <span>Revogar {d.name}?</span>
-                <button type="button" style={btnPrimary} disabled={revoke.isPending} onClick={() => revoke.mutate(d.id, { onSuccess: () => setRevoking(null) })}>Confirmar revogação</button>
-                <button type="button" style={btn} disabled={revoke.isPending} onClick={() => pick(null)}>Voltar</button>
-              </>
-            ) : (
-              <button type="button" style={btn} aria-label={`Revogar ${d.name}`} disabled={revoke.isPending} onClick={() => pick(d.id)}>Revogar</button>
-            ))}
+          <li key={d.id} className={d.revoked_at ? 'team-admin-row team-admin-row-off' : 'team-admin-row'}>
+            <Avatar id={d.member_id} name={d.member_name} />
+            <div className="team-admin-who">
+              <strong className="team-mono team-admin-name">{d.name}</strong>
+              <span className="team-admin-sub">{d.member_name}</span>
+            </div>
+            <div className="team-admin-dates">
+              <span>ligado em {when(d.created_at)}</span>
+              <span>{d.last_seen_at ? `última notícia em ${when(d.last_seen_at)}` : 'sem notícia ainda'}</span>
+            </div>
+            <Badge tone={d.revoked_at ? 'err' : 'ok'}>{d.revoked_at ? 'revogado' : 'ativo'}</Badge>
+            {!d.revoked_at && (
+              <div className="team-admin-act">
+                {revoking === d.id ? (
+                  <>
+                    <span className="team-admin-confirm">Revogar {d.name}?</span>
+                    <Button variant="danger" size="sm" disabled={revoke.isPending} onClick={() => revoke.mutate(d.id, { onSuccess: () => setRevoking(null) })}>Confirmar revogação</Button>
+                    <Button size="sm" disabled={revoke.isPending} onClick={() => pick(null)}>Voltar</Button>
+                  </>
+                ) : (
+                  <Button size="sm" aria-label={`Revogar ${d.name}`} disabled={revoke.isPending} onClick={() => pick(d.id)}>Revogar</Button>
+                )}
+              </div>
+            )}
           </li>
         ))}
       </ul>
       <ErrorLine text={revoke.isError ? errText(revoke.error) : ''} />
-    </section>
+    </Panel>
   )
 }
 
@@ -261,54 +316,77 @@ function SettingsForm({ initial }: { initial: TeamSettings }) {
     onError: (e) => { setSaved(false); setError(errText(e)) },
   })
   return (
-    <section style={panel} aria-label="Configuração do time">
-      <h2 style={{ fontSize: 15 }}>Configuração do time</h2>
-      <label style={label} htmlFor="s-nome">Nome do time</label>
-      <input id="s-nome" style={input} value={name} onChange={(e) => edit(setName)(e.target.value)} />
-      <label style={label} htmlFor="s-prefixo">Prefixo das chaves</label>
-      <input id="s-prefixo" style={input} maxLength={6} value={prefix} onChange={(e) => edit(setPrefix)(e.target.value)} />
-      <label style={label} htmlFor="s-po">PO</label>
-      <select id="s-po" style={input} value={poAtivo ?? ''} onChange={(e) => edit(setPo)(e.target.value === '' ? null : Number(e.target.value))}>
-        <option value="">sem PO</option>
-        {ativos.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-      </select>
-      <label style={label} htmlFor="s-fuso">Fuso do time</label>
-      <input id="s-fuso" style={input} value={tz} onChange={(e) => edit(setTz)(e.target.value)} />
-      <label style={label} htmlFor="s-dias">Duração do sprint (dias)</label>
-      <input id="s-dias" type="number" min={1} max={60} style={input} value={days} onChange={(e) => edit(setDays)(e.target.value)} />
-      <ErrorLine text={error} />
-      <div style={row}>
-        <button type="button" style={{ ...btnPrimary, alignSelf: 'flex-start' }} disabled={save.isPending} onClick={() => save.mutate()}>Salvar configurações</button>
-        {saved && <span role="status" style={{ color: 'var(--ok)' }}>Salvo</span>}
+    <Panel title="Configuração do time" aria-label="Configuração do time" className="team-admin-tab">
+      <div className="team-admin-grid">
+        <Field id="s-nome" label="Nome do time">
+          <input id="s-nome" className="team-input" value={name} onChange={(e) => edit(setName)(e.target.value)} />
+        </Field>
+        <Field id="s-prefixo" label="Prefixo das chaves">
+          <input id="s-prefixo" className="team-input team-mono" maxLength={6} value={prefix} onChange={(e) => edit(setPrefix)(e.target.value)} />
+        </Field>
+        <Field id="s-po" label="PO">
+          <select id="s-po" className="team-input" value={poAtivo ?? ''} onChange={(e) => edit(setPo)(e.target.value === '' ? null : Number(e.target.value))}>
+            <option value="">sem PO</option>
+            {ativos.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          </select>
+        </Field>
+        <Field id="s-fuso" label="Fuso do time">
+          <input id="s-fuso" className="team-input" value={tz} onChange={(e) => edit(setTz)(e.target.value)} />
+        </Field>
+        <Field id="s-dias" label="Duração do sprint (dias)">
+          <input id="s-dias" type="number" min={1} max={60} className="team-input" value={days} onChange={(e) => edit(setDays)(e.target.value)} />
+        </Field>
       </div>
-    </section>
+      <ErrorLine text={error} />
+      <div className="team-actions">
+        <Button variant="primary" disabled={save.isPending} onClick={() => save.mutate()}>Salvar configurações</Button>
+        {saved && <span role="status" className="team-admin-ok">Salvo</span>}
+      </div>
+    </Panel>
   )
 }
 
 function Settings() {
   const q = useSettings()
-  if (q.isPending) return <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
+  if (q.isPending) return <p className="team-muted">Carregando…</p>
   if (q.isError) return <ErrorLine text={errText(q.error)} />
   return <SettingsForm initial={q.data} />
 }
 
 export function Admin() {
   const me = useMe()
-  if (me.isPending) return <p style={{ color: 'var(--text-2)' }}>Carregando…</p>
+  const [params, setParams] = useSearchParams()
+  const [link, setLink] = useState('')
+  if (me.isPending) return <p className="team-muted">Carregando…</p>
   const admin = me.data?.role === 'admin'
   const config = pode(me.data, 'configurar_time')
   if (!me.data || (!admin && !config)) return <ErrorLine text="Só administradores acessam esta página." />
+  // Cada aba só existe para quem pode usá-la; ?aba= desconhecida ou sem permissão cai na primeira.
+  const tabs: TabItem[] = []
+  if (config) tabs.push({ id: 'geral', label: 'Geral', content: <Settings /> })
+  if (admin) {
+    tabs.push(
+      { id: 'membros', label: 'Membros e convites', content: <Members meId={me.data.id} link={link} setLink={setLink} /> },
+      { id: 'projetos', label: 'Projetos', content: <Projects /> },
+      { id: 'dispositivos', label: 'Dispositivos', content: <Devices /> },
+    )
+  }
+  const aba = tabs.find((t) => t.id === params.get('aba'))?.id ?? tabs[0].id
+  function setAba(id: string) {
+    const next = new URLSearchParams(params)
+    if (id === tabs[0].id) next.delete('aba')
+    else next.set('aba', id)
+    setParams(next, { replace: true })
+  }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 820 }}>
-      <h1 style={{ fontSize: 22 }}>Time</h1>
-      {config && <Settings />}
-      {admin && (
-        <>
-          <Members meId={me.data.id} />
-          <Projects />
-          <Devices />
-        </>
-      )}
+    <div className="team-page team-admin">
+      <div className="team-page-head">
+        <div>
+          <h1 className="team-page-title">Time</h1>
+          <p className="team-page-sub">Configuração, pessoas, projetos e dispositivos do time.</p>
+        </div>
+      </div>
+      <Tabs keepMounted label="Seções do time" tabs={tabs} value={aba} onChange={setAba} />
     </div>
   )
 }

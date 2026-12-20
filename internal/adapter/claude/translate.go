@@ -16,6 +16,7 @@ var kinds = map[string]agentcore.Kind{
 	"PostToolUse":      agentcore.ToolAfter,
 	"Stop":             agentcore.TurnEnd,
 	"SessionEnd":       agentcore.Ended,
+	"Notification":     agentcore.Attention,
 }
 
 // Translate traduz o hook do Claude Code (event vazio: o hook_event_name do
@@ -30,7 +31,7 @@ func (a *Adapter) Translate(event string, raw []byte) (agentcore.Event, error) {
 	}
 	ev := agentcore.Event{Kind: kinds[event], ProviderSessionID: p.SessionID, Cwd: p.Cwd, Source: p.Source,
 		Prompt: p.Prompt, Reason: endReason(p.Reason), ReasonCode: p.Reason, TranscriptPath: p.TranscriptPath, SubagentID: p.AgentID,
-		StopActive: p.StopHookActive}
+		StopActive: p.StopHookActive, Notice: p.NotificationType}
 	if p.ToolName != "" {
 		ev.Tool = translateTool(p)
 	}

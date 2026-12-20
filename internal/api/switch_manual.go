@@ -35,6 +35,11 @@ type TerminalAccounts struct {
 	Options   []AccountOption `json:"options"`
 }
 
+const termSwitchPrefix = "term:"
+
+func termSwitchID(terminalID string) string { return termSwitchPrefix + terminalID }
+func isTermSwitchID(id string) bool         { return strings.HasPrefix(id, termSwitchPrefix) }
+
 func (s *server) terminalProjectID(t pty.Info, sess *domain.Session) int64 {
 	if sess != nil && sess.ProjectID != nil {
 		return *sess.ProjectID
@@ -48,7 +53,69 @@ func (s *server) terminalProjectID(t pty.Info, sess *domain.Session) int64 {
 			return p.ID
 		}
 	}
+	if t.CardKey != "" {
+		if c, err := s.st.GetCard(t.CardKey); err == nil && c.ProjectID > 0 {
+			return c.ProjectID
+		}
+	}
 	return 0
+}
+
+// terminalLiveSession acha a sessão viva de um terminal da plataforma: primeiro
+// pelo PID direto; se não casar (ex.: Antigravity via servidor compartilhado,
+// onde os hooks nascem com outro PID), tenta casar por card ou por diretório
+// único do mesmo agente (sem roubar sessão de outro terminal vivo). Pode
+// devolver nil quando o terminal ainda não tem sessão registrada.
+func (s *server) terminalLiveSession(t pty.Info, allLive []domain.Session, otherTermPIDs map[int]bool) *domain.Session {
+	if t.PID > 0 {
+		if sess, err := s.st.SessionByPID(t.PID); err == nil && sess != nil && sess.Live() {
+			return sess
+		}
+	}
+	if len(allLive) == 0 {
+		return nil
+	}
+	if t.CardKey != "" {
+		if c, err := s.st.GetCard(t.CardKey); err == nil {
+			var best *domain.Session
+			for i := range allLive {
+				cand := &allLive[i]
+				if !cand.Live() || cand.Agent != t.Agent || cand.CardID == nil || *cand.CardID != c.ID {
+					continue
+				}
+				if cand.PID > 0 && otherTermPIDs[cand.PID] {
+					continue
+				}
+				if best == nil || cand.LastEventAt.After(best.LastEventAt) {
+					best = cand
+				}
+			}
+			if best != nil {
+				return best
+			}
+		}
+	}
+	if t.Dir != "" {
+		var matched *domain.Session
+		count := 0
+		for i := range allLive {
+			cand := &allLive[i]
+			if !cand.Live() || cand.Agent != t.Agent || cand.Cwd == "" {
+				continue
+			}
+			if cand.PID > 0 && otherTermPIDs[cand.PID] {
+				continue
+			}
+			if accounts.SameDir(cand.Cwd, t.Dir) {
+				matched = cand
+				count++
+			}
+		}
+		if count == 1 {
+			return matched
+		}
+	}
+	return nil
 }
 
 func isOverLimit(pct float64, limit int) bool {
@@ -93,14 +160,26 @@ func (s *server) listAccountOptions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	for _, t := range s.deps.Terminals.List() {
+	allTerms := s.deps.Terminals.List()
+	allLive, _ := s.st.LiveSessions()
+	livePIDs := map[int]string{}
+	for _, lt := range allTerms {
+		if lt.EndedAt == nil && lt.Origin == termOriginPlatform && lt.PID > 0 {
+			livePIDs[lt.PID] = lt.ID
+		}
+	}
+
+	for _, t := range allTerms {
 		if t.EndedAt != nil || t.Origin != termOriginPlatform || t.PID <= 0 || t.Agent == "" {
 			continue
 		}
-		sess, err := s.st.SessionByPID(t.PID)
-		if err != nil || sess == nil || !sess.Live() {
-			continue
+		otherPIDs := map[int]bool{}
+		for pid, tid := range livePIDs {
+			if tid != t.ID {
+				otherPIDs[pid] = true
+			}
 		}
+		sess := s.terminalLiveSession(t, allLive, otherPIDs)
 		projID := s.terminalProjectID(t, sess)
 		comp := companyOfProject(projID, ps, cs)
 		allows := func(agent string) bool {
@@ -112,7 +191,7 @@ func (s *server) listAccountOptions(w http.ResponseWriter, r *http.Request) {
 		// 1. Opções de contas do Claude.
 		if allows("claude") && (claudeInstalled || t.Agent == "claude") {
 			if t.Agent == "claude" {
-				if reg.Managed() && projID > 0 && t.Account != "" && s.configDirForAccount(reg, t.Account) != "" {
+				if sess != nil && reg.Managed() && projID > 0 && t.Account != "" && s.configDirForAccount(reg, t.Account) != "" {
 					_, fromCompany := reg.EffectiveFrom(projID, byID)
 					list := accounts.CompanyAccountsOf(projID, byID)
 					if fromCompany && len(list) >= 2 {
@@ -189,9 +268,14 @@ func (s *server) listAccountOptions(w http.ResponseWriter, r *http.Request) {
 		if len(opts) == 0 {
 			continue
 		}
-		turnOpen, _ := s.st.TurnOpen(sess.ID)
+		sessionID := ""
+		turnOpen := false
+		if sess != nil {
+			sessionID = sess.ID
+			turnOpen, _ = s.st.TurnOpen(sess.ID)
+		}
 		out[t.ID] = TerminalAccounts{
-			SessionID: sess.ID,
+			SessionID: sessionID,
 			Agent:     t.Agent,
 			Current:   t.Account,
 			TurnOpen:  turnOpen,
@@ -227,15 +311,23 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "este terminal não permite trocar de conta")
 		return
 	}
-	sess, err := s.st.SessionByPID(t.PID)
-	if err != nil || sess == nil || !sess.Live() {
-		writeError(w, http.StatusConflict, "este terminal não permite trocar de conta")
-		return
+	allLive, _ := s.st.LiveSessions()
+	otherPIDs := map[int]bool{}
+	for _, lt := range s.deps.Terminals.List() {
+		if lt.EndedAt == nil && lt.Origin == termOriginPlatform && lt.PID > 0 && lt.ID != t.ID {
+			otherPIDs[lt.PID] = true
+		}
 	}
+	sess := s.terminalLiveSession(t, allLive, otherPIDs)
 
 	toAgent := strings.TrimSpace(in.ToAgent)
 	if toAgent == "" {
 		toAgent = "claude"
+	}
+
+	if t.Agent == "claude" && toAgent == "claude" && sess == nil {
+		writeError(w, http.StatusConflict, "este terminal não permite trocar de conta")
+		return
 	}
 
 	ps, err := s.st.ListProjects()
@@ -255,7 +347,7 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 	projID := s.terminalProjectID(t, sess)
 	comp := companyOfProject(projID, ps, cs)
 	if comp != nil && !comp.AllowsProvider(toAgent) {
-		writeError(w, http.StatusConflict, fmt.Sprintf("o agente %s não está liberado para a empresa do projeto", providerTargetLabel(toAgent, "")))
+		writeError(w, http.StatusConflict, fmt.Sprintf("o agente %s não está liberado para o espaço do projeto", providerTargetLabel(toAgent, "")))
 		return
 	}
 
@@ -285,7 +377,7 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if in.To == "" || !slices.Contains(list, in.To) {
-			writeError(w, http.StatusConflict, fmt.Sprintf("a conta %s não está na lista da empresa do projeto", in.To))
+			writeError(w, http.StatusConflict, fmt.Sprintf("a conta %s não está na lista do espaço do projeto", in.To))
 			return
 		}
 		if !s.loginFunc(reg)(in.To) {
@@ -356,15 +448,19 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	cardKey := ""
-	if sess.CardID != nil {
+	cardKey := t.CardKey
+	if sess != nil && sess.CardID != nil {
 		if c, err := s.st.GetCardByID(*sess.CardID); err == nil {
 			cardKey = c.Key
 		}
 	}
+	switchSessionID := termSwitchID(t.ID)
+	if sess != nil {
+		switchSessionID = sess.ID
+	}
 
 	sw, err := s.deps.Switches.Request(accounts.Switch{
-		SessionID:  sess.ID,
+		SessionID:  switchSessionID,
 		CardKey:    cardKey,
 		From:       t.Account,
 		To:         in.To,
@@ -383,7 +479,12 @@ func (s *server) requestSwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if open, err := s.st.TurnOpen(sess.ID); err == nil && !open {
+	if sess == nil {
+		s.deps.Switches.Start(sw.SessionID)
+		if cur, ok := s.deps.Switches.Get(sw.SessionID); ok {
+			sw = cur
+		}
+	} else if open, err := s.st.TurnOpen(sess.ID); err == nil && !open {
 		s.deps.Switches.Start(sess.ID)
 		if cur, ok := s.deps.Switches.Get(sess.ID); ok {
 			sw = cur

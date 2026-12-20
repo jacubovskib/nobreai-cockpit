@@ -107,7 +107,7 @@ func (s *server) agentPct(agent string, now time.Time) (float64, bool) {
 
 func (s *server) performProviderSwitch(
 	sw accounts.Switch,
-	sess domain.Session,
+	sess *domain.Session,
 	oldTerm string,
 	oldInfo pty.Info,
 	run *switchRun,
@@ -130,14 +130,26 @@ func (s *server) performProviderSwitch(
 
 	var c domain.Card
 	hasCard := false
-	if sess.CardID != nil {
+	if sess != nil && sess.CardID != nil {
 		if card, err := s.st.GetCardByID(*sess.CardID); err == nil {
 			c = card
 			hasCard = true
 		}
 	}
+	if !hasCard {
+		for _, k := range []string{sw.CardKey, oldInfo.CardKey} {
+			if k == "" {
+				continue
+			}
+			if card, err := s.st.GetCard(k); err == nil {
+				c = card
+				hasCard = true
+				break
+			}
+		}
+	}
 
-	projID := s.terminalProjectID(oldInfo, &sess)
+	projID := s.terminalProjectID(oldInfo, sess)
 	ps, err := s.st.ListProjects()
 	if err != nil {
 		return "", http.StatusInternalServerError, "erro interno: " + err.Error()
@@ -147,7 +159,7 @@ func (s *server) performProviderSwitch(
 		return "", http.StatusInternalServerError, "erro interno: " + err.Error()
 	}
 	if comp := companyOfProject(projID, ps, cs); comp != nil && !comp.AllowsProvider(toAgent) {
-		return "", http.StatusConflict, fmt.Sprintf("o agente %s não está liberado para a empresa do projeto", providerTargetLabel(toAgent, ""))
+		return "", http.StatusConflict, fmt.Sprintf("o agente %s não está liberado para o espaço do projeto", providerTargetLabel(toAgent, ""))
 	}
 
 	toAccount := ""
@@ -176,7 +188,7 @@ func (s *server) performProviderSwitch(
 	}
 
 	dir := oldInfo.Dir
-	if dir == "" {
+	if dir == "" && sess != nil {
 		dir = sess.Cwd
 	}
 	if dir == "" && hasCard {
@@ -193,23 +205,31 @@ func (s *server) performProviderSwitch(
 
 	fromLabel := providerTargetLabel(sw.EffectiveFromAgent(), sw.From)
 	toLabel := providerTargetLabel(toAgent, toAccount)
-	excerpt := s.extractRecentExcerpt(sess)
+	excerpt := ""
+	if sess != nil {
+		excerpt = s.extractRecentExcerpt(*sess)
+	}
 
-	label := sess.ID
+	label := sw.SessionID
+	if sess != nil {
+		label = sess.ID
+	}
 	if hasCard {
 		label = c.Key
-		if s.needsAutoWhereStopped(sess, c) {
-			text := fmt.Sprintf("%s (%s → %s). %s%s.", providerWherePrefix, fromLabel, toLabel, autoWhereLast, lastNote(c.WhereStopped))
-			if err := s.st.SetWhereStopped(c.ID, text, s.now()); err != nil {
-				log.Printf("troca de agente de %s: gravar onde parei: %v", c.Key, err)
+		if sess != nil {
+			if s.needsAutoWhereStopped(*sess, c) {
+				text := fmt.Sprintf("%s (%s → %s). %s%s.", providerWherePrefix, fromLabel, toLabel, autoWhereLast, lastNote(c.WhereStopped))
+				if err := s.st.SetWhereStopped(c.ID, text, s.now()); err != nil {
+					log.Printf("troca de agente de %s: gravar onde parei: %v", c.Key, err)
+				}
 			}
-		}
-		s.recordEvent(sess.ID, domain.EvNote, map[string]any{
-			"text": fmt.Sprintf("Agente trocado de %s para %s.", fromLabel, toLabel),
-		})
-		if err := s.st.DetachSessionCard(sess.ID); err != nil {
-			s.publish("cards")
-			return "", http.StatusInternalServerError, "erro interno: " + err.Error()
+			s.recordEvent(sess.ID, domain.EvNote, map[string]any{
+				"text": fmt.Sprintf("Agente trocado de %s para %s.", fromLabel, toLabel),
+			})
+			if err := s.st.DetachSessionCard(sess.ID); err != nil {
+				s.publish("cards")
+				return "", http.StatusInternalServerError, "erro interno: " + err.Error()
+			}
 		}
 	}
 	run.applied = true

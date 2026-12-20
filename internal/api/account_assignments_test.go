@@ -120,7 +120,7 @@ func TestAssignmentsEmpresaSemClaude(t *testing.T) {
 	}
 	code, out := e.do(t, "PUT", "/api/accounts/bravonix/assignments", map[string]any{
 		"companies": []compPos{{e.nobretech.ID, 1}, {ag.ID, 0}}, "projects": []int64{e.p1.ID}})
-	if code != http.StatusBadRequest || out["error"] != "a empresa Agy não permite o Claude" {
+	if code != http.StatusBadRequest || out["error"] != "o espaço Agy não permite o Claude" {
 		t.Fatalf("code %d %v", code, out)
 	}
 	if got := e.accountsOf(t, e.nobretech); !slices.Equal(got, []string{"nobretech"}) {

@@ -1,4 +1,4 @@
-﻿# Instala ou atualiza o NobreAI Cockpit compilado no Windows (nobre.exe e nobred.exe).
+# Instala ou atualiza o NobreAI Cockpit compilado no Windows (nobre.exe e nobred.exe).
 # Uso: irm https://raw.githubusercontent.com/jacubovskib/nobreai-cockpit/main/install.ps1 | iex
 #
 # Variáveis de ambiente (todas opcionais):
@@ -23,9 +23,10 @@ function Main {
   $Tries = if ($env:NOBRE_HEALTH_TRIES) { [int]$env:NOBRE_HEALTH_TRIES } else { 20 }
 
   # 1. Arquitetura.
-  $archRaw = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+  # Pelas variáveis de ambiente: no Windows PowerShell 5.1,
+  # RuntimeInformation::OSArchitecture pode vir nulo.
+  $archRaw = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
   switch ($archRaw) {
-    "x64"   { $Arch = "amd64" }
     "amd64" { $Arch = "amd64" }
     "arm64" { $Arch = "arm64" }
     default { throw "Arquitetura $archRaw sem pacote pronto. Pacotes Windows: windows/amd64, windows/arm64." }
@@ -36,7 +37,10 @@ function Main {
     if ($ReleaseDir) { throw "NOBRE_RELEASE_DIR exige NOBRE_VERSION." }
     try {
       $resp = Invoke-WebRequest -Uri "https://github.com/$Repo/releases/latest" -MaximumRedirection 5 -UseBasicParsing -TimeoutSec 15
-      $finalUrl = $resp.BaseResponse.ResponseUri.AbsoluteUri
+      # Windows PowerShell 5.1 expõe ResponseUri; o PowerShell 7, RequestMessage.
+      $uri = $resp.BaseResponse.ResponseUri
+      if (-not $uri) { $uri = $resp.BaseResponse.RequestMessage.RequestUri }
+      $finalUrl = $uri.AbsoluteUri
       if ($finalUrl -match '/tag/([^/]+)$') {
         $Ver = $Matches[1]
       }

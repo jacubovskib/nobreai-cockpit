@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { errText, teamApi } from '../api'
 import { useMembers, useProjects, useSettings } from '../queries'
 import { COLUMNS, type Card, type Column } from '../types'
-import { CUSTO_RESTRITO, agente, ultimoAgente, PRIORITY_LABEL, SyncNotice, TYPE_ICON, TYPE_LABEL, input, label, usd } from '../ui'
+import { Avatar, Badge, CUSTO_RESTRITO, agente, ultimoAgente, PRIORITY_LABEL, SyncNotice, TYPE_ICON, TYPE_LABEL, usd } from '../ui'
+import { IconQuestion } from '../icons'
+import '../styles/agents.css'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -22,62 +24,74 @@ function liveNow(card: Card, staleAfterMin: number | undefined, now: number) {
   return now - new Date(card.dev.last_seen).getTime() <= staleAfterMin * 60000
 }
 
+// Agente com a cor dele; a cor é dado (vem de agente()), por isso fica em linha.
+function AgentTag({ nome, cor }: { nome: string; cor: string }) {
+  return (
+    <span className="team-agent-tag" style={{ color: cor }}>
+      <span className="team-dot" style={{ background: cor }} aria-hidden="true" />
+      {nome}
+    </span>
+  )
+}
+
 function BoardCard({ card, memberName, ownerName, project, staleAfterMin, now }: {
   card: Card; memberName: string | null; ownerName: string | null; project: string; staleAfterMin?: number; now: number
 }) {
   const stale = staleMinutes(card, staleAfterMin, now)
   const open = card.open_questions ?? 0
   const forProduct = card.open_questions_for_product ?? 0
+  const ag = agente(ultimoAgente(card))
+  const live = liveNow(card, staleAfterMin, now)
+  const cls = ['team-agent-card', forProduct > 0 && 'team-agent-card-ask', card.canceled_at && 'team-agent-card-off'].filter(Boolean).join(' ')
   return (
-    <article aria-label={`${card.key} ${card.title.value}`} style={{
-      display: 'flex', flexDirection: 'column', gap: 8, padding: 14, borderRadius: 10, background: 'var(--surface)',
-      border: `1px solid ${forProduct > 0 ? 'var(--warn)' : 'var(--border)'}`, opacity: card.canceled_at ? 0.6 : 1,
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-        <span className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>{card.key}</span>
-        {project && <span className="badge">{project}</span>}
+    <article aria-label={`${card.key} ${card.title.value}`} className={cls}>
+      <div className="team-agent-card-top">
+        <span className="team-mono team-agent-key">{card.key}</span>
+        {card.story_key && (
+          <Link to={`/historia/${encodeURIComponent(card.story_key)}`} className="team-badge team-badge-brand team-mono team-agent-story">{card.story_key}</Link>
+        )}
+        {project && <Badge className="team-agent-project">{project}</Badge>}
       </div>
-      {card.story_key && (
-        <div style={{ fontSize: 12 }}>
-          <Link to={`/historia/${encodeURIComponent(card.story_key)}`} className="badge" style={{ textDecoration: 'none' }}>{card.story_key}</Link>
+      <Link to={`/card/${card.key}`} className="team-agent-title">{card.title.value}</Link>
+      {card.dev.where_stopped && <p className="team-agent-stopped" title="Onde parou">{card.dev.where_stopped}</p>}
+      {(ag || (card.local_key && ownerName)) && (
+        <div className="team-agent-line">
+          {ag && <AgentTag nome={ag.nome} cor={ag.cor} />}
+          {card.local_key && ownerName && <>{' '}<span className="team-mono team-muted">de {ownerName} · {card.local_key}</span></>}
         </div>
       )}
-      {card.local_key && ownerName && (
-        <span className="mono" style={{ fontSize: 12, color: 'var(--text-2)' }}>{agente(ultimoAgente(card))?.nome ? `${agente(ultimoAgente(card))?.nome} ` : ''}de {ownerName} · {card.local_key}</span>
-      )}
-      <Link to={`/card/${card.key}`} style={{ fontSize: 14.5, fontWeight: 500, color: 'var(--text)', textDecoration: 'none', lineHeight: 1.35 }}>
-        {card.title.value}
-      </Link>
-      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-2)' }}>
+      <div className="team-agent-meta">
         <span><span aria-hidden="true">{TYPE_ICON[card.type]}</span> {TYPE_LABEL[card.type]}</span>
         {card.priority !== 'media' && <span>{PRIORITY_LABEL[card.priority]}</span>}
-        {card.points != null && <span className="badge" title="pontos">{card.points.toLocaleString('pt-BR')}</span>}
-        {(card.labels ?? []).map((l) => <span key={l} className="badge">{l}</span>)}
+        {card.points != null && <Badge title="pontos">{card.points.toLocaleString('pt-BR')}</Badge>}
+        {(card.labels ?? []).map((l) => <Badge key={l}>{l}</Badge>)}
+        {card.canceled_at && <Badge tone="err">cancelado</Badge>}
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', fontSize: 12, color: 'var(--text-2)', paddingTop: 6, borderTop: '1px solid var(--border)' }}>
-        <span>{memberName ?? 'sem responsável'}</span>
-        <span>{card.dev.last_seen ? `notícia do dev em ${new Date(card.dev.last_seen).toLocaleDateString('pt-BR')}` : 'sem notícia do dev'}</span>
-      </div>
+      {live && (
+        <span className="team-agent-live"><span className="team-dot team-dot-live" aria-hidden="true" /><span>sessão ao vivo</span></span>
+      )}
       {stale != null && (
-        <span style={{ fontSize: 12, color: 'var(--warn)', fontWeight: 600 }}>
+        <span className="team-agent-alert">
           <span aria-hidden="true">⚠</span>{' '}<span>Em andamento · sem notícia há {stale} min</span>
         </span>
       )}
-      {liveNow(card, staleAfterMin, now) && <span style={{ fontSize: 12, color: 'var(--ok)' }}>● sessão ao vivo</span>}
-      {card.dev.cost_restricted
-        ? <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{CUSTO_RESTRITO}</span>
-        : card.dev.cost_usd != null && <span style={{ fontSize: 12, color: 'var(--text-2)' }}>{usd(card.dev.cost_usd)}</span>}
       {open > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>
+        <div className="team-agent-questions">
+          <IconQuestion size={13} />
           <span>{plural(open, 'pergunta aberta', 'perguntas abertas')}</span>
           {forProduct > 0 && (
-            <span style={{ color: 'var(--warn)', fontWeight: 600 }}>
-              {forProduct === 1 ? '1 espera produto' : `${forProduct} esperam produto`}
-            </span>
+            <span className="team-agent-ask">{forProduct === 1 ? '1 espera produto' : `${forProduct} esperam produto`}</span>
           )}
         </div>
       )}
-      {card.canceled_at && <span className="badge">cancelado</span>}
+      <div className="team-agent-foot">
+        {memberName != null && card.assignee_id != null && <Avatar id={card.assignee_id} name={memberName} size="xs" />}
+        <span className={memberName ? undefined : 'team-faint'}>{memberName ?? 'sem responsável'}</span>
+        <span className="team-agent-seen">{card.dev.last_seen ? `notícia do dev em ${new Date(card.dev.last_seen).toLocaleDateString('pt-BR')}` : 'sem notícia do dev'}</span>
+        {card.dev.cost_restricted
+          ? <span className="team-agent-cost">{CUSTO_RESTRITO}</span>
+          : card.dev.cost_usd != null && <span className="team-mono team-agent-cost">{usd(card.dev.cost_usd)}</span>}
+      </div>
     </article>
   )
 }
@@ -87,10 +101,14 @@ export function Board() {
   const projeto = params.get('projeto') ?? ''
   const responsavel = params.get('responsavel') ?? ''
   const cancelados = params.get('cancelados') === '1'
+  // Agente e "só ao vivo" filtram no cliente: saem do retrato do dev, que a busca do servidor não filtra.
+  const filtroAgente = params.get('agente') ?? ''
+  const soVivo = params.get('vivo') === '1'
   const projects = useProjects()
   const members = useMembers()
   const settings = useSettings()
   const now = Date.now()
+  const staleAfterMin = settings.data?.stale_after_min
 
   const qs = new URLSearchParams()
   if (projeto) qs.set('project', projeto)
@@ -112,47 +130,89 @@ export function Board() {
   const memberName = (id: number | null) => (id == null ? null : members.data?.find((m) => m.id === id)?.name ?? `membro ${id}`)
   const projectName = (id: number | null) => (id == null ? '' : projects.data?.find((p) => p.id === id)?.name ?? '')
   const list = cards.data ?? []
+  const nomeAgente = (c: Card) => agente(ultimoAgente(c))?.nome ?? ''
+  // Só os agentes que aparecem nos cards carregados viram opção de filtro.
+  const agentes = new Map<string, string>()
+  for (const c of list) {
+    const a = agente(ultimoAgente(c))
+    if (a) agentes.set(a.nome, a.cor)
+  }
+  // Filtro guardado na URL que não existe mais nos cards continua visível, para dar para desligar.
+  if (filtroAgente && !agentes.has(filtroAgente)) agentes.set(filtroAgente, 'var(--text-2)')
+  const vivos = list.filter((c) => liveNow(c, staleAfterMin, now)).length
+  const shown = list.filter((c) => (!filtroAgente || nomeAgente(c) === filtroAgente) && (!soVivo || liveNow(c, staleAfterMin, now)))
+  const filtrado = filtroAgente !== '' || soVivo
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-end' }}>
-        <h1 style={{ fontSize: 22, marginRight: 'auto' }}>Board dos agentes</h1>
+    <div className="team-page team-agents">
+      <div className="team-page-head">
         <div>
-          <label style={label} htmlFor="f-projeto">Projeto</label>
-          <select id="f-projeto" style={input} value={projeto} onChange={(e) => setParam('projeto', e.target.value)}>
+          <div className="team-agents-title">
+            <h1 className="team-page-title">Board dos agentes</h1>
+            <Badge>{filtrado ? `${shown.length} de ${plural(list.length, 'card', 'cards')}` : plural(list.length, 'card', 'cards')}</Badge>
+            <Badge tone={vivos > 0 ? 'ok' : 'neutral'}>
+              <span className={vivos > 0 ? 'team-dot team-dot-live' : 'team-dot'} aria-hidden="true" />
+              {vivos} ao vivo
+            </Badge>
+          </div>
+          <p className="team-page-sub">Estado dos cards de engenharia, como chega dos Cockpits dos devs.</p>
+        </div>
+      </div>
+      <div className="team-agents-filters">
+        <div className="team-agents-field">
+          <label className="team-field-label" htmlFor="f-projeto">Projeto</label>
+          <select id="f-projeto" className="team-input" value={projeto} onChange={(e) => setParam('projeto', e.target.value)}>
             <option value="">Todos</option>
             {(projects.data ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </div>
-        <div>
-          <label style={label} htmlFor="f-resp">Responsável</label>
-          <select id="f-resp" style={input} value={responsavel} onChange={(e) => setParam('responsavel', e.target.value)}>
+        <div className="team-agents-field">
+          <label className="team-field-label" htmlFor="f-resp">Responsável</label>
+          <select id="f-resp" className="team-input" value={responsavel} onChange={(e) => setParam('responsavel', e.target.value)}>
             <option value="">Todos</option>
             {(members.data ?? []).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
           </select>
         </div>
-        <label style={{ display: 'flex', gap: 6, alignItems: 'center', minHeight: 36 }}>
-          <input type="checkbox" checked={cancelados} onChange={(e) => setParam('cancelados', e.target.checked ? '1' : '')} />
-          Cancelados
-        </label>
+        {agentes.size > 0 && (
+          <div className="team-agents-chips" role="group" aria-label="Agente">
+            <span className="team-eyebrow" aria-hidden="true">Agente</span>
+            <button type="button" className="team-chip" aria-pressed={filtroAgente === ''} onClick={() => setParam('agente', '')}>Todos</button>
+            {[...agentes].map(([nome, cor]) => (
+              <button key={nome} type="button" className="team-chip" aria-pressed={filtroAgente === nome}
+                onClick={() => setParam('agente', filtroAgente === nome ? '' : nome)}>
+                <span className="team-dot" style={{ background: cor }} aria-hidden="true" />{nome}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="team-agents-chips">
+          <button type="button" className="team-chip" aria-pressed={soVivo} onClick={() => setParam('vivo', soVivo ? '' : '1')}>
+            <span className="team-dot team-dot-ok" aria-hidden="true" />Só ao vivo
+          </button>
+          <label className="team-agents-check">
+            <input type="checkbox" checked={cancelados} onChange={(e) => setParam('cancelados', e.target.checked ? '1' : '')} />
+            Cancelados
+          </label>
+        </div>
       </div>
       <SyncNotice />
-      {cards.isError && <p role="alert" style={{ color: 'var(--err)', margin: 0 }}>{errText(cards.error)}</p>}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, alignItems: 'start' }}>
+      {cards.isError && <p role="alert" className="team-agents-error">{errText(cards.error)}</p>}
+      <div className="team-agents-cols">
         {COLUMNS.map((col) => {
-          const inCol = list.filter((c) => c.column === (col.id as Column))
+          const inCol = shown.filter((c) => c.column === (col.id as Column))
           return (
-            <section key={col.id} aria-label={col.label} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <h2 style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <svg width="8" height="8" viewBox="0 0 8 8" aria-hidden="true"><circle cx="4" cy="4" r="3.5" fill={col.dot} /></svg>
-                {col.label}
-              </h2>
+            <section key={col.id} aria-label={col.label} className="team-agents-col">
+              <div className="team-agents-col-head">
+                <span className="team-dot" style={{ background: col.dot }} aria-hidden="true" />
+                <h2 className="team-agents-col-title">{col.label}</h2>
+                <span className="team-num team-agents-col-count" title={plural(inCol.length, 'card', 'cards')}>{inCol.length}</span>
+              </div>
               {inCol.map((c) => (
                 <BoardCard key={c.key} card={c} memberName={memberName(c.assignee_id)} ownerName={memberName(c.owner_member_id ?? null)}
                   project={projeto ? '' : projectName(c.project_id)}
-                  staleAfterMin={settings.data?.stale_after_min} now={now} />
+                  staleAfterMin={staleAfterMin} now={now} />
               ))}
-              {inCol.length === 0 && <p style={{ margin: 0, color: 'var(--text-2)', fontSize: 12.5 }}>Nenhum card.</p>}
+              {inCol.length === 0 && <p className="team-agents-none">Nenhum card.</p>}
             </section>
           )
         })}

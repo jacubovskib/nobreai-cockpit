@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, teamApi, teamFetch } from './api'
-import type { CardDetail, CardTriage, Me, Member, Project, Sprint, SprintBoard, StoryView } from './types'
+import type { CardDetail, CardTriage, InboxItem, Me, Member, Project, Sprint, SprintBoard, StoryView } from './types'
 
 // noRedirect: na tela de login um 401 é esperado e não deve redirecionar.
 export const useMe = (noRedirect = false) =>
@@ -98,5 +98,27 @@ export function useMarkTriageSeen() {
   return useMutation({
     mutationFn: (id: number) => teamApi<void>(`/api/triages/${id}/seen`, { method: 'POST' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: triagesKey }),
+  })
+}
+
+// Caixa de entrada: a contagem recarrega a cada 15 s; falhar não derruba a tela.
+export const inboxKey = ['inbox'] as const
+export type InboxData = { items: InboxItem[]; unread: number }
+export const useInbox = () =>
+  useQuery({ queryKey: inboxKey, queryFn: () => teamApi<InboxData>('/api/inbox'), refetchInterval: 15_000, retry: false })
+
+export function useMarkInboxRead() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => teamApi<void>(`/api/inbox/${id}/read`, { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: inboxKey }),
+  })
+}
+
+export function useMarkAllInboxRead() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => teamApi<void>('/api/inbox/read-all', { method: 'POST' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: inboxKey }),
   })
 }

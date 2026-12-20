@@ -306,7 +306,7 @@ func TestManualRecusas(t *testing.T) {
 		e := newExecEnv(t, true)
 		e.conversation(t)
 		rec := e.post(t, "/api/account-switches", map[string]any{"terminal_id": e.oldTerm, "to": "pessoal"})
-		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "não está na lista da empresa do projeto") {
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "não está na lista do espaço do projeto") {
 			t.Fatalf("code = %d %s", rec.Code, rec.Body)
 		}
 		assertStillAlive(t, e)

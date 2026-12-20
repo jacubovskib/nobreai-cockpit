@@ -64,7 +64,60 @@ func (s *server) terminalRoutes(mux *http.ServeMux) {
 }
 
 func (s *server) listTerminals(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, nonNil(s.deps.Terminals.List()))
+	list := s.deps.Terminals.List()
+	var open map[string]bool
+	if s.deps.Activity != nil {
+		var err error
+		if open, err = s.st.OpenQuestionCardKeys(); err != nil {
+			log.Printf("terminais: perguntas abertas: %v", err)
+		}
+	}
+	applyActivity(list, s.deps.Activity, open)
+	writeJSON(w, http.StatusOK, nonNil(list))
+}
+
+// ActivityReader é o estado dos agentes que a API lê e esquece (o
+// activity.Tracker).
+type ActivityReader interface {
+	Get(pid int) (state string, at time.Time, ok bool)
+	Forget(pid int)
+}
+
+// applyActivity preenche Activity e ActivityAt dos terminais vivos de list.
+// O estado do hook vale só quando o PID identifica um terminal vivo (PID 0 ou
+// repetido é ambíguo: sem estado, nunca o do terminal errado). A pergunta
+// aberta no card do terminal (open) vira aguardando, mas não esconde um
+// agente implementando.
+func applyActivity(list []pty.Info, rd ActivityReader, open map[string]bool) {
+	pids := map[int]int{}
+	for _, i := range list {
+		if i.EndedAt == nil {
+			pids[i.PID]++
+		}
+	}
+	for n := range list {
+		i := &list[n]
+		if i.EndedAt != nil {
+			continue
+		}
+		var hook string
+		var at time.Time
+		if rd != nil && i.PID > 0 && pids[i.PID] == 1 {
+			hook, at, _ = rd.Get(i.PID)
+		}
+		switch {
+		case hook == domain.ActivityWaiting, hook == domain.ActivityWorking:
+			i.Activity = hook
+		case i.CardKey != "" && open[i.CardKey]:
+			i.Activity = domain.ActivityWaiting
+		default:
+			i.Activity = hook
+		}
+		if i.Activity != "" && hook != "" {
+			a := at
+			i.ActivityAt = &a
+		}
+	}
 }
 
 // createTerminal: POST /api/terminals inicia o agente num novo PTY.
@@ -247,8 +300,10 @@ func (s *server) cardProjectPath(keys ...string) string {
 
 // startTerminal inicia o terminal no Manager e publica "terminals" ao criar e
 // ao encerrar. Quem inicia terminais (API, Continuar em segundo plano) usa-o.
-// A conta do terminal sai do ambiente final (accountForEnv).
+// A conta do terminal sai do ambiente final (accountForEnv); o argv passa por
+// ptyArgv (o Codex abre sem tela alternativa).
 func (s *server) startTerminal(spec pty.StartSpec) (*pty.Terminal, error) {
+	spec.Argv = ptyArgv(spec.Agent, spec.Argv)
 	if spec.Account == "" {
 		env := spec.Env
 		if env == nil { // o Manager usa o ambiente do daemon
@@ -261,8 +316,12 @@ func (s *server) startTerminal(spec pty.StartSpec) (*pty.Terminal, error) {
 		return nil, err
 	}
 	s.publish("terminals")
+	pid := tm.Info().PID
 	go func() {
 		<-tm.Done()
+		if s.deps.Activity != nil {
+			s.deps.Activity.Forget(pid) // o número pode ser reaproveitado
+		}
 		s.publish("terminals")
 	}()
 	return tm, nil

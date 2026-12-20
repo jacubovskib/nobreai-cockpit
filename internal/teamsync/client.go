@@ -148,6 +148,22 @@ func (c *Client) PushCard(ctx context.Context, localID int64, s syncproto.Snapsh
 	return out.Key, err
 }
 
+// PullCards busca os cards do servidor do time atribuídos ao membro ou já
+// sincronizados por este dispositivo nos projetos informados.
+func (c *Client) PullCards(ctx context.Context, projectIDs []int64) ([]syncproto.RemoteCard, error) {
+	path := "/api/sync/v1/cards"
+	if len(projectIDs) > 0 {
+		parts := make([]string, len(projectIDs))
+		for i, id := range projectIDs {
+			parts[i] = strconv.FormatInt(id, 10)
+		}
+		path += "?projects=" + strings.Join(parts, ",")
+	}
+	var out []syncproto.RemoteCard
+	_, err := c.do(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
 // Heartbeat é o sinal de vida do dispositivo.
 func (c *Client) Heartbeat(ctx context.Context) error {
 	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/heartbeat", nil, nil)
@@ -177,5 +193,19 @@ func (c *Client) PendingTriages(ctx context.Context) ([]syncproto.TriageTask, er
 // UpdateTriage reporta o progresso ou resumo técnico da triagem ao servidor.
 func (c *Client) UpdateTriage(ctx context.Context, triageID int64, upd syncproto.TriageUpdate) error {
 	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/triages/"+strconv.FormatInt(triageID, 10), upd, nil)
+	return err
+}
+
+// PullInbox busca os avisos da caixa de entrada do membro com seq > after.
+// O servidor já deixa de fora as triagens, que o nobred recebe pelo caminho próprio.
+func (c *Client) PullInbox(ctx context.Context, after int64) ([]syncproto.InboxItem, error) {
+	var out []syncproto.InboxItem
+	_, err := c.do(ctx, http.MethodGet, "/api/sync/v1/inbox?after="+strconv.FormatInt(after, 10), nil, &out)
+	return out, err
+}
+
+// MarkInboxRead avisa o servidor que o aviso foi lido neste dispositivo.
+func (c *Client) MarkInboxRead(ctx context.Context, serverID int64) error {
+	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/inbox/"+strconv.FormatInt(serverID, 10)+"/read", nil, nil)
 	return err
 }

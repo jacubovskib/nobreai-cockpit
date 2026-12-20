@@ -1,0 +1,43 @@
+/* Time (/time): abas de configuração, membros, projetos e dispositivos. Só tokens de theme.css. */
+
+.team-admin { max-width: 920px; margin-left: 0; }
+.team-admin-tab { gap: 14px; }
+.team-admin-group { gap: 12px; }
+
+/* Linhas de lista no lugar de tabela: quebram sozinhas em tela estreita. */
+.team-admin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.team-admin-list:empty { display: none; }
+.team-admin-row {
+  display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding: 11px 2px; font-size: 13px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.team-admin-row:last-child { border-bottom: 0; }
+.team-admin-row-off .team-admin-who, .team-admin-row-off .team-admin-dates, .team-admin-row-off .team-avatar { opacity: 0.6; }
+.team-admin-row-edit { flex-direction: column; align-items: stretch; gap: 10px; }
+.team-admin-who { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1 1 180px; }
+.team-admin-name { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.team-admin-sub { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.team-admin-dates { display: flex; flex-direction: column; gap: 1px; font-size: 12px; color: var(--text-2); flex: 1 1 200px; }
+.team-admin-act { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.team-admin-confirm { font-size: 12.5px; font-weight: 600; color: var(--err-text); }
+.team-admin-none { margin: 0; font-size: 13px; color: var(--text-2); }
+.team-admin-ok { font-size: 12.5px; font-weight: 600; color: var(--ok-text); }
+.team-admin-warn { font-size: 12.5px; color: var(--warn-text); }
+
+/* Formulários. */
+.team-admin-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.team-admin-form { display: flex; align-items: flex-end; gap: 10px 12px; flex-wrap: wrap; }
+.team-admin-field { min-width: 0; flex: 1 1 160px; }
+.team-admin-field-wide { flex: 2 1 260px; }
+.team-admin-new { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--border); }
+.team-admin-link {
+  display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 10px;
+  background: var(--brand-soft); border: 1px solid var(--brand-border);
+}
+.team-admin-link .team-field-label { margin-bottom: 0; }
+
+@media (max-width: 760px) {
+  .team-admin-grid { grid-template-columns: 1fr; }
+  .team-admin-act { margin-left: 0; justify-content: flex-start; flex-basis: 100%; }
+  .team-admin-dates { flex-basis: 100%; }
+}

@@ -109,7 +109,9 @@ func (s *server) retrySwitch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cur.Platform {
-		if open, err := s.st.TurnOpen(id); err == nil && !open {
+		if isTermSwitchID(id) {
+			s.deps.Switches.Start(id)
+		} else if open, err := s.st.TurnOpen(id); err == nil && !open {
 			s.deps.Switches.Start(id)
 		}
 		s.publish("switches")
@@ -426,12 +428,10 @@ func (s *server) runSwitch(sw accounts.Switch, closeOld bool) (term string, code
 // run.moot marca a origem de volta abaixo do limite ou a troca desligada
 // (conferida antes de qualquer efeito).
 func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun) (string, int, string) {
-	sess, err := s.st.GetSession(sw.SessionID)
-	if err != nil {
-		return "", http.StatusNotFound, "sessão não encontrada"
-	}
-
 	var (
+		sess      domain.Session
+		sessPtr   *domain.Session
+		err       error
 		c         domain.Card
 		hasCard   bool
 		projectID int64
@@ -440,6 +440,15 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun
 		oldInfo   pty.Info
 	)
 
+	if !isTermSwitchID(sw.SessionID) {
+		got, err := s.st.GetSession(sw.SessionID)
+		if err != nil {
+			return "", http.StatusNotFound, "sessão não encontrada"
+		}
+		sess = got
+		sessPtr = &sess
+	}
+
 	if closeOld && s.deps.Terminals != nil {
 		if sw.TerminalID != "" {
 			if tm, ok := s.deps.Terminals.Get(sw.TerminalID); ok && tm.Info().EndedAt == nil {
@@ -447,7 +456,7 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun
 				oldTerm = oldInfo.ID
 			}
 		}
-		if oldTerm == "" && sess.PID > 0 {
+		if oldTerm == "" && sessPtr != nil && sess.PID > 0 {
 			for _, t := range s.deps.Terminals.List() {
 				if t.PID == sess.PID && t.EndedAt == nil {
 					oldInfo = t
@@ -459,7 +468,10 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun
 	}
 
 	if sw.Manual && sw.IsProviderChange() {
-		return s.performProviderSwitch(sw, sess, oldTerm, oldInfo, run)
+		return s.performProviderSwitch(sw, sessPtr, oldTerm, oldInfo, run)
+	}
+	if sessPtr == nil {
+		return "", http.StatusNotFound, "sessão não encontrada"
 	}
 
 	if sw.Manual {
@@ -493,7 +505,7 @@ func (s *server) performSwitch(sw accounts.Switch, closeOld bool, run *switchRun
 			byID[r.ID] = r
 		}
 		if projectID == 0 || !slices.Contains(accounts.CompanyAccountsOf(projectID, byID), to) {
-			return "", http.StatusConflict, fmt.Sprintf("a conta %s não está na lista da empresa do projeto", to)
+			return "", http.StatusConflict, fmt.Sprintf("a conta %s não está na lista do espaço do projeto", to)
 		}
 		if !s.loginFunc(reg)(to) {
 			return "", http.StatusConflict, fmt.Sprintf("a conta %s está sem login", to)
@@ -787,19 +799,42 @@ func (s *server) sweepSwitches(now time.Time) {
 		default:
 			continue
 		}
-		sess, err := s.st.GetSession(sw.SessionID)
-		if errors.Is(err, store.ErrNotFound) || (err == nil && sess.EndedAt != nil) {
-			s.deps.Switches.SessionEnded(sw.SessionID)
-			dropped = true
-			continue
-		}
-		var project *int64
-		if err == nil {
-			project = sess.ProjectID
-			if project == nil && sess.Cwd != "" {
-				if p, perr := s.st.ProjectForPath(sess.Cwd); perr == nil && p != nil {
-					id := p.ID
-					project = &id
+		var (
+			sess    domain.Session
+			err     error
+			project *int64
+		)
+		if isTermSwitchID(sw.SessionID) {
+			alive := false
+			var tInfo pty.Info
+			if sw.TerminalID != "" && s.deps.Terminals != nil {
+				if tm, ok := s.deps.Terminals.Get(sw.TerminalID); ok && tm.Info().EndedAt == nil {
+					alive = true
+					tInfo = tm.Info()
+				}
+			}
+			if !alive {
+				s.deps.Switches.SessionEnded(sw.SessionID)
+				dropped = true
+				continue
+			}
+			if pid := s.terminalProjectID(tInfo, nil); pid > 0 {
+				project = &pid
+			}
+		} else {
+			sess, err = s.st.GetSession(sw.SessionID)
+			if errors.Is(err, store.ErrNotFound) || (err == nil && sess.EndedAt != nil) {
+				s.deps.Switches.SessionEnded(sw.SessionID)
+				dropped = true
+				continue
+			}
+			if err == nil {
+				project = sess.ProjectID
+				if project == nil && sess.Cwd != "" {
+					if p, perr := s.st.ProjectForPath(sess.Cwd); perr == nil && p != nil {
+						id := p.ID
+						project = &id
+					}
 				}
 			}
 		}
@@ -812,7 +847,7 @@ func (s *server) sweepSwitches(now time.Time) {
 				}
 				dropReason := ""
 				if comp := companyOfProject(projID, allProjects, allCompanies); comp != nil && !comp.AllowsProvider(toAgent) {
-					dropReason = "não está mais liberado na empresa"
+					dropReason = "não está mais liberado no espaço"
 				} else if s.deps.Agents != nil {
 					if ad, ok := s.deps.Agents.Get(toAgent); !ok || ad.Binary() == "" {
 						dropReason = "não está mais instalado"
@@ -847,6 +882,9 @@ func (s *server) sweepSwitches(now time.Time) {
 			}
 			continue
 		}
+		if isTermSwitchID(sw.SessionID) {
+			continue
+		}
 		if err != nil || !sess.Live() || !sw.Platform {
 			continue
 		}
@@ -878,7 +916,7 @@ func switchOriginGone(from string, project *int64, reg accounts.Registry, byID m
 		return "saiu do cadastro"
 	}
 	if project != nil && !slices.Contains(accounts.CompanyAccountsOf(*project, byID), from) {
-		return "saiu da lista de contas da empresa"
+		return "saiu da lista de contas do espaço"
 	}
 	return ""
 }

@@ -146,6 +146,9 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		if err := addDevActivity(tx, cur.ID, member.ID, prevDev, snap.Dev, at); err != nil {
 			return err
 		}
+		if err := notifyBlocked(tx, cur.ID, member.ID, prevDev.BlockedBy, snap.Dev.BlockedBy, at); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE cards SET dev_json = ?, live = ?, local_key = ?, synced_at = ?, sync_stopped_at = NULL WHERE id = ?`,
 			string(devJSON), live, snap.LocalKey, fmtTime(at), cur.ID); err != nil {
 			return err
@@ -232,9 +235,14 @@ func mexidoPeloPM(c Card, member Member) bool {
 	return c.CanceledAt != nil || (c.AssigneeID != nil && *c.AssigneeID != member.ID)
 }
 
-// adoptCard passa para o dispositivo o card de chave key, desde que o dono
-// atual seja um dispositivo revogado do mesmo membro. As perguntas do card
-// vindas do dispositivo antigo passam junto (o id local delas não muda).
+// adoptCard passa para o dispositivo o card de chave key em dois casos:
+//  1. o dono atual é um dispositivo revogado do mesmo membro (login de novo),
+//     desde que o PM não tenha reatribuído ou cancelado no intervalo;
+//  2. o card nasceu na web/chat do produto (sem dispositivo dono), não está
+//     cancelado e está atribuído a este membro.
+//
+// As perguntas do card vindas do dispositivo antigo passam junto (o id local
+// delas não muda).
 func adoptCard(tx *sql.Tx, dev Device, member Member, localID int64, key string) (Card, error) {
 	var id int64
 	var owner, ownerMember, assignee sql.NullInt64
@@ -248,10 +256,6 @@ func adoptCard(tx *sql.Tx, dev Device, member Member, localID int64, key string)
 	if err != nil {
 		return Card{}, err
 	}
-	if !owner.Valid || ownerMember.Int64 != member.ID || !revoked.Valid {
-		return Card{}, fmt.Errorf("%w: o card %s pertence a outro dispositivo", ErrConflict, key)
-	}
-	// O PM reatribuiu ou cancelou: adotar religaria um card que não é mais do dono.
 	var cur Card
 	if canceled.Valid {
 		cur.CanceledAt = &time.Time{}
@@ -259,6 +263,20 @@ func adoptCard(tx *sql.Tx, dev Device, member Member, localID int64, key string)
 	if assignee.Valid {
 		cur.AssigneeID = &assignee.Int64
 	}
+	if !owner.Valid {
+		// Card nascido no produto: só o membro atribuído pode adotar, enquanto ativo.
+		if canceled.Valid || !assignee.Valid || assignee.Int64 != member.ID {
+			return Card{}, fmt.Errorf("%w: %s", ErrConflict, msgMexido(key))
+		}
+		if _, err := tx.Exec(`UPDATE cards SET owner_device_id = ?, local_card_id = ? WHERE id = ?`, dev.ID, localID, id); err != nil {
+			return Card{}, mapErr(err)
+		}
+		return scanCard(tx.QueryRow(`SELECT `+cardCols+` FROM cards WHERE id = ?`, id))
+	}
+	if ownerMember.Int64 != member.ID || !revoked.Valid {
+		return Card{}, fmt.Errorf("%w: o card %s pertence a outro dispositivo", ErrConflict, key)
+	}
+	// O PM reatribuiu ou cancelou: adotar religaria um card que não é mais do dono.
 	if mexidoPeloPM(cur, member) {
 		return Card{}, fmt.Errorf("%w: %s", ErrConflict, msgMexido(key))
 	}
@@ -450,13 +468,40 @@ func applyProductClass(tx *sql.Tx, cur Card, member Member, snap syncproto.Snaps
 }
 
 // upsertDeviceQuestion grava a pergunta do dev uma única vez (por id local) e
-// preenche a resposta só se a pergunta ainda não tem uma. As horas locais
-// passam por clampAt, e a resposta nunca fica antes da pergunta. O destino
-// (addressed_to) fica o do primeiro envio.
+// preenche a resposta só se a pergunta ainda não tem uma. Quando q.ServerID > 0,
+// trata-se de uma pergunta já existente no servidor (ex.: feita pelo produto e
+// baixada para o dev): nunca duplica, apenas preenche a resposta se ainda aberta.
+// As horas locais passam por clampAt, e a resposta nunca fica antes da pergunta.
+// O destino (addressed_to) fica o do primeiro envio.
 func upsertDeviceQuestion(tx *sql.Tx, dev Device, member Member, cardID int64, q syncproto.Question, at time.Time) error {
 	var id, qCard int64
 	var answered sql.NullString
 	var asked string
+	if q.ServerID > 0 {
+		err := tx.QueryRow(`SELECT id, card_id, answered_at, COALESCE(asked_at, created_at) FROM questions WHERE id = ?`, q.ServerID).
+			Scan(&id, &qCard, &answered, &asked)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if qCard != cardID {
+			return fmt.Errorf("%w: pergunta %d pertence a outro card", ErrInvalid, q.ServerID)
+		}
+		if q.Answer != "" && !answered.Valid {
+			if _, err := tx.Exec(`UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, answer_origin = 'agent' WHERE id = ?`,
+				q.Answer, member.ID, fmtTime(answerAt(q.AnsweredAt, parseTime(asked), at)), id); err != nil {
+				return err
+			}
+			qn, err := scanQuestion(tx.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, id))
+			if err != nil {
+				return err
+			}
+			return notifyAnswer(tx, qn, member.ID, at)
+		}
+		return nil
+	}
 	err := tx.QueryRow(`SELECT id, card_id, answered_at, COALESCE(asked_at, created_at) FROM questions WHERE device_id = ? AND local_id = ?`, dev.ID, q.LocalID).
 		Scan(&id, &qCard, &answered, &asked)
 	switch {
@@ -471,21 +516,41 @@ func upsertDeviceQuestion(tx *sql.Tx, dev Device, member Member, cardID int64, q
 		if q.AddressedTo == "product" {
 			to = "product"
 		}
-		_, err := tx.Exec(`INSERT INTO questions(card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, asked_at,
+		res, err := tx.Exec(`INSERT INTO questions(card_id, author_id, text, origin, asked_by_side, addressed_to, created_at, asked_at,
  answer, answered_by, answered_at, answer_origin, device_id, local_id)
  VALUES (?,?,?,?,?,?,?,?, ?,?,?,?, ?,?)`,
 			cardID, member.ID, strings.TrimSpace(q.Text), "agent", "dev", to, fmtTime(at), fmtTime(askedAt),
 			q.Answer, ansBy, ansAt, origin, dev.ID, q.LocalID)
-		return mapErr(err)
+		if err != nil {
+			return mapErr(err)
+		}
+		newID, _ := res.LastInsertId()
+		qn, err := scanQuestion(tx.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, newID))
+		if err != nil {
+			return err
+		}
+		if err := notifyQuestion(tx, qn, at); err != nil {
+			return err
+		}
+		if q.Answer != "" {
+			return notifyAnswer(tx, qn, member.ID, at)
+		}
+		return nil
 	case err != nil:
 		return err
 	case qCard != cardID:
 		return fmt.Errorf("%w: pergunta %d pertence a outro card", ErrInvalid, q.LocalID)
 	}
 	if q.Answer != "" && !answered.Valid {
-		_, err := tx.Exec(`UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, answer_origin = 'agent' WHERE id = ?`,
-			q.Answer, member.ID, fmtTime(answerAt(q.AnsweredAt, parseTime(asked), at)), id)
-		return err
+		if _, err := tx.Exec(`UPDATE questions SET answer = ?, answered_by = ?, answered_at = ?, answer_origin = 'agent' WHERE id = ?`,
+			q.Answer, member.ID, fmtTime(answerAt(q.AnsweredAt, parseTime(asked), at)), id); err != nil {
+			return err
+		}
+		qn, err := scanQuestion(tx.QueryRow(`SELECT `+questionCols+` FROM questions WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		return notifyAnswer(tx, qn, member.ID, at)
 	}
 	return nil
 }

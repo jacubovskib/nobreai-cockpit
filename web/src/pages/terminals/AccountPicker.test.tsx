@@ -186,4 +186,30 @@ describe('AccountPicker', () => {
     expect(screen.queryByText(/Trocar este terminal para Antigravity\?/)).toBeNull()
     expect(await screen.findByLabelText('Conta do terminal')).toBeInTheDocument()
   })
+
+  it('em terminal Codex sem session_id permite trocar para Antigravity', async () => {
+    const fn = stubFetch({
+      t3: {
+        session_id: '',
+        agent: 'codex',
+        current: '',
+        turn_open: false,
+        options: [
+          { name: 'agy', agent: 'agy', label: 'Antigravity', pct: 0, has_pct: false, logged_in: true, over_limit: false, same_conversation: false },
+          { name: 'bravonix', agent: 'claude', account: 'bravonix', label: 'Claude (bravonix)', pct: 15, has_pct: true, logged_in: true, over_limit: false, same_conversation: false },
+        ],
+      },
+    })
+    renderPicker('t3', undefined, { agent: 'codex' })
+    const select = await screen.findByLabelText('Conta do terminal')
+    expect(screen.getByRole('option', { name: 'Trocar agente…' })).toBeInTheDocument()
+    fireEvent.change(select, { target: { value: 'agy:' } })
+    expect(screen.getByText(/Trocar este terminal para Antigravity\?/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Trocar' }))
+    await waitFor(() => {
+      const call = fn.mock.calls.find(([u, i]) => u === '/api/account-switches' && i?.method === 'POST')
+      expect(call).toBeDefined()
+      expect(JSON.parse(String(call![1]?.body))).toEqual({ terminal_id: 't3', to_agent: 'agy' })
+    })
+  })
 })

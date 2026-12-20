@@ -98,6 +98,16 @@ type Info struct {
 	// Account: conta do Claude com que o terminal abriu; vazia (sem o campo)
 	// em outros agentes ou se não deu para saber.
 	Account string `json:"account,omitempty"`
+	// Activity e ActivityAt: estado do agente (implementando, aguardando,
+	// concluido) e a hora da última mudança. Só a API preenche; ausente = sem
+	// sinal.
+	Activity   string     `json:"activity,omitempty"`
+	ActivityAt *time.Time `json:"activity_at,omitempty"`
+	// LastOutputAt e LastInputAt registram os instantes da última saída do PTY e
+	// da última entrada do usuário; WaitingPrompt sinaliza prompt interativo parado.
+	LastOutputAt  *time.Time `json:"last_output_at,omitempty"`
+	LastInputAt   *time.Time `json:"last_input_at,omitempty"`
+	WaitingPrompt bool       `json:"waiting_prompt,omitempty"`
 }
 
 // Manager mantém os terminais vivos e os recém-encerrados.
@@ -471,6 +481,8 @@ func (t *Terminal) run() {
 func (t *Terminal) publish(p []byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	now := t.now()
+	t.info.LastOutputAt = &now
 	t.ring.Write(p)
 	for s := range t.subs {
 		if s.pending+len(p) > t.subLimit {
@@ -561,8 +573,14 @@ func (t *Terminal) Write(p []byte) error {
 	if err != nil && t.closing() {
 		return ErrEnded
 	}
-	if err == nil && t.mgr != nil {
-		t.mgr.callInputHook(t.info.ID, p)
+	if err == nil {
+		now := t.now()
+		t.mu.Lock()
+		t.info.LastInputAt = &now
+		t.mu.Unlock()
+		if t.mgr != nil {
+			t.mgr.callInputHook(t.info.ID, p)
+		}
 	}
 	return err
 }
@@ -610,6 +628,19 @@ func (t *Terminal) Info() Info {
 	if i.ExitCode != nil {
 		c := *i.ExitCode
 		i.ExitCode = &c
+	}
+	if i.LastOutputAt != nil {
+		lo := *i.LastOutputAt
+		i.LastOutputAt = &lo
+	}
+	if i.LastInputAt != nil {
+		li := *i.LastInputAt
+		i.LastInputAt = &li
+	}
+	if i.EndedAt == nil && i.LastOutputAt != nil && t.now().Sub(*i.LastOutputAt) >= 1200*time.Millisecond {
+		if i.LastInputAt == nil || !i.LastInputAt.After(*i.LastOutputAt) {
+			i.WaitingPrompt = LooksLikeWaitingPrompt(t.ring.Tail(1536))
+		}
 	}
 	return i
 }
