@@ -254,6 +254,30 @@ func insertFlagsAfterBin(argv, flags []string) []string {
 	return out
 }
 
+// codexInlineFlag abre o Codex sem tela alternativa nem captura do mouse. Na
+// tela alternativa o xterm da web não guarda histórico e a roda do mouse vira
+// evento para o Codex (que quem só assiste nem chega a mandar): a resposta
+// longa fica cortada na altura do PTY, sem como rolar.
+const codexInlineFlag = "--no-alt-screen"
+
+// ptyArgv é o argv do agente para um PTY do Cockpit: o do Codex ganha
+// codexInlineFlag logo depois do binário (vale antes de "resume" também),
+// uma vez só. Não muda a entrada.
+func ptyArgv(agent string, argv []string) []string {
+	if agent != "codex" || len(argv) == 0 {
+		return argv
+	}
+	for _, a := range argv[1:] {
+		if a == "--" {
+			break
+		}
+		if a == codexInlineFlag {
+			return argv
+		}
+	}
+	return insertFlagsAfterBin(argv, []string{codexInlineFlag})
+}
+
 // terminalKey: POST /api/terminals/{id}/key envia teclas de controle rápidas
 // (aprovar, recusar, Enter, Esc, Ctrl+C) para o PTY sem sair do modo Chat.
 func (s *server) terminalKey(w http.ResponseWriter, r *http.Request) {

@@ -300,8 +300,10 @@ func (s *server) cardProjectPath(keys ...string) string {
 
 // startTerminal inicia o terminal no Manager e publica "terminals" ao criar e
 // ao encerrar. Quem inicia terminais (API, Continuar em segundo plano) usa-o.
-// A conta do terminal sai do ambiente final (accountForEnv).
+// A conta do terminal sai do ambiente final (accountForEnv); o argv passa por
+// ptyArgv (o Codex abre sem tela alternativa).
 func (s *server) startTerminal(spec pty.StartSpec) (*pty.Terminal, error) {
+	spec.Argv = ptyArgv(spec.Agent, spec.Argv)
 	if spec.Account == "" {
 		env := spec.Env
 		if env == nil { // o Manager usa o ambiente do daemon
