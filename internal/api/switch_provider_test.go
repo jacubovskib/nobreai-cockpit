@@ -421,9 +421,9 @@ func TestTrocaClaudeParaCodexComCard(t *testing.T) {
 	if envGot := strings.TrimSpace(readFileWait(t, envOut)); !strings.HasSuffix(envGot, "|"+m.cardKey) {
 		t.Fatalf("NOBRE_RESUME ausente: %q", envGot)
 	}
-	// O primeiro argumento depois do binário já é o prompt.
-	argsGot := readFileWait(t, argsOut)
-	if !strings.HasPrefix(argsGot, "NobreAI Cockpit: este terminal trocou de Claude (bravonix) para Codex.") ||
+	// Depois do binário vem a flag do PTY (sem tela alternativa) e já o prompt.
+	argsGot, hasFlag := strings.CutPrefix(readFileWait(t, argsOut), codexInlineFlag+"\n")
+	if !hasFlag || !strings.HasPrefix(argsGot, "NobreAI Cockpit: este terminal trocou de Claude (bravonix) para Codex.") ||
 		!strings.Contains(argsGot, "Continue o card "+m.cardKey) {
 		t.Fatalf("argv do codex = %q", argsGot)
 	}
