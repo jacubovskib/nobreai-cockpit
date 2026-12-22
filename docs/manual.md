@@ -1112,7 +1112,8 @@ A estimativa usa preços locais por modelo e uma hipótese fixa de 1.000 tokens 
 
 | Integração | O que foi exercitado | Limite atual |
 | --- | --- | --- |
-| Codex, Claude, Antigravity e Kiro | Montagem dos argumentos pelo adaptador e eventos de transporte simulado | Sem execução real, isolamento e medição por versão ainda precisam de validação |
+| Codex e Claude Code | Fluxo completo de convites com os CLIs de assinatura em 22/12/2026 (Claude Code 2.1.352 e codex-cli 0.178.0): seis etapas, aprovações N2, teste isolado e medição de tokens | Uma execução, em Linux, sem pergunta bloqueante, reprovação de QA, cancelamento nem troca de rota. Outras versões dos CLIs precisam de nova conferência |
+| Antigravity e Kiro | Montagem dos argumentos pelo adaptador e eventos de transporte simulado | Sem execução real. Dependem de adaptador externo |
 | LiteLLM | HTTP local, fluxo de texto, medição e interrupção | Nenhuma chamada a uma conta paga |
 | MCP | Servidor em memória por tentativa, escopo e repetição de entrega | Consulta e perguntas recebem funções locais, sem ligação ao chat do time |
 | OpenTelemetry | SQLite e indisponibilidade do coletor OTLP | Instrumentação de etapa isolada, sem coletor externo em produção |
@@ -1206,7 +1207,15 @@ OpenAI, Anthropic, Gemini e Azure exigem `credential_env`. O transporte HTTP sem
 
 **Transporte de CLI**
 
-Codex e Claude Code são chamados em modo não interativo em diretório temporário com instruções na entrada padrão. Configure a conta da assinatura no próprio CLI. O daemon não injeta chaves de API do ambiente nesses processos. Verifique a forma de cobrança da conta selecionada no próprio provedor antes de iniciar. As opções disponíveis dependem da versão instalada. Codex usa JSONL e sandbox de leitura. Claude usa saída JSON e ferramentas desabilitadas. As alterações são aplicadas pelo Cockpit no worktree após validar o resultado.
+Codex e Claude Code são chamados em modo não interativo em diretório temporário com instruções na entrada padrão. Configure a conta da assinatura no próprio CLI. O daemon não injeta chaves de API do ambiente nesses processos. Verifique a forma de cobrança da conta selecionada no próprio provedor antes de iniciar. As opções disponíveis dependem da versão instalada. Codex usa JSONL e sandbox de leitura. Claude usa saída JSON e ferramentas desabilitadas. As alterações são aplicadas pelo Cockpit no worktree após validar o resultado. O Codex informa os tokens em cache dentro do total de entrada. O Cockpit separa os dois para aplicar o preço de leitura de cache.
+
+Para repetir a validação com os CLIs instalados, o que consome cota das contas:
+
+```sh
+NOBRE_TEST_REAL_CLI=1 NOBRE_TEST_BWRAP=1 go test ./internal/api -run TestRealCLIPilot -count=1 -v -timeout 40m
+```
+
+`NOBRE_TEST_CLAUDE_MODEL` e `NOBRE_TEST_CODEX_MODEL` trocam os modelos usados.
 
 Para Kiro e Antigravity, o operador precisa fornecer um adaptador executável. O Cockpit não presume compatibilidade com a saída interativa desses CLIs. O adaptador recebe na entrada padrão um objeto JSON com `model`, `prompt` e `maximum_micro_usd`. Se houver uma pasta de conta, recebe também `NOBRE_ORCH_ACCOUNT_HOME`. Ele deve respeitar o limite, executar de forma isolada, encerrar com sucesso e devolver somente JSON. Exemplo de saída para uma etapa de análise:
 

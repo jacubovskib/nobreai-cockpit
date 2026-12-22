@@ -99,6 +99,14 @@ func TestSubscriptionCommands(t *testing.T) {
 		if !ok || got != "ok" || tokens.Output != 2 {
 			t.Fatal(got, tokens)
 		}
+		if name == "codex" {
+			// Linha real do codex-cli 0.178: o cache vem incluído na entrada.
+			raw = `{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"ok","phase":"final_answer"}}
+{"type":"turn.completed","usage":{"input_tokens":16220,"cached_input_tokens":8832,"cache_write_input_tokens":0,"output_tokens":14,"reasoning_output_tokens":0}}`
+			if _, tokens, ok = p.decodeCommand([]byte(raw)); !ok || tokens.Input != 7388 || tokens.CacheRead != 8832 || tokens.Output != 14 {
+				t.Fatal(tokens)
+			}
+		}
 		if _, _, ok = p.decodeCommand([]byte("{}")); ok {
 			t.Fatal("aceitou medição ausente")
 		}
