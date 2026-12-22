@@ -24,7 +24,13 @@ func saveFlow(tx *sql.Tx, f Flow) (Flow, error) {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return f, orchestrator.ErrTransition
 	}
-	_, e = tx.Exec("INSERT INTO orch_transitions(run_id,version,state,step) VALUES(?,?,?,?)", f.ID, f.Version, f.State, f.Current().ID)
+	if _, e = tx.Exec("INSERT INTO orch_transitions(run_id,version,state,step) VALUES(?,?,?,?)", f.ID, f.Version, f.State, f.Current().ID); e != nil {
+		return f, e
+	}
+	// A decisão pendente sobe no retrato do card: mudou o fluxo, o card volta à fila do time.
+	_, e = tx.Exec(`INSERT INTO team_outbox(card_id) SELECT r.card_id FROM orch_runs r
+ WHERE r.id=? AND EXISTS (SELECT 1 FROM team_synced_cards WHERE card_id = r.card_id)
+ ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1`, f.ID)
 	return f, e
 }
 func (s *Store) StartFlow(project, card int64, key string, f Flow) (Flow, error) {

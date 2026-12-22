@@ -3,12 +3,14 @@ package teamsync
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/orchestrator"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
@@ -178,7 +180,43 @@ func BuildSnapshot(st *store.Store, cardID int64, link store.TeamLink, shareCost
 	snap.Questions = lastN(snap.Questions, syncproto.MaxListItems)
 
 	snap.Dev.Sessions, snap.Dev.CostUSD, err = buildSessions(st, cardID, shareCost)
+	snap.Orchestration = pendingGate(st, cardID)
 	return snap, state, err
+}
+
+var gateRoles = map[string]string{"Negócio": "negocio", "Produto": "produto", "Tecnologia": "tecnologia"}
+
+// pendingGate monta a decisão que a execução do card espera. Pergunta
+// bloqueante não é gate. Falha de leitura devolve nil: o servidor não muda nada.
+func pendingGate(st *store.Store, cardID int64) *syncproto.Orchestration {
+	f, err := st.LatestFlow(cardID)
+	if err != nil {
+		return nil
+	}
+	out := &syncproto.Orchestration{}
+	if f.ID == 0 || f.State != orchestrator.Waiting || f.Question || len(f.Pending) == 0 || f.Index >= len(f.Plan.Steps) {
+		return out
+	}
+	step := f.Current()
+	g := syncproto.Gate{RunID: f.ID, Step: step.ID, Title: clip(oneLine(step.Title), syncproto.MaxShort), Version: f.Version, Digest: f.Digest}
+	for _, role := range step.Gates {
+		g.Roles = append(g.Roles, gateRoles[role])
+	}
+	for _, role := range f.Pending {
+		g.Pending = append(g.Pending, gateRoles[role])
+	}
+	if slices.Contains(g.Roles, "") || slices.Contains(g.Pending, "") {
+		return out
+	}
+	// O resumo é a última entrega registrada, a mesma que o card local mostra.
+	for i := len(f.History) - 1; i >= 0; i-- {
+		if h := f.History[i]; h.Detail != "" && h.Kind != "approve" && h.Kind != "route" {
+			g.Summary = clip(h.Detail, syncproto.MaxText)
+			break
+		}
+	}
+	out.Gate = &g
+	return out
 }
 
 // buildSessions resume as 200 sessões mais recentes do card. O custo do card

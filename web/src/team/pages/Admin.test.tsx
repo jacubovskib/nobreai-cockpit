@@ -94,6 +94,24 @@ describe('Admin', () => {
     expect(screen.queryByRole('button', { name: 'Copiar link' })).toBeNull()
     expect(screen.queryByText('Copiado')).toBeNull()
   })
+  it('marca e desmarca papéis de aprovação enviando o conjunto inteiro', async () => {
+    let roles = ['produto']
+    const f = mockFetch(base({
+      'GET /api/members': () => ({ body: [ana, { ...beto, approval_roles: roles }] }),
+      [`PUT /api/members/${beto.id}/approval-roles`]: (init?: RequestInit) => { roles = JSON.parse(init!.body as string).roles; return { body: { ...beto, approval_roles: roles } } },
+    }))
+    wrap(<Admin />)
+    await abrir(MEMBROS)
+    const produto = await screen.findByRole('checkbox', { name: `Produto: ${beto.name}` })
+    expect(produto).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: `Negócio: ${ana.name}` })).not.toBeChecked()
+    await userEvent.click(screen.getByRole('checkbox', { name: `Tecnologia: ${beto.name}` }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: `Tecnologia: ${beto.name}` })).toBeChecked())
+    await userEvent.click(screen.getByRole('checkbox', { name: `Produto: ${beto.name}` }))
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: `Produto: ${beto.name}` })).not.toBeChecked())
+    expect(bodies(f, 'PUT')).toEqual([{ roles: ['produto', 'tecnologia'] }, { roles: ['tecnologia'] }])
+  })
+
   it('remover membro pede confirmação na página', async () => {
     const confirm = vi.fn(() => true)
     vi.stubGlobal('confirm', confirm)

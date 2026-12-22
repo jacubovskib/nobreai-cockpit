@@ -65,6 +65,13 @@ func (s *server) syncPush(w http.ResponseWriter, r *http.Request, dev store.Devi
 	if !decodeSnapshot(w, r, &snap) {
 		return
 	}
+	// Decisão pendente malformada recusa o envio inteiro, antes de gravar o card.
+	if o := snap.Orchestration; o != nil && o.Gate != nil {
+		if err := store.CheckGate(*o.Gate); err != nil {
+			fail(w, err, "")
+			return
+		}
+	}
 	c, err := s.st.ApplySnapshot(dev, me, localID, snap, s.deps.Now())
 	if err != nil {
 		// O 409 leva o motivo (ex.: o card pertence a outro dispositivo).
@@ -74,6 +81,12 @@ func (s *server) syncPush(w http.ResponseWriter, r *http.Request, dev store.Devi
 		}
 		fail(w, err, msg)
 		return
+	}
+	if o := snap.Orchestration; o != nil {
+		if err := s.st.ApplyGate(c.ID, o.Gate, s.deps.Now()); err != nil {
+			fail(w, err, "")
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, syncproto.PushResult{Key: c.Key})
 }
@@ -129,4 +142,14 @@ func (s *server) syncTriageUpdate(w http.ResponseWriter, r *http.Request, dev st
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+// gates lista as decisões pendentes do orquestrador para a web do time.
+func (s *server) gates(w http.ResponseWriter, r *http.Request, me store.Member) {
+	gs, err := s.st.PendingGates()
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, gs)
 }

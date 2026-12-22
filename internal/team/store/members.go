@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -16,20 +17,65 @@ type Member struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	RemovedAt    *time.Time `json:"removed_at"`
 	PasswordHash string     `json:"-"`
+	// ApprovalRoles são as áreas em nome das quais o membro decide um gate do
+	// orquestrador, em ordem fixa. Nunca nil.
+	ApprovalRoles []string `json:"approval_roles"`
 }
 
-const memberCols = `id, email, name, role, COALESCE(password_hash, ''), created_at, removed_at`
+// ApprovalRoles é o conjunto fechado de papéis de aprovação, na ordem de exibição.
+var ApprovalRoles = []string{"negocio", "produto", "tecnologia"}
+
+const memberCols = `id, email, name, role, COALESCE(password_hash, ''), created_at, removed_at,
+ (SELECT COALESCE(group_concat(role), '') FROM member_approval_roles WHERE member_id = members.id)`
 
 func scanMember(sc interface{ Scan(...any) error }) (Member, error) {
 	var m Member
 	var created string
 	var removed sql.NullString
-	if err := sc.Scan(&m.ID, &m.Email, &m.Name, &m.Role, &m.PasswordHash, &created, &removed); err != nil {
+	var roles string
+	if err := sc.Scan(&m.ID, &m.Email, &m.Name, &m.Role, &m.PasswordHash, &created, &removed, &roles); err != nil {
 		return Member{}, mapErr(err)
+	}
+	m.ApprovalRoles = []string{}
+	for _, role := range ApprovalRoles {
+		if slices.Contains(strings.Split(roles, ","), role) {
+			m.ApprovalRoles = append(m.ApprovalRoles, role)
+		}
 	}
 	m.CreatedAt = parseTime(created)
 	m.RemovedAt = parseTimePtr(removed)
 	return m, nil
+}
+
+// SetApprovalRoles substitui os papéis de aprovação de um membro ativo. Lista
+// vazia remove todos. Papel fora do conjunto → ErrInvalid; membro removido ou
+// inexistente → ErrNotFound.
+func (s *Store) SetApprovalRoles(memberID int64, roles []string, by int64, at time.Time) (Member, error) {
+	for _, role := range roles {
+		if !slices.Contains(ApprovalRoles, role) {
+			return Member{}, fmt.Errorf("%w: papel de aprovação desconhecido: %s", ErrInvalid, role)
+		}
+	}
+	err := s.tx(func(tx *sql.Tx) error {
+		var id int64
+		if err := tx.QueryRow(`SELECT id FROM members WHERE id = ? AND removed_at IS NULL`, memberID).Scan(&id); err != nil {
+			return mapErr(err)
+		}
+		if _, err := tx.Exec(`DELETE FROM member_approval_roles WHERE member_id = ?`, memberID); err != nil {
+			return err
+		}
+		for _, role := range roles {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO member_approval_roles(member_id, role, granted_by, granted_at) VALUES (?,?,?,?)`,
+				memberID, role, by, fmtTime(at)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Member{}, err
+	}
+	return s.MemberByID(memberID)
 }
 
 // CreateMember cria um membro; o e-mail é guardado em minúsculas e é único.
@@ -121,6 +167,9 @@ func (s *Store) RemoveMember(id, by int64, origin string, at time.Time) error {
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
+		}
+		if _, err := tx.Exec(`DELETE FROM member_approval_roles WHERE member_id = ?`, id); err != nil {
+			return err
 		}
 		// Primeiro coleta os cards (e fecha o cursor), depois grava.
 		rows, err := tx.Query(`SELECT id FROM cards WHERE assignee_id = ? ORDER BY id`, id)

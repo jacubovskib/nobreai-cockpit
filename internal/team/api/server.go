@@ -124,6 +124,7 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	// Membro.
 	mux.HandleFunc("GET /api/me", s.member(s.me))
 	mux.HandleFunc("GET /api/members", s.member(s.members))
+	mux.HandleFunc("GET /api/gates", s.member(s.gates))
 	mux.HandleFunc("GET /api/projects", s.member(s.projects))
 	mux.HandleFunc("GET /api/settings", s.member(s.settings))
 	mux.HandleFunc("GET /api/cards", s.member(s.listCards))
@@ -164,6 +165,7 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/invites", s.admin(s.listInvites))
 	mux.HandleFunc("DELETE /api/invites/{id}", s.admin(s.revokeInvite))
 	mux.HandleFunc("DELETE /api/members/{id}", s.admin(s.removeMember))
+	mux.HandleFunc("PUT /api/members/{id}/approval-roles", s.admin(s.setApprovalRoles))
 	mux.HandleFunc("POST /api/projects", s.admin(s.createProject))
 	mux.HandleFunc("PATCH /api/projects/{id}", s.admin(s.patchProject))
 	mux.HandleFunc("GET /api/devices", s.admin(s.listDevices))

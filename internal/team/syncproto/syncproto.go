@@ -147,6 +147,8 @@ type Snapshot struct {
 	Labels   *[]string `json:"labels,omitempty"`
 	// ColumnAt é a hora local em que o card entrou na coluna atual.
 	ColumnAt *time.Time `json:"column_at,omitempty"`
+	// Orchestration: decisão pendente do orquestrador para este card.
+	Orchestration *Orchestration `json:"orchestration,omitempty"`
 }
 
 // OptPoints distingue pontos ausentes, null ("sem pontos") e número no JSON.

@@ -184,6 +184,27 @@ func (s *server) removeMember(w http.ResponseWriter, r *http.Request, me store.M
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// setApprovalRoles substitui os papéis de aprovação do membro. Só admin.
+func (s *server) setApprovalRoles(w http.ResponseWriter, r *http.Request, me store.Member) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	var in struct {
+		Roles []string `json:"roles"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	m, err := s.st.SetApprovalRoles(id, in.Roles, me.ID, s.deps.Now())
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
 type projectIn struct {
 	Name    *string `json:"name"`
 	RepoURL *string `json:"repo_url"`
