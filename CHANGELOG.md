@@ -94,6 +94,11 @@ Como escrever:
   Markdown". As telas de entrada (login, convite, primeiro acesso e
   redefinição de senha) seguem o mesmo visual. (NAC-202)
 
+### Correções
+
+- **A aprovação do produto não é mais desfeita por um movimento que o dev fez sem saber dela.** Se você tirou o card de revisão antes de o Cockpit receber a aprovação (ou a devolução), o card adota a coluna que o produto deixou; mover o card depois disso vale como reabertura. (NAC-89)
+- **Card concluído quando o projeto foi ligado ao time passa a subir ao ser reaberto.** Antes ele ficava fora da sincronização para sempre. Cards reabertos antes desta versão continuam de fora. (NAC-89)
+
 ### Atenção ao atualizar
 
 - Na web do servidor do time, a página inicial passa a ser o Pulse do time

@@ -169,10 +169,67 @@ func TestSyncBidirecional_CicloCompletoProdutoEngenharia(t *testing.T) {
 	if ctAfter.Questions[1].Answer != "Sim, 15 minutos exatos." {
 		t.Fatalf("resposta do produto não voltou ao local: %+v", ctAfter.Questions[1])
 	}
-	// Outro tick não deve reenviar nada (zero ping-pong).
-	clock = clock.Add(time.Minute)
-	sy.tick(context.Background())
-	if putsAfter := te.hit("PUT /api/sync/v1/cards/1"); putsAfter != putsBefore {
-		t.Fatalf("ping-pong detectado: PUTs foi de %d para %d", putsBefore, putsAfter)
+	// A aprovação aplicada sobe uma única vez como confirmação: o servidor
+	// limpa a marca do movimento e nada mais é reenviado (zero ping-pong).
+	for i := 0; i < 3; i++ {
+		clock = clock.Add(time.Minute)
+		sy.tick(context.Background())
+	}
+	if putsAfter := te.hit("PUT /api/sync/v1/cards/1"); putsAfter != putsBefore+1 {
+		t.Fatalf("esperava só o envio da confirmação: PUTs foi de %d para %d", putsBefore, putsAfter)
+	}
+	var moveFrom string
+	if err := te.st.DB.QueryRow(`SELECT server_move_from FROM cards WHERE key = ?`, cProd.Key).Scan(&moveFrom); err != nil || moveFrom != "" {
+		t.Fatalf("o servidor não recebeu a confirmação: server_move_from=%q err=%v", moveFrom, err)
+	}
+	if srv, err := te.st.Card(cProd.Key); err != nil || srv.Column != domain.Concluido {
+		t.Fatalf("a aprovação não se manteve: %+v %v", srv, err)
+	}
+	if got, _ := localSt.GetCardByID(lc.ID); got.Column != domain.Concluido {
+		t.Fatalf("coluna local = %s", got.Column)
+	}
+
+	// 7) O dev reabre depois de ter visto a aprovação: a reabertura sobe e vale.
+	if err := localSt.MoveCard(lc.Key, domain.EmAndamento); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		clock = clock.Add(time.Minute)
+		sy.tick(context.Background())
+	}
+	if srv, err := te.st.Card(cProd.Key); err != nil || srv.Column != domain.EmAndamento {
+		t.Fatalf("reabertura não subiu: %+v %v", srv, err)
+	}
+	if got, _ := localSt.GetCardByID(lc.ID); got.Column != domain.EmAndamento {
+		t.Fatalf("reabertura desfeita no local: %s", got.Column)
+	}
+
+	// 8) Volta para revisão, o produto aprova e, antes de o Cockpit local saber,
+	// o dev move o card: a aprovação vence nos dois lados.
+	if err := localSt.MoveCard(lc.Key, domain.Revisao); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		clock = clock.Add(time.Minute)
+		sy.tick(context.Background())
+	}
+	if _, err := te.st.Approve(cProd.Key, pm.ID, "web", clock); err != nil {
+		t.Fatal(err)
+	}
+	if err := localSt.MoveCard(lc.Key, domain.Pausado); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		clock = clock.Add(time.Minute)
+		sy.tick(context.Background())
+	}
+	if srv, err := te.st.Card(cProd.Key); err != nil || srv.Column != domain.Concluido {
+		t.Fatalf("aprovação desfeita por movimento local não visto: %+v %v", srv, err)
+	}
+	if got, _ := localSt.GetCardByID(lc.ID); got.Column != domain.Concluido {
+		t.Fatalf("o local não adotou a aprovação: %s", got.Column)
+	}
+	if err := te.st.DB.QueryRow(`SELECT server_move_from FROM cards WHERE key = ?`, cProd.Key).Scan(&moveFrom); err != nil || moveFrom != "" {
+		t.Fatalf("confirmação da segunda aprovação não chegou: %q %v", moveFrom, err)
 	}
 }

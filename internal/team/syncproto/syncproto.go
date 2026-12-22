@@ -147,6 +147,10 @@ type Snapshot struct {
 	Labels   *[]string `json:"labels,omitempty"`
 	// ColumnAt é a hora local em que o card entrou na coluna atual.
 	ColumnAt *time.Time `json:"column_at,omitempty"`
+	// ServerMoveSeen é o ServerMoveID do último movimento do servidor (aprovar
+	// ou devolver) que este dispositivo já aplicou; 0 = nenhum. nil = nobred
+	// antigo, que não conhece a confirmação: o servidor segue a regra antiga.
+	ServerMoveSeen *int64 `json:"server_move_seen,omitempty"`
 }
 
 // OptPoints distingue pontos ausentes, null ("sem pontos") e número no JSON.

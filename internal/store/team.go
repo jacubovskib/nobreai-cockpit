@@ -34,6 +34,9 @@ type TeamCardState struct {
 	// Quando cada campo de produto mudou no local (nil: sem registro).
 	// Só os gatilhos e a ligação gravam; MarkPushed não mexe.
 	TitleAt, GoalAt, DoneWhenAt *time.Time
+	// ServerMoveSeen é o id do último movimento do servidor (aprovar ou
+	// devolver) já aplicado neste card; 0 = nenhum. Só a descida grava.
+	ServerMoveSeen int64
 }
 
 // OutboxItem é um card sujo à espera de envio; Rev sobe a cada escrita.
@@ -194,8 +197,8 @@ func (s *Store) TeamCard(cardID int64) (TeamCardState, error) {
 	var at sql.NullInt64
 	var titleAt, goalAt, doneAt sql.NullString
 	err := s.DB.QueryRow(`SELECT team_key, sent_title, sent_goal, sent_done_when, pushed_at, error,
-		title_at, goal_at, done_when_at FROM team_cards WHERE card_id = ?`, cardID).
-		Scan(&st.TeamKey, &st.SentTitle, &st.SentGoal, &st.SentDoneWhen, &at, &st.Error, &titleAt, &goalAt, &doneAt)
+		title_at, goal_at, done_when_at, server_move_seen FROM team_cards WHERE card_id = ?`, cardID).
+		Scan(&st.TeamKey, &st.SentTitle, &st.SentGoal, &st.SentDoneWhen, &at, &st.Error, &titleAt, &goalAt, &doneAt, &st.ServerMoveSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, ErrNotFound
 	}

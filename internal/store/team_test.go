@@ -871,3 +871,47 @@ func TestTeamOutbox_PlanoSujaCard(t *testing.T) {
 		}
 	}
 }
+
+// Card concluído quando o projeto foi ligado fica fora da sincronização; ao
+// ser reaberto, entra, tenha a ligação subido os cards abertos ou não.
+func TestCardConcluidoNaLigacaoSobeAoReabrir(t *testing.T) {
+	for _, up := range []bool{true, false} {
+		s := newTestStore(t)
+		p, err := s.CreateProject("a", "/w/a")
+		must(t, err)
+		outro, err := s.CreateProject("solto", "/w/solto")
+		must(t, err)
+		done, err := s.CreateCard(domain.Card{Title: "pronto", ProjectID: p.ID, Column: domain.Concluido})
+		must(t, err)
+		aberto, err := s.CreateCard(domain.Card{Title: "aberto", ProjectID: p.ID})
+		must(t, err)
+		solto, err := s.CreateCard(domain.Card{Title: "solto", ProjectID: outro.ID, Column: domain.Concluido})
+		must(t, err)
+		_, err = s.LinkTeamProject(TeamLink{ProjectID: p.ID, TeamProjectID: 1}, up)
+		must(t, err)
+		if _, err := s.TeamCard(done.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("up=%v: concluído entrou na ligação: %v", up, err)
+		}
+		must(t, s.MoveCard(done.Key, domain.EmAndamento))
+		must(t, s.MoveCard(aberto.Key, domain.EmAndamento))
+		must(t, s.MoveCard(solto.Key, domain.EmAndamento))
+
+		st, err := s.TeamCard(done.ID)
+		if err != nil || st.TitleAt == nil || st.GoalAt == nil || st.DoneWhenAt == nil {
+			t.Fatalf("up=%v: reaberto fora da sincronização: %+v %v", up, st, err)
+		}
+		var n int
+		must(t, s.DB.QueryRow(`SELECT count(*) FROM team_outbox WHERE card_id = ?`, done.ID).Scan(&n))
+		if n != 1 {
+			t.Fatalf("up=%v: reaberto fora da fila", up)
+		}
+		// Card aberto deixado de fora na ligação não entra só por mudar de coluna.
+		if _, err := s.TeamCard(aberto.ID); up == errors.Is(err, ErrNotFound) {
+			t.Fatalf("up=%v: card aberto: err=%v", up, err)
+		}
+		// Projeto sem ligação: reabrir não sincroniza.
+		if _, err := s.TeamCard(solto.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("up=%v: card de projeto não ligado entrou: %v", up, err)
+		}
+	}
+}
