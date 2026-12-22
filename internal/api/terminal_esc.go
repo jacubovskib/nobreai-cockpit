@@ -55,6 +55,13 @@ func (s *server) interruptTurn(termID string) {
 		return
 	}
 	s.recordEvent(sess.ID, domain.EvTurnInterrupted, map[string]any{"terminal": termID})
+	// O turno interrompido não manda fim de turno: sem esquecer o estado, o
+	// terminal ficava em "implementando" ou "aguardando" para sempre. Se o
+	// agente seguir trabalhando, o próximo hook marca de novo.
+	if s.deps.Activity != nil {
+		s.deps.Activity.Forget(pid)
+		s.publish("terminals")
+	}
 	if s.deps.Switches != nil {
 		if sw, ok := s.deps.Switches.Get(sess.ID); ok && sw.Manual {
 			if s.deps.Switches.Start(sess.ID) {
