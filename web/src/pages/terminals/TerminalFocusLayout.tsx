@@ -18,6 +18,7 @@ import { TileInput } from './TileInput'
 import { EFFORT_OPTIONS, modelsForAgent, resolveLiveModel, supportsLiveModelSwitch } from './agentModels'
 import { isRun } from './panelModel'
 import type { TerminalActivity } from './terminalActivity'
+import { selectedStyle } from './selection'
 import { SpaceBadge, TerminalStateBadge } from './TerminalStateBadge'
 
 export interface ChatToolCall {
@@ -401,6 +402,7 @@ export function TerminalFocusLayout({
                   borderBottom: `1px solid ${itemBorder}`,
                   borderLeft: itAccent ? `3px solid ${itAccent}` : `1px solid ${itemBorder}`,
                   color: 'var(--text)',
+                  ...selectedStyle(selected),
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>

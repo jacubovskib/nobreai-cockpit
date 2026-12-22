@@ -44,73 +44,101 @@ const baseSess = {
 } as unknown as ActiveSession
 
 describe('computeTerminalActivity', () => {
-  const now = Date.parse('2026-12-18T10:06:00Z')
-
-  it('retorna waiting quando o PTY detecta prompt interativo ou há pergunta aberta no card', () => {
+  it('segue o estado dos hooks: aguardando, implementando e concluido', () => {
     expect(computeTerminalActivity({
-      terminal: { ...baseTerm, waiting_prompt: true },
+      terminal: { ...baseTerm, activity: 'aguardando', activity_at: '2026-12-18T10:05:00Z' },
+      session: { ...baseSess, turn_started_at: '2026-12-18T10:04:00Z' },
+    }).state).toBe('waiting')
+
+    expect(computeTerminalActivity({
+      terminal: { ...baseTerm, activity: 'implementando', activity_at: '2026-12-18T10:05:00Z' },
       session: { ...baseSess, turn_started_at: '2026-12-18T10:05:00Z' },
-      nowMs: now,
-    }).state).toBe('waiting')
-
-    expect(computeTerminalActivity({
-      terminal: baseTerm,
-      session: baseSess,
-      openQuestions: 1,
-      nowMs: now,
-    }).state).toBe('waiting')
-  })
-
-  it('retorna working quando há turno aberto ou saída recente do PTY', () => {
-    expect(computeTerminalActivity({
-      terminal: baseTerm,
-      session: { ...baseSess, turn_started_at: '2026-12-18T10:05:50Z' },
-      nowMs: now,
     }).state).toBe('working')
 
-    expect(computeTerminalActivity({
-      terminal: { ...baseTerm, last_input_at: '2026-12-18T10:05:55Z', last_output_at: '2026-12-18T10:05:58Z' },
-      nowMs: now,
-    }).state).toBe('working')
-  })
-
-  it('retorna done quando concluiu um turno e ainda não foi visto; vira idle depois de visto', () => {
-    const doneRes = computeTerminalActivity({
-      terminal: baseTerm,
-      session: { ...baseSess, active_s: 42, turn_started_at: null, last_event_at: '2026-12-18T10:05:00Z' },
+    const done = computeTerminalActivity({
+      terminal: { ...baseTerm, activity: 'concluido', activity_at: '2026-12-18T10:05:00Z' },
+      session: { ...baseSess, active_s: 42 },
       seenAt: Date.parse('2026-12-18T10:04:00Z'),
-      nowMs: now,
     })
-    expect(doneRes.state).toBe('done')
+    expect(done.state).toBe('done')
+    expect(done.completedAt).toBe(Date.parse('2026-12-18T10:05:00Z'))
+  })
 
-    const seenRes = computeTerminalActivity({
-      terminal: baseTerm,
-      session: { ...baseSess, active_s: 42, turn_started_at: null, last_event_at: '2026-12-18T10:05:00Z' },
+  it('terminal parado não vira trabalhando por saída do PTY (redesenho, eco da digitação)', () => {
+    const now = Date.parse('2026-12-18T10:06:00Z')
+    expect(computeTerminalActivity({
+      terminal: {
+        ...baseTerm, activity: 'concluido', activity_at: '2026-12-18T10:05:00Z',
+        last_input_at: '2026-12-18T10:05:55Z', last_output_at: '2026-12-18T10:05:59Z',
+      },
+      session: { ...baseSess, active_s: 42 },
       seenAt: Date.parse('2026-12-18T10:05:30Z'),
       nowMs: now,
-    })
-    expect(seenRes.state).toBe('idle')
+    }).state).toBe('idle')
+
+    // Sem sinal dos hooks e sem turno aberto: a saída recente também não conta.
+    expect(computeTerminalActivity({
+      terminal: { ...baseTerm, last_input_at: '2026-12-18T10:05:55Z', last_output_at: '2026-12-18T10:05:59Z' },
+      nowMs: now,
+    }).state).toBe('idle')
+  })
+
+  it('concluido já visto não volta a terminou quando outro hook mexe no last_event_at', () => {
+    expect(computeTerminalActivity({
+      terminal: { ...baseTerm, activity: 'concluido', activity_at: '2026-12-18T10:05:00Z' },
+      session: { ...baseSess, active_s: 42, last_event_at: '2026-12-18T10:06:30Z' },
+      seenAt: Date.parse('2026-12-18T10:05:30Z'),
+    }).state).toBe('idle')
+  })
+
+  it('com sinal dos hooks, o texto do PTY que parece prompt não vira aguardando', () => {
+    expect(computeTerminalActivity({
+      terminal: { ...baseTerm, activity: 'implementando', activity_at: '2026-12-18T10:05:00Z', waiting_prompt: true },
+      session: { ...baseSess, turn_started_at: '2026-12-18T10:05:00Z' },
+    }).state).toBe('working')
+
+    expect(computeTerminalActivity({
+      terminal: { ...baseTerm, activity: 'concluido', activity_at: '2026-12-18T10:05:00Z', waiting_prompt: true },
+      session: { ...baseSess, active_s: 42 },
+      seenAt: Date.parse('2026-12-18T10:05:30Z'),
+    }).state).toBe('idle')
+  })
+
+  it('pergunta aberta no card vira aguardando, mas não esconde um agente implementando', () => {
+    expect(computeTerminalActivity({ terminal: baseTerm, session: baseSess, openQuestions: 1 }).state).toBe('waiting')
+    expect(computeTerminalActivity({
+      terminal: { ...baseTerm, activity: 'implementando', activity_at: '2026-12-18T10:05:00Z' },
+      session: { ...baseSess, turn_started_at: '2026-12-18T10:05:00Z' },
+      openQuestions: 1,
+    }).state).toBe('working')
+  })
+
+  it('sem sinal dos hooks, usa o turno da sessão e o prompt parado no PTY', () => {
+    const turn = { ...baseSess, turn_started_at: '2026-12-18T10:05:50Z' }
+    expect(computeTerminalActivity({ terminal: baseTerm, session: turn }).state).toBe('working')
+    expect(computeTerminalActivity({ terminal: { ...baseTerm, waiting_prompt: true }, session: turn }).state).toBe('waiting')
+    expect(computeTerminalActivity({ terminal: { ...baseTerm, waiting_prompt: true } }).state).toBe('waiting')
+  })
+
+  it('sem sinal dos hooks, turno concluído e não visto é terminou; visto, idle', () => {
+    const sess = { ...baseSess, active_s: 42, turn_started_at: null, last_event_at: '2026-12-18T10:05:00Z' }
+    expect(computeTerminalActivity({ terminal: baseTerm, session: sess, seenAt: Date.parse('2026-12-18T10:04:00Z') }).state).toBe('done')
+    expect(computeTerminalActivity({ terminal: baseTerm, session: sess, seenAt: Date.parse('2026-12-18T10:05:30Z') }).state).toBe('idle')
   })
 
   it('retorna done para terminal encerrado com código 0 antes de ser visto e ended depois', () => {
     expect(computeTerminalActivity({
       terminal: { ...baseTerm, ended_at: '2026-12-18T10:05:00Z', exit_code: 0 },
       seenAt: 0,
-      nowMs: now,
     }).state).toBe('done')
 
     expect(computeTerminalActivity({
       terminal: { ...baseTerm, ended_at: '2026-12-18T10:05:00Z', exit_code: 0 },
       seenAt: Date.parse('2026-12-18T10:05:10Z'),
-      nowMs: now,
     }).state).toBe('ended')
   })
 
-  it('retorna idle quando vivo, sem turno aberto e sem saída recente', () => {
-    expect(computeTerminalActivity({
-      terminal: { ...baseTerm, last_output_at: '2026-12-18T10:00:01Z' },
-      session: baseSess,
-      nowMs: now,
-    }).state).toBe('idle')
+  it('retorna idle quando vivo, sem sinal, sem turno aberto e sem pendências', () => {
+    expect(computeTerminalActivity({ terminal: baseTerm, session: baseSess }).state).toBe('idle')
   })
 })

@@ -94,6 +94,17 @@ Como escrever:
   Markdown". As telas de entrada (login, convite, primeiro acesso e
   redefinição de senha) seguem o mesmo visual. (NAC-202)
 
+### Correções
+
+- O selo de estado dos terminais (`Aguardando`, `Trabalhando`, `Terminou`,
+  `Idle`) não alterna mais com o terminal parado: ele segue o que o agente
+  informa, não a saída da tela. `Terminou` some ao abrir o terminal e não
+  volta ao recarregar a página, e um Esc que interrompe o agente não deixa
+  mais o terminal preso em `Aguardando` ou `Trabalhando`. (NAC-215)
+- O terminal selecionado ganhou um contorno claro próprio na grade, nas abas
+  do painel e na lista do modo foco: antes ele só mudava a cor da borda, que
+  sumia quando o terminal estava `Aguardando` ou `Terminou`. (NAC-215)
+
 ### Atenção ao atualizar
 
 - Na web do servidor do time, a página inicial passa a ser o Pulse do time

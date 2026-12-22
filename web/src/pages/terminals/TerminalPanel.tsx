@@ -18,6 +18,7 @@ import { TileInput } from './TileInput'
 import { inputFor } from './inputRegistry'
 import { RUN_MAX_FONT, isRun } from './panelModel'
 import { ACTIVITY_META, type TerminalActivity } from './terminalActivity'
+import { selectedStyle } from './selection'
 import { SpaceBadge, TerminalStateBadge } from './TerminalStateBadge'
 
 export interface PanelTab {
@@ -415,6 +416,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, swapped = [], 
                   borderBottom: `1px solid ${tabBorder}`,
                   borderLeft: `1px solid ${tabBorder}`,
                   background: tabBg,
+                  ...selectedStyle(on),
                 }}
               >
                 <button
