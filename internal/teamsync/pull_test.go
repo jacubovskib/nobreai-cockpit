@@ -233,3 +233,70 @@ func TestSyncBidirecional_CicloCompletoProdutoEngenharia(t *testing.T) {
 		t.Fatalf("confirmação da segunda aprovação não chegou: %q %v", moveFrom, err)
 	}
 }
+
+// Card que já estava concluído quando o projeto foi ligado não sobe; reaberto,
+// passa a existir no servidor do time.
+func TestSync_CardConcluidoNaLigacaoSobeAoReabrir(t *testing.T) {
+	te := newTeamEnv(t)
+	localSt, err := store.Open(filepath.Join(t.TempDir(), "cockpit.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { localSt.Close() })
+	lp, err := localSt.CreateProject("Loja", "/tmp/loja")
+	if err != nil {
+		t.Fatal(err)
+	}
+	antigo, err := localSt.CreateCard(domain.Card{ProjectID: lp.ID, Title: "Antigo pronto", Column: domain.Concluido})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := localSt.LinkTeamProject(store.TeamLink{
+		ProjectID: lp.ID, TeamProjectID: te.proj.ID, TeamProjectName: te.proj.Name,
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "team.json")
+	clock := time.Date(2026, 12, 15, 14, 0, 0, 0, time.UTC)
+	sy := &Syncer{St: localSt, ConfigPath: cfgPath, Now: func() time.Time { return clock }}
+	cl := &Client{URL: te.srv.URL}
+	ds, err := cl.StartDevice(context.Background(), "dev-box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := te.st.ApproveDeviceCode(ds.UserCode, te.member.ID, clock); err != nil {
+		t.Fatal(err)
+	}
+	dt, pending, err := cl.PollDevice(context.Background(), ds.DeviceCode)
+	if err != nil || pending || dt == nil {
+		t.Fatalf("PollDevice = (%v, %v, %v)", dt, pending, err)
+	}
+	if err := SaveConfig(cfgPath, Config{URL: te.srv.URL, Token: dt.Token, DeviceID: dt.DeviceID, Member: dt.Member}); err != nil {
+		t.Fatal(err)
+	}
+	noServidor := func() int {
+		var n int
+		if err := te.st.DB.QueryRow(`SELECT count(*) FROM cards WHERE title = 'Antigo pronto'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	sy.tick(context.Background())
+	if n := noServidor(); n != 0 {
+		t.Fatalf("card concluído na ligação subiu: %d", n)
+	}
+	if err := localSt.MoveCard(antigo.Key, domain.EmAndamento); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		clock = clock.Add(time.Minute)
+		sy.tick(context.Background())
+	}
+	if n := noServidor(); n != 1 {
+		t.Fatalf("card reaberto não subiu: %d no servidor", n)
+	}
+	var col string
+	if err := te.st.DB.QueryRow(`SELECT col FROM cards WHERE title = 'Antigo pronto'`).Scan(&col); err != nil || col != string(domain.EmAndamento) {
+		t.Fatalf("coluna no servidor = %q %v", col, err)
+	}
+}

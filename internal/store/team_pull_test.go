@@ -283,3 +283,30 @@ func TestApplyRemoteCard_ReaberturaDepoisDeVerNaoEDesfeita(t *testing.T) {
 		t.Fatalf("movimento novo ignorado: coluna = %s", got.Column)
 	}
 }
+
+// Card que foi parar num projeto sem ligação ainda adota a coluna do servidor,
+// mas não entra na fila: não há por onde confirmar.
+func TestApplyRemoteCard_ConfirmacaoNaoEntraNaFilaSemLigacao(t *testing.T) {
+	s := newTestStore(t)
+	p, c := cardNoTime(t, s, domain.Revisao, "PRD-5")
+	solto, err := s.CreateProject("Solto", "/tmp/solto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`UPDATE cards SET project_id = ? WHERE id = ?`, solto.ID, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`DELETE FROM team_outbox WHERE card_id = ?`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	if _, _, err := s.ApplyRemoteCard(p.ID, aprovado("PRD-5", domain.Concluido, 41, t0), 2, 9, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetCardByID(c.ID); got.Column != domain.Concluido {
+		t.Fatalf("coluna = %s", got.Column)
+	}
+	if naFila(t, s, c.ID) {
+		t.Fatal("card de projeto sem ligação entrou na fila")
+	}
+}

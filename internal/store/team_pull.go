@@ -348,8 +348,11 @@ func (s *Store) ApplyRemoteCard(localProjectID int64, rc syncproto.RemoteCard, m
 	if confirmar {
 		// A confirmação sobe no retrato: o card entra (ou fica) na fila mesmo sem
 		// escrita local, senão o servidor nunca saberia que o movimento foi visto.
-		if _, err := tx.Exec(`INSERT INTO team_outbox(card_id) VALUES (?)
-			ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1`, cardID); err != nil {
+		// Só se o card sincroniza (mesmo filtro dos gatilhos): num projeto sem
+		// ligação não há por onde enviar, e o envio marcaria o card como recusado.
+		if _, err := tx.Exec(`INSERT INTO team_outbox(card_id)
+			SELECT ? WHERE EXISTS (SELECT 1 FROM team_synced_cards WHERE card_id = ?)
+			ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1`, cardID, cardID); err != nil {
 			return false, 0, err
 		}
 	} else if !hadOutbox {

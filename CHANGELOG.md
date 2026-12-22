@@ -101,6 +101,7 @@ Como escrever:
 
 ### Atenção ao atualizar
 
+- **A correção da aprovação só vale com o Cockpit e o servidor do time atualizados.** O `make update` não reinicia o `nobre-team`: reinicie o serviço dele também. Com um dos dois na versão anterior, vale a regra antiga. (NAC-89)
 - Na web do servidor do time, a página inicial passa a ser o Pulse do time
   (`/pulse`), com ou sem sprint ativo; antes era o Sprint ativo (`/sprint`) ou
   o board dos agentes. Os retornos de triagem dos agentes deixam de aparecer
