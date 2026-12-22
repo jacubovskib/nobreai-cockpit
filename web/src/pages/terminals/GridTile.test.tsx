@@ -601,9 +601,10 @@ describe('barra de entrada no tile', () => {
     const { container, rerenderWith } = setup({ focused: true, activity: 'waiting' })
     const tile = container.querySelector('[data-tile="t1"]') as HTMLElement
     expect(tile).toHaveAttribute('data-selected', '1')
-    expect(tile.style.outline).toContain('2px solid')
+    expect(tile).toHaveClass('term-selected', 'term-selected-inset', 'term-attention-waiting')
     rerenderWith({ focused: false, activity: 'waiting' })
     expect(tile).not.toHaveAttribute('data-selected')
-    expect(tile.style.outline).toBe('')
+    expect(tile).not.toHaveClass('term-selected')
+    expect(tile).toHaveClass('term-attention-waiting')
   })
 })

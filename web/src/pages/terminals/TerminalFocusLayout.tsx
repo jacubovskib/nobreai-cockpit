@@ -18,7 +18,7 @@ import { TileInput } from './TileInput'
 import { EFFORT_OPTIONS, modelsForAgent, resolveLiveModel, supportsLiveModelSwitch } from './agentModels'
 import { isRun } from './panelModel'
 import type { TerminalActivity } from './terminalActivity'
-import { selectedStyle } from './selection'
+import { selectedClass } from './selection'
 import { SpaceBadge, TerminalStateBadge } from './TerminalStateBadge'
 
 export interface ChatToolCall {
@@ -391,7 +391,7 @@ export function TerminalFocusLayout({
                 aria-current={selected ? 'true' : undefined}
                 data-space-color={itAccent ?? undefined}
                 data-activity={itAct ?? undefined}
-                className={itAct === 'waiting' ? 'term-attention-waiting' : undefined}
+                className={selectedClass(selected, false, itAct === 'waiting' ? 'term-attention-waiting' : undefined)}
                 onClick={() => onSelect(it.t.id)}
                 style={{
                   display: 'flex', flexDirection: 'column', gap: 5, textAlign: 'left',
@@ -402,7 +402,6 @@ export function TerminalFocusLayout({
                   borderBottom: `1px solid ${itemBorder}`,
                   borderLeft: itAccent ? `3px solid ${itAccent}` : `1px solid ${itemBorder}`,
                   color: 'var(--text)',
-                  ...selectedStyle(selected),
                 }}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>

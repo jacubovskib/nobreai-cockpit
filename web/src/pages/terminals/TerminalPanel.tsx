@@ -18,7 +18,7 @@ import { TileInput } from './TileInput'
 import { inputFor } from './inputRegistry'
 import { RUN_MAX_FONT, isRun } from './panelModel'
 import { ACTIVITY_META, type TerminalActivity } from './terminalActivity'
-import { selectedStyle } from './selection'
+import { selectedClass } from './selection'
 import { SpaceBadge, TerminalStateBadge } from './TerminalStateBadge'
 
 export interface PanelTab {
@@ -408,7 +408,7 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, swapped = [], 
                 data-active={on ? '1' : undefined}
                 data-space-color={accent ?? undefined}
                 data-activity={act ?? undefined}
-                className={act === 'waiting' ? 'term-attention-waiting' : undefined}
+                className={selectedClass(on, false, act === 'waiting' ? 'term-attention-waiting' : undefined)}
                 style={{
                   display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', borderRadius: 6,
                   borderTop: accent ? `3px solid ${accent}` : `1px solid ${tabBorder}`,
@@ -416,7 +416,6 @@ export function TerminalPanel({ tabs, active, projects, ctxLimit, swapped = [], 
                   borderBottom: `1px solid ${tabBorder}`,
                   borderLeft: `1px solid ${tabBorder}`,
                   background: tabBg,
-                  ...selectedStyle(on),
                 }}
               >
                 <button

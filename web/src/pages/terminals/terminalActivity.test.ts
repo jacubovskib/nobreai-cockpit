@@ -91,11 +91,11 @@ describe('computeTerminalActivity', () => {
     }).state).toBe('idle')
   })
 
-  it('com sinal dos hooks, o texto do PTY que parece prompt não vira aguardando', () => {
+  it('prompt parado no PTY no meio do turno vira aguardando; com o turno concluído, não', () => {
     expect(computeTerminalActivity({
       terminal: { ...baseTerm, activity: 'implementando', activity_at: '2026-12-18T10:05:00Z', waiting_prompt: true },
       session: { ...baseSess, turn_started_at: '2026-12-18T10:05:00Z' },
-    }).state).toBe('working')
+    }).state).toBe('waiting')
 
     expect(computeTerminalActivity({
       terminal: { ...baseTerm, activity: 'concluido', activity_at: '2026-12-18T10:05:00Z', waiting_prompt: true },
@@ -120,10 +120,16 @@ describe('computeTerminalActivity', () => {
     expect(computeTerminalActivity({ terminal: { ...baseTerm, waiting_prompt: true } }).state).toBe('waiting')
   })
 
-  it('sem sinal dos hooks, turno concluído e não visto é terminou; visto, idle', () => {
+  it('agente sem estado por hooks: turno concluído e não visto é terminou; visto, idle', () => {
+    const codex = { ...baseTerm, agent: 'codex' }
     const sess = { ...baseSess, active_s: 42, turn_started_at: null, last_event_at: '2026-12-18T10:05:00Z' }
-    expect(computeTerminalActivity({ terminal: baseTerm, session: sess, seenAt: Date.parse('2026-12-18T10:04:00Z') }).state).toBe('done')
-    expect(computeTerminalActivity({ terminal: baseTerm, session: sess, seenAt: Date.parse('2026-12-18T10:05:30Z') }).state).toBe('idle')
+    expect(computeTerminalActivity({ terminal: codex, session: sess, seenAt: Date.parse('2026-12-18T10:04:00Z') }).state).toBe('done')
+    expect(computeTerminalActivity({ terminal: codex, session: sess, seenAt: Date.parse('2026-12-18T10:05:30Z') }).state).toBe('idle')
+  })
+
+  it('Claude sem sinal (daemon reiniciado ou Esc) não vira terminou pelo last_event_at', () => {
+    const sess = { ...baseSess, active_s: 42, turn_started_at: null, last_event_at: '2026-12-18T10:06:30Z' }
+    expect(computeTerminalActivity({ terminal: baseTerm, session: sess, seenAt: 0 }).state).toBe('idle')
   })
 
   it('retorna done para terminal encerrado com código 0 antes de ser visto e ended depois', () => {

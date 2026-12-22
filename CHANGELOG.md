@@ -99,8 +99,8 @@ Como escrever:
 - O selo de estado dos terminais (`Aguardando`, `Trabalhando`, `Terminou`,
   `Idle`) não alterna mais com o terminal parado: ele segue o que o agente
   informa, não a saída da tela. `Terminou` some ao abrir o terminal e não
-  volta ao recarregar a página, e um Esc que interrompe o agente não deixa
-  mais o terminal preso em `Aguardando` ou `Trabalhando`. (NAC-215)
+  volta ao recarregar a página, e um Esc que interrompe o agente limpa o
+  estado do terminal em vez de deixá-lo em `Trabalhando`. (NAC-215)
 - O terminal selecionado ganhou um contorno claro próprio na grade, nas abas
   do painel e na lista do modo foco: antes ele só mudava a cor da borda, que
   sumia quando o terminal estava `Aguardando` ou `Terminou`. (NAC-215)

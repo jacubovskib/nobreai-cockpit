@@ -56,6 +56,9 @@ export const ACTIVITY_META: Record<TerminalActivity, ActivityMeta> = {
   },
 }
 
+// Agentes cujo adaptador alimenta o estado por hooks no daemon (cmd/nobred).
+const HOOK_STATE_AGENTS = new Set(['claude'])
+
 function parseMs(iso?: string | null): number {
   if (!iso) return 0
   const ms = Date.parse(iso)
@@ -89,7 +92,8 @@ export interface ActivityResult {
 //   idle    -> vivo e parado, sem pendências
 //   ended   -> encerrado e já visto (ou com erro/interrompido)
 // Sem sinal dos hooks (agente que não os envia, ou daemon recém-reiniciado),
-// valem o turno aberto da sessão e o prompt parado no PTY.
+// vale o turno aberto da sessão. O prompt parado no PTY só promove a
+// aguardando quem não concluiu o turno.
 export function computeTerminalActivity({
   terminal,
   session,
@@ -106,20 +110,26 @@ export function computeTerminalActivity({
 
   const hook = activityOf(terminal)
   if (hook === 'aguardando') return { state: 'waiting', completedAt: 0 }
+  // Prompt parado na tela no meio do turno (uma pergunta de múltipla escolha,
+  // por exemplo, não manda hook de atenção): aguardando. Com o turno
+  // concluído o texto da tela não conta: o que sobrou nela é só histórico.
+  if (hook !== 'concluido' && terminal.waiting_prompt) return { state: 'waiting', completedAt: 0 }
   if (hook === 'implementando') return { state: 'working', completedAt: 0 }
-
-  if (hook === undefined) {
-    if (terminal.waiting_prompt) return { state: 'waiting', completedAt: 0 }
-    if (session?.turn_started_at) return { state: 'working', completedAt: 0 }
-  }
+  if (hook === undefined && session?.turn_started_at) return { state: 'working', completedAt: 0 }
 
   // Pergunta aberta no card: aguardando, mas sem esconder um agente trabalhando.
   if (openQuestions > 0) return { state: 'waiting', completedAt: 0 }
 
   // Terminou: concluiu um turno e o usuário ainda não viu o resultado.
+  // Agente com estado por hooks e sem sinal (daemon reiniciado, turno
+  // interrompido com Esc) nunca vira "Terminou": o last_event_at muda com
+  // qualquer hook e traria o selo de volta sozinho. Para os outros agentes ele
+  // é o único sinal de fim de turno.
   let doneAt = 0
   if (hook === 'concluido') doneAt = parseMs(terminal.activity_at)
-  else if (session && session.active_s != null) doneAt = parseMs(session.last_event_at)
+  else if (hook === undefined && !HOOK_STATE_AGENTS.has(terminal.agent) && session && session.active_s != null) {
+    doneAt = parseMs(session.last_event_at)
+  }
   if (doneAt > seenAt) return { state: 'done', completedAt: doneAt }
 
   return { state: 'idle', completedAt: 0 }

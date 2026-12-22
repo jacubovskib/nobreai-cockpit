@@ -20,7 +20,7 @@ import { AccountPicker } from './AccountPicker'
 import { AccountSwitchBanner } from './AccountSwitchBanner'
 import { CloseConfirm, useCloseTerminal } from './CloseTerminal'
 import type { TerminalActivity } from './terminalActivity'
-import { selectedStyle } from './selection'
+import { selectedClass } from './selection'
 import { SpaceBadge, TerminalStateBadge } from './TerminalStateBadge'
 
 export interface GridTileProps {
@@ -161,7 +161,7 @@ function GridTileView(p: GridTileProps) {
       data-space-color={accent ?? undefined}
       data-activity={act ?? undefined}
       data-selected={focused ? '1' : undefined}
-      className={act === 'waiting' ? 'term-attention-waiting' : undefined}
+      className={selectedClass(focused, true, act === 'waiting' ? 'term-attention-waiting' : undefined)}
       aria-label={`${title ? `${title} — ` : ''}Terminal ${agent.name}${card ? ` do card ${card}` : ''}`}
       onClick={p.onFocus}
       onFocus={p.onFocus}
@@ -175,7 +175,6 @@ function GridTileView(p: GridTileProps) {
         borderBottom: `1px solid ${borderColor}`,
         borderLeft: `1px solid ${borderColor}`,
         boxShadow: dropShadow,
-        ...selectedStyle(focused),
       }}
     >
       <header
