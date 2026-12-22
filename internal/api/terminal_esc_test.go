@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/accounts"
+	"github.com/nobretech/nobreai-cockpit/internal/activity"
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	"github.com/nobretech/nobreai-cockpit/internal/pty"
 )
@@ -149,5 +150,38 @@ func TestEscSemCardFechaOTurnoEIniciaATrocaManual(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("troca manual não iniciou após Esc")
+	}
+}
+
+// Esc numa permissão pendente: o agente não manda fim de turno, e o estado
+// "aguardando" do terminal não pode ficar preso.
+func TestEscEsqueceOEstadoDoTerminal(t *testing.T) {
+	e, term := escEnv(t, "claude", true, true)
+	tr := activity.New()
+	e.s.deps.Activity = tr
+	pid := term.Info().PID
+	tr.Mark(pid, domain.ActivityWaiting, e.now)
+	if err := term.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.escWG.Wait()
+	if st, _, ok := tr.Get(pid); ok {
+		t.Fatalf("estado seguiu %q depois do Esc", st)
+	}
+}
+
+// Sem turno aberto o Esc não interrompe nada: o estado fica como está.
+func TestEscSemTurnoAbertoMantemOEstado(t *testing.T) {
+	e, term := escEnv(t, "claude", true, false)
+	tr := activity.New()
+	e.s.deps.Activity = tr
+	pid := term.Info().PID
+	tr.Mark(pid, domain.ActivityDone, e.now)
+	if err := term.Write([]byte{0x1b}); err != nil {
+		t.Fatal(err)
+	}
+	e.s.escWG.Wait()
+	if st, _, _ := tr.Get(pid); st != domain.ActivityDone {
+		t.Fatalf("estado = %q, quero concluido", st)
 	}
 }

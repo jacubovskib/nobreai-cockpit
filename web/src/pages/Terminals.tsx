@@ -19,6 +19,7 @@ import {
   type Cols, type Layout, type Placed, type StateFilter, type TileSize,
 } from './terminals/gridModel'
 import { loadLayout, saveLayout } from './terminals/gridStore'
+import { loadSeen, saveSeen } from './terminals/seenStore'
 import { dropDraft } from './terminals/inputDrafts'
 import { liveSet } from './terminals/liveBudget'
 import { nextActive, panelStrip, tabLabel } from './terminals/panelModel'
@@ -212,7 +213,7 @@ export function Terminals() {
   const [createPreset, setCreatePreset] = useState<'cheapest' | undefined>(undefined)
   const [focusView, setFocusView] = useState(false)
   // seenAt registra quando o usuário focou/abriu cada terminal (para limpar o estado "Terminou").
-  const [seenAt, setSeenAt] = useState<Record<string, number>>({})
+  const [seenAt, setSeenAt] = useState<Record<string, number>>(loadSeen)
   const seenInit = useRef(false)
   const qc = useQueryClient()
   const gridRef = useRef<HTMLDivElement>(null)
@@ -342,6 +343,8 @@ export function Terminals() {
     if (data && !switchesPending) dispatch({ type: 'reconcile', newestFirst: list.map((t) => t.id), keep: held })
   }, [data, list, held, switchesPending])
   useEffect(() => { saveLayout(layout) }, [layout])
+  // O "já vi" persiste: sem isso, recarregar a página trazia "Terminou" de volta em todo terminal parado.
+  useEffect(() => { if (data) saveSeen(seenAt, data.map((t) => t.id)) }, [seenAt, data])
 
   // Abertura, uma vez: ?id= vence e abre "Todos"; sem id, o filtro global
   // escolhe a aba (depois que os projetos chegam); sem os dois, a última usada.

@@ -998,6 +998,14 @@ button:disabled { opacity: 0.5; cursor: not-allowed !important; }
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
+/* Terminal selecionado: contorno claro, separado da borda (espaço e estado). */
+.term-selected {
+  outline: 2px solid var(--text, #e8eaee);
+  outline-offset: 1px;
+}
+.term-selected-inset {
+  outline-offset: -4px;
+}
 .term-attention-waiting {
   animation: termWaitingGlow 1.8s ease-in-out infinite;
 }
