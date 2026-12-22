@@ -69,6 +69,8 @@ func BuildSnapshot(st *store.Store, cardID int64, link store.TeamLink, shareCost
 		TeamKey:   state.TeamKey,
 		Column:    c.Column,
 		ColumnAt:  c.ColumnAt,
+		// Sempre presente: diz ao servidor que este nobred confirma movimentos.
+		ServerMoveSeen: &state.ServerMoveSeen,
 		Dev: syncproto.Dev{
 			WhereStopped:      clip(c.WhereStopped, syncproto.MaxText),
 			WhereStoppedAt:    c.WhereStoppedAt,

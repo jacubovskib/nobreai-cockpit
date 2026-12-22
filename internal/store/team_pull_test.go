@@ -180,3 +180,133 @@ func TestApplyRemoteCard_IgnoraCanceladoOuDeOutroMembroParaCardNovo(t *testing.T
 		t.Fatalf("deveria ignorar card cancelado: ch=%v err=%v", ch, err)
 	}
 }
+
+// cardNoTime cria um card ligado, já enviado como teamKey e sem nada na fila.
+func cardNoTime(t *testing.T, s *Store, col domain.Column, teamKey string) (domain.Project, domain.Card) {
+	t.Helper()
+	p, _ := s.CreateProject("App", "/tmp/app")
+	if _, err := s.LinkTeamProject(TeamLink{ProjectID: p.ID, TeamProjectID: 10, TeamProjectName: "App"}, false); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CreateCard(domain.Card{ProjectID: p.ID, Title: "Login", Goal: "Base", DoneWhen: "Testes", Column: col})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := "x"
+	if err := s.MarkPushed(c.ID, 1, teamKey, TeamCardState{SentTitle: &v, SentGoal: &v, SentDoneWhen: &v}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`DELETE FROM team_outbox WHERE card_id = ?`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	return p, c
+}
+
+func naFila(t *testing.T, s *Store, cardID int64) bool {
+	t.Helper()
+	var n int
+	if err := s.DB.QueryRow(`SELECT count(*) FROM team_outbox WHERE card_id = ?`, cardID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n > 0
+}
+
+func aprovado(key string, col domain.Column, moveID int64, at time.Time) syncproto.RemoteCard {
+	me, dev := int64(2), int64(9)
+	return syncproto.RemoteCard{
+		Key: key, ProjectID: 10,
+		Title:    syncproto.ProductField{Value: "Login", At: at},
+		Goal:     syncproto.ProductField{Value: "Base", At: at},
+		DoneWhen: syncproto.ProductField{Value: "Testes", At: at},
+		Column:   col, ServerMoveFrom: "revisao", ServerMoveID: moveID,
+		Type: "tarefa", Priority: "media", AssigneeID: &me, OwnerDeviceID: &dev,
+	}
+}
+
+// O dev tirou o card de revisão sem ter visto a aprovação: a coluna do
+// servidor vence, o card guarda que viu o movimento e a confirmação entra na
+// fila, tenha ou não escrita local pendente.
+func TestApplyRemoteCard_AprovacaoVenceMovimentoLocalNaoVisto(t *testing.T) {
+	for _, pendente := range []bool{true, false} {
+		s := newTestStore(t)
+		p, c := cardNoTime(t, s, domain.Revisao, "PRD-5")
+		t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+		if err := s.MoveCard(c.Key, domain.EmAndamento); err != nil {
+			t.Fatal(err)
+		}
+		if !pendente {
+			if _, err := s.DB.Exec(`DELETE FROM team_outbox WHERE card_id = ?`, c.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, _, err := s.ApplyRemoteCard(p.ID, aprovado("PRD-5", domain.Concluido, 41, t0), 2, 9, t0); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := s.GetCardByID(c.ID)
+		if got.Column != domain.Concluido {
+			t.Fatalf("pendente=%v: coluna = %s, quer concluido", pendente, got.Column)
+		}
+		st, err := s.TeamCard(c.ID)
+		if err != nil || st.ServerMoveSeen != 41 {
+			t.Fatalf("pendente=%v: ServerMoveSeen = %d err=%v", pendente, st.ServerMoveSeen, err)
+		}
+		if !naFila(t, s, c.ID) {
+			t.Fatalf("pendente=%v: a confirmação não entrou na fila", pendente)
+		}
+	}
+}
+
+// Depois de aplicar a aprovação, o dev reabre antes do próximo envio: a
+// descida seguinte, que ainda traz o mesmo movimento, não desfaz a reabertura.
+func TestApplyRemoteCard_ReaberturaDepoisDeVerNaoEDesfeita(t *testing.T) {
+	s := newTestStore(t)
+	p, c := cardNoTime(t, s, domain.Revisao, "PRD-5")
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	rc := aprovado("PRD-5", domain.Concluido, 41, t0)
+	if _, _, err := s.ApplyRemoteCard(p.ID, rc, 2, 9, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MoveCard(c.Key, domain.EmAndamento); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ApplyRemoteCard(p.ID, rc, 2, 9, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetCardByID(c.ID); got.Column != domain.EmAndamento {
+		t.Fatalf("reabertura desfeita: coluna = %s", got.Column)
+	}
+	// Um movimento novo do servidor (outro id) volta a valer.
+	if _, _, err := s.ApplyRemoteCard(p.ID, aprovado("PRD-5", domain.Pausado, 57, t0), 2, 9, t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetCardByID(c.ID); got.Column != domain.Pausado {
+		t.Fatalf("movimento novo ignorado: coluna = %s", got.Column)
+	}
+}
+
+// Card que foi parar num projeto sem ligação ainda adota a coluna do servidor,
+// mas não entra na fila: não há por onde confirmar.
+func TestApplyRemoteCard_ConfirmacaoNaoEntraNaFilaSemLigacao(t *testing.T) {
+	s := newTestStore(t)
+	p, c := cardNoTime(t, s, domain.Revisao, "PRD-5")
+	solto, err := s.CreateProject("Solto", "/tmp/solto")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`UPDATE cards SET project_id = ? WHERE id = ?`, solto.ID, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.Exec(`DELETE FROM team_outbox WHERE card_id = ?`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
+	if _, _, err := s.ApplyRemoteCard(p.ID, aprovado("PRD-5", domain.Concluido, 41, t0), 2, 9, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetCardByID(c.ID); got.Column != domain.Concluido {
+		t.Fatalf("coluna = %s", got.Column)
+	}
+	if naFila(t, s, c.ID) {
+		t.Fatal("card de projeto sem ligação entrou na fila")
+	}
+}

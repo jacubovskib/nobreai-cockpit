@@ -96,6 +96,8 @@ Como escrever:
 
 ### Correções
 
+- **A aprovação do produto não é mais desfeita por um movimento que o dev fez sem saber dela.** Se você tirou o card de revisão antes de o Cockpit receber a aprovação (ou a devolução), o card adota a coluna que o produto deixou; mover o card depois disso vale como reabertura. (NAC-89)
+- **Card concluído quando o projeto foi ligado ao time passa a subir ao ser reaberto.** Antes ele ficava fora da sincronização para sempre. Cards reabertos antes desta versão continuam de fora. (NAC-89)
 - O selo de estado dos terminais (`Aguardando`, `Trabalhando`, `Terminou`,
   `Idle`) não alterna mais com o terminal parado: ele segue o que o agente
   informa, não a saída da tela. `Terminou` some ao abrir o terminal e não
@@ -107,6 +109,7 @@ Como escrever:
 
 ### Atenção ao atualizar
 
+- **A correção da aprovação só vale com o Cockpit e o servidor do time atualizados.** O `make update` não reinicia o `nobre-team`: reinicie o serviço dele também. Com um dos dois na versão anterior, vale a regra antiga. (NAC-89)
 - Na web do servidor do time, a página inicial passa a ser o Pulse do time
   (`/pulse`), com ou sem sprint ativo; antes era o Sprint ativo (`/sprint`) ou
   o board dos agentes. Os retornos de triagem dos agentes deixam de aparecer

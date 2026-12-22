@@ -906,3 +906,120 @@ func TestApplySnapshot_PlanoInvalido(t *testing.T) {
 		t.Fatalf("plano cortado = %v", err)
 	}
 }
+
+// moveID devolve o ServerMoveID que desce para o dispositivo dono do card.
+func moveID(t *testing.T, s *Store, d Device, m Member, key string) int64 {
+	t.Helper()
+	cs, err := s.CardsForDevice(d, m, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		if c.Key == key {
+			return c.ServerMoveID
+		}
+	}
+	t.Fatalf("card %s não desceu", key)
+	return 0
+}
+
+func visto(id int64) *int64 { return &id }
+
+// O dev moveu o card sem ter visto a aprovação (antes ou depois dela): a
+// aprovação fica até o dispositivo confirmar que a aplicou.
+func TestApplySnapshot_AprovacaoVenceMovimentoNaoVisto(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	c, _ := s.ApplySnapshot(d, m, 7, retrato(p, domain.Revisao), t0)
+	if _, err := s.Approve(c.Key, m.ID, "web", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	id := moveID(t, s, d, m, c.Key)
+	if id == 0 {
+		t.Fatal("aprovação sem ServerMoveID")
+	}
+	snap := retrato(p, domain.EmAndamento)
+	snap.Title, snap.Goal, snap.DoneWhen = nil, nil, nil
+	snap.ServerMoveSeen = visto(0)
+	got, err := s.ApplySnapshot(d, m, 7, snap, t0.Add(2*time.Minute))
+	if err != nil || got.Column != domain.Concluido {
+		t.Fatalf("aprovação desfeita: coluna = %s %v", got.Column, err)
+	}
+	if mv := moveFrom(t, s, c.ID); mv != "revisao" {
+		t.Fatalf("server_move_from = %q", mv)
+	}
+	if moveID(t, s, d, m, c.Key) != id {
+		t.Fatal("o ServerMoveID mudou sem movimento novo")
+	}
+	// O dispositivo aplicou a aprovação e confirma: a marca sai.
+	snap.Column = domain.Concluido
+	snap.ServerMoveSeen = visto(id)
+	got, err = s.ApplySnapshot(d, m, 7, snap, t0.Add(3*time.Minute))
+	if err != nil || got.Column != domain.Concluido {
+		t.Fatalf("coluna = %s %v", got.Column, err)
+	}
+	if mv := moveFrom(t, s, c.ID); mv != "" {
+		t.Fatalf("server_move_from depois da confirmação = %q", mv)
+	}
+	if moveID(t, s, d, m, c.Key) != 0 {
+		t.Fatal("ServerMoveID deveria sumir depois da confirmação")
+	}
+}
+
+// Depois de ver a aprovação, mover o card é reabrir: vale, mesmo que a
+// confirmação e a reabertura cheguem no mesmo retrato.
+func TestApplySnapshot_ReaberturaDepoisDeVerAAprovacao(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	c, _ := s.ApplySnapshot(d, m, 7, retrato(p, domain.Revisao), t0)
+	if _, err := s.Approve(c.Key, m.ID, "web", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	snap := retrato(p, domain.EmAndamento)
+	snap.Title, snap.Goal, snap.DoneWhen = nil, nil, nil
+	snap.ServerMoveSeen = visto(moveID(t, s, d, m, c.Key))
+	got, err := s.ApplySnapshot(d, m, 7, snap, t0.Add(2*time.Minute))
+	if err != nil || got.Column != domain.EmAndamento {
+		t.Fatalf("reabertura ignorada: coluna = %s %v", got.Column, err)
+	}
+	if mv := moveFrom(t, s, c.ID); mv != "" {
+		t.Fatalf("server_move_from = %q", mv)
+	}
+}
+
+// Devolver segue a mesma regra de aprovar, e uma confirmação de um movimento
+// antigo não vale para o novo.
+func TestApplySnapshot_DevolucaoVenceEConfirmacaoAntigaNaoVale(t *testing.T) {
+	s := novo(t)
+	m, p := base(t, s)
+	d := dispositivo(t, s, m, "a")
+	c, _ := s.ApplySnapshot(d, m, 7, retrato(p, domain.Revisao), t0)
+	if _, err := s.Approve(c.Key, m.ID, "web", t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	primeiro := moveID(t, s, d, m, c.Key)
+	snap := retrato(p, domain.Revisao)
+	snap.Title, snap.Goal, snap.DoneWhen = nil, nil, nil
+	snap.ServerMoveSeen = visto(primeiro)
+	// Viu a aprovação e devolveu para revisão.
+	if got, _ := s.ApplySnapshot(d, m, 7, snap, t0.Add(2*time.Minute)); got.Column != domain.Revisao {
+		t.Fatalf("coluna = %s", got.Column)
+	}
+	if _, _, err := s.Return(c.Key, "por quê?", m.ID, "web", t0.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	segundo := moveID(t, s, d, m, c.Key)
+	if segundo == 0 || segundo == primeiro {
+		t.Fatalf("ServerMoveID da devolução = %d (aprovação = %d)", segundo, primeiro)
+	}
+	snap.Column = domain.EmAndamento // ainda confirma só o movimento antigo
+	got, err := s.ApplySnapshot(d, m, 7, snap, t0.Add(4*time.Minute))
+	if err != nil || got.Column != domain.Pausado {
+		t.Fatalf("devolução desfeita: coluna = %s %v", got.Column, err)
+	}
+	if mv := moveFrom(t, s, c.ID); mv != "revisao" {
+		t.Fatalf("server_move_from = %q", mv)
+	}
+}

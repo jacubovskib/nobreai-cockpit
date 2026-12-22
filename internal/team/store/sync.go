@@ -123,7 +123,18 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 			if err := tx.QueryRow(`SELECT server_move_from FROM cards WHERE id = ?`, cur.ID).Scan(&moveFrom); err != nil {
 				return err
 			}
-			if moveFrom != "" && string(snap.Column) == moveFrom {
+			keep := moveFrom != "" && string(snap.Column) == moveFrom
+			if moveFrom != "" && snap.ServerMoveSeen != nil {
+				// Dispositivo que confirma: enquanto não disser que aplicou este
+				// movimento do servidor (aprovar ou devolver), a coluna dele não
+				// vale, esteja onde estiver. Depois de confirmar, mover é reabrir.
+				id, err := serverMoveID(tx, cur.ID)
+				if err != nil {
+					return err
+				}
+				keep = *snap.ServerMoveSeen != id
+			}
+			if keep {
 				// O local ainda não sabe do movimento do servidor.
 			} else {
 				if snap.Column != cur.Column {
@@ -165,6 +176,17 @@ func (s *Store) ApplySnapshot(dev Device, member Member, localID int64, snap syn
 		return Card{}, err
 	}
 	return out, nil
+}
+
+// serverMoveID identifica o movimento do servidor em vigor no card: o id da
+// última mudança de coluna no histórico. Só faz sentido com server_move_from
+// preenchido (a coluna do dispositivo ignorada não entra no histórico).
+func serverMoveID(q interface {
+	QueryRow(string, ...any) *sql.Row
+}, cardID int64) (int64, error) {
+	var id int64
+	err := q.QueryRow(`SELECT COALESCE(MAX(id), 0) FROM card_changes WHERE card_id = ? AND field = 'column'`, cardID).Scan(&id)
+	return id, err
 }
 
 // notAfter devolve uma cópia do campo com a data limitada a at: um relógio

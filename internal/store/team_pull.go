@@ -242,7 +242,22 @@ func (s *Store) ApplyRemoteCard(localProjectID int64, rc syncproto.RemoteCard, m
 	// Coluna: respeita movimento explícito do servidor (aprovar/devolver/aceitar/reabrir)
 	// ou card ainda não assumido pelo dispositivo sem edição local pendente.
 	newCol := cur.Column
-	if rc.ServerMoveFrom != "" && string(cur.Column) == rc.ServerMoveFrom && col != cur.Column {
+	// confirmar: este pull aplica um movimento do servidor que o card ainda não
+	// tinha visto; a confirmação precisa subir no próximo retrato.
+	confirmar := false
+	if rc.ServerMoveFrom != "" && rc.ServerMoveID != 0 {
+		// Servidor que identifica o movimento: enquanto este card não o viu, a
+		// coluna do servidor vence, esteja o card onde estiver (o dev moveu sem
+		// saber da aprovação). Depois de visto, mover é reabrir: não se mexe.
+		if tc.ServerMoveSeen != rc.ServerMoveID {
+			confirmar = true
+			tcDirty = true
+			if col != cur.Column {
+				newCol = col
+				cardDirty = true
+			}
+		}
+	} else if rc.ServerMoveFrom != "" && string(cur.Column) == rc.ServerMoveFrom && col != cur.Column {
 		newCol = col
 		cardDirty = true
 	} else if rc.OwnerDeviceID == nil && !hadOutbox && col != cur.Column {
@@ -314,6 +329,12 @@ func (s *Store) ApplyRemoteCard(localProjectID int64, rc syncproto.RemoteCard, m
 		}
 	}
 
+	if confirmar {
+		if _, err := tx.Exec(`UPDATE team_cards SET server_move_seen = ? WHERE card_id = ?`, rc.ServerMoveID, cardID); err != nil {
+			return false, 0, err
+		}
+	}
+
 	qChanged, err := syncRemoteQuestionsTx(tx, cardID, rc.Questions, at)
 	if err != nil {
 		return false, 0, err
@@ -324,7 +345,17 @@ func (s *Store) ApplyRemoteCard(localProjectID int64, rc syncproto.RemoteCard, m
 
 	// Se não havia nada na outbox antes deste pull, limpa qualquer sujamento
 	// gerado pelos triggers acima para evitar ping-pong.
-	if !hadOutbox {
+	if confirmar {
+		// A confirmação sobe no retrato: o card entra (ou fica) na fila mesmo sem
+		// escrita local, senão o servidor nunca saberia que o movimento foi visto.
+		// Só se o card sincroniza (mesmo filtro dos gatilhos): num projeto sem
+		// ligação não há por onde enviar, e o envio marcaria o card como recusado.
+		if _, err := tx.Exec(`INSERT INTO team_outbox(card_id)
+			SELECT ? WHERE EXISTS (SELECT 1 FROM team_synced_cards WHERE card_id = ?)
+			ON CONFLICT(card_id) DO UPDATE SET rev = rev + 1`, cardID, cardID); err != nil {
+			return false, 0, err
+		}
+	} else if !hadOutbox {
 		if _, err := tx.Exec(`DELETE FROM team_outbox WHERE card_id = ?`, cardID); err != nil {
 			return false, 0, err
 		}
@@ -341,8 +372,8 @@ func teamCardTx(tx *sql.Tx, cardID int64) (TeamCardState, error) {
 	var at sql.NullInt64
 	var titleAt, goalAt, doneAt sql.NullString
 	err := tx.QueryRow(`SELECT team_key, sent_title, sent_goal, sent_done_when, pushed_at, error,
-		title_at, goal_at, done_when_at FROM team_cards WHERE card_id = ?`, cardID).
-		Scan(&st.TeamKey, &st.SentTitle, &st.SentGoal, &st.SentDoneWhen, &at, &st.Error, &titleAt, &goalAt, &doneAt)
+		title_at, goal_at, done_when_at, server_move_seen FROM team_cards WHERE card_id = ?`, cardID).
+		Scan(&st.TeamKey, &st.SentTitle, &st.SentGoal, &st.SentDoneWhen, &at, &st.Error, &titleAt, &goalAt, &doneAt, &st.ServerMoveSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return st, ErrNotFound
 	}

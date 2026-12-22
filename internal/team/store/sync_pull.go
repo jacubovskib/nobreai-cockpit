@@ -93,6 +93,13 @@ func (s *Store) CardsForDevice(dev Device, member Member, projectIDs []int64) ([
 
 	out := make([]syncproto.RemoteCard, 0, len(list))
 	for _, r := range list {
+		if r.card.ServerMoveFrom != "" {
+			id, err := serverMoveID(s.DB, r.id)
+			if err != nil {
+				return nil, err
+			}
+			r.card.ServerMoveID = id
+		}
 		labels, err := s.cardLabels(r.id)
 		if err != nil {
 			return nil, err
