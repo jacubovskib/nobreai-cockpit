@@ -950,7 +950,7 @@ A tela **Decisões** da web do time lista as aprovações que as execuções do 
 
 Você decide em nome de um papel seu: **Aprovar** ou **Pedir ajuste**, este com justificativa obrigatória. O servidor confere de novo o papel e a entrega no momento da decisão. Se a entrega mudou ou outra pessoa já decidiu por aquele papel, a decisão é recusada e a lista é recarregada.
 
-A decisão segue para o Cockpit dono do card na sincronização seguinte. Até lá aparece como **a caminho do Cockpit**. Depois vira **aplicada** ou **chegou tarde, não foi aplicada**, quando a execução já não esperava aquela decisão. Se você perder o papel antes de a decisão ser entregue, ela é descartada e o papel volta a ficar em aberto. Uma decisão some da tela quando o dispositivo dono do card é revogado ou o projeto deixa de sincronizar.
+A decisão segue para o Cockpit dono do card na sincronização seguinte. Até lá aparece como **a caminho do Cockpit**. Depois vira **aplicada** ou **chegou tarde, não foi aplicada**, quando a execução já não esperava aquela decisão. Uma decisão que chegou tarde não ocupa o papel: se a execução ainda espera, outra decisão pode ser tomada. A justificativa aceita até 4.000 bytes; letras acentuadas contam mais de um. Se você perder o papel antes de a decisão ser entregue, ela é descartada e o papel volta a ficar em aberto. Uma decisão some da tela quando o dispositivo dono do card é revogado ou o projeto deixa de sincronizar.
 
 Responder a uma pergunta no chat nunca vale como aprovação.
 

@@ -2,8 +2,12 @@ package api
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
 	o "github.com/nobretech/nobreai-cockpit/internal/orchestrator"
@@ -129,4 +133,80 @@ func TestDecisaoDoTimeSemExecucaoLocal(t *testing.T) {
 	if got, _ := a.st.Flow(f.ID); got.Version != f.Version {
 		t.Fatal("a execução de outro card foi alterada")
 	}
+}
+
+// teamDecider é o TeamSync dos testes que guarda quem aplica as decisões.
+type teamDecider struct {
+	fakeTeam
+	decide func(context.Context, syncproto.GateDecision) string
+}
+
+func (d *teamDecider) SetGateDecider(fn func(context.Context, syncproto.GateDecision) string) {
+	d.decide = fn
+}
+
+// O piloto local com as aprovações vindas do time, sobre uma execução
+// persistida: política, hash do worktree, gravação e retomada do executor.
+func TestDecisaoDoTimeNaExecucao(t *testing.T) { exercisePilot(t, false, false, true) }
+
+// teamDecisions decide a etapa pelo caminho do time. Devolve true quando o
+// teste termina nela.
+func teamDecisions(t *testing.T, a *testAPI, sink *teamDecider, card int64, f *o.Flow, step string, count *atomic.Int32) bool {
+	t.Helper()
+	ctx := context.Background()
+	d := syncproto.GateDecision{ID: 21, LocalID: card, RunID: f.ID, Step: step, Digest: f.Digest, Role: "produto", Action: "approve", MemberID: 5, MemberName: "Bia"}
+	reload := func() o.Flow {
+		t.Helper()
+		got, e := a.st.Flow(f.ID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return got
+	}
+	if step == "summary" {
+		// O conteúdo mudou depois da entrega: a aprovação não vale e a execução vai para conferência.
+		if e := os.WriteFile(filepath.Join(f.Worktree, "invite.go"), []byte("alterado por fora"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		d.ID = 31
+		if out := sink.decide(ctx, d); out != decisionStale {
+			t.Fatalf("conteúdo alterado: %q", out)
+		}
+		if got := reload(); got.State != o.Reconciling || len(got.Pending) != 2 {
+			t.Fatalf("estado %s, pendentes %v", got.State, got.Pending)
+		}
+		return true
+	}
+	calls := count.Load()
+	if out := sink.decide(ctx, d); out != decisionApplied {
+		t.Fatalf("Produto: %q", out)
+	}
+	got := reload()
+	last := got.History[len(got.History)-1]
+	if got.State != o.Waiting || len(got.Pending) != 1 || got.Pending[0] != "Tecnologia" || last.Source != "time:21" || last.Role != "Produto" {
+		t.Fatalf("depois de Produto: %s %v %+v", got.State, got.Pending, last)
+	}
+	// Reentrega da mesma decisão: aplicada, sem nova versão.
+	if out := sink.decide(ctx, d); out != decisionApplied || reload().Version != got.Version {
+		t.Fatalf("reentrega mudou a execução: %q", out)
+	}
+	// Hash de outra entrega não se aplica e não mexe na execução.
+	old := d
+	old.ID, old.Role, old.Digest = 22, "tecnologia", strings.Repeat("0", 64)
+	if out := sink.decide(ctx, old); out != decisionStale || reload().Version != got.Version {
+		t.Fatalf("hash antigo: %q", out)
+	}
+	d.ID, d.Role, d.MemberName = 23, "tecnologia", "Ana"
+	if out := sink.decide(ctx, d); out != decisionApplied {
+		t.Fatalf("Tecnologia: %q", out)
+	}
+	// A segunda aprovação retoma o executor: o modelo volta a ser chamado.
+	deadline := time.Now().Add(10 * time.Second)
+	for count.Load() == calls && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if count.Load() == calls {
+		t.Fatal("o executor não foi retomado depois da aprovação do time")
+	}
+	return false
 }

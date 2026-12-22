@@ -70,7 +70,8 @@ func (s *Store) SetApprovalRoles(memberID int64, roles []string, by int64, at ti
 				return err
 			}
 		}
-		return nil
+		// Decisão ainda não entregue por um papel perdido deixa de valer.
+		return voidRevoked(tx)
 	})
 	if err != nil {
 		return Member{}, err
@@ -169,6 +170,9 @@ func (s *Store) RemoveMember(id, by int64, origin string, at time.Time) error {
 			return ErrNotFound
 		}
 		if _, err := tx.Exec(`DELETE FROM member_approval_roles WHERE member_id = ?`, id); err != nil {
+			return err
+		}
+		if err := voidRevoked(tx); err != nil {
 			return err
 		}
 		// Primeiro coleta os cards (e fecha o cursor), depois grava.

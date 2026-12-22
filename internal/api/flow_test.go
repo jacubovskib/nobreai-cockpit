@@ -22,17 +22,17 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/store"
 )
 
-func TestLiveFlowLocalPilot(t *testing.T) { exercisePilot(t, false, false) }
+func TestLiveFlowLocalPilot(t *testing.T) { exercisePilot(t, false, false, false) }
 
 // Sem resultado válido, a execução bloqueia antes de chamar o modelo de QA.
-func TestQAInconclusive(t *testing.T) { exercisePilot(t, true, true) }
+func TestQAInconclusive(t *testing.T) { exercisePilot(t, true, true, false) }
 func TestQACycle(t *testing.T) {
 	if os.Getenv("NOBRE_TEST_BWRAP") != "1" {
 		t.Skip("integração com Bubblewrap")
 	}
-	exercisePilot(t, true, false)
+	exercisePilot(t, true, false, false)
 }
-func exercisePilot(t *testing.T, isolated, blank bool) {
+func exercisePilot(t *testing.T, isolated, blank, team bool) {
 	a := newTestAPI(t)
 	root := t.TempDir()
 	repo := t.TempDir()
@@ -120,7 +120,11 @@ class Invite(unittest.TestCase):
 	must(e)
 	must(os.MkdirAll(filepath.Join(root, "orchestration"), 0700))
 	must(os.WriteFile(filepath.Join(root, "orchestration", fmt.Sprintf("%d.json", p.ID)), raw, 0600))
-	a.h = New(a.st, Deps{DataDir: root, Hub: a.hub, Git: gitinfo.Exec{}, FlowContext: t.Context()})
+	sink := &teamDecider{}
+	a.h = New(a.st, Deps{DataDir: root, Hub: a.hub, Git: gitinfo.Exec{}, FlowContext: t.Context(), Team: sink})
+	if sink.decide == nil {
+		t.Fatal("a API não ligou a aplicação das decisões do time")
+	}
 	path := "/api/cards/" + c.Key
 	options := o.Options{Scope: "back", Level: "N2", Budget: 100}
 	cmd := flowCommand{Options: options, Key: "plan"}
@@ -181,6 +185,12 @@ class Invite(unittest.TestCase):
 		wait(o.Waiting)
 		if f.Current().ID != step {
 			t.Fatal(f)
+		}
+		if team {
+			if teamDecisions(t, a, sink, c.ID, &f, step, &count) {
+				return
+			}
+			continue
 		}
 		cmd = flowCommand{Action: "approve", Version: f.Version, Digest: f.Digest}
 		f = post(decisions, product, 200)

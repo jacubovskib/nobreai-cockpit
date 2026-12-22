@@ -188,6 +188,30 @@ func TestDecidirGateEDescerAoDispositivo(t *testing.T) {
 		t.Fatalf("histórico = %+v", got)
 	}
 
+	// Decisão que chegou tarde não prende o papel: o gate segue em espera e outra pode ser tomada.
+	roles(e.admin.ID, "tecnologia")
+	if rr := e.adm("POST", url, body("tecnologia", "approve", "")); rr.Code != 200 {
+		t.Fatalf("Tecnologia: %d %s", rr.Code, rr.Body)
+	}
+	primeira := down()
+	if len(primeira) != 1 {
+		t.Fatalf("descida = %+v", primeira)
+	}
+	if rr := e.bearer("POST", "/api/sync/v1/decisions/"+itoa(primeira[0].ID), tk.Token, syncproto.GateDecisionAck{Outcome: "stale"}); rr.Code != 204 {
+		t.Fatalf("ack vencido: %d", rr.Code)
+	}
+	if got = gates(); !strings.Contains(strings.Join(got[0].Missing, ","), "tecnologia") {
+		t.Fatalf("decisão vencida prendeu o papel: %+v", got[0])
+	}
+	if rr := e.adm("POST", url, body("tecnologia", "approve", "")); rr.Code != 200 {
+		t.Fatalf("nova decisão depois da vencida: %d %s", rr.Code, rr.Body)
+	}
+	if segunda := down(); len(segunda) != 1 || segunda[0].ID == primeira[0].ID {
+		t.Fatalf("a nova decisão precisa de outro id: %+v", segunda)
+	}
+	// A justificativa tem o mesmo teto em bytes que o nobred aplica: acentos contam mais.
+	wantErr(t, e.adm("POST", url, body("tecnologia", "adjust", strings.Repeat("ç", 2001))), 400, "justificativa longa demais")
+
 	// Gate órfão: dispositivo revogado some da lista e não aceita decisão.
 	if rr := e.adm("POST", "/api/devices/"+itoa(tk.DeviceID)+"/revoke", nil); rr.Code >= 300 {
 		t.Fatalf("revogar: %d %s", rr.Code, rr.Body)

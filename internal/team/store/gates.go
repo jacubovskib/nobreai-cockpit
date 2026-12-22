@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
@@ -84,6 +83,9 @@ type GateDecision struct {
 	Outcome    string    `json:"outcome"`
 }
 
+// MaxDecisionComment é o teto, em bytes, da justificativa de uma decisão.
+const MaxDecisionComment = 4000
+
 // gateLive restringe aos gates que ainda podem ser decididos: pendentes, de
 // card cujo dispositivo dono segue ativo e sincronizando. Dispositivo revogado
 // (o que inclui membro removido) ou projeto desligado deixam o gate órfão.
@@ -100,13 +102,11 @@ func voidRevoked(tx *sql.Tx) error {
 }
 
 // PendingGates lista os gates que ainda podem ser decididos, do mais antigo
-// para o mais novo, com as decisões já tomadas.
+// para o mais novo, com as decisões já tomadas. Só lê: a decisão de quem
+// perdeu o papel é apagada na hora em que o papel muda.
 func (s *Store) PendingGates() ([]Gate, error) {
 	out := []Gate{}
 	err := s.tx(func(tx *sql.Tx) error {
-		if err := voidRevoked(tx); err != nil {
-			return err
-		}
 		rows, err := tx.Query(`SELECT g.id, c.key, c.title, g.run_id, g.step, g.title, g.version, g.digest, g.roles, g.pending, g.summary, g.created_at, g.updated_at` +
 			gateLive + ` ORDER BY g.created_at, g.id`)
 		if err != nil {
@@ -143,7 +143,8 @@ func (s *Store) PendingGates() ([]Gate, error) {
 					return err
 				}
 				d.DecidedAt = parseTime(at)
-				decided[d.Role] = true
+				// Decisão que chegou tarde não ocupa o papel: outra pode ser tomada.
+				decided[d.Role] = decided[d.Role] || d.Outcome != "stale"
 				out[i].Decisions = append(out[i].Decisions, d)
 			}
 			if err := ds.Err(); err != nil {
@@ -174,7 +175,8 @@ func (s *Store) DecideGate(gateID int64, me Member, role, action, digest, commen
 	if action == "adjust" && comment == "" {
 		return fmt.Errorf("%w: pedir ajuste exige justificativa", ErrInvalid)
 	}
-	if utf8.RuneCountInString(comment) > syncproto.MaxText {
+	// O limite é em bytes, o mesmo que o nobred aplica ao gravar a decisão.
+	if len(comment) > MaxDecisionComment {
 		return fmt.Errorf("%w: justificativa longa demais", ErrInvalid)
 	}
 	return s.tx(func(tx *sql.Tx) error {
@@ -198,6 +200,10 @@ func (s *Store) DecideGate(gateID int64, me Member, role, action, digest, commen
 		}
 		if has == 0 {
 			return ErrForbidden
+		}
+		// Uma decisão vencida dá lugar à nova, com outro id para o nobred.
+		if _, err := tx.Exec(`DELETE FROM orch_decisions WHERE gate_id = ? AND role = ? AND outcome = 'stale'`, gateID, role); err != nil {
+			return err
 		}
 		res, err := tx.Exec(`INSERT INTO orch_decisions(gate_id, role, action, comment, member_id, decided_at) VALUES (?,?,?,?,?,?)
  ON CONFLICT(gate_id, role) DO NOTHING`, gateID, role, action, comment, me.ID, fmtTime(at))
