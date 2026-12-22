@@ -101,6 +101,8 @@ type cliUsage struct {
 	Output *int64 `json:"output_tokens"`
 	Read   int64  `json:"cache_read_input_tokens"`
 	Write  int64  `json:"cache_creation_input_tokens"`
+	// O Codex informa o cache dentro de input_tokens, com outro nome.
+	Cached int64 `json:"cached_input_tokens"`
 }
 
 func (p RouteProvider) decodeCommand(raw []byte) (string, domain.UsageRow, bool) {
@@ -153,6 +155,13 @@ func (p RouteProvider) decodeCommand(raw []byte) (string, domain.UsageRow, bool)
 	tokens.Input = *u.Input
 	tokens.Output = *u.Output
 	tokens.CacheRead = u.Read
+	if u.Cached > 0 {
+		if u.Cached > tokens.Input {
+			return "", tokens, false
+		}
+		tokens.Input -= u.Cached
+		tokens.CacheRead = u.Cached
+	}
 	tokens.CacheWrite = u.Write
 	return result, tokens, true
 }
