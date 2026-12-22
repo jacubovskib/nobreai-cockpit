@@ -523,6 +523,14 @@ func TestBuildSnapshot_GatePendenteDoOrquestrador(t *testing.T) {
 	if err := teamstore.CheckGate(*g); err != nil {
 		t.Fatalf("o servidor recusaria o gate: %v", err)
 	}
+	// Gate que o servidor recusaria não sobe, e o retrato não mexe no que já está lá.
+	flow.Digest = "curto"
+	flow, err = f.st.SaveFlow(flow)
+	must(t, err)
+	if o := gate(); o != nil {
+		t.Fatalf("gate inválido subiu: %+v", o)
+	}
+	flow.Digest = strings.Repeat("a", 64)
 	// Pergunta bloqueante não sobe como gate.
 	flow.Question = true
 	_, err = f.st.SaveFlow(flow)

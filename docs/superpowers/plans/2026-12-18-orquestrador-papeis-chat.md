@@ -6,9 +6,9 @@ Este plano leva aprovações e perguntas ao servidor do time sem enfraquecer as 
 
 ## Pré-requisito
 
-O branch `feat/sync-bidirecional-produto-eng` precisa estar na main antes das tarefas 3 e 4. As tarefas 1 e 2 só usam a subida, que já existe. Sem a descida, decisão e resposta tomadas no servidor não chegam à execução.
+Cumprido em 19/12: a descida (NAC-196) entrou na main pelo PR #20.
 
-## Decisões propostas (aguardam o usuário)
+## Decisões (aprovadas pelo usuário em 22/12)
 
 - Papel de aprovação é um atributo próprio do membro no servidor do time, com conjunto fechado: Negócio, Produto e Tecnologia. Um membro pode ter mais de um. Só admin atribui. Não substitui `admin`/`membro` nem antecipa o RBAC configurável do NAC-152.
 - A execução continua na máquina do engenheiro. O servidor do time guarda apenas o que precisa de decisão: gate, versão, hash da entrega e resumo por lente. Sem diff, prompt ou saída bruta.
@@ -18,11 +18,11 @@ O branch `feat/sync-bidirecional-produto-eng` precisa estar na main antes das ta
 
 ## Tarefas
 
-1. **Papéis de aprovação no servidor do time.** Migração nova, numerada depois da `007_inbox.sql`, com papéis por membro, atribuição pelo admin na tela de membros e exposição em `/api/me`. Testar atribuição, remoção, membro removido e tentativa de não admin.
-2. **Subir o gate pendente.** Ao entrar em espera, o daemon envia execução, etapa, papéis exigidos, versão, hash e resumo por lente. O servidor guarda um pedido por gate e versão. Reenvio é idempotente. Nova versão invalida o pedido anterior. Testar reenvio, versão nova e projeto não ligado.
-3. **Decidir no servidor e descer ao daemon.** Tela de decisões pendentes com lente por papel. Aprovar ou pedir ajuste exige papel atual e o hash exibido. A descida entrega decisão, membro e papel. O daemon aplica com as regras existentes e recusa hash antigo, papel revogado ou decisão repetida. Testar a matriz N1 a N3 com dois membros, revogação entre a decisão e a descida e reinício do daemon.
+1. **Papéis de aprovação no servidor do time (feita).** Migração `008_approval_roles.sql`, com papéis por membro, atribuição pelo admin na tela de membros e exposição em `/api/me`. Testar atribuição, remoção, membro removido e tentativa de não admin.
+2. **Subir o gate pendente (feita).** O retrato do card leva execução, etapa, papéis exigidos e pendentes, versão, hash e um resumo único (a lente por papel fica para a tela da tarefa 3). Migração `009_orch_gates.sql`. A identidade do gate é execução, etapa e hash; a versão muda a cada aprovação parcial. Reenvio é idempotente e entrega nova encerra a anterior. O daemon não envia gate que o servidor recusaria, porque a recusa tiraria o card da fila.
+3. **Decidir no servidor e descer ao daemon.** Tela de decisões pendentes com lente por papel. Aprovar ou pedir ajuste exige papel atual e o hash exibido. As decisões ficam em tabela própria, por gate e papel: `orch_gates` continua sendo o espelho do daemon, e o que falta é o pendente menos o já decidido. Descem por rota própria, no padrão de triagens e caixa de entrada (lista e confirmação), sem tocar em `RemoteCard` nem `ApplyRemoteCard`. O servidor confere o papel ao decidir e de novo ao entregar. O daemon casa por execução, etapa e hash, aplica com a versão local atual, uma vez por decisão, e confirma como vencida a que não se aplica mais, sem suspender a execução. Decisão de gate cujo dispositivo foi revogado, membro removido ou projeto desligado não aparece nem é aceita. Testar o endpoint no servidor e a aplicação no daemon sobre um fluxo em espera montado no banco.
 4. **Perguntas bloqueantes pelo chat do time.** `ask_human` cria pergunta com ID estável: Produto vai para `product`, Tecnologia para `dev`, Negócio exige destinatário explícito com esse papel. Sem destinatário válido, a pergunta fica pendente com o motivo. A resposta desce, libera só aquela espera e nunca conta como aprovação. Testar resposta duplicada, autor sem papel e reenvio após desconexão.
-5. **Liberar projeto ligado e documentar.** Remover a recusa a projeto ligado quando há papéis suficientes no time para os gates do plano. A prévia mostra quem pode aprovar cada gate. Atualizar o manual e rodar Go, Vitest, build e o ciclo completo com servidor do time em banco temporário.
+5. **Liberar projeto ligado e documentar.** Remover a recusa a projeto ligado quando há papéis suficientes no time para os gates do plano. A prévia mostra quem pode aprovar cada gate. Decidir quem inicia, pausa e cancela em projeto ligado, já que as chaves locais deixam de valer. Só aqui existe execução em projeto ligado, então é nesta tarefa que entram a matriz N1 a N3 com dois membros, a revogação entre a decisão e a descida e o reinício do daemon. Atualizar o manual e rodar Go, Vitest, build e o ciclo completo com servidor do time em banco temporário.
 
 ## Fora deste plano
 
@@ -31,6 +31,6 @@ Lentes de leitura restritas pela API local, SSO, papéis customizados, notifica�
 ## Riscos
 
 - Mexe no servidor do time, que é compartilhado: a migração precisa ser aditiva e reversível por restauração de backup.
-- A descida do NAC-146 leva cards e respostas; decisão de gate é um tipo novo nesse contrato e depende de como o branch for mergeado.
+- O NAC-89 (`fix/sync-aprovacao-e-reaberto`, fora da main) usa a migração local 047 e altera `syncproto`, `ApplySnapshot` e `ApplyRemoteCard`. Este plano só acrescenta campos e rotas novas para reduzir o conflito.
 - O NAC-152 deixou em aberto o que deve conversar entre Produto e Engenharia e adiou RBAC configurável. Papel de aprovação por membro precisa ser confirmado para não conflitar com esse roteiro.
 - Um engenheiro com os três papéis pode aprovar sozinho. Aceitável no piloto; registrar no histórico quando o mesmo membro assinar mais de um papel.

@@ -46,6 +46,11 @@ func TestMaxSnapshotBytesCobreOPiorCaso(t *testing.T) {
 		s.Questions = append(s.Questions, Question{LocalID: 1 << 40, Text: txt(MaxQuestion), Answer: txt(MaxQuestion),
 			AddressedTo: txt(MaxShort), AskedAt: &now, AnsweredAt: &now})
 	}
+	s.Orchestration = &Orchestration{Gate: &Gate{RunID: 1 << 40, Step: txt(40), Title: txt(MaxShort), Version: 1 << 40,
+		Digest: strings.Repeat("a", 64), Roles: GateRoles, Pending: GateRoles, Summary: txt(MaxText)}}
+	if err := s.Orchestration.Gate.Check(); err != nil {
+		t.Fatalf("o pior gate deve ser válido: %v", err)
+	}
 	raw, err := json.Marshal(s)
 	if err != nil {
 		t.Fatal(err)

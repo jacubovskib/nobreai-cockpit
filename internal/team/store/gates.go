@@ -3,11 +3,8 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"regexp"
-	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
@@ -29,33 +26,10 @@ type Gate struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-var gateDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
-
 // CheckGate valida o que o dispositivo mandou antes de qualquer gravação.
 func CheckGate(g syncproto.Gate) error {
-	bad := func(msg string) error { return fmt.Errorf("%w: decisão pendente inválida: %s", ErrInvalid, msg) }
-	if g.RunID <= 0 || g.Version <= 0 || !gateDigest.MatchString(g.Digest) {
-		return bad("execução, versão ou hash")
-	}
-	if g.Step == "" || len(g.Step) > 40 || utf8.RuneCountInString(g.Title) > syncproto.MaxShort || utf8.RuneCountInString(g.Summary) > syncproto.MaxText {
-		return bad("etapa, título ou resumo")
-	}
-	if len(g.Roles) == 0 || len(g.Pending) == 0 {
-		return bad("sem papéis")
-	}
-	for _, list := range [][]string{g.Roles, g.Pending} {
-		seen := map[string]bool{}
-		for _, role := range list {
-			if !slices.Contains(syncproto.GateRoles, role) || seen[role] {
-				return bad("papel " + role)
-			}
-			seen[role] = true
-		}
-	}
-	for _, role := range g.Pending {
-		if !slices.Contains(g.Roles, role) {
-			return bad("papel pendente fora dos exigidos")
-		}
+	if err := g.Check(); err != nil {
+		return fmt.Errorf("%w: decisão pendente inválida: %s", ErrInvalid, err)
 	}
 	return nil
 }

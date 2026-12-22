@@ -3,7 +3,6 @@ package teamsync
 import (
 	"errors"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -205,15 +204,17 @@ func pendingGate(st *store.Store, cardID int64) *syncproto.Orchestration {
 	for _, role := range f.Pending {
 		g.Pending = append(g.Pending, gateRoles[role])
 	}
-	if slices.Contains(g.Roles, "") || slices.Contains(g.Pending, "") {
-		return out
-	}
 	// O resumo é a última entrega registrada, a mesma que o card local mostra.
 	for i := len(f.History) - 1; i >= 0; i-- {
 		if h := f.History[i]; h.Detail != "" && h.Kind != "approve" && h.Kind != "route" {
 			g.Summary = clip(h.Detail, syncproto.MaxText)
 			break
 		}
+	}
+	// Gate que o servidor recusaria não sobe: a recusa tiraria o card da fila.
+	// O servidor fica sem a decisão, que continua disponível no card local.
+	if g.Check() != nil {
+		return nil
 	}
 	out.Gate = &g
 	return out
