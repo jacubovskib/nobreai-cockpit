@@ -5,7 +5,7 @@ import { errText, teamApi } from '../api'
 import { copyText } from '../clipboard'
 import { useMe, useMembers, useProjects, useSettings } from '../queries'
 import type { TeamSettings } from '../queries'
-import type { Device, Member, PendingInvite, Project } from '../types'
+import type { ApprovalRole, Device, Member, PendingInvite, Project } from '../types'
 import { Avatar, Badge, Button, EmptyState, ErrorLine, Panel, Tabs, pode, when, type TabItem } from '../ui'
 import { IconCopy, IconDevice, IconPlus } from '../icons'
 import '../styles/admin.css'
@@ -66,6 +66,10 @@ function PendingInvites() {
   )
 }
 
+const APPROVAL_ROLES: { id: ApprovalRole; label: string }[] = [
+  { id: 'negocio', label: 'Negócio' }, { id: 'produto', label: 'Produto' }, { id: 'tecnologia', label: 'Tecnologia' },
+]
+
 // O link do convite mora no Admin: trocar de aba não pode perdê-lo, ele só aparece na criação.
 function Members({ meId, link, setLink }: { meId: number; link: string; setLink: (v: string) => void }) {
   const qc = useQueryClient()
@@ -85,6 +89,12 @@ function Members({ meId, link, setLink }: { meId: number; link: string; setLink:
     // O membro removido deixa de ser responsável pelos cards: o board também muda.
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['members'] }); qc.invalidateQueries({ queryKey: ['cards'] }) },
   })
+  // Papel de aprovação é separado de admin/membro: o servidor recebe o conjunto inteiro.
+  const approval = useMutation({
+    mutationFn: ({ id, roles }: { id: number; roles: ApprovalRole[] }) =>
+      teamApi<Member>(`/api/members/${id}/approval-roles`, { method: 'PUT', body: { roles } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['members'] }),
+  })
   // Trocar de confirmação dá reset() (o erro vem da mutação); com a remoção
   // pendente, Voltar e os outros Remover ficam desabilitados.
   const pick = (id: number | null) => { remove.reset(); setRemoving(id) }
@@ -101,6 +111,19 @@ function Members({ meId, link, setLink }: { meId: number; link: string; setLink:
                 <span className="team-admin-sub">{m.email}</span>
               </div>
               <Badge tone={m.role === 'admin' ? 'brand' : 'neutral'}>{m.role}</Badge>
+              <fieldset className="team-admin-roles" disabled={approval.isPending}>
+                <legend>Aprova por</legend>
+                {APPROVAL_ROLES.map((r) => {
+                  const atuais = m.approval_roles ?? []
+                  return (
+                    <label key={r.id}>
+                      <input type="checkbox" checked={atuais.includes(r.id)} aria-label={`${r.label}: ${m.name}`}
+                        onChange={(e) => approval.mutate({ id: m.id, roles: e.target.checked ? [...atuais, r.id] : atuais.filter((x) => x !== r.id) })} />
+                      {r.label}
+                    </label>
+                  )
+                })}
+              </fieldset>
               <div className="team-admin-act">
                 {/* O próprio admin não se remove (o servidor também recusa): outro admin faz isso. */}
                 {m.id === meId ? (
@@ -118,7 +141,8 @@ function Members({ meId, link, setLink }: { meId: number; link: string; setLink:
             </li>
           ))}
         </ul>
-        <ErrorLine text={remove.isError ? errText(remove.error) : ''} />
+        <p className="team-muted">"Aprova por" define em nome de qual área a pessoa decide as etapas do orquestrador. Não muda o que ela pode fazer no restante do time.</p>
+        <ErrorLine text={remove.isError ? errText(remove.error) : approval.isError ? errText(approval.error) : ''} />
       </Panel>
       <div className="team-card team-admin-group" role="group" aria-label="Convidar">
         <h3 className="team-section-title">Convidar</h3>

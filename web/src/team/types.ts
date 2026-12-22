@@ -20,7 +20,11 @@ export interface Member {
   role: 'admin' | 'membro'
   created_at: string
   removed_at: string | null
+  // Áreas em nome das quais a pessoa decide um gate do orquestrador.
+  approval_roles?: ApprovalRole[]
 }
+
+export type ApprovalRole = 'negocio' | 'produto' | 'tecnologia'
 
 export type Action = 'planejar_sprint' | 'editar_sprint' | 'iniciar_sprint' | 'encerrar_sprint' | 'editar_backlog'
   | 'editar_criterios' | 'marcar_criterio' | 'estimar' | 'pedir_estimativa' | 'aceitar' | 'devolver' | 'reabrir'

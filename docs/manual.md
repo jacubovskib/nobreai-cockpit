@@ -940,6 +940,12 @@ o esforço. A página do card (`/card/<KEY>`) usa a mesma moldura.
 **Nova história** (`/novo`) tem duas abas: **Formulário** e **Colar Markdown**, que lê o markdown
 escrito pelo seu assistente e preenche o formulário para você conferir antes de criar.
 
+### Papéis de aprovação do orquestrador
+
+Em **Time → Membros e convites**, cada membro tem a opção **Aprova por**, com **Negócio**, **Produto** e **Tecnologia**. Ela define em nome de qual área a pessoa pode decidir as etapas do orquestrador. É separada de `admin` e `membro`: não muda o que a pessoa faz no restante do time, e um membro pode ter mais de um papel. Só administradores alteram. Ao remover o membro, os papéis dele são apagados.
+
+Nesta versão os papéis ficam apenas registrados no servidor do time e aparecem em `/api/me`. As execuções do orquestrador continuam locais, em projetos sem ligação com o time, com as chaves do arquivo do daemon. O uso desses papéis nas aprovações chega nas próximas etapas.
+
 ### Caixa de entrada (notificações Produto ↔ Engenharia)
 
 O servidor do time mantém uma caixa de entrada por membro, exibida no **sino** da barra de topo da web do time e sincronizada para o **banner** do Cockpit local (`nobred`). Marcar um aviso como lido em qualquer um dos lados reflete no outro. Avisos já lidos com mais de 90 dias são removidos automaticamente.
