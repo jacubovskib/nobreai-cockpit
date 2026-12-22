@@ -6,9 +6,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nobretech/nobreai-cockpit/internal/domain"
+	"github.com/nobretech/nobreai-cockpit/internal/orchestrator"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	teamstore "github.com/nobretech/nobreai-cockpit/internal/team/store"
 	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 )
 
@@ -465,5 +468,66 @@ func TestBuildSnapshot_ColumnAt(t *testing.T) {
 	must(t, err)
 	if snap.ColumnAt == nil || !snap.ColumnAt.Equal(at) {
 		t.Fatalf("column_at = %v", snap.ColumnAt)
+	}
+}
+
+func TestBuildSnapshot_GatePendenteDoOrquestrador(t *testing.T) {
+	f := newSnapFixture(t)
+	gate := func() *syncproto.Orchestration {
+		t.Helper()
+		snap, _, err := BuildSnapshot(f.st, f.card.ID, f.link, true)
+		must(t, err)
+		return snap.Orchestration
+	}
+	// Card sem execução: o campo vai, sem gate.
+	if o := gate(); o == nil || o.Gate != nil {
+		t.Fatalf("sem execução = %+v", o)
+	}
+	plan, err := orchestrator.Build(orchestrator.Input{Options: orchestrator.Options{Scope: "back"}})
+	must(t, err)
+	_, err = f.st.SavePreview("preview", f.proj.ID, f.card.ID, plan)
+	must(t, err)
+	flow, err := f.st.StartFlow(f.proj.ID, f.card.ID, "start", store.Flow{Card: f.card.Key, Plan: plan, State: orchestrator.Ready, Budget: 100, Base: "abc"})
+	must(t, err)
+	if o := gate(); o == nil || o.Gate != nil {
+		t.Fatalf("execução sem espera = %+v", o)
+	}
+	for i, step := range plan.Steps {
+		if len(step.Gates) > 0 {
+			flow.Index = i
+			break
+		}
+	}
+	step := flow.Current()
+	flow.State, flow.Pending, flow.Digest = orchestrator.Waiting, step.Gates[len(step.Gates)-1:], strings.Repeat("a", 64)
+	flow.History = append(flow.History, orchestrator.Record{Step: step.ID, Kind: "pass", Detail: "Contrato definido.\n" + strings.Repeat("ç", syncproto.MaxText)},
+		orchestrator.Record{Step: step.ID, Kind: "approve", Detail: "ok"})
+	_, err = f.st.DB.Exec(`DELETE FROM team_outbox`)
+	must(t, err)
+	flow, err = f.st.SaveFlow(flow)
+	must(t, err)
+	// Salvar o fluxo devolve o card à fila do time.
+	var n int
+	must(t, f.st.DB.QueryRow(`SELECT COUNT(*) FROM team_outbox WHERE card_id = ?`, f.card.ID).Scan(&n))
+	if n != 1 {
+		t.Fatalf("fila = %d", n)
+	}
+	g := gate().Gate
+	if g == nil || g.RunID != flow.ID || g.Step != step.ID || g.Version != flow.Version || g.Digest != flow.Digest ||
+		len(g.Roles) != len(step.Gates) || len(g.Pending) != 1 || g.Pending[0] != gateRoles[step.Gates[len(step.Gates)-1]] {
+		t.Fatalf("gate = %+v", g)
+	}
+	if !strings.HasPrefix(g.Summary, "Contrato definido.") || utf8.RuneCountInString(g.Summary) != syncproto.MaxText {
+		t.Fatalf("resumo com %d caracteres", utf8.RuneCountInString(g.Summary))
+	}
+	if err := teamstore.CheckGate(*g); err != nil {
+		t.Fatalf("o servidor recusaria o gate: %v", err)
+	}
+	// Pergunta bloqueante não sobe como gate.
+	flow.Question = true
+	_, err = f.st.SaveFlow(flow)
+	must(t, err)
+	if o := gate(); o == nil || o.Gate != nil {
+		t.Fatalf("pergunta virou gate: %+v", o.Gate)
 	}
 }
