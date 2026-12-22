@@ -64,6 +64,9 @@ type Syncer struct {
 	OnChange   func(kinds ...string)
 	HC         *http.Client
 	Summarizer Summarizer
+	// decider aplica uma decisão de gate vinda do time e devolve applied, stale
+	// ou "" (tentar de novo depois). Sem ele, as decisões não são buscadas.
+	decider func(context.Context, syncproto.GateDecision) string
 
 	mu           sync.Mutex
 	cfg          *Config     // cache de team.json
@@ -259,6 +262,7 @@ func (s *Syncer) tick(ctx context.Context) {
 	}
 	s.pullCards(ctx, cl, cfg)
 	s.pullTriages(ctx, cl, cfg)
+	s.pullDecisions(ctx, cl, cfg)
 	s.pullInbox(ctx, cl, cfg)
 	s.pushInboxReads(ctx, cl)
 	s.mu.Lock()
@@ -646,4 +650,44 @@ func (s *Syncer) Unlink(ctx context.Context, teamProjectID int64) error {
 	}
 	s.Kick()
 	return err
+}
+
+// SetGateDecider liga quem aplica, na execução local, as decisões tomadas no time.
+func (s *Syncer) SetGateDecider(fn func(context.Context, syncproto.GateDecision) string) {
+	s.mu.Lock()
+	s.decider = fn
+	s.mu.Unlock()
+}
+
+// pullDecisions busca as decisões de gate e confirma cada uma depois de
+// aplicada ou descartada. Sem confirmação, o servidor entrega de novo.
+func (s *Syncer) pullDecisions(ctx context.Context, cl *Client, cfg *Config) {
+	s.mu.Lock()
+	decide := s.decider
+	s.mu.Unlock()
+	if decide == nil {
+		return
+	}
+	items, err := cl.PullDecisions(ctx)
+	if err != nil {
+		var he *HTTPError
+		if errors.As(err, &he) && he.Status == http.StatusNotFound {
+			return // servidor antigo, sem decisões de gate
+		}
+		s.fail(cfg, err)
+		return
+	}
+	for _, d := range items {
+		if ctx.Err() != nil {
+			return
+		}
+		outcome := decide(ctx, d)
+		if outcome == "" {
+			continue
+		}
+		if err := cl.AckDecision(ctx, d.ID, outcome); err != nil {
+			s.fail(cfg, err)
+			return
+		}
+	}
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/nobretech/nobreai-cockpit/internal/rtk"
 	"github.com/nobretech/nobreai-cockpit/internal/secrets"
 	"github.com/nobretech/nobreai-cockpit/internal/store"
+	"github.com/nobretech/nobreai-cockpit/internal/team/syncproto"
 	"github.com/nobretech/nobreai-cockpit/internal/version"
 )
 
@@ -141,6 +142,11 @@ func New(st *store.Store, deps Deps) http.Handler {
 		deps.PlatformHTTP = PlatformHTTPClient()
 	}
 	s := &server{st: st, deps: deps, hub: deps.Hub}
+	if t, ok := deps.Team.(interface {
+		SetGateDecider(func(context.Context, syncproto.GateDecision) string)
+	}); ok {
+		t.SetGateDecider(s.applyTeamDecision)
+	}
 	if deps.Terminals != nil {
 		deps.Terminals.SetInputHook(s.terminalInputHook)
 	}

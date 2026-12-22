@@ -44,3 +44,10 @@
   .team-admin-act { margin-left: 0; justify-content: flex-start; flex-basis: 100%; }
   .team-admin-dates { flex-basis: 100%; }
 }
+
+/* Decisões do orquestrador */
+.team-gate { display: flex; flex-direction: column; gap: 8px; padding: 12px 0; border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25)); }
+.team-gate:first-of-type { border-top: 0; padding-top: 0; }
+.team-gate-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.team-gate-summary { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.team-gate-roles { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }

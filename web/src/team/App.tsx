@@ -8,6 +8,7 @@ import { CardPage } from './pages/CardPage'
 import { Device } from './pages/Device'
 import { Login } from './pages/Login'
 import { NewCard } from './pages/NewCard'
+import { Decisions } from './pages/Decisions'
 import { ProductChat } from './pages/ProductChat'
 import { Pulse } from './pages/Pulse'
 import { ResetPassword } from './pages/ResetPassword'
@@ -47,6 +48,7 @@ export function App() {
           <Route path="/sprint" element={<Sprint />} />
           <Route path="/backlog" element={<Backlog />} />
           <Route path="/chat" element={<ProductChat />} />
+          <Route path="/decisoes" element={<Decisions />} />
           <Route path="/card/:key" element={<CardPage />} />
           <Route path="/historia/:key" element={<Story />} />
           <Route path="/dispositivo" element={<Device />} />

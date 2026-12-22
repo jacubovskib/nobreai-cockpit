@@ -176,6 +176,19 @@ func (c *Client) Unlink(ctx context.Context, teamProjectID int64) error {
 	return err
 }
 
+// PullDecisions busca as decisões de gate ainda não confirmadas por este dispositivo.
+func (c *Client) PullDecisions(ctx context.Context) ([]syncproto.GateDecision, error) {
+	var out []syncproto.GateDecision
+	_, err := c.do(ctx, http.MethodGet, "/api/sync/v1/decisions", nil, &out)
+	return out, err
+}
+
+// AckDecision confirma o que o nobred fez com a decisão: applied ou stale.
+func (c *Client) AckDecision(ctx context.Context, id int64, outcome string) error {
+	_, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/api/sync/v1/decisions/%d", id), syncproto.GateDecisionAck{Outcome: outcome}, nil)
+	return err
+}
+
 // Logout revoga o próprio dispositivo no servidor.
 func (c *Client) Logout(ctx context.Context) error {
 	_, err := c.do(ctx, http.MethodPost, "/api/sync/v1/logout", nil, nil)

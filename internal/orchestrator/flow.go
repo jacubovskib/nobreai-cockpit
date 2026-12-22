@@ -36,6 +36,8 @@ type Record struct {
 	Actor  string    `json:"actor,omitempty"`
 	Role   string    `json:"role,omitempty"`
 	Digest string    `json:"digest,omitempty"`
+	// Source identifica a decisão que veio de fora do card local (time:<id>).
+	Source string `json:"source,omitempty"`
 }
 type Flow struct {
 	Evidence []Evidence `json:"evidence,omitempty"`
@@ -221,4 +223,27 @@ func (f *Flow) Control(action, actor string) error {
 
 func (f *Flow) RecordRoute(provider, model string, account int64, reason string) {
 	f.record("route", fmt.Sprintf("%s · %s · conta %d · %s", provider, model, account, reason), "", "")
+}
+
+// DecideFrom aplica uma decisão vinda de fora do card local, uma única vez por
+// origem: repetir a mesma origem devolve true sem mudar nada.
+func (f *Flow) DecideFrom(source, actor, role, action, comment string) (repeated bool, err error) {
+	for _, h := range f.History {
+		if h.Source == source {
+			return true, nil
+		}
+	}
+	if source == "" || f.Question {
+		return false, ErrTransition
+	}
+	if err = f.Decide(actor, role, f.Digest, action, comment); err != nil {
+		return false, err
+	}
+	for i := len(f.History) - 1; i >= 0; i-- {
+		if h := &f.History[i]; h.Kind == action && h.Actor == actor && h.Role == role {
+			h.Source = source
+			break
+		}
+	}
+	return false, nil
 }

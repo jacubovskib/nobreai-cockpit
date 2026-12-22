@@ -26,6 +26,37 @@ export interface Member {
 
 export type ApprovalRole = 'negocio' | 'produto' | 'tecnologia'
 
+export interface GateDecision {
+  id: number
+  role: ApprovalRole
+  action: 'approve' | 'adjust'
+  comment: string
+  member_id: number
+  member_name: string
+  decided_at: string
+  delivered: boolean
+  outcome: '' | 'applied' | 'stale'
+}
+
+// Decisão que uma execução do orquestrador espera. missing = pending menos as já decididas aqui.
+export interface Gate {
+  id: number
+  card_key: string
+  card_title: string
+  run_id: number
+  step: string
+  title: string
+  version: number
+  digest: string
+  roles: ApprovalRole[]
+  pending: ApprovalRole[]
+  missing: ApprovalRole[]
+  summary: string
+  decisions: GateDecision[]
+  created_at: string
+  updated_at: string
+}
+
 export type Action = 'planejar_sprint' | 'editar_sprint' | 'iniciar_sprint' | 'encerrar_sprint' | 'editar_backlog'
   | 'editar_criterios' | 'marcar_criterio' | 'estimar' | 'pedir_estimativa' | 'aceitar' | 'devolver' | 'reabrir'
   | 'cancelar' | 'editar_epico' | 'editar_marcos' | 'configurar_time'

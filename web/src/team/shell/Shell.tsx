@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { teamFetch } from '../api'
-import { IconAgents, IconAssistant, IconBacklog, IconLogout, IconMenu, IconMoon, IconPlus, IconPulse, IconSearch, IconSprint, IconSun, IconTeam } from '../icons'
+import { IconAgents, IconAssistant, IconBacklog, IconCheck, IconLogout, IconMenu, IconMoon, IconPlus, IconPulse, IconSearch, IconSprint, IconSun, IconTeam } from '../icons'
+import { gatesQuery } from '../pages/Decisions'
 import { InboxBell, triagensNaoVistas } from '../pages/InboxBell'
 import { useMe, useSettings, useTeamStatus, useTriages } from '../queries'
 import { Avatar, Button, buttonClass, podeCriarItem, podeVerTime } from '../ui'
@@ -39,6 +40,9 @@ export function Shell() {
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
+  // Decisões do orquestrador que esperam um papel que esta pessoa tem.
+  const gates = useQuery(gatesQuery)
+
   async function logout() {
     setLogoutError('')
     try {
@@ -55,6 +59,8 @@ export function Shell() {
   if (me.isPending) return <p className="team-loading">Carregando…</p>
   if (me.isError) return <p role="alert" className="team-fatal">Não foi possível entrar. <Link to="/login">Ir para o login</Link></p>
   const naoVistas = triagensNaoVistas(triages.data).length
+  const meusPapeis = me.data?.approval_roles ?? []
+  const aDecidir = (gates.data ?? []).filter((g) => g.missing.some((r) => meusPapeis.includes(r))).length
   const atalho = MAC ? '⌘K' : 'Ctrl K'
   return (
     <div className="team-shell">
@@ -80,6 +86,15 @@ export function Shell() {
                 <span className="team-nav-pill">
                   <span aria-hidden="true">{naoVistas}</span>
                   <span className="team-sr-only"> ({naoVistas} {naoVistas === 1 ? 'triagem não vista' : 'triagens não vistas'})</span>
+                </span>
+              )}
+            </NavLink>
+            <NavLink to="/decisoes" className={navClass}>
+              <IconCheck />Decisões
+              {aDecidir > 0 && (
+                <span className="team-nav-pill">
+                  <span aria-hidden="true">{aDecidir}</span>
+                  <span className="team-sr-only"> ({aDecidir} {aDecidir === 1 ? 'decisão aguardando você' : 'decisões aguardando você'})</span>
                 </span>
               )}
             </NavLink>

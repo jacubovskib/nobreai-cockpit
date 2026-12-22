@@ -944,7 +944,17 @@ escrito pelo seu assistente e preenche o formulário para você conferir antes d
 
 Em **Time → Membros e convites**, cada membro tem a opção **Aprova por**, com **Negócio**, **Produto** e **Tecnologia**. Ela define em nome de qual área a pessoa pode decidir as etapas do orquestrador. É separada de `admin` e `membro`: não muda o que a pessoa faz no restante do time, e um membro pode ter mais de um papel. Só administradores alteram. Ao remover o membro, os papéis dele são apagados.
 
-Nesta versão os papéis ficam apenas registrados no servidor do time e aparecem em `/api/me`. As execuções do orquestrador continuam locais, em projetos sem ligação com o time, com as chaves do arquivo do daemon. O uso desses papéis nas aprovações chega nas próximas etapas.
+### Decisões do orquestrador
+
+A tela **Decisões** da web do time lista as aprovações que as execuções do orquestrador esperam. **Aguardando você** mostra as que pedem um papel que você tem; o menu lateral indica quantas são. Cada decisão traz o card, a etapa, o resumo da entrega e o identificador da entrega. Para ver objetivo e critérios, abra o card. O conteúdo completo, com diff e testes, fica no Cockpit de quem roda a execução.
+
+Você decide em nome de um papel seu: **Aprovar** ou **Pedir ajuste**, este com justificativa obrigatória. O servidor confere de novo o papel e a entrega no momento da decisão. Se a entrega mudou ou outra pessoa já decidiu por aquele papel, a decisão é recusada e a lista é recarregada.
+
+A decisão segue para o Cockpit dono do card na sincronização seguinte. Até lá aparece como **a caminho do Cockpit**. Depois vira **aplicada** ou **chegou tarde, não foi aplicada**, quando a execução já não esperava aquela decisão. Se você perder o papel antes de a decisão ser entregue, ela é descartada e o papel volta a ficar em aberto. Uma decisão some da tela quando o dispositivo dono do card é revogado ou o projeto deixa de sincronizar.
+
+Responder a uma pergunta no chat nunca vale como aprovação.
+
+**Limite desta versão.** As execuções do orquestrador ainda só começam em projetos sem ligação com o time, com as chaves do arquivo do daemon. Por isso a tela fica vazia em uso normal. O caminho completo, do Cockpit ao time e de volta, está coberto por testes e passa a valer quando a execução em projeto ligado for liberada.
 
 ### Caixa de entrada (notificações Produto ↔ Engenharia)
 
