@@ -125,6 +125,7 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/me", s.member(s.me))
 	mux.HandleFunc("GET /api/members", s.member(s.members))
 	mux.HandleFunc("GET /api/gates", s.member(s.gates))
+	mux.HandleFunc("POST /api/gates/{id}/decisions", s.member(s.decideGate))
 	mux.HandleFunc("GET /api/projects", s.member(s.projects))
 	mux.HandleFunc("GET /api/settings", s.member(s.settings))
 	mux.HandleFunc("GET /api/cards", s.member(s.listCards))
@@ -155,6 +156,8 @@ func New(st *store.Store, a *auth.Auth, deps Deps) http.Handler {
 	mux.HandleFunc("PUT /api/sync/v1/cards/{local_id}", s.device(s.syncPush))
 	mux.HandleFunc("POST /api/sync/v1/unlink", s.device(s.syncUnlink))
 	mux.HandleFunc("POST /api/sync/v1/logout", s.device(s.syncLogout))
+	mux.HandleFunc("GET /api/sync/v1/decisions", s.device(s.syncDecisions))
+	mux.HandleFunc("POST /api/sync/v1/decisions/{id}", s.device(s.syncDecisionAck))
 	mux.HandleFunc("GET /api/sync/v1/triages", s.device(s.syncTriages))
 	mux.HandleFunc("POST /api/sync/v1/triages/{id}", s.device(s.syncTriageUpdate))
 	mux.HandleFunc("GET /api/sync/v1/inbox", s.device(s.syncInbox))
@@ -276,6 +279,8 @@ func fail(w http.ResponseWriter, err error, conflito string) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "não encontrado")
+	case errors.Is(err, store.ErrForbidden):
+		writeError(w, http.StatusForbidden, "você não tem o papel exigido para esta ação")
 	case errors.Is(err, store.ErrConflict):
 		if conflito == "" {
 			conflito = "conflito com o estado atual"

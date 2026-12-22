@@ -153,3 +153,58 @@ func (s *server) gates(w http.ResponseWriter, r *http.Request, me store.Member) 
 	}
 	writeJSON(w, http.StatusOK, gs)
 }
+
+// decideGate grava a decisão do membro em nome de um dos papéis dele.
+func (s *server) decideGate(w http.ResponseWriter, r *http.Request, me store.Member) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	var in struct {
+		Role    string `json:"role"`
+		Action  string `json:"action"`
+		Digest  string `json:"digest"`
+		Comment string `json:"comment"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := s.st.DecideGate(id, me, in.Role, in.Action, in.Digest, in.Comment, s.deps.Now()); err != nil {
+		msg := ""
+		if errors.Is(err, store.ErrConflict) {
+			msg = strings.TrimPrefix(err.Error(), store.ErrConflict.Error()+": ")
+		}
+		fail(w, err, msg)
+		return
+	}
+	s.gates(w, r, me)
+}
+
+// syncDecisions devolve as decisões ainda não confirmadas dos cards do dispositivo.
+func (s *server) syncDecisions(w http.ResponseWriter, r *http.Request, dev store.Device, me store.Member) {
+	items, err := s.st.DecisionsForDevice(dev.ID)
+	if err != nil {
+		fail(w, err, "")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+// syncDecisionAck grava o que o nobred fez com a decisão.
+func (s *server) syncDecisionAck(w http.ResponseWriter, r *http.Request, dev store.Device, me store.Member) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusNotFound, "não encontrado")
+		return
+	}
+	var in syncproto.GateDecisionAck
+	if !decodeSync(w, r, &in) {
+		return
+	}
+	if err := s.st.AckDecision(id, dev.ID, in.Outcome, s.deps.Now()); err != nil {
+		fail(w, err, "")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

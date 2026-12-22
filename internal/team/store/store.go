@@ -29,6 +29,8 @@ var (
 	ErrConflict = errors.New("conflito")
 	// ErrInvalid: entrada vazia ou malformada.
 	ErrInvalid = errors.New("entrada inválida")
+	// ErrForbidden: o membro não tem o papel exigido para a ação.
+	ErrForbidden = errors.New("sem permissão")
 )
 
 // Store encapsula a conexão com o banco.

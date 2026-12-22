@@ -61,3 +61,24 @@ func (g Gate) Check() error {
 	}
 	return nil
 }
+
+// GateDecision é uma decisão tomada na web do time, a caminho do nobred. O
+// nobred casa por execução, etapa e Digest e aplica com a versão local atual.
+type GateDecision struct {
+	ID         int64  `json:"id"`
+	LocalID    int64  `json:"local_card_id"`
+	RunID      int64  `json:"run_id"`
+	Step       string `json:"step"`
+	Digest     string `json:"digest"`
+	Role       string `json:"role"`
+	Action     string `json:"action"` // approve ou adjust
+	Comment    string `json:"comment"`
+	MemberID   int64  `json:"member_id"`
+	MemberName string `json:"member_name"`
+}
+
+// GateDecisionAck é a confirmação do nobred: applied (aplicada) ou stale (a
+// execução já não espera essa decisão).
+type GateDecisionAck struct {
+	Outcome string `json:"outcome"`
+}
